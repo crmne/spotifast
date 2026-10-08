@@ -2560,7 +2560,7 @@ fn disc_label(locale: Locale, disc: u32) -> String {
     gettext(locale, "Disc {number}").replace("{number}", &disc.to_string())
 }
 
-fn placeholder_row(
+pub(super) fn placeholder_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     locale: Locale,
