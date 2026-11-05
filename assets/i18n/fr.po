@@ -665,7 +665,7 @@ msgstr "AJOUTÉ PAR"
 
 #: src/ui/widgets.rs:2709
 msgid "Sort by who added"
-msgstr "Trier par ajout"
+msgstr "Trier par auteur de l’ajout"
 
 #: src/ui/widgets.rs:2718
 msgctxt "column heading"
