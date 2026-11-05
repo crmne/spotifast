@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-30 16:50+0100\n"
+"POT-Creation-Date: 2026-11-30 16:55+0100\n"
 "PO-Revision-Date: 2026-10-02 20:30+0300\n"
 "Last-Translator: Barış Berke Çetin <brsberkectn@gmail.com>\n"
 "Language-Team: Turkish\n"
@@ -232,6 +232,7 @@ msgid "Click to change the visualizer"
 msgstr "Görselleştiriciyi değiştirmek için tıklayın"
 
 #: src/ui/player_bar.rs:440 src/ui/lyrics.rs:175 src/ui/lyrics.rs:898
+#: src/mac_notch.rs:446 src/mac_notch.rs:1706
 msgid "Nothing playing"
 msgstr "Hiçbir şey çalmıyor"
 
@@ -257,11 +258,11 @@ msgid "Done"
 msgstr "Bitti"
 
 #: src/ui/player_bar.rs:767 src/ui/player_bar.rs:774 src/ui/collection.rs:427
-#: src/ui/new_releases.rs:146
+#: src/ui/new_releases.rs:146 src/mac_notch.rs:378
 msgid "Shuffle"
 msgstr "Karışık çal"
 
-#: src/ui/player_bar.rs:788
+#: src/ui/player_bar.rs:788 src/mac_notch.rs:405
 msgid "Previous"
 msgstr "Önceki"
 
@@ -275,7 +276,7 @@ msgstr "Yükleniyor…"
 msgid "Pause"
 msgstr "Duraklat"
 
-#: src/ui/player_bar.rs:843
+#: src/ui/player_bar.rs:843 src/mac_notch.rs:410
 msgid "Next"
 msgstr "Sonraki"
 
@@ -319,7 +320,7 @@ msgstr "Sesi kapat"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Bu cihazın ses düzeyi Spotifast üzerinden değiştirilemez"
 
-#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401 src/mac_notch.rs:367
 msgid "Connect to a device"
 msgstr "Bir cihaza bağlan"
 
@@ -4300,6 +4301,14 @@ msgstr ""
 "ihtiyaç duyar ve bu bilgisayar ya da sanal makine bunu sağlamıyor. Grafik "
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
+
+#: src/mac_notch.rs:412
+msgid "Playback position"
+msgstr "Çalma konumu"
+
+#: src/mac_notch.rs:413
+msgid "Album artwork"
+msgstr "Albüm kapağı"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Aksi halde Spotifast bir sonraki açılışta yüklenir."

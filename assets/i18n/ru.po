@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-30 16:50+0100\n"
+"POT-Creation-Date: 2026-11-30 16:55+0100\n"
 "PO-Revision-Date: 2026-09-23 20:00+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Russian\n"
@@ -237,6 +237,7 @@ msgid "Click to change the visualizer"
 msgstr "Нажмите, чтобы сменить визуализатор"
 
 #: src/ui/player_bar.rs:440 src/ui/lyrics.rs:175 src/ui/lyrics.rs:898
+#: src/mac_notch.rs:446 src/mac_notch.rs:1706
 msgid "Nothing playing"
 msgstr "Ничего не играет"
 
@@ -262,11 +263,11 @@ msgid "Done"
 msgstr "Готово"
 
 #: src/ui/player_bar.rs:767 src/ui/player_bar.rs:774 src/ui/collection.rs:427
-#: src/ui/new_releases.rs:146
+#: src/ui/new_releases.rs:146 src/mac_notch.rs:378
 msgid "Shuffle"
 msgstr "Перемешать"
 
-#: src/ui/player_bar.rs:788
+#: src/ui/player_bar.rs:788 src/mac_notch.rs:405
 msgid "Previous"
 msgstr "Предыдущий"
 
@@ -280,7 +281,7 @@ msgstr "Загрузка…"
 msgid "Pause"
 msgstr "Пауза"
 
-#: src/ui/player_bar.rs:843
+#: src/ui/player_bar.rs:843 src/mac_notch.rs:410
 msgid "Next"
 msgstr "Следующий"
 
@@ -324,7 +325,7 @@ msgstr "Выключить звук"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Громкость этого устройства нельзя изменить из Spotifast"
 
-#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401 src/mac_notch.rs:367
 msgid "Connect to a device"
 msgstr "Подключиться к устройству"
 
@@ -4330,6 +4331,14 @@ msgstr ""
 "или эта виртуальная машина его не предоставляет. Установите графический "
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
+
+#: src/mac_notch.rs:412
+msgid "Playback position"
+msgstr "Позиция воспроизведения"
+
+#: src/mac_notch.rs:413
+msgid "Album artwork"
+msgstr "Обложка альбома"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Иначе оно установится при следующем запуске Spotifast."

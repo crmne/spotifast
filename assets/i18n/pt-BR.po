@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-30 16:50+0100\n"
+"POT-Creation-Date: 2026-11-30 16:55+0100\n"
 "PO-Revision-Date: 2026-09-23 20:00+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Brazilian Portuguese\n"
@@ -232,6 +232,7 @@ msgid "Click to change the visualizer"
 msgstr "Clique para trocar o visualizador"
 
 #: src/ui/player_bar.rs:440 src/ui/lyrics.rs:175 src/ui/lyrics.rs:898
+#: src/mac_notch.rs:446 src/mac_notch.rs:1706
 msgid "Nothing playing"
 msgstr "Nada tocando"
 
@@ -257,11 +258,11 @@ msgid "Done"
 msgstr "Concluído"
 
 #: src/ui/player_bar.rs:767 src/ui/player_bar.rs:774 src/ui/collection.rs:427
-#: src/ui/new_releases.rs:146
+#: src/ui/new_releases.rs:146 src/mac_notch.rs:378
 msgid "Shuffle"
 msgstr "Ordem aleatória"
 
-#: src/ui/player_bar.rs:788
+#: src/ui/player_bar.rs:788 src/mac_notch.rs:405
 msgid "Previous"
 msgstr "Anterior"
 
@@ -275,7 +276,7 @@ msgstr "Carregando…"
 msgid "Pause"
 msgstr "Pausar"
 
-#: src/ui/player_bar.rs:843
+#: src/ui/player_bar.rs:843 src/mac_notch.rs:410
 msgid "Next"
 msgstr "Próxima"
 
@@ -319,7 +320,7 @@ msgstr "Silenciar"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "O volume deste dispositivo não pode ser alterado pelo Spotifast"
 
-#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401 src/mac_notch.rs:367
 msgid "Connect to a device"
 msgstr "Conectar a um dispositivo"
 
@@ -4302,6 +4303,14 @@ msgstr ""
 "O Spotifast precisa de um driver gráfico com OpenGL 2.0 ou mais recente, e "
 "este PC ou máquina virtual não oferece um. Instale o driver gráfico ou ative "
 "a aceleração por GPU da máquina virtual. Abrir {url} para saber mais?"
+
+#: src/mac_notch.rs:412
+msgid "Playback position"
+msgstr "Posição de reprodução"
+
+#: src/mac_notch.rs:413
+msgid "Album artwork"
+msgstr "Capa do álbum"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Se não, ela será instalada na próxima vez que o Spotifast abrir."

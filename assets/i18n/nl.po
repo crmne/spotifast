@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-30 16:50+0100\n"
+"POT-Creation-Date: 2026-11-30 16:55+0100\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Dutch\n"
@@ -232,6 +232,7 @@ msgid "Click to change the visualizer"
 msgstr "Klik om de visualisatie te wisselen"
 
 #: src/ui/player_bar.rs:440 src/ui/lyrics.rs:175 src/ui/lyrics.rs:898
+#: src/mac_notch.rs:446 src/mac_notch.rs:1706
 msgid "Nothing playing"
 msgstr "Er wordt niets afgespeeld"
 
@@ -257,11 +258,11 @@ msgid "Done"
 msgstr "Klaar"
 
 #: src/ui/player_bar.rs:767 src/ui/player_bar.rs:774 src/ui/collection.rs:427
-#: src/ui/new_releases.rs:146
+#: src/ui/new_releases.rs:146 src/mac_notch.rs:378
 msgid "Shuffle"
 msgstr "Willekeurige volgorde"
 
-#: src/ui/player_bar.rs:788
+#: src/ui/player_bar.rs:788 src/mac_notch.rs:405
 msgid "Previous"
 msgstr "Vorige"
 
@@ -275,7 +276,7 @@ msgstr "Laden…"
 msgid "Pause"
 msgstr "Pauzeren"
 
-#: src/ui/player_bar.rs:843
+#: src/ui/player_bar.rs:843 src/mac_notch.rs:410
 msgid "Next"
 msgstr "Volgende"
 
@@ -319,7 +320,7 @@ msgstr "Dempen"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Het volume van dit apparaat kan niet vanuit Spotifast worden gewijzigd"
 
-#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401 src/mac_notch.rs:367
 msgid "Connect to a device"
 msgstr "Verbinden met een apparaat"
 
@@ -4312,6 +4313,14 @@ msgstr ""
 "en deze pc of virtuele machine biedt dat niet. Installeer het grafische "
 "stuurprogramma of zet GPU-versnelling aan voor de virtuele machine. {url} "
 "openen voor meer informatie?"
+
+#: src/mac_notch.rs:412
+msgid "Playback position"
+msgstr "Afspeelpositie"
+
+#: src/mac_notch.rs:413
+msgid "Album artwork"
+msgstr "Albumhoes"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""

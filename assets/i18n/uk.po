@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-30 16:50+0100\n"
+"POT-Creation-Date: 2026-11-30 16:55+0100\n"
 "PO-Revision-Date: 2026-10-06 18:00+0300\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Ukrainian\n"
@@ -237,6 +237,7 @@ msgid "Click to change the visualizer"
 msgstr "Натисніть, щоб змінити візуалізатор"
 
 #: src/ui/player_bar.rs:440 src/ui/lyrics.rs:175 src/ui/lyrics.rs:898
+#: src/mac_notch.rs:446 src/mac_notch.rs:1706
 msgid "Nothing playing"
 msgstr "Нічого не відтворюється"
 
@@ -262,11 +263,11 @@ msgid "Done"
 msgstr "Готово"
 
 #: src/ui/player_bar.rs:767 src/ui/player_bar.rs:774 src/ui/collection.rs:427
-#: src/ui/new_releases.rs:146
+#: src/ui/new_releases.rs:146 src/mac_notch.rs:378
 msgid "Shuffle"
 msgstr "Перемішати"
 
-#: src/ui/player_bar.rs:788
+#: src/ui/player_bar.rs:788 src/mac_notch.rs:405
 msgid "Previous"
 msgstr "Попередній"
 
@@ -280,7 +281,7 @@ msgstr "Завантаження…"
 msgid "Pause"
 msgstr "Призупинити"
 
-#: src/ui/player_bar.rs:843
+#: src/ui/player_bar.rs:843 src/mac_notch.rs:410
 msgid "Next"
 msgstr "Наступний"
 
@@ -324,7 +325,7 @@ msgstr "Вимкнути звук"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Гучність цього пристрою не можна змінити зі Spotifast"
 
-#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401 src/mac_notch.rs:367
 msgid "Connect to a device"
 msgstr "Під’єднатися до пристрою"
 
@@ -4341,6 +4342,14 @@ msgstr ""
 "комп’ютер чи ця віртуальна машина його не надає. Установіть графічний "
 "драйвер або увімкніть GPU-прискорення для віртуальної машини. Відкрити "
 "{url}, щоб дізнатися більше?"
+
+#: src/mac_notch.rs:412
+msgid "Playback position"
+msgstr "Позиція відтворення"
+
+#: src/mac_notch.rs:413
+msgid "Album artwork"
+msgstr "Обкладинка альбому"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Інакше оновлення встановиться під час наступного запуску Spotifast."
