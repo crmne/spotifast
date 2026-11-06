@@ -1383,6 +1383,24 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 play_here(app);
                 app.local.playback = crate::player::Playback::Paused;
             }
+            "player-controls-auto-hide" => app.settings.player_bar_auto_hide = true,
+            "lyrics-strip" => {
+                app.settings.lyrics_presentation.visualizer =
+                    crate::settings::LyricsVisualizer::Strip
+            }
+            "lyrics-artist-photo" => {
+                app.settings.lyrics_presentation.background =
+                    crate::settings::LyricsBackground::Artist;
+                if let Some(uri) = app.lyrics_artist_uri() {
+                    app.artist_profiles.insert(
+                        uri,
+                        crate::session_reads::ArtistProfile {
+                            avatar: image(4).first().map(|image| image.url.clone()),
+                            biography: None,
+                        },
+                    );
+                }
+            }
             "player-bar-spectrum" | "player-bar-waveform" => {
                 app.settings.player_bar_vis = if surface == "player-bar-spectrum" {
                     crate::settings::PlayerBarVis::Spectrum
@@ -2131,6 +2149,424 @@ mod tests {
         // These frames never advance the clock or take pictures.
         app.reveal_theme_changes = false;
         (ctx, app)
+    }
+
+    #[test]
+    fn lyrics_artist_background_follows_identity_and_excludes_episodes_and_local_files() {
+        let (_ctx, mut app) = accessible_app("lyrics-portrait-source");
+        let uri = app.lyrics_artist_uri().expect("a Spotify artist");
+        app.artist_profiles.insert(
+            uri.clone(),
+            crate::session_reads::ArtistProfile {
+                avatar: Some("https://i.scdn.co/image/current-artist".into()),
+                biography: None,
+            },
+        );
+        assert_eq!(
+            app.lyrics_artist_image(),
+            Some((uri, "https://i.scdn.co/image/current-artist".into()))
+        );
+        if let Some(PlayableItem::Track(track)) = &mut app.remote.as_mut().unwrap().state.item {
+            track.artists = vec![ArtistRef {
+                id: Some("different".into()),
+                ..Default::default()
+            }];
+        }
+        assert!(
+            app.lyrics_artist_image().is_none(),
+            "the previous artist cannot become the fallback"
+        );
+        if let Some(PlayableItem::Track(track)) = &mut app.remote.as_mut().unwrap().state.item {
+            track.uri = "spotify:local:artist:album:song:123".into();
+        }
+        assert!(app.lyrics_artist_uri().is_none());
+        app.remote.as_mut().unwrap().state.item = Some(PlayableItem::Episode(Episode {
+            uri: "spotify:episode:sample".into(),
+            ..Default::default()
+        }));
+        assert!(app.lyrics_artist_uri().is_none());
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn compact_full_screen_keeps_the_queue_visible_and_toggleable() {
+        use crate::settings::LyricsVisualizer;
+        for (width, height) in [(1280.0, 600.0), (1280.0, 520.0), (900.0, 520.0)] {
+            for mode in [LyricsVisualizer::Integrated, LyricsVisualizer::Strip] {
+                for saved_width in [240.0, 520.0] {
+                    let (ctx, mut app) = accessible_app("compact-fullscreen-queue");
+                    app.backend.set_offline(true);
+                    apply_flags(
+                        &mut app,
+                        None,
+                        Some("lyrics-fullscreen-view,player-bar-spectrum,queue"),
+                    );
+                    app.settings.lyrics_presentation.visualizer = mode;
+                    app.settings.queue_width = saved_width;
+                    let mut frame = 0;
+                    let mut draw = |app: &mut App| {
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                time: Some(f64::from(frame) / 30.0),
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width, height),
+                                )),
+                                ..Default::default()
+                            },
+                            |ui| app.frame_ui(ui),
+                        );
+                        frame += 1;
+                        output.textures_delta.clear();
+                        output.shapes
+                    };
+                    let id = egui::Id::new("queue-column-resize");
+                    draw(&mut app);
+                    let shapes = draw(&mut app);
+                    let column = ctx
+                        .read_response(id)
+                        .expect("open queue has a drawn column")
+                        .rect;
+                    assert!(column.height() > 100.0 && column.left() >= 24.0);
+                    assert!(column.bottom() <= height - crate::theme::PLAYER_BAR_HEIGHT);
+                    assert!(shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Text(text) if text.galley.job.text == "Queue" && text.pos.x > column.left())),
+                        "queue heading is drawn at {width}x{height}, {mode:?}");
+                    assert_eq!(
+                        app.settings.queue_width, saved_width,
+                        "clamping does not overwrite the saved width"
+                    );
+                    app.apply(Action::ToggleQueuePanel, &ctx);
+                    draw(&mut app);
+                    draw(&mut app);
+                    assert!(
+                        ctx.read_response(id).is_none(),
+                        "closing removes the queue column"
+                    );
+                    assert!(app.lyrics_fullscreen.is_some());
+                    app.apply(Action::ToggleQueuePanel, &ctx);
+                    draw(&mut app);
+                    draw(&mut app);
+                    assert!(
+                        ctx.read_response(id).is_some(),
+                        "reopening restores the queue column"
+                    );
+                    assert_eq!(app.settings.queue_width, saved_width);
+                    app.backend.shutdown();
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn fullscreen_queue_text_reads_on_the_dark_canvas_in_both_app_themes() {
+        for theme in ["dark", "light"] {
+            for (height, strip) in [(800.0, false), (600.0, true)] {
+                for tab in [QueueTab::Queue, QueueTab::Recents] {
+                    let (ctx, mut app) = accessible_app("fullscreen-queue-contrast");
+                    app.backend.set_offline(true);
+                    let mut flags =
+                        format!("lyrics-fullscreen-view,player-bar-spectrum,queue,{theme}");
+                    if strip {
+                        flags.push_str(",lyrics-strip");
+                    }
+                    apply_flags(&mut app, None, Some(&flags));
+                    app.queue_tab = tab;
+                    app.recents_view = Arc::from([]);
+                    app.recents.loaded_once = true;
+                    app.recents.complete = true;
+                    app.recents.loading = false;
+                    let mut output = None;
+                    for _ in 0..2 {
+                        let mut frame = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1280.0, height),
+                                )),
+                                ..Default::default()
+                            },
+                            |ui| app.frame_ui(ui),
+                        );
+                        frame.textures_delta.clear();
+                        output = Some(frame);
+                    }
+                    let left = ctx
+                        .read_response(egui::Id::new("queue-column-resize"))
+                        .unwrap()
+                        .rect
+                        .left();
+                    let output = output.unwrap();
+                    let palette = crate::theme::Palette::dark();
+                    let expected = if tab == QueueTab::Queue {
+                        [
+                            ("Now playing", palette.text),
+                            ("Otomo", palette.text),
+                            ("Khruangbin", palette.secondary),
+                        ]
+                    } else {
+                        [
+                            ("No recent plays", palette.text),
+                            ("Played songs appear here.", palette.secondary),
+                            ("Recent", palette.window),
+                        ]
+                    };
+                    // The selected chip's text is dark on its white fill.
+                    for (label, color) in expected {
+                        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                            egui::Shape::Text(text) if text.pos.x > left
+                                && text.galley.job.text == label
+                                && text.galley.job.sections.first().is_some_and(|section| section.format.color == color))),
+                            "{label} keeps canvas colors with {theme}, {height}, {tab:?}");
+                    }
+                    assert_eq!(
+                        app.palette.dark,
+                        theme == "dark",
+                        "the app theme is preserved"
+                    );
+                    app.backend.shutdown();
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn fullscreen_queue_context_menus_keep_matching_frame_and_text_colors() {
+        fn has_frame(shape: &egui::Shape, point: egui::Pos2, fill: egui::Color32) -> bool {
+            match shape {
+                egui::Shape::Rect(rect) => rect.rect.contains(point) && rect.fill == fill,
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().any(|shape| has_frame(shape, point, fill))
+                }
+                _ => false,
+            }
+        }
+        for theme in ["dark", "light"] {
+            for tab in [QueueTab::Queue, QueueTab::Recents] {
+                let (ctx, mut app) = accessible_app("fullscreen-queue-menu-contrast");
+                app.backend.set_offline(true);
+                let flags = format!(
+                    "lyrics-fullscreen-view,player-bar-spectrum,lyrics-strip,queue,{theme}"
+                );
+                apply_flags(&mut app, None, Some(&flags));
+                app.queue_tab = tab;
+                app.recents.items = vec![PlayHistory {
+                    track: track(1),
+                    ..Default::default()
+                }];
+                app.recents_view = Arc::from(app.recents.items.clone());
+                app.recents.complete = true;
+                let mut time = 0.0;
+                let mut draw = |app: &mut App, events| {
+                    time += 0.2;
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1280.0, 600.0),
+                            )),
+                            time: Some(time),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| app.frame_ui(ui),
+                    );
+                    output.textures_delta.clear();
+                    output
+                };
+                draw(&mut app, vec![]);
+                let output = draw(&mut app, vec![]);
+                let row = menu_text(&output)
+                    .into_iter()
+                    .find(|(label, rect)| label == "Otomo" && rect.left() > 850.0)
+                    .expect("the queue or recent row")
+                    .1;
+                draw(
+                    &mut app,
+                    pointer_click(row.center(), egui::PointerButton::Secondary),
+                );
+                draw(&mut app, vec![]);
+                let output = draw(&mut app, vec![]);
+                let menu_item = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == "Add to queue" => {
+                            Some(text)
+                        }
+                        _ => None,
+                    })
+                    .expect("the row context menu opens");
+                assert_eq!(
+                    menu_item.galley.job.sections[0].format.color,
+                    app.palette.text
+                );
+                let point = menu_item.pos + menu_item.galley.size() / 2.0;
+                assert!(
+                    output.shapes.iter().any(|shape| has_frame(
+                        &shape.shape,
+                        point,
+                        app.palette.overlay
+                    )),
+                    "the menu frame matches its text in {theme}, {tab:?}"
+                );
+                app.backend.shutdown();
+            }
+        }
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_progress_spans_the_window_in_both_visualizer_modes() {
+        use crate::settings::LyricsVisualizer;
+        for width in [760.0, 900.0, 1280.0, 1920.0] {
+            for mode in [LyricsVisualizer::Integrated, LyricsVisualizer::Strip] {
+                let (ctx, mut app) = accessible_app("lyrics-wide-progress");
+                apply_flags(
+                    &mut app,
+                    None,
+                    Some("lyrics-fullscreen-view,player-bar-spectrum"),
+                );
+                app.settings.lyrics_presentation.visualizer = mode;
+                let mut shapes = Vec::new();
+                for frame in 0..3 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            time: Some(f64::from(frame)),
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(width, 520.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| app.frame_ui(ui),
+                    );
+                    output.textures_delta.clear();
+                    shapes = output.shapes;
+                }
+                let now = app.now_playing().unwrap();
+                let lyrics = app.lyrics.get().unwrap().as_ref().unwrap();
+                let active = lyrics.active_line(now.position_ms).unwrap();
+                for index in active.saturating_sub(1)..(active + 3).min(lyrics.lines.len()) {
+                    let text = &lyrics.lines[index].text;
+                    let (rect, clip) = shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(drawn) if &drawn.galley.job.text == text => Some((
+                                egui::Rect::from_min_size(drawn.pos, drawn.galley.size()),
+                                shape.clip_rect,
+                            )),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| {
+                            panic!("missing context entry at {width} {mode:?}: {text}")
+                        });
+                    assert!(
+                        clip.expand(0.5).contains_rect(rect),
+                        "clipped context at {width} {mode:?}: {text} {rect:?} in {clip:?}"
+                    );
+                }
+                let seek = ctx
+                    .read_response(egui::Id::new("seek-slider"))
+                    .expect("seek keeps its ID");
+                assert!(
+                    seek.rect.width() > width - 160.0,
+                    "{width} {mode:?}: {:?}",
+                    seek.rect
+                );
+                assert!(seek.rect.left() >= 16.0 && seek.rect.right() <= width - 16.0);
+                assert!(seek.rect.bottom() <= 520.0);
+                app.backend.shutdown();
+            }
+        }
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn hidden_player_controls_reveal_on_hover_keyboard_and_focus() {
+        let (ctx, mut app) = accessible_app("auto-hide-player");
+        apply_flags(
+            &mut app,
+            None,
+            Some("player-bar-spectrum,player-controls-auto-hide"),
+        );
+        crate::motion::apply(&ctx, true);
+        let seek_id = egui::Id::new("seek-slider");
+        let draw = |app: &mut App, time, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == "Rosewood" => {
+                        Some(text.override_text_color.unwrap_or(text.fallback_color).a())
+                    }
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        assert_eq!(
+            draw(
+                &mut app,
+                0.0,
+                vec![egui::Event::PointerMoved(egui::pos2(600.0, 200.0))]
+            ),
+            0
+        );
+        assert!(
+            ctx.read_response(seek_id).is_some(),
+            "hidden controls keep their accessible widget"
+        );
+        assert!(
+            draw(
+                &mut app,
+                1.0,
+                vec![egui::Event::PointerMoved(egui::pos2(600.0, 760.0))]
+            ) > 0
+        );
+        assert_eq!(
+            draw(
+                &mut app,
+                2.0,
+                vec![egui::Event::PointerMoved(egui::pos2(600.0, 200.0))]
+            ),
+            0
+        );
+        assert!(
+            draw(
+                &mut app,
+                3.0,
+                vec![egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            ) > 0
+        );
+        ctx.memory_mut(|memory| memory.request_focus(seek_id));
+        assert!(draw(&mut app, 4.0, vec![]) > 0);
+        ctx.memory_mut(|memory| memory.surrender_focus(seek_id));
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Off;
+        assert!(draw(&mut app, 5.0, vec![]) > 0);
+        app.backend.shutdown();
     }
 
     /// #576: the Library heading never runs under the header's buttons. It
@@ -5718,13 +6154,15 @@ mod tests {
 
         // The bar's button is a control: it leaves and comes back, and the
         // backdrop stays out of it.
-        let button = egui::pos2(1280.0 - 16.0 - 15.0, 800.0 - 45.0);
+        let button = egui::pos2(1280.0 - 16.0 - 15.0, 800.0 - 71.0);
         run(&ctx, &mut app, vec![egui::Event::PointerMoved(button)]);
         run(&ctx, &mut app, pointer_click(button, Primary));
         assert!(app.lyrics_fullscreen.is_none(), "the button leaves");
         assert!(!app.settings.lyrics_milkdrop);
         run(&ctx, &mut app, Vec::new());
         run(&ctx, &mut app, Vec::new());
+        let button = egui::pos2(1280.0 - 16.0 - 15.0, 800.0 - 45.0);
+        run(&ctx, &mut app, vec![egui::Event::PointerMoved(button)]);
         run(&ctx, &mut app, pointer_click(button, Primary));
         assert!(app.lyrics_fullscreen.is_some(), "and enters");
         assert!(!app.settings.lyrics_milkdrop);
@@ -9439,6 +9877,16 @@ mod tests {
         ] {
             let (ctx, mut app) = accessible_app(surface);
             apply_flags(&mut app, None, Some(surface));
+            let current_line = app
+                .lyrics
+                .get()
+                .and_then(|lyrics| lyrics.as_ref())
+                .and_then(|lyrics| {
+                    lyrics
+                        .active_line(app.now_playing()?.position_ms)
+                        .map(|index| lyrics.lines[index].text.clone())
+                })
+                .unwrap_or_default();
             let mut shapes = Vec::new();
             for frame in 0..30 {
                 let mut output = ctx.run_ui(
@@ -9455,7 +9903,7 @@ mod tests {
                 output.textures_delta.clear();
                 shapes = output.shapes;
             }
-            let lyric = find(&shapes, "Somewhere past the county line");
+            let lyric = find(&shapes, &current_line);
             let detail = find(&shapes, "No timed lyrics for this track.");
             if words {
                 let lyric = lyric.expect("the words are drawn");
