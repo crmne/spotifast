@@ -28,13 +28,13 @@ msgstr "{name} duraklat"
 msgid "Play {name}"
 msgstr "{name} çal"
 
-#: src/ui/sidebar.rs:302 src/app.rs:4254 src/app.rs:27439
+#: src/ui/sidebar.rs:302 src/app.rs:4254 src/app.rs:27442
 #: src/ui/collection.rs:2326 src/ui/collection.rs:2555
 msgid "Playlist"
 msgstr "Çalma listesi"
 
 #: src/ui/sidebar.rs:312 src/ui/friends.rs:249 src/ui/widgets.rs:1006
-#: src/app.rs:4228 src/app.rs:27444 src/ui/collection.rs:2548 src/ui/home.rs:95
+#: src/app.rs:4228 src/app.rs:27447 src/ui/collection.rs:2548 src/ui/home.rs:95
 #: src/ui/keys.rs:383 src/ui/winamp/playlist.rs:658
 msgid "Liked Songs"
 msgstr "Beğenilenler"
@@ -258,7 +258,7 @@ msgid "Previous"
 msgstr "Önceki"
 
 #: src/ui/player_bar.rs:1007 src/ui/lyrics.rs:516 src/ui/widgets.rs:3109
-#: src/ui/widgets.rs:3183 src/ui/widgets.rs:3211 src/app.rs:15946
+#: src/ui/widgets.rs:3183 src/ui/widgets.rs:3211 src/app.rs:15949
 #: src/ui/collection.rs:997
 msgid "Loading…"
 msgstr "Yükleniyor…"
@@ -688,7 +688,7 @@ msgstr "DİNLENME"
 msgid "Sort by duration"
 msgstr "Süreye göre sırala"
 
-#: src/ui/widgets.rs:3222 src/app.rs:16165 src/app.rs:16179
+#: src/ui/widgets.rs:3222 src/app.rs:16168 src/app.rs:16182
 msgid "Network connection error. Check your connection."
 msgstr "Ağ bağlantısı hatası. Bağlantınızı kontrol edin."
 
@@ -751,7 +751,7 @@ msgstr ""
 "bağlanır."
 
 #. Translators: shown on the Copy button for a moment after it copied.
-#: src/ui/widgets.rs:4043 src/app.rs:13792
+#: src/ui/widgets.rs:4043 src/app.rs:13795
 msgid "Copied"
 msgstr "Kopyalandı"
 
@@ -951,7 +951,7 @@ msgid "Queue cleared"
 msgstr "Sıra temizlendi"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
-#: src/app.rs:7868 src/app.rs:27429
+#: src/app.rs:7868 src/app.rs:27432
 #, rust-format
 msgid "Queue {date}"
 msgstr "Sıra {date}"
@@ -1166,25 +1166,25 @@ msgid_plural "{count} pasted links could not be added"
 msgstr[0] "Yapıştırılan {count} bağlantı eklenemedi"
 msgstr[1] "Yapıştırılan {count} bağlantı eklenemedi"
 
-#: src/app.rs:13724
+#: src/app.rs:13727
 msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
 msgstr ""
 "Spotify uygulamaların çalma listesi açıklamasını silmesine izin vermiyor, bu "
 "nedenle korundu"
 
-#: src/app.rs:13786 src/app.rs:13805
+#: src/app.rs:13789 src/app.rs:13808
 msgid "Link copied"
 msgstr "Bağlantı kopyalandı"
 
 #. Translators: {count} is a number of song links, always more than one.
-#: src/app.rs:13809
+#: src/app.rs:13812
 #, rust-format
 msgid "{count} link copied"
 msgid_plural "{count} links copied"
 msgstr[0] "{count} bağlantı kopyalandı"
 msgstr[1] "{count} bağlantı kopyalandı"
 
-#: src/app.rs:14167
+#: src/app.rs:14170
 msgid ""
 "Spotify doesn't let apps reorder your playlists, so this order is saved on "
 "this computer"
@@ -1192,77 +1192,77 @@ msgstr ""
 "Spotify uygulamaların çalma listelerinizi yeniden sıralamasına izin "
 "vermiyor, bu nedenle bu sıra bu bilgisayara kaydedildi"
 
-#: src/app.rs:14350
+#: src/app.rs:14353
 msgid "Restarting local playback"
 msgstr "Yerel çalma yeniden başlatılıyor"
 
-#: src/app.rs:14386
+#: src/app.rs:14389
 msgid "Local playback needs Spotify Premium"
 msgstr "Yerel çalma için Spotify Premium gerekir"
 
-#: src/app.rs:14438
+#: src/app.rs:14441
 msgid "Play history cleared"
 msgstr "Çalma geçmişi temizlendi"
 
 #. Translators: {size} is a size in megabytes, such as 12.5.
-#: src/app.rs:14457
+#: src/app.rs:14460
 #, rust-format
 msgid "Cleared {size} MB of artwork"
 msgstr "{size} MB albüm kapağı temizlendi"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:14463
+#: src/app.rs:14466
 #, rust-format
 msgid "Couldn't clear artwork: {error}"
 msgstr "Albüm kapakları temizlenemedi: {error}"
 
 #. Translators: {name} is the name of a visualizer preset pack.
-#: src/app.rs:14776
+#: src/app.rs:14779
 #, rust-format
 msgid "Downloading {name} presets"
 msgstr "{name} hazır ayarları indiriliyor"
 
-#: src/app.rs:14855
+#: src/app.rs:14858
 msgid "The update is installed. Restart your computer to finish it."
 msgstr "Güncelleme yüklendi. Tamamlamak için bilgisayarınızı yeniden başlatın."
 
-#: src/app.rs:16099
+#: src/app.rs:16102
 msgid "Couldn't start playback"
 msgstr "Çalma başlatılamadı"
 
-#: src/app.rs:16100
+#: src/app.rs:16103
 msgid "Couldn't pause"
 msgstr "Duraklatılamadı"
 
-#: src/app.rs:16101
+#: src/app.rs:16104
 msgid "Couldn't skip"
 msgstr "Atlanamadı"
 
-#: src/app.rs:16102
+#: src/app.rs:16105
 msgid "Couldn't go back"
 msgstr "Geri gidilemedi"
 
-#: src/app.rs:16103
+#: src/app.rs:16106
 msgid "Couldn't seek"
 msgstr "Konum değiştirilemedi"
 
-#: src/app.rs:16104
+#: src/app.rs:16107
 msgid "Couldn't change the volume"
 msgstr "Ses düzeyi değiştirilemedi"
 
-#: src/app.rs:16105
+#: src/app.rs:16108
 msgid "Couldn't change shuffle"
 msgstr "Karışık çalma modu değiştirilemedi"
 
-#: src/app.rs:16106
+#: src/app.rs:16109
 msgid "Couldn't change repeat"
 msgstr "Tekrarlama modu değiştirilemedi"
 
-#: src/app.rs:16149 src/ui/mod.rs:453
+#: src/app.rs:16152 src/ui/mod.rs:453
 msgid "Spotify won't let this computer play this song right now."
 msgstr "Spotify şu anda bu bilgisayarın bu şarkıyı çalmasına izin vermiyor."
 
-#: src/app.rs:16156
+#: src/app.rs:16159
 msgid ""
 "No audio output device was found. Connect or enable one, then press play "
 "again."
@@ -1270,20 +1270,20 @@ msgstr ""
 "Hiçbir ses çıkış cihazı bulunamadı. Bir cihaz bağlayın veya etkinleştirin, "
 "ardından tekrar çala basın."
 
-#: src/app.rs:16170
+#: src/app.rs:16173
 msgid ""
 "Spotify doesn't make this playlist's songs available to third-party apps."
 msgstr ""
 "Spotify bu çalma listesindeki şarkıları üçüncü taraf uygulamaların erişimine "
 "açmıyor."
 
-#: src/app.rs:16316
+#: src/app.rs:16319
 msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
 msgstr ""
 "Spotify oturumunuzun süresi doldu. Tekrar giriş yapın ve kapak yüklemeyi "
 "yeniden deneyin."
 
-#: src/app.rs:16321
+#: src/app.rs:16324
 msgid ""
 "Spotify refused this cover. Check that you own the playlist, then sign in "
 "again to grant image upload permission. If you use your own Client ID, "
@@ -1293,19 +1293,19 @@ msgstr ""
 "ve görsel yükleme izni vermek için yeniden giriş yapın. Kendi Client ID'nizi "
 "kullanıyorsanız Ayarlar'dan da yeniden yetkilendirin."
 
-#: src/app.rs:16325
+#: src/app.rs:16328
 msgid "Spotify rejected the image size. Choose a smaller image."
 msgstr "Spotify görsel boyutunu reddetti. Daha küçük bir görsel seçin."
 
 #. Translators: {error} is an error message.
-#: src/app.rs:16328
+#: src/app.rs:16331
 #, rust-format
 msgid "Couldn't upload the cover: {error}. Try again."
 msgstr "Kapak yüklenemedi: {error}. Yeniden deneyin."
 
 #. Translators: Keep {track} unchanged. It is the name of the song,
 #. playlist, album, or artist the radio is based on, not translated.
-#: src/app.rs:27449 src/app/radio.rs:38
+#: src/app.rs:27452 src/app/radio.rs:38
 #, rust-format
 msgid "{track} Radio"
 msgstr "{track} Radyosu"
