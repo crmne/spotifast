@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-11-29 12:51-0300\n"
+"POT-Creation-Date: 2026-11-29 12:52-0300\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Simplified Chinese\n"
@@ -28,13 +28,13 @@ msgstr "暂停 {name}"
 msgid "Play {name}"
 msgstr "播放 {name}"
 
-#: src/ui/sidebar.rs:302 src/app.rs:4240 src/app.rs:27362
+#: src/ui/sidebar.rs:302 src/app.rs:4240 src/app.rs:27365
 #: src/ui/collection.rs:2326 src/ui/collection.rs:2555
 msgid "Playlist"
 msgstr "歌单"
 
 #: src/ui/sidebar.rs:312 src/ui/friends.rs:249 src/ui/widgets.rs:1006
-#: src/app.rs:4214 src/app.rs:27367 src/ui/collection.rs:2548 src/ui/home.rs:95
+#: src/app.rs:4214 src/app.rs:27370 src/ui/collection.rs:2548 src/ui/home.rs:95
 #: src/ui/keys.rs:383 src/ui/winamp/playlist.rs:658
 msgid "Liked Songs"
 msgstr "已点赞的歌曲"
@@ -254,7 +254,7 @@ msgid "Previous"
 msgstr "上一首"
 
 #: src/ui/player_bar.rs:1004 src/ui/lyrics.rs:516 src/ui/widgets.rs:3109
-#: src/ui/widgets.rs:3183 src/ui/widgets.rs:3211 src/app.rs:15920
+#: src/ui/widgets.rs:3183 src/ui/widgets.rs:3211 src/app.rs:15923
 #: src/ui/collection.rs:997
 msgid "Loading…"
 msgstr "加载中…"
@@ -682,7 +682,7 @@ msgstr "播放次数"
 msgid "Sort by duration"
 msgstr "按时长排序"
 
-#: src/ui/widgets.rs:3222 src/app.rs:16139 src/app.rs:16153
+#: src/ui/widgets.rs:3222 src/app.rs:16142 src/app.rs:16156
 msgid "Network connection error. Check your connection."
 msgstr "网络连接错误。请检查连接。"
 
@@ -741,7 +741,7 @@ msgid ""
 msgstr "Spotify 主机名由代理解析。本地播放直接连接。"
 
 #. Translators: shown on the Copy button for a moment after it copied.
-#: src/ui/widgets.rs:4043 src/app.rs:13778
+#: src/ui/widgets.rs:4043 src/app.rs:13781
 msgid "Copied"
 msgstr "已复制"
 
@@ -931,7 +931,7 @@ msgid "Queue cleared"
 msgstr "播放队列已清空"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
-#: src/app.rs:7854 src/app.rs:27352
+#: src/app.rs:7854 src/app.rs:27355
 #, rust-format
 msgid "Queue {date}"
 msgstr "队列 {date}"
@@ -1143,109 +1143,109 @@ msgid "{count} pasted link could not be added"
 msgid_plural "{count} pasted links could not be added"
 msgstr[0] "有 {count} 个粘贴的链接无法添加"
 
-#: src/app.rs:13710
+#: src/app.rs:13713
 msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
 msgstr "Spotify 不允许应用删除歌单简介，因此简介已保留"
 
-#: src/app.rs:13772 src/app.rs:13791
+#: src/app.rs:13775 src/app.rs:13794
 msgid "Link copied"
 msgstr "链接已复制"
 
 #. Translators: {count} is a number of song links, always more than one.
-#: src/app.rs:13795
+#: src/app.rs:13798
 #, rust-format
 msgid "{count} link copied"
 msgid_plural "{count} links copied"
 msgstr[0] "已复制 {count} 个链接"
 
-#: src/app.rs:14153
+#: src/app.rs:14156
 msgid ""
 "Spotify doesn't let apps reorder your playlists, so this order is saved on "
 "this computer"
 msgstr "Spotify 不允许应用调整歌单顺序，因此此顺序保存在这台电脑上"
 
-#: src/app.rs:14336
+#: src/app.rs:14339
 msgid "Restarting local playback"
 msgstr "正在重启本地播放"
 
-#: src/app.rs:14372
+#: src/app.rs:14375
 msgid "Local playback needs Spotify Premium"
 msgstr "本地播放需要 Spotify Premium"
 
-#: src/app.rs:14424
+#: src/app.rs:14427
 msgid "Play history cleared"
 msgstr "播放记录已清除"
 
 #. Translators: {size} is a size in megabytes, such as 12.5.
-#: src/app.rs:14443
+#: src/app.rs:14446
 #, rust-format
 msgid "Cleared {size} MB of artwork"
 msgstr "已清除 {size} MB 封面图片"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:14449
+#: src/app.rs:14452
 #, rust-format
 msgid "Couldn't clear artwork: {error}"
 msgstr "无法清除封面图片：{error}"
 
 #. Translators: {name} is the name of a visualizer preset pack.
-#: src/app.rs:14762
+#: src/app.rs:14765
 #, rust-format
 msgid "Downloading {name} presets"
 msgstr "正在下载 {name} 预设"
 
-#: src/app.rs:16073
+#: src/app.rs:16076
 msgid "Couldn't start playback"
 msgstr "无法开始播放"
 
-#: src/app.rs:16074
+#: src/app.rs:16077
 msgid "Couldn't pause"
 msgstr "无法暂停"
 
-#: src/app.rs:16075
+#: src/app.rs:16078
 msgid "Couldn't skip"
 msgstr "无法跳过"
 
-#: src/app.rs:16076
+#: src/app.rs:16079
 msgid "Couldn't go back"
 msgstr "无法返回上一首"
 
-#: src/app.rs:16077
+#: src/app.rs:16080
 msgid "Couldn't seek"
 msgstr "无法调整播放进度"
 
-#: src/app.rs:16078
+#: src/app.rs:16081
 msgid "Couldn't change the volume"
 msgstr "无法调整音量"
 
-#: src/app.rs:16079
+#: src/app.rs:16082
 msgid "Couldn't change shuffle"
 msgstr "无法切换随机播放"
 
-#: src/app.rs:16080
+#: src/app.rs:16083
 msgid "Couldn't change repeat"
 msgstr "无法切换循环模式"
 
-#: src/app.rs:16123 src/ui/mod.rs:453
+#: src/app.rs:16126 src/ui/mod.rs:453
 msgid "Spotify won't let this computer play this song right now."
 msgstr "Spotify 现在不让这台电脑播放这首歌。"
 
-#: src/app.rs:16130
+#: src/app.rs:16133
 msgid ""
 "No audio output device was found. Connect or enable one, then press play "
 "again."
 msgstr "未找到音频输出设备。请连接或启用一个设备，然后再次点击播放。"
 
-#: src/app.rs:16144
+#: src/app.rs:16147
 msgid ""
 "Spotify doesn't make this playlist's songs available to third-party apps."
 msgstr "Spotify 不向第三方应用提供此歌单中的歌曲。"
 
-#: src/app.rs:16290
+#: src/app.rs:16293
 msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
 msgstr "Spotify 登录已过期。请重新登录，然后重试上传封面。"
 
-#: src/app.rs:16295
+#: src/app.rs:16298
 msgid ""
 "Spotify refused this cover. Check that you own the playlist, then sign in "
 "again to grant image upload permission. If you use your own Client ID, "
@@ -1254,19 +1254,19 @@ msgstr ""
 "Spotify 拒绝了此封面。请确认你是歌单的所有者，然后重新登录以授予上传图片的权"
 "限。如果使用你自己的 Client ID，也请在设置中重新授权。"
 
-#: src/app.rs:16299
+#: src/app.rs:16302
 msgid "Spotify rejected the image size. Choose a smaller image."
 msgstr "Spotify 拒绝了此图片尺寸，请选择更小的图片。"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:16302
+#: src/app.rs:16305
 #, rust-format
 msgid "Couldn't upload the cover: {error}. Try again."
 msgstr "无法上传封面：{error}。请重试。"
 
 #. Translators: Keep {track} unchanged. It is the name of the song,
 #. playlist, album, or artist the radio is based on, not translated.
-#: src/app.rs:27372 src/app/radio.rs:38
+#: src/app.rs:27375 src/app/radio.rs:38
 #, rust-format
 msgid "{track} Radio"
 msgstr "{track} 电台"
