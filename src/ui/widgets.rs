@@ -1716,6 +1716,8 @@ fn cell_child(ui: &mut Ui, rect: Rect, id: Option<egui::Id>) -> Ui {
     })
 }
 
+/// Draws a song row's contents. Returns the row's response and the selection a
+/// click on it asks for.
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
