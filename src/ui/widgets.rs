@@ -2032,6 +2032,8 @@ fn incomplete_playlist_track(context: &RowContext, item: &PlayableItem) -> bool 
                     || track.artists.iter().all(|artist| artist.name.trim().is_empty())))
 }
 
+/// Draws a song row's contents. Returns the row's response and the selection a
+/// click on it asks for.
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
