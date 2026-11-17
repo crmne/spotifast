@@ -4232,6 +4232,98 @@ msgstr ""
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
 
+#: src/ui/settings.rs
+msgid "Blurred cover background"
+msgstr "Размытый фон из обложки"
+
+#: src/ui/settings.rs
+msgid "Show the playing song's blurred cover behind the window, with see-through panels. Dark themes only."
+msgstr "Размытая обложка играющего трека за окном и полупрозрачные панели. Только для тёмных тем."
+
+#: src/ui/artist.rs
+msgid "You liked"
+msgstr "Тебе понравилось"
+
+#: src/ui/artist.rs
+msgid "By {artist}"
+msgstr "Автор: {artist}"
+
+#: src/ui/artist.rs
+msgid "{artist}: liked songs"
+msgstr "{artist}: любимые треки"
+
+#: src/ui/artist.rs
+msgid "No liked songs by this artist."
+msgstr "У этого исполнителя нет любимых треков."
+
+#: src/ui/settings.rs
+msgid "Panel opacity"
+msgstr "Непрозрачность панелей"
+
+#: src/ui/settings.rs
+msgid "How solid the panels are over the cover. Lower shows more of it through them."
+msgstr "Чем меньше значение, тем лучше сквозь панели видна обложка."
+
+#: src/ui/settings.rs
+msgid "Backdrop brightness"
+msgstr "Яркость фона"
+
+#: src/ui/settings.rs
+msgid "How bright the blurred cover behind the window is."
+msgstr "Яркость размытой обложки за окном."
+
+#: src/ui/settings.rs
+msgid "Backdrop blur"
+msgstr "Размытие фона"
+
+#: src/ui/settings.rs
+msgid "How soft the cover behind the window is. Higher is blurrier."
+msgstr "Насколько размыта обложка за окном. Больше значение, сильнее размытие."
+
+#: src/ui/settings.rs
+msgid "Backdrop contrast"
+msgstr "Контраст фона"
+
+#: src/ui/settings.rs
+msgid "How strongly the cover behind the window separates light from dark."
+msgstr "Насколько сильно обложка за окном разделяет светлое и тёмное."
+
+#: src/ui/settings.rs
+msgid "Backdrop saturation"
+msgstr "Насыщенность фона"
+
+#: src/ui/settings.rs
+msgid "How vivid the colours of the cover behind the window are."
+msgstr "Насколько яркие цвета у обложки за окном."
+
+#: src/ui/artist.rs
+msgid "Loading liked songs…"
+msgstr "Загружаю любимые треки…"
+
+#: src/ui/artist.rs
+msgid "Only the liked songs loaded so far are listed."
+msgstr "Показаны только уже загруженные любимые треки."
+
+#: src/ui/artist.rs
+msgid "Load all liked songs"
+msgstr "Загрузить все любимые треки"
+
+#: src/ui/settings.rs
+msgid "Interface font file"
+msgstr "Файл шрифта интерфейса"
+
+#: src/ui/settings.rs
+msgid "A .ttf or .otf file that draws the interface instead of Inter. Leave empty for Inter. Press Enter to apply."
+msgstr "Файл .ttf или .otf, которым рисуется интерфейс вместо Inter. Пусто, если нужен Inter. Нажмите Enter, чтобы применить."
+
+#: src/ui/settings.rs
+msgid "Lyrics timing"
+msgstr "Время текста песен"
+
+#: src/ui/settings.rs
+msgid "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late."
+msgstr "Показывает текст раньше (плюс) или позже (минус), в миллисекундах. Увеличьте значение, если слова появляются с опозданием."
+
 #~ msgid "3. Pair once in Spotify"
 #~ msgstr "3. Выполните сопряжение в Spotify один раз"
 

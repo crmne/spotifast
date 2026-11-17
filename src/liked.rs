@@ -8,7 +8,9 @@ use crate::api::models::{Page, SavedTrack, Track};
 use crate::model::PagedList;
 
 const VERSION: u32 = 1;
-const FRESH_SECONDS: i64 = 15 * 60;
+/// How long Liked Songs stays fresh. A refresh asks again for every row
+/// loaded, a request for each fifty, so it is left for hours, not minutes.
+const FRESH_SECONDS: i64 = 6 * 60 * 60;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cache {

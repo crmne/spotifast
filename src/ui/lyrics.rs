@@ -9,8 +9,8 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-const LINE_SIZE: f32 = 19.0;
-const LINE_GAP: f32 = 10.0;
+const LINE_SIZE: f32 = 27.0;
+const LINE_GAP: f32 = 16.0;
 /// Where the line being sung sits, as a fraction of the visible lyrics from
 /// the top: high up, so the lines to come fill most of the view.
 const SUNG_LINE_AT: f32 = 0.2;
@@ -31,9 +31,264 @@ fn show_sung_line(ui: &egui::Ui, line: Rect, animation: Option<egui::style::Scro
 /// How long a line takes to light up or fade.
 const LIGHT_UP_SECONDS: f32 = 0.22;
 
+/// How long a line takes to settle to its place in the fall-off.
+const FADE_SECONDS: f32 = 0.35;
+
+/// How long a unit of weight (about one syllable) takes to sing at an
+/// ordinary pace, to tell a line sung to its end from one followed by a
+/// pause.
+const NATURAL_MS_PER_WEIGHT: f32 = 330.0;
+
+/// A line whose gap to the next is longer than this many times its natural
+/// time is taken as followed by a pause, and its words light up at the
+/// natural pace.
+const PAUSE_FACTOR: f32 = 1.5;
+
+/// How much of a gap the words of a line that fills it light up in, so the
+/// last one is lit a little before the next line starts.
+const FILLED_GAP: f32 = 0.92;
+
 fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     let t = t.clamp(0.0, 1.0);
     egui::Color32::from(egui::Rgba::from(from) * (1.0 - t) + egui::Rgba::from(to) * t)
+}
+
+/// How visible a line is by where it sits from the line being sung: the
+/// lines to come stay readable and fall away with distance, the ones sung
+/// fall away faster. The line being sung returns the part of it still to be
+/// sung, which its words light up from.
+fn line_opacity(index: usize, active: Option<usize>, synced: bool) -> f32 {
+    if !synced {
+        return 0.75;
+    }
+    match active {
+        None => (0.62 - 0.1 * index as f32).max(0.2),
+        Some(active) if index == active => 0.42,
+        Some(active) if index > active => (0.66 - 0.11 * (index - active - 1) as f32).max(0.14),
+        Some(active) => (0.36 - 0.09 * (active - index - 1) as f32).max(0.08),
+    }
+}
+
+/// How far through its words the line being sung is, by the clock: the
+/// lyrics carry a time for each line, not for each word. Not used while the
+/// lines are lit whole.
+#[allow(dead_code)]
+fn line_progress(lyrics: &crate::lyrics::Lyrics, index: usize, position_ms: u32) -> f32 {
+    let Some(at) = lyrics.lines[index].at_ms else {
+        return 0.0;
+    };
+    let until = lyrics
+        .lines
+        .get(index + 1)
+        .and_then(|next| next.at_ms)
+        .unwrap_or(at + 4_000);
+    let gap = until.saturating_sub(at).max(1) as f32;
+    // A line that fills its gap is sung across all of it; one followed by a
+    // pause is sung at an ordinary pace and then waits.
+    let natural = lyric_units(&lyrics.lines[index].text)
+        .iter()
+        .map(|unit| unit.weight)
+        .sum::<f32>()
+        .max(1.0)
+        * NATURAL_MS_PER_WEIGHT;
+    let sung = if gap <= natural * PAUSE_FACTOR {
+        gap * FILLED_GAP
+    } else {
+        natural * 1.25
+    };
+    (position_ms.saturating_sub(at) as f32 / sung).clamp(0.0, 1.0)
+}
+
+/// The position the lyrics follow: the song's, moved by the setting.
+fn lyric_position(app: &App, position_ms: u32) -> u32 {
+    (i64::from(position_ms) + i64::from(app.settings.lyrics_offset_ms)).clamp(0, i64::from(u32::MAX))
+        as u32
+}
+
+/// A piece of a line that lights up as one: a word, or one character of a
+/// script written without spaces.
+struct Unit {
+    text: String,
+    space_after: bool,
+    /// How long it takes to sing next to the others: about one for a
+    /// syllable.
+    weight: f32,
+}
+
+/// The weight of one character of a script written without spaces: a small
+/// kana or a mark is sung with the one before it, and punctuation barely
+/// takes time.
+fn wide_weight(c: char) -> f32 {
+    match c {
+        'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゎ' | 'ャ' | 'ュ' | 'ョ' | 'ァ'
+        | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ヮ' => 0.4,
+        'っ' | 'ッ' => 0.6,
+        '、' | '。' | '，' | '．' | '！' | '？' | '・' | '「' | '」' | '『' | '』' | '（' | '）' => 0.2,
+        _ => 1.0,
+    }
+}
+
+/// The weight of a word: its syllables, counted as groups of vowels.
+fn word_weight(word: &str) -> f32 {
+    let mut groups = 0;
+    let mut in_group = false;
+    for c in word.chars() {
+        let vowel = matches!(
+            c.to_lowercase().next().unwrap_or(c),
+            'a' | 'e' | 'i' | 'o' | 'u' | 'y'
+                | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'è' | 'é' | 'ê' | 'ë' | 'ì' | 'í' | 'î'
+                | 'ï' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ù' | 'ú' | 'û' | 'ü' | 'ý' | 'ÿ'
+                | 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я'
+        );
+        if vowel && !in_group {
+            groups += 1;
+        }
+        in_group = vowel;
+    }
+    if groups == 0 {
+        // No vowels: a word of consonants, a number or a mark.
+        if word.chars().any(char::is_alphanumeric) { 1.0 } else { 0.2 }
+    } else {
+        groups as f32
+    }
+}
+
+/// Whether `c` is written without spaces between words, so each character
+/// is its own unit.
+fn is_wide(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xFF00..=0xFFEF
+    )
+}
+
+fn lyric_units(text: &str) -> Vec<Unit> {
+    fn push(units: &mut Vec<Unit>, word: &mut String, space_after: bool) {
+        if !word.is_empty() {
+            let weight = if word.chars().count() == 1 && word.chars().all(is_wide) {
+                word.chars().next().map_or(1.0, wide_weight)
+            } else {
+                word_weight(word)
+            };
+            units.push(Unit {
+                text: std::mem::take(word),
+                space_after,
+                weight,
+            });
+        } else if space_after && let Some(last) = units.last_mut() {
+            last.space_after = true;
+        }
+    }
+    let mut units = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_whitespace() {
+            push(&mut units, &mut word, true);
+        } else if is_wide(c) {
+            push(&mut units, &mut word, false);
+            word.push(c);
+            push(&mut units, &mut word, false);
+        } else if matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}') {
+            // A line may break after a hyphen or a dash, and each part of
+            // "oh-oh-oh" lights up on its own.
+            word.push(c);
+            push(&mut units, &mut word, false);
+        } else {
+            word.push(c);
+        }
+    }
+    push(&mut units, &mut word, false);
+    units
+}
+
+/// One line of words laid out by hand, so each word can take its own colour:
+/// `base` for the words still to come, `lit` for the ones sung, and the one
+/// being sung between. `progress` is how much of the line is sung and `glow`
+/// how much the line is the one being sung at all.
+fn flow_line(
+    ui: &mut egui::Ui,
+    text: &str,
+    font: egui::FontId,
+    base: Color32,
+    lit: Color32,
+    glow: f32,
+    progress: f32,
+    sense: Sense,
+) -> egui::Response {
+    let width = ui.available_width();
+    let units = {
+        let measure = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
+                .size()
+                .x
+        };
+        let mut fitted = Vec::new();
+        for unit in lyric_units(text) {
+            let wide = measure(&unit.text);
+            if wide <= width {
+                fitted.push(unit);
+                continue;
+            }
+            // A word wider than the line, like a long "wooooah", is cut
+            // into pieces that fit rather than running off the panel.
+            let chars: Vec<char> = unit.text.chars().collect();
+            let pieces = (wide / (width * 0.92)).ceil().max(2.0) as usize;
+            let each = chars.len().div_ceil(pieces).max(1);
+            let count = chars.chunks(each).count();
+            for (index, chunk) in chars.chunks(each).enumerate() {
+                fitted.push(Unit {
+                    text: chunk.iter().collect(),
+                    space_after: unit.space_after && index + 1 == count,
+                    weight: unit.weight / count as f32,
+                });
+            }
+        }
+        fitted
+    };
+    let galleys: Vec<_> = units
+        .iter()
+        .map(|unit| {
+            ui.painter()
+                .layout_no_wrap(unit.text.clone(), font.clone(), Color32::PLACEHOLDER)
+        })
+        .collect();
+    let space = ui
+        .painter()
+        .layout_no_wrap(" ".to_owned(), font.clone(), Color32::PLACEHOLDER)
+        .size()
+        .x;
+    let line_height = galleys
+        .iter()
+        .map(|galley| galley.size().y)
+        .fold(font.size * 1.2, f32::max);
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    let mut places = Vec::with_capacity(units.len());
+    for (unit, galley) in units.iter().zip(&galleys) {
+        let wide = galley.size().x;
+        if x > 0.0 && x + wide > width {
+            x = 0.0;
+            y += line_height * 1.1;
+        }
+        places.push(vec2(x, y));
+        x += wide + if unit.space_after { space } else { 0.0 };
+    }
+    let (rect, response) = ui.allocate_exact_size(vec2(width, y + line_height), sense);
+    if ui.is_rect_visible(rect) {
+        let total = units.iter().map(|unit| unit.weight).sum::<f32>().max(0.01);
+        let mut done = 0.0;
+        for ((unit, galley), place) in units.iter().zip(galleys).zip(places) {
+            let from = done / total;
+            done += unit.weight;
+            let to = done / total;
+            // Each word lights up with a soft edge, not all at once.
+            let reached = ((progress - from) / (to - from).max(0.001)).clamp(0.0, 1.0);
+            let sung = reached * reached * (3.0 - 2.0 * reached) * glow;
+            ui.painter()
+                .galley(rect.min + place, galley, blend(base, lit, sung));
+        }
+    }
+    response
 }
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
@@ -52,7 +307,9 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(palette.panel)
+                .fill(super::glass(app, palette.panel))
+                .outer_margin(super::gap(app))
+                .corner_radius(super::rounding(app))
                 .inner_margin(Margin::symmetric(12, 12)),
         );
     let response = panel.show(ui, |ui| {
@@ -206,12 +463,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
-    let active = lyrics.active_line(now.position_ms);
+    let position = lyric_position(app, now.position_ms);
+    let active = lyrics.active_line(position);
     let follow = app.lyrics_following && app.lyrics_line_shown != Some(active);
-    // The line being sung is bold and in the accent colour; every other
-    // line is quiet, regular text, the same before and after it has been
-    // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
-    let quiet = palette.text.gamma_multiply(0.45);
     let scroll = crate::autoscroll::show(
         ui,
         egui::ScrollArea::vertical()
@@ -231,17 +485,27 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(12.0);
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let is_active = active == Some(index);
-                let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::new("lyric-line").with(index),
+                let past = active.is_some_and(|active| index < active);
+                let id = egui::Id::new("lyric-line").with(index);
+                // Every line settles to a place in the fall-off from the line
+                // being sung, and the line being sung lights up word by word.
+                let base = ui.ctx().animate_value_with_time(
+                    id.with("base"),
+                    line_opacity(index, active, lyrics.synced),
+                    crate::motion::seconds(ui.ctx(), FADE_SECONDS),
+                );
+                let glow = ui.ctx().animate_bool_with_time(
+                    id.with("glow"),
                     is_active,
                     crate::motion::seconds(ui.ctx(), LIGHT_UP_SECONDS),
                 );
-                let color = blend(quiet, palette.accent, lit);
-                let font = if lit > 0.5 {
-                    theme::bold(LINE_SIZE)
-                } else {
-                    theme::regular(LINE_SIZE)
-                };
+                // Spotify gives a time for each line, not for each word, so
+                // the line being sung lights up whole, as in Spicy Lyrics for
+                // lyrics without word times. `line_progress` lights it word
+                // by word for lyrics that do carry them.
+                let progress = if is_active || past { 1.0 } else { 0.0 };
+                let base_colour = palette.text.gamma_multiply(base);
+                let font = theme::bold(LINE_SIZE);
                 // A timed line with no words is the band playing on.
                 let text = if line.text.is_empty() && lyrics.synced {
                     "\u{266a}"
@@ -254,6 +518,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     Sense::hover()
                 };
                 let response = if crate::bidi::is_rtl(text) {
+                    // Right-to-left words are not told apart here: the whole
+                    // line takes the colour its words would have on average.
+                    let color = blend(base_colour, palette.text, glow);
                     let galley = crate::bidi::layout(
                         ui.painter(),
                         text,
@@ -265,9 +532,15 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     );
                     ui.add(egui::Label::new(galley).sense(sense))
                 } else {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(text).font(font).color(color))
-                            .sense(sense),
+                    flow_line(
+                        ui,
+                        text,
+                        font,
+                        base_colour,
+                        palette.text,
+                        glow,
+                        progress,
+                        sense,
                     )
                 };
                 crate::autoscroll::row(ui, &response);
@@ -312,6 +585,19 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         app.lyrics_following = false;
     }
     app.lyrics_line_shown = Some(active);
+    // The next line lights up when its time comes, whatever the panel is
+    // doing, so wake up for it.
+    if now.playing
+        && lyrics.synced
+        && let Some(next) = lyrics
+            .lines
+            .iter()
+            .filter_map(|line| line.at_ms)
+            .find(|at| *at > position)
+    {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(u64::from(next - position).max(1)));
+    }
 }
 
 pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
@@ -711,7 +997,7 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     );
 }
 
-fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
+pub(super) fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
     let ratio = (view.x / view.y.max(1.0)) / (image.x / image.y.max(1.0));
     let size = if ratio > 1.0 {
         vec2(1.0, 1.0 / ratio)
@@ -854,7 +1140,8 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
-    let active = lyrics.active_line(now.position_ms);
+    let position = lyric_position(app, now.position_ms);
+    let active = lyrics.active_line(position);
     // A Follow click resets the remembered line after drawing. Other frames
     // record the shown line before any line-click action restores following.
     if !app
@@ -994,11 +1281,11 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             .lines
             .iter()
             .filter_map(|line| line.at_ms)
-            .find(|at| *at > now.position_ms)
+            .find(|at| *at > position)
     {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(u64::from(
-                next - now.position_ms,
+                next - position,
             )));
     }
 }

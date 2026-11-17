@@ -432,12 +432,29 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
 /// installed faces for the scripts Inter lacks, drawn the way the desktop
 /// renders text.
 fn install_fonts(ctx: &egui::Context) {
+    // A font that cannot be read leaves Inter; the settings page says why.
+    let _ = apply_fonts(ctx, "");
+}
+
+/// Installs the fonts, leading with the face in `font_file` when it names
+/// one. An empty path, or a file that cannot be used, leaves Inter drawing
+/// the interface; the error says what was wrong with the file.
+pub fn apply_fonts(ctx: &egui::Context, font_file: &str) -> Result<(), String> {
     let emoji = egui::FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji.ttf"));
-    let mut fonts = fastframe_fonts::FontSetup::default()
-        .companion("noto_emoji", std::sync::Arc::new(emoji))
-        .definitions();
+    let mut setup = fastframe_fonts::FontSetup::default()
+        .companion("noto_emoji", std::sync::Arc::new(emoji));
+    let mut outcome = Ok(());
+    let path = font_file.trim().trim_matches('"');
+    if !path.is_empty() {
+        match fastframe_fonts::LocalFont::load(path, 0) {
+            Ok(font) => setup = setup.local_font(font),
+            Err(error) => outcome = Err(error.to_string()),
+        }
+    }
+    let mut fonts = setup.definitions();
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
+    outcome
 }
 
 fastframe_icons::icons! {

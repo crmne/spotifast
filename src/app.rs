@@ -30,18 +30,19 @@ use fastframe_now_playing::{
     Repeat as MediaRepeat, State as MediaState, Track as MediaTrack,
 };
 
-const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(4);
-const REMOTE_POLL_IDLE: Duration = Duration::from_secs(20);
+const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(60);
+const REMOTE_POLL_IDLE: Duration = Duration::from_secs(60);
 /// The shortest regular gap between playback polls, which spend the Web API
 /// quota.
-const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
+const REMOTE_POLL_MIN: Duration = Duration::from_secs(60);
 /// How long after a command to another device, or a switch to one, polls are
 /// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
 /// optimistic holds run out.
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
 /// With nobody able to see the window and nothing playing anywhere.
-const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(30);
-const REMOTE_FRESH: Duration = Duration::from_secs(60);
+const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(180);
+/// Longer than a few regular polls, so a state does not go stale between them.
+const REMOTE_FRESH: Duration = Duration::from_secs(240);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
@@ -345,7 +346,7 @@ pub enum PlayCountRead {
 const PLAY_COUNT_RETRY: Duration = Duration::from_secs(60);
 
 /// Successful artist overviews are revalidated while viewed, at most every ten minutes.
-const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(10 * 60);
+const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// Last successful artist overview, retained while a refresh is pending or fails.
 struct ArtistMetadataRead {
@@ -681,6 +682,8 @@ pub struct App {
     lyrics_fullscreen_restoring: Option<bool>,
     lyrics_restore_maximized: bool,
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
+    /// The blurred cover behind the whole window, made with its own look.
+    pub window_backdrop: crate::images::LyricsBackdrop,
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
@@ -1408,6 +1411,7 @@ impl App {
             lyrics_fullscreen_restoring: None,
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
+            window_backdrop: Default::default(),
             softened_covers: Default::default(),
             lyrics_uri: None,
             lyrics_retries: 0,
@@ -1563,6 +1567,9 @@ impl App {
     /// window is (re)created around this long-lived application state.
     pub fn attach(&mut self, ctx: &egui::Context) {
         theme::install(ctx);
+        if !self.settings.font_file.trim().is_empty() {
+            let _ = theme::apply_fonts(ctx, &self.settings.font_file);
+        }
         ctx.add_bytes_loader(std::sync::Arc::new(self.backend.art().clone()));
         ctx.add_image_loader(std::sync::Arc::new(self.backend.art().scaler()));
         // The covers the last window's egui held are gone with it.
@@ -3711,6 +3718,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => {}
         }
     }
@@ -6513,6 +6521,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
         }
     }
