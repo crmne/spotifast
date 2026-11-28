@@ -983,6 +983,9 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    /// Spotify's request limit for the person's app is used up (`true`), or
+    /// no longer in the way of the sign-in (`false`).
+    QuotaExhausted(bool),
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
@@ -3147,16 +3150,22 @@ impl Worker {
         let client = self.api.verification_client(source);
         let gateway = Arc::clone(&self.api);
         let commands = self.commands.clone();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
         let attempt = self.authorization_attempt;
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(2);
             let error = loop {
                 if !lease.current() {
+                    let _ = events.send(Event::QuotaExhausted(false));
+                    waker.wake();
                     let _ = commands.send(Command::SignInEnded { source, attempt });
                     return;
                 }
                 match crate::api::client::unseen(client.me()).await {
                     Ok(user) => {
+                        let _ = events.send(Event::QuotaExhausted(false));
+                        waker.wake();
                         let _ = commands.send(Command::WebVerified {
                             source,
                             token: Box::new(token),
@@ -3169,20 +3178,30 @@ impl Worker {
                     Err(error @ ApiError::SignInExpired { .. }) => break error,
                     Err(error) if error.status().is_some_and(|status| status < 500) => break error,
                     Err(error) => {
+                        if matches!(error, ApiError::QuotaExhausted) {
+                            let _ = events.send(Event::QuotaExhausted(true));
+                            waker.wake();
+                        }
                         log::warn!("Spotify sign-in verification will retry: {error}");
                         tokio::time::sleep(wait).await;
                         wait = (wait * 2).min(Duration::from_secs(60));
                         if !matches!(gateway.state(source), SessionState::Authorizing) {
-                            let _ = commands.send(Command::SignInEnded { source, attempt });
+                            let _ = events.send(Event::QuotaExhausted(false));
+                    waker.wake();
+                    let _ = commands.send(Command::SignInEnded { source, attempt });
                             return;
                         }
                     }
                 }
             };
             if !lease.current() {
-                let _ = commands.send(Command::SignInEnded { source, attempt });
+                let _ = events.send(Event::QuotaExhausted(false));
+                    waker.wake();
+                    let _ = commands.send(Command::SignInEnded { source, attempt });
                 return;
             }
+            let _ = events.send(Event::QuotaExhausted(false));
+            waker.wake();
             let _ = commands.send(Command::WebVerificationFailed {
                 source,
                 lease,
@@ -4779,10 +4798,17 @@ impl Worker {
                     .flatten(),
                 None => None,
             };
-            let exact = match own {
-                Some(found) => Some(found),
-                None => spotify_lyrics(engine, &request.uri, &cache_dir).await,
-            };
+            // Spicy Lyrics, which times the words, comes before Spotify's
+            // line-timed text when a key is set.
+            let mut exact = own;
+            if exact.is_none()
+                && let Ok(http) = &http
+            {
+                exact = crate::lyrics::fetch_spicy(http, &cache_dir, &request.uri).await;
+            }
+            if exact.is_none() {
+                exact = spotify_lyrics(engine, &request.uri, &cache_dir).await;
+            }
             let result = match exact {
                 Some(found) => Ok(Some(found)),
                 None => match http {

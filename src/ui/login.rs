@@ -287,6 +287,23 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
                 theme::spinner(ui, 18.0, palette.accent);
                 ui.add(egui::Label::new(galley).selectable(false));
             });
+            if app.quota_exhausted {
+                // Without this the sign-in only looks stuck.
+                ui.add_space(10.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(gettext(
+                                locale,
+                                "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours.",
+                            ))
+                            .font(theme::regular(12.5))
+                            .color(palette.secondary),
+                        )
+                        .selectable(false),
+                    );
+                });
+            }
         }
         status => {
             let problem = match status {

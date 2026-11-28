@@ -4206,6 +4206,102 @@ msgstr ""
 "este PC ou máquina virtual não oferece um. Instale o driver gráfico ou ative "
 "a aceleração por GPU da máquina virtual. Abrir {url} para saber mais?"
 
+#: src/ui/settings.rs
+msgid "Blurred cover background"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Show the playing song's blurred cover behind the window, with see-through panels. Dark themes only."
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "You liked"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "By {artist}"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "{artist}: liked songs"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "No liked songs by this artist."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Panel opacity"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "How solid the panels are over the cover. Lower shows more of it through them."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Backdrop brightness"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "How bright the blurred cover behind the window is."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Backdrop blur"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "How soft the cover behind the window is. Higher is blurrier."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Backdrop contrast"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "How strongly the cover behind the window separates light from dark."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Backdrop saturation"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "How vivid the colours of the cover behind the window are."
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Loading liked songs…"
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Only the liked songs loaded so far are listed."
+msgstr ""
+
+#: src/ui/artist.rs
+msgid "Load all liked songs"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Interface font file"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "A .ttf or .otf file that draws the interface instead of Inter. Leave empty for Inter. Press Enter to apply."
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Lyrics timing"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late."
+msgstr ""
+
+#: src/ui/login.rs
+msgid "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours."
+msgstr ""
+
 #~ msgid "3. Pair once in Spotify"
 #~ msgstr "3. Faça o pareamento uma vez no Spotify"
 

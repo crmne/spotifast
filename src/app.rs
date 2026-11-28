@@ -684,6 +684,9 @@ pub struct App {
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
     /// The blurred cover behind the whole window, made with its own look.
     pub window_backdrop: crate::images::LyricsBackdrop,
+    /// Spotify's request limit for the person's app is used up, and the sign-in
+    /// is waiting for it to reset.
+    pub quota_exhausted: bool,
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
@@ -1412,6 +1415,7 @@ impl App {
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
             window_backdrop: Default::default(),
+            quota_exhausted: false,
             softened_covers: Default::default(),
             lyrics_uri: None,
             lyrics_retries: 0,
@@ -3024,6 +3028,7 @@ impl App {
                     self.handle_proxy_restored(config, password)
                 }
                 Event::ProxyPasswordStored => self.handle_proxy_password_stored(),
+                Event::QuotaExhausted(exhausted) => self.quota_exhausted = exhausted,
                 Event::ProxyStorageFailed(error) => {
                     let message = if self.settings.proxy_password_legacy {
                         gettext(
@@ -14631,6 +14636,14 @@ impl App {
             self.budget = budget;
             self.power
                 .set_background(budget == crate::power::Budget::Background);
+            if budget == crate::power::Budget::Background {
+                // Nobody can see the window: the backdrops are let go, and
+                // the system takes back the memory the program is not using.
+                self.window_backdrop = Default::default();
+                self.lyrics_backdrop = Default::default();
+                crate::ui::release_backdrops(ctx);
+                crate::memory::trim();
+            }
         }
         if self.follows_reachability && conditions.online != self.reachable {
             self.reachable = conditions.online;
@@ -16184,10 +16197,11 @@ mod tests {
                     .map(|i| crate::lyrics::Line {
                         at_ms: Some(i * 5000),
                         text: format!("Autoscroll lyric line {i}"),
+                        ..Default::default()
                     })
                     .collect(),
                 synced: true,
-                instrumental: false,
+                ..Default::default()
             }));
             if let Some(remote) = &mut app.remote {
                 remote.state.is_playing = false;
@@ -28477,16 +28491,16 @@ mod tests {
             result: Ok(()),
         });
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_ACTIVE, false));
-        app.remote_polled_at = Instant::now() - Duration::from_millis(4_100);
+        app.remote_polled_at = Instant::now() - REMOTE_POLL_ACTIVE - Duration::from_millis(100);
         app.poll_remote_if_due();
         assert!(app.remote_poll_pending, "polled at the usual pace");
 
         app.remote_poll_pending = false;
-        app.remote_polled_at = Instant::now() - Duration::from_millis(4_100);
+        app.remote_polled_at = Instant::now() - Duration::from_secs(5);
         app.remote_command_at = Some(Instant::now() - REMOTE_COMMAND_WINDOW);
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
         app.poll_remote_if_due();
-        assert!(!app.remote_poll_pending, "back to 15s once the window ends");
+        assert!(!app.remote_poll_pending, "back to the slow pace once the window ends");
 
         app.handle_api(ApiResponse::Transferred {
             device_id: "phone".into(),
@@ -28525,7 +28539,7 @@ mod tests {
         app.remote = Some(song(175_000, now));
         assert_eq!(app.remote_poll_interval(), (Duration::from_secs(6), true));
 
-        let late = Instant::now() - Duration::from_secs(16);
+        let late = Instant::now() - REMOTE_POLL_MIN - Duration::from_secs(1);
         app.remote_polled_at = late;
         app.remote = Some(song(175_000, late));
         app.poll_remote_if_due();

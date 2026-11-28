@@ -411,7 +411,7 @@ fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
     // Right after a skip the song playing can go back and forth for a moment
     // while Spotify catches up, so a new cover is followed only once it has
     // stayed.
-    let art = steady_art(ui, art);
+    let art = steady_art(ui, "window", art);
     let painter = ui.painter().with_clip_rect(rect);
     let Some(texture) = app
         .window_backdrop
@@ -482,8 +482,8 @@ struct BackdropArt {
 /// `art`, held back while it differs from the cover shown for less than
 /// [`BACKDROP_SETTLE_SECS`]. The first cover, and the end of the song, are
 /// followed at once; a cover that comes back to the one shown starts over.
-fn steady_art(ui: &egui::Ui, art: Option<String>) -> Option<String> {
-    let id = Id::new("window-backdrop-art");
+pub(super) fn steady_art(ui: &egui::Ui, key: &str, art: Option<String>) -> Option<String> {
+    let id = Id::new(("backdrop-art", key));
     let now = ui.input(|input| input.time);
     let mut state: BackdropArt = ui.data(|data| data.get_temp(id)).unwrap_or_default();
     if state.shown.is_none() || art.is_none() || art == state.shown {
@@ -514,6 +514,59 @@ struct BackdropFade {
     from: Option<egui::TextureHandle>,
     to: egui::TextureHandle,
     since: f64,
+}
+
+/// The cover shown under `key`, and the one it replaces while the new one
+/// comes up: the old one if there is one, the new one, and how far the new
+/// one has come, from 0 to 1.
+pub(super) fn fade_between(
+    ui: &egui::Ui,
+    key: &str,
+    texture: egui::TextureHandle,
+) -> (Option<egui::TextureHandle>, egui::TextureHandle, f32) {
+    let id = Id::new(("backdrop-fade", key));
+    let now = ui.input(|input| input.time);
+    let known: Option<BackdropFade> = ui.data(|data| data.get_temp(id));
+    let fade = match known {
+        Some(fade) if fade.to.id() == texture.id() => fade,
+        Some(fade) => BackdropFade {
+            from: Some(fade.to),
+            to: texture,
+            since: now,
+        },
+        None => BackdropFade {
+            from: None,
+            to: texture,
+            since: now,
+        },
+    };
+    let progress = ((now - fade.since) / BACKDROP_FADE_SECS).clamp(0.0, 1.0) as f32;
+    // Once the new one is all the way up, the old one is let go.
+    let kept = if progress >= 1.0 {
+        BackdropFade {
+            from: None,
+            ..fade.clone()
+        }
+    } else {
+        ui.ctx().request_repaint();
+        fade.clone()
+    };
+    ui.data_mut(|data| data.insert_temp(id, kept));
+    (fade.from, fade.to, progress)
+}
+
+/// Lets go of the covers the backdrops keep, for a window nobody can see.
+pub(crate) fn release_backdrops(ctx: &Context) {
+    ctx.data_mut(|data| {
+        for key in ["window", "lyrics"] {
+            data.remove::<BackdropFade>(Id::new(("backdrop-fade", key)));
+        }
+    });
+}
+
+/// How round a panel's corners are, in points: the same as [`rounding`].
+pub(crate) fn rounding_points(app: &App) -> f32 {
+    if glass_on(app) { f32::from(PANEL_RADIUS) } else { 0.0 }
 }
 
 fn central(app: &mut App, ui: &mut egui::Ui) {

@@ -4112,3 +4112,7 @@ msgstr ""
 #: src/ui/settings.rs
 msgid "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late."
 msgstr ""
+
+#: src/ui/login.rs
+msgid "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours."
+msgstr ""

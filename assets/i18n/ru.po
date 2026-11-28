@@ -4324,6 +4324,10 @@ msgstr "Время текста песен"
 msgid "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late."
 msgstr "Показывает текст раньше (плюс) или позже (минус), в миллисекундах. Увеличьте значение, если слова появляются с опозданием."
 
+#: src/ui/login.rs
+msgid "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours."
+msgstr "Лимит запросов Spotify для вашего приложения исчерпан. Spotifast продолжает пробовать и подключится сам, когда лимит сбросится: это может занять несколько часов."
+
 #~ msgid "3. Pair once in Spotify"
 #~ msgstr "3. Выполните сопряжение в Spotify один раз"
 
