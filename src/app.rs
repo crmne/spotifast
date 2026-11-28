@@ -3890,17 +3890,6 @@ impl App {
     }
 
     fn handle_local(&mut self, state: LocalState) {
-        let sought = state.seek_sequence != self.local.seek_sequence;
-        if sought || state.playback != self.local.playback || state.loading != self.local.loading {
-            log::info!(
-                "DIAG player: {:?} -> {:?}, loading {}, sought {sought}, at {} ms, {:?}",
-                self.local.playback,
-                state.playback,
-                state.loading,
-                state.position_ms,
-                self.budget
-            );
-        }
         if self
             .local_transfer_sequence
             .is_some_and(|sequence| sequence != state.track_sequence)
@@ -11154,7 +11143,6 @@ impl App {
 
     fn toggle_play(&mut self) {
         let playing = self.now_playing().map(|now| now.playing);
-        log::info!("DIAG play/pause sent by this app, was playing: {playing:?}");
         match self.target() {
             Target::Local => {
                 if self.local.is_active() {
@@ -14715,17 +14703,17 @@ impl App {
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true));
         let budget = crate::power::budget(conditions, shown, focused);
         if budget != self.budget {
-            log::info!("DIAG budget: {budget:?}");
+            log::debug!("budget: {budget:?}");
             self.budget = budget;
             self.power
                 .set_background(budget == crate::power::Budget::Background);
             if budget == crate::power::Budget::Background {
-                // Nobody can see the window: the backdrops are let go.
-                // Test build: memory is not trimmed here, to find out
-                // whether trimming causes the pause after a seek.
+                // Nobody can see the window: the backdrops are let go, and
+                // the system takes back the memory the program is not using.
                 self.window_backdrop = Default::default();
                 self.lyrics_backdrop = Default::default();
                 crate::ui::release_backdrops(ctx);
+                crate::memory::trim();
             }
         }
         if self.follows_reachability && conditions.online != self.reachable {
