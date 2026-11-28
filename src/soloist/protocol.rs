@@ -359,6 +359,15 @@ fn item(entity: &Value) -> Option<PlayableItem> {
         _ => None,
     }
 }
+/// Logs each change of Soloist's status, for reports of a wrong play state.
+fn note_status(status: &str) {
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != status {
+        log::info!("DIAG soloist status: {last:?} -> {status:?}");
+        status.clone_into(&mut last);
+    }
+}
 fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<PlaybackState> {
     let active = state["is_active"]
         .as_bool()
@@ -386,10 +395,14 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
     } else {
         advanced
     };
+    let status = state["status"].as_str().unwrap_or_default();
+    note_status(status);
     Ok(PlaybackState {
         device: Some(device),
         item: item(&state["item"]),
-        is_playing: active && state["status"] == "playing",
+        // A seek leaves Soloist buffering for a moment: the song is still
+        // playing, and reading it as paused would stick until the next poll.
+        is_playing: active && matches!(status, "playing" | "buffering"),
         progress_ms: Some(heard.min(u32::MAX as u64) as u32),
         context: context["uri"]
             .as_str()
@@ -407,6 +420,21 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_buffering_player_reads_as_playing() {
+        let playing = |status: &str, active: bool| {
+            let state = json!({"is_active":active,"status":status});
+            super::playback(&state, Default::default(), 0)
+                .unwrap()
+                .is_playing
+        };
+        assert!(playing("playing", true));
+        assert!(playing("buffering", true));
+        assert!(!playing("paused", true));
+        assert!(!playing("idle", true));
+        assert!(!playing("buffering", false));
+    }
+
     /// A moving position is ahead of what is heard by our queue's delay.
     #[test]
     fn a_playing_position_is_held_back_by_the_route_s_delay() {

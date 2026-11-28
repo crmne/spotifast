@@ -39,6 +39,9 @@ const REMOTE_POLL_MIN: Duration = Duration::from_secs(60);
 /// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
 /// optimistic holds run out.
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
+/// For this computer's own Soloist, which answers over a local connection and
+/// spends no Web API quota.
+const SOLOIST_POLL: Duration = Duration::from_secs(3);
 /// With nobody able to see the window and nothing playing anywhere.
 const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(180);
 /// Longer than a few regular polls, so a state does not go stale between them.
@@ -15019,19 +15022,34 @@ impl App {
         let unseen = self.budget == crate::power::Budget::Background
             && !self.now_playing().is_some_and(|now| now.playing);
         match self.target() {
+            _ if self.own_soloist_active() => SOLOIST_POLL,
             Target::Local if self.local.is_active() => REMOTE_POLL_IDLE,
             _ if unseen => REMOTE_POLL_UNSEEN,
             _ => REMOTE_POLL_ACTIVE,
         }
     }
 
+    /// Whether playback is on this computer's own Soloist, so a poll is
+    /// answered locally.
+    fn own_soloist_active(&self) -> bool {
+        self.targets_own_soloist()
+            && self.remote_fresh().is_some_and(|remote| {
+                remote
+                    .state
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.is_active && device.id == self.soloist_device_id)
+            })
+    }
+
     /// The regular gap between playback polls: never shorter than
     /// `REMOTE_POLL_MIN`, except within `REMOTE_COMMAND_WINDOW` of a command
     /// or a switch to another device.
     fn regular_poll_interval(&self) -> Duration {
-        let floor = if self
-            .remote_command_at
-            .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
+        let floor = if self.own_soloist_active()
+            || self
+                .remote_command_at
+                .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
         {
             Duration::ZERO
         } else {
