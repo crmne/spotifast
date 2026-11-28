@@ -391,6 +391,8 @@ pub struct App {
     /// from. Finding the file touches the disk and the controls are synced
     /// every frame, so the answer is kept until the artwork changes.
     media_art: Option<(String, PathBuf)>,
+    /// Where the media controls last learned the song was.
+    media_position: Option<ToldPosition>,
     tray: Option<fastframe_tray::Tray>,
     /// A hidden start's deadline for a panel to show the tray item: a start
     /// at login can beat the desktop's tray host, and without one by then
@@ -946,6 +948,32 @@ const HOME_PODCAST_SHOWS: usize = 8;
 /// endpoint limit is fifty. A shorter page marks the end.
 const RECENTS_PAGE: u32 = 50;
 
+/// A position this far from where the media controls count to is a jump.
+const MEDIA_POSITION_SLACK_MS: u64 = 500;
+
+/// A position the media controls were told. They hear of a new one only with
+/// another song, a play or a pause, or a seek, and count on from the last.
+struct ToldPosition {
+    uri: String,
+    playing: bool,
+    position_ms: u32,
+    at: Instant,
+}
+
+impl ToldPosition {
+    /// Whether `next`, the same song still playing or still paused, is
+    /// somewhere the controls cannot have counted to.
+    fn jumped_to(&self, next: &Self) -> bool {
+        let counted = if self.playing {
+            next.at.saturating_duration_since(self.at).as_millis() as u64
+        } else {
+            0
+        };
+        (u64::from(self.position_ms) + counted).abs_diff(u64::from(next.position_ms))
+            > MEDIA_POSITION_SLACK_MS
+    }
+}
+
 /// Who the desktop's media controls belong to. Links to Spotify, as
 /// `spotify:` URIs or web addresses, are what they may ask Spotifast to open.
 fn media_app() -> fastframe_now_playing::App {
@@ -1243,6 +1271,7 @@ impl App {
             #[cfg(target_os = "linux")]
             system_appearance,
             media_art: None,
+            media_position: None,
             tray,
             tray_wait: None,
             autostart: None,
@@ -5935,6 +5964,7 @@ impl App {
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
+        self.sync_media_position();
         let playing = self.now_playing().is_some_and(|now| now.playing);
         if let Some(tray) = &mut self.tray
             && self.tray_playing != playing
@@ -5959,6 +5989,34 @@ impl App {
             *slot.lock().unwrap_or_else(|p| p.into_inner()) = snapshot;
             self.control_devices_stale = false;
         }
+    }
+
+    /// Tells the media controls of a position that jumped while the same song
+    /// went on: a seek made on another device or in another app, or Soloist
+    /// catching up after it buffered. Widgets reading the controls would
+    /// otherwise keep counting from the old place.
+    fn sync_media_position(&mut self) {
+        let Some(next) = self.now_playing().map(|now| ToldPosition {
+            uri: now.uri,
+            playing: now.playing,
+            position_ms: now.position_ms,
+            at: Instant::now(),
+        }) else {
+            self.media_position = None;
+            return;
+        };
+        if let Some(told) = &self.media_position
+            && told.uri == next.uri
+            && told.playing == next.playing
+        {
+            if !told.jumped_to(&next) {
+                return;
+            }
+            if let Some(controls) = &self.media_controls {
+                controls.seeked(Duration::from_millis(u64::from(next.position_ms)));
+            }
+        }
+        self.media_position = Some(next);
     }
 
     /// One line for the control channel's `nowplaying` verb: tab-separated
@@ -29086,6 +29144,26 @@ mod tests {
             assert_eq!(app.remote_pushed_at, None);
             app.backend.shutdown();
         }
+    }
+
+    #[test]
+    fn the_media_controls_hear_of_a_position_that_jumped() {
+        let start = Instant::now();
+        let told = |playing, position_ms, after_ms| super::ToldPosition {
+            uri: "spotify:track:a".into(),
+            playing,
+            position_ms,
+            at: start + Duration::from_millis(after_ms),
+        };
+        let playing = told(true, 10_000, 0);
+        assert!(!playing.jumped_to(&told(true, 13_000, 3_000)));
+        assert!(!playing.jumped_to(&told(true, 12_700, 3_000)));
+        assert!(playing.jumped_to(&told(true, 60_000, 3_000)), "ahead");
+        assert!(playing.jumped_to(&told(true, 2_000, 3_000)), "back");
+        assert!(playing.jumped_to(&told(true, 11_000, 3_000)), "stalled");
+        let paused = told(false, 10_000, 0);
+        assert!(!paused.jumped_to(&told(false, 10_000, 3_000)));
+        assert!(paused.jumped_to(&told(false, 40_000, 3_000)));
     }
 
     /// A push left over from before signing out or going offline asks for

@@ -359,15 +359,6 @@ fn item(entity: &Value) -> Option<PlayableItem> {
         _ => None,
     }
 }
-/// Logs each change of Soloist's status, for reports of a wrong play state.
-fn note_status(status: &str) {
-    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last != status {
-        log::info!("DIAG soloist status: {last:?} -> {status:?}");
-        status.clone_into(&mut last);
-    }
-}
 fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<PlaybackState> {
     let active = state["is_active"]
         .as_bool()
@@ -396,7 +387,6 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
         advanced
     };
     let status = state["status"].as_str().unwrap_or_default();
-    note_status(status);
     Ok(PlaybackState {
         device: Some(device),
         item: item(&state["item"]),
