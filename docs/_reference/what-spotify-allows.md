@@ -89,7 +89,11 @@ clients. Spotifast uses its session for:
   service Spotify's own clients edit, so the other copies keep their place
   and dates. Without local playback it refuses that removal instead of taking
   every copy.
-- **Lyrics** when Spotify has them.
+- **Lyrics** when Spotify has them. Spotify names the company it licenses
+  them from, Musixmatch for most songs, and the lyrics panel credits it.
+  When Spotify's words carry no timing, LRCLIB's timed words replace them
+  if they were timed to a recording of the same length, within three
+  seconds.
 - **Artist popular tracks.** The account's market-specific ranking and batched
   track details, with the Web API as fallback when the session cannot
   supply them. This uses librespot's existing metadata support.
@@ -138,7 +142,8 @@ clients. Spotifast uses its session for:
   Pathfinder queries Spotify's own pages make. The Web API has none. When
   the read fails, the lists leave the counts out.
 - **Monthly listeners** on an artist page, from the same artist query. The
-  Web API has no such number.
+  Web API has no such number. The same answer gives the artist's portrait
+  and biography in the Now playing panel.
 - **Listening activity**: what the people the account follows are playing,
   from the private feed behind Spotify's own panel. The Web API has no such
   request. Spotify may change this response without notice; when the feed

@@ -1,6 +1,6 @@
 //! The words of the playing track, in a side panel that follows the song.
 
-use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, vec2};
+use egui::{Align, Color32, Frame, Layout, Rect, Sense, UiBuilder, pos2, vec2};
 
 use crate::app::App;
 use crate::i18n::{gettext, pgettext};
@@ -77,92 +77,34 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
     shape.galley
 }
 
-pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
+pub(super) fn section(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let fit = super::yielding_panel(
-        ui.ctx(),
-        "lyrics-panel",
-        theme::SIDE_PANEL_MIN_WIDTH..=640.0,
-        app.settings.lyrics_width,
-        ui.available_width() - super::topbar::least_width(ui.ctx()),
-    );
-    let panel = egui::Panel::right("lyrics-panel")
-        .resizable(true)
-        .default_size(app.settings.lyrics_width)
-        .size_range(fit.range.clone())
-        .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        theme::text(
+            ui,
+            gettext(app.locale, "Lyrics"),
+            theme::bold(18.0),
+            palette.text,
         );
-    let response = panel.show(ui, |ui| {
-        let window_controls = super::window_controls_reservation(
-            ui.ctx(),
-            app.show_queue_panel,
-            app.show_lyrics_panel,
-            ui.available_width(),
-        );
-        ui.add_space(window_controls.lyrics_top);
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            theme::text(
-                ui,
-                gettext(app.locale, "Lyrics"),
-                theme::bold(18.0),
-                palette.text,
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
+            if loaded
+                && !app.lyrics_following
+                && theme::pill_button(
                     ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Close"),
+                    &palette,
+                    &pgettext(app.locale, "lyrics", "Follow"),
+                    false,
                 )
                 .clicked()
-                {
-                    app.actions.push(Action::ToggleLyricsPanel);
-                }
-                if theme::icon_button(
-                    ui,
-                    Icon::Expand,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Full screen lyrics"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::SetLyricsFullscreen(true));
-                }
-                let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-                if loaded
-                    && !app.lyrics_following
-                    && theme::pill_button(
-                        ui,
-                        &palette,
-                        &pgettext(app.locale, "lyrics", "Follow"),
-                        false,
-                    )
-                    .clicked()
-                {
-                    app.lyrics_following = true;
-                    app.lyrics_line_shown = None;
-                }
-            });
+            {
+                app.actions.push(Action::FollowLyrics);
+            }
         });
-        ui.add_space(8.0);
-        contents(app, ui);
     });
-    let current_width = response.response.rect.width();
-    if (app.settings.lyrics_width - current_width).abs() > 1.0
-        && super::panel_width_chosen(ui.ctx(), "lyrics-panel", &fit)
-    {
-        app.settings.lyrics_width = current_width;
-        app.actions.push(Action::SettingsChanged);
-    }
+    ui.add_space(8.0);
+    contents(app, ui);
 }
 
 fn contents(app: &mut App, ui: &mut egui::Ui) {
@@ -325,6 +267,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.add_space(LINE_GAP);
             }
+            if let Some(credit) = credit(app.locale, &lyrics) {
+                ui.add_space(LINE_GAP);
+                theme::text(ui, credit, theme::regular(12.0), palette.dim);
+            }
             // Words without timing can only be followed by the clock: sit
             // at the part of the text the song is probably at.
             if app.lyrics_following && !lyrics.synced && now.duration_ms > 0 {
@@ -355,12 +301,31 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     app.lyrics_line_shown = Some(active);
 }
 
+/// Who the words come from, as Spotify's own apps credit them: the
+/// provider Spotify names, or the service or file Spotifast read them from.
+/// Words whose source was never kept get no credit rather than a guess.
+fn credit(locale: crate::i18n::Locale, lyrics: &crate::lyrics::Lyrics) -> Option<String> {
+    use crate::lyrics::Source;
+    Some(match lyrics.source.as_ref()? {
+        Source::Spotify {
+            provider: Some(provider),
+        } => {
+            // Translators: {provider} is the company Spotify licenses the
+            // lyrics from, such as Musixmatch.
+            gettext(locale, "Lyrics provided by {provider}").replace("{provider}", provider)
+        }
+        Source::Spotify { provider: None } => gettext(locale, "Lyrics from Spotify").into_owned(),
+        Source::Lrclib => gettext(locale, "Lyrics from LRCLIB").into_owned(),
+        Source::File => gettext(locale, "Lyrics from the song's file").into_owned(),
+    })
+}
+
 pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(theme::Palette::dark().window))
+        .frame(Frame::new())
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            background(app, ui, rect);
+            theme::apply_local(ui, &theme::Palette::dark());
             // The empty space is the backdrop's switch, as the player bar's
             // is its visualizer's. Everything drawn after this takes its own
             // clicks, and a drag is no click.
@@ -372,20 +337,55 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
                 app.actions.push(Action::ToggleLyricsMilkdrop);
             }
             let top = theme::titlebar_inset(ui.ctx()) + 24.0;
-            if app.now_playing().is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
+            if app.now_playing().is_some()
+                && rect.width() >= COVER_BESIDE_MIN_WIDTH
+                && rect.height() >= 480.0
+            {
                 with_cover(app, ui, rect, top);
                 return;
             }
-            let width = fullscreen_content_width(rect.width());
+            let show_queue = app.show_queue_panel && rect.width() >= COVER_BESIDE_MIN_WIDTH;
+            let width = if show_queue {
+                (rect.width() - 48.0).max(0.0)
+            } else {
+                fullscreen_content_width(rect.width())
+            };
             let region = Rect::from_min_max(
                 pos2(rect.center().x - width / 2.0, rect.top() + top),
                 pos2(rect.center().x + width / 2.0, rect.bottom()),
             );
             let mut content = ui.new_child(UiBuilder::new().max_rect(region));
             fullscreen_header(app, &mut content);
-            content.add_space(20.0);
+            let compact = rect.height() < 420.0;
+            content.add_space(if compact { 8.0 } else { 20.0 });
+            if show_queue {
+                // The queue belongs to full screen, not to the large cover.
+                // Wide, short windows keep it beside the small heading.
+                let below =
+                    Rect::from_min_max(pos2(region.left(), content.cursor().top()), region.max);
+                let queue_width = app.settings.queue_width.clamp(
+                    super::queue::FULLSCREEN_COLUMN_MIN,
+                    super::queue::FULLSCREEN_COLUMN_MAX,
+                );
+                let queue_rect =
+                    Rect::from_min_max(pos2(below.right() - queue_width, below.top()), below.max);
+                let mut queue = ui.new_child(UiBuilder::new().max_rect(queue_rect));
+                super::queue::fullscreen_column(app, &mut queue);
+                let room =
+                    Rect::from_min_max(below.min, pos2(queue_rect.left() - 32.0, below.bottom()));
+                let words_width = fullscreen_content_width(room.width());
+                let words = Rect::from_min_max(
+                    pos2(room.center().x - words_width / 2.0, room.top()),
+                    pos2(room.center().x + words_width / 2.0, room.bottom()),
+                );
+                let mut words = ui.new_child(UiBuilder::new().max_rect(words));
+                track_heading(app, &mut words);
+                words.add_space(if compact { 8.0 } else { 16.0 });
+                fullscreen_contents(app, &mut words);
+                return;
+            }
             track_heading(app, &mut content);
-            content.add_space(16.0);
+            content.add_space(if compact { 8.0 } else { 16.0 });
             fullscreen_contents(app, &mut content);
         });
 }
@@ -722,8 +722,10 @@ fn cover_opens_immersive(app: &mut App, ui: &egui::Ui, cover: Rect, art: bool) {
     let _ = (app, ui, cover, art);
 }
 
-fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
-    theme::apply_local(ui, &theme::Palette::dark());
+pub(super) fn fullscreen_background(app: &mut App, ui: &mut egui::Ui) {
+    let rect = ui.ctx().viewport_rect();
+    ui.painter()
+        .rect_filled(rect, 0.0, theme::Palette::dark().window);
     #[cfg(feature = "milkdrop")]
     if milkdrop_backdrop(app, ui, rect) {
         return;
@@ -732,18 +734,73 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         .now_playing()
         .and_then(|now| preferred_backdrop_art(now.art_small, now.art_url));
     let painter = ui.painter().with_clip_rect(rect);
-    let image = app
+    let cover = app
         .lyrics_backdrop
         .texture(ui.ctx(), app.backend.art(), art.as_deref())
         .map(|texture| (texture.id(), texture.size_vec2()));
-    // Art that fills its picture is one layer the size of the window, already
-    // as dark as it ends up. The art, a veil and a gradient were three, and
-    // every frame draws them all again, whatever small thing moved.
-    let (tint, veil) = backdrop_layers(image.map(|_| app.lyrics_backdrop.is_opaque()));
-    if let (Some((texture, size)), Some(tint)) = (image, tint) {
-        let uv = cover_uv(rect.size(), size);
+    let artist = (app.settings.lyrics_presentation.background
+        == crate::settings::LyricsBackground::Artist)
+        .then(|| app.lyrics_artist_image())
+        .flatten();
+    let portrait = if app.settings.lyrics_presentation.background
+        == crate::settings::LyricsBackground::Artist
+    {
+        app.lyrics_artist_backdrop
+            .portrait_texture(
+                ui.ctx(),
+                app.backend.art(),
+                artist
+                    .as_ref()
+                    .map(|(uri, url)| (uri.as_str(), url.as_str())),
+            )
+            .map(|texture| (texture.id(), texture.size_vec2()))
+    } else {
+        None
+    };
+    // Reset the fade per identity; a late portrait never enters another
+    // artist's presentation. The current cover is always the loading fallback.
+    let identity = artist.as_ref().map(|(uri, url)| (uri, url));
+    let fade = ui.ctx().animate_bool_with_time(
+        egui::Id::new("lyrics-portrait-fade").with(identity),
+        portrait.is_some(),
+        crate::motion::seconds(ui.ctx(), 0.45),
+    );
+    let animate =
+        app.now_playing().is_some_and(|now| now.playing) && !crate::motion::reduced(ui.ctx());
+    let time = ui.input(|input| input.time);
+    let clock_id = egui::Id::new("lyrics-artwork-clock");
+    let mut clock = ui
+        .ctx()
+        .data(|data| data.get_temp::<BackdropMotion>(clock_id))
+        .unwrap_or_default();
+    let phase = clock.step(time, animate && (portrait.is_none() || fade < 1.0));
+    ui.ctx().data_mut(|data| data.insert_temp(clock_id, clock));
+    let portrait_fills =
+        portrait.is_some() && fade >= 1.0 && app.lyrics_artist_backdrop.is_opaque();
+    let opaque = portrait_fills || (cover.is_some() && app.lyrics_backdrop.is_opaque());
+    let (tint, veil) = backdrop_layers(cover.or(portrait).map(|_| opaque));
+    if let Some(tint) = tint {
         let tint = tint.map(Color32::from_gray);
-        painter.add(shaded_image(texture, rect, uv, tint));
+        if !portrait_fills && let Some((texture, size)) = cover {
+            painter.add(shaded_image(
+                texture,
+                rect,
+                backdrop_uv(rect.size(), size, phase),
+                tint,
+            ));
+        }
+        if let Some((texture, size)) = portrait {
+            painter.add(shaded_image(
+                texture,
+                rect,
+                cover_uv(rect.size(), size),
+                tint.map(|color| color.gamma_multiply(fade)),
+            ));
+        }
+    }
+    if animate && portrait.is_none() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
     if let Some(veil) = veil {
         let [top, bottom] = veil.map(Color32::from_black_alpha);
@@ -811,6 +868,63 @@ fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
     Rect::from_center_size(pos2(0.5, 0.5), size)
 }
 
+/// A paused picture retains both its zoom and phase. Re-entering motion
+/// starts at that exact frame, rather than including time spent paused or
+/// with reduced motion. A new reduced-motion session starts at phase zero.
+#[derive(Clone, Copy, Default)]
+struct BackdropMotion {
+    phase: f64,
+    last: Option<f64>,
+    advancing: bool,
+}
+
+impl BackdropMotion {
+    fn step(&mut self, now: f64, advancing: bool) -> f64 {
+        if advancing
+            && self.advancing
+            && let Some(last) = self.last
+        {
+            // A hidden/restored window must not catch up a long interval.
+            self.phase += (now - last).clamp(0.0, 0.1);
+        }
+        self.last = Some(now);
+        self.advancing = advancing;
+        self.phase
+    }
+}
+
+/// Move the crop inside a zoomed image, never revealing its outside edge.
+fn backdrop_uv(view: egui::Vec2, image: egui::Vec2, phase: f64) -> Rect {
+    let crop = cover_uv(view, image);
+    let size = crop.size() / 1.12;
+    let room = (egui::Vec2::splat(1.0) - size) * 0.5;
+    let phase = (phase * 0.075) as f32;
+    let center = pos2(
+        0.5 + room.x * 0.45 * phase.sin(),
+        0.5 + room.y * 0.45 * (phase * 0.7).cos(),
+    );
+    Rect::from_center_size(center, size)
+}
+
+/// Before the first timestamp, reserve the first entry without inventing a
+/// sung line. Empty timed entries count, and original indices remain stable.
+fn context_range(
+    len: usize,
+    active: Option<usize>,
+    previous: u8,
+    next: u8,
+) -> std::ops::Range<usize> {
+    if len == 0 {
+        return 0..0;
+    }
+    let after = usize::from(next.min(5));
+    let Some(active) = active else {
+        return 0..len.min(1 + after);
+    };
+    let active = active.min(len - 1);
+    active.saturating_sub(usize::from(previous.min(3)))..len.min(active.saturating_add(1 + after))
+}
+
 fn fullscreen_header(app: &mut App, ui: &mut egui::Ui) {
     let palette = theme::Palette::dark();
     ui.horizontal(|ui| {
@@ -853,7 +967,11 @@ fn fullscreen_header(app: &mut App, ui: &mut egui::Ui) {
 fn track_heading(app: &mut App, ui: &mut egui::Ui) {
     if let Some(now) = app.now_playing() {
         ui.horizontal(|ui| {
-            let size = 52.0;
+            let size = if ui.available_height() < 350.0 {
+                44.0
+            } else {
+                52.0
+            };
             let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
             widgets::playing_cover(
                 ui,
@@ -945,8 +1063,6 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
     };
 
     let active = lyrics.active_line(now.position_ms);
-    // A Follow click resets the remembered line after drawing. Other frames
-    // record the shown line before any line-click action restores following.
     if !app
         .actions
         .iter()
@@ -961,124 +1077,161 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
         });
     let following = app.lyrics_following && !manual_scroll;
-    let follow = following && app.lyrics_line_shown != Some(active);
-    let animation = crate::motion::scroll(ui.ctx(), 0.45);
-    let size = (ui.available_width() * 0.046).clamp(28.0, 42.0);
-    // The line being sung takes the theme's accent, though the view is
-    // always dark, and grows; each line wraps
-    // for its full size all along, so growing can't rewrap its words.
-    // A line takes 300 ms to light up or fade.
-    // A moving picture asks more of the quiet lines than a still one.
+    let context = following && lyrics.synced;
+    let range = if context {
+        let settings = app.settings.lyrics_presentation;
+        context_range(lyrics.lines.len(), active, settings.previous, settings.next)
+    } else {
+        0..lyrics.lines.len()
+    };
+    let context_gap = if viewport.height() < 260.0 { 8.0 } else { 18.0 };
+    let size = if context {
+        let settings = app.settings.lyrics_presentation;
+        let slots = (usize::from(settings.previous.min(3)) + 1 + usize::from(settings.next.min(5)))
+            .min(lyrics.lines.len())
+            .max(1);
+        let base = (ui.available_width() * 0.046)
+            .min(viewport.height() / (slots as f32 * 1.7))
+            .clamp(22.0, 42.0);
+        let measured: f32 = range
+            .clone()
+            .map(|index| {
+                let text = &lyrics.lines[index].text;
+                crate::bidi::layout(
+                    ui.painter(),
+                    if text.is_empty() { "\u{266a}" } else { text },
+                    theme::bold(base * SUNG_LINE_GROWTH),
+                    palette.text,
+                    ui.available_width() / SUNG_LINE_GROWTH,
+                    usize::MAX,
+                    None,
+                )
+                .size()
+                .y + context_gap
+            })
+            .sum();
+        (base * ((viewport.height() - 18.0).max(1.0) / measured.max(1.0)).min(1.0))
+            .clamp(22.0, base)
+    } else {
+        (ui.available_width() * 0.046).clamp(28.0, 42.0)
+    };
+    let shift = if context {
+        let start = range.start as f32;
+        let animated = ui.ctx().animate_value_with_time(
+            egui::Id::new("lyrics-context-position").with(&now.uri),
+            start,
+            crate::motion::seconds(ui.ctx(), 0.3),
+        );
+        (start - animated).clamp(-1.0, 1.0) * (size * 1.5 + context_gap)
+    } else {
+        0.0
+    };
     let quiet = palette
         .text
         .gamma_multiply(if app.milkdrop_behind_lyrics() {
             0.62
         } else {
-            0.42
+            0.48
         });
+    let animation = crate::motion::scroll(ui.ctx(), 0.35);
+    let follow = following && app.lyrics_line_shown != Some(active);
+    let entering_manual = manual_scroll && app.lyrics_following && lyrics.synced;
     ui.spacing_mut().scroll.fade.strength = 0.0;
-    egui::ScrollArea::vertical()
-        .id_salt(("fullscreen-lyrics-scroll", &now.uri))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // Before the first line there is nothing to highlight, so the
-            // panel sits at the top rather than wherever it was left.
-            if follow && lyrics.synced && active.is_none() {
-                let top = ui.cursor().min;
-                ui.scroll_to_rect_animation(
-                    egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)),
-                    Some(Align::Min),
-                    animation,
-                );
-            }
-            // Room for the first line to sit where a sung line sits, and for
-            // the last to rise to it.
-            let (padding, below) = if lyrics.synced {
-                (
-                    (viewport.height() * SUNG_LINE_AT - size).max(12.0),
-                    viewport.height() * (1.0 - SUNG_LINE_AT),
-                )
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt(("fullscreen-lyrics-scroll", &now.uri, context))
+        .auto_shrink([false, false]);
+    if context && follow {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll.show(ui, |ui| {
+        if context {
+            ui.add_space(shift);
+        }
+        if !context {
+            ui.add_space(if lyrics.synced {
+                (viewport.height() * SUNG_LINE_AT - size).max(12.0)
             } else {
-                (12.0, 60.0)
+                12.0
+            });
+        }
+        for index in range.clone() {
+            let line = &lyrics.lines[index];
+            let is_active = active == Some(index);
+            let lit = ui.ctx().animate_bool_with_time(
+                egui::Id::new("lyric-line").with(("fullscreen", &now.uri, index)),
+                is_active,
+                crate::motion::seconds(ui.ctx(), 0.3),
+            );
+            let color = if lyrics.synced {
+                blend(quiet, app.palette.accent, lit)
+            } else {
+                palette.text
             };
-            ui.add_space(padding);
-            for (index, line) in lyrics.lines.iter().enumerate() {
-                let is_active = active == Some(index);
-                let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::new("lyric-line").with(("fullscreen", &now.uri, index)),
-                    is_active,
-                    crate::motion::seconds(ui.ctx(), 0.3),
-                );
-                let color = if lyrics.synced {
-                    blend(quiet, app.palette.accent, lit)
-                } else {
-                    palette.text
-                };
-                let grown = if lyrics.synced {
-                    1.0 + (SUNG_LINE_GROWTH - 1.0) * lit
-                } else {
-                    1.0
-                };
-                // On its way between quiet and sung, a line is the nearer
-                // size's letters scaled, never a size of its own.
-                let (drawn, scale) = drawn_from(grown);
-                let wrap = ui.available_width() / SUNG_LINE_GROWTH * drawn;
-                let font = theme::bold(size * drawn);
-                // A timed line with no words is the band playing on.
-                let text = if line.text.is_empty() && lyrics.synced {
-                    "\u{266a}"
-                } else {
-                    line.text.as_str()
-                };
-                // Untimed words have nowhere to jump to, but a click on them
-                // is still on a line, so it must not reach the backdrop.
-                let sense = Sense::click();
-                let galley =
-                    crate::bidi::layout(ui.painter(), text, font, color, wrap, usize::MAX, None);
-                let galley = scaled(galley, scale);
-                let center = ui.cursor().top() + galley.size().y * 0.5;
-                let edge = ((center - viewport.top()).min(viewport.bottom() - center)
-                    / (size * 2.0))
-                    .clamp(0.0, 1.0);
-                let response = ui
-                    .scope(|ui| {
-                        ui.multiply_opacity(edge * edge * (3.0 - 2.0 * edge));
-                        ui.add(egui::Label::new(galley).sense(sense))
-                    })
-                    .inner;
-                let rect = response.rect;
-                if lyrics.synced
-                    && response.clicked()
-                    && let Some(at_ms) = line.at_ms
-                {
-                    app.actions.push(Action::Seek(at_ms));
-                    app.actions.push(Action::FollowLyrics);
-                }
-                if is_active && follow {
-                    show_sung_line(ui, rect, Some(animation));
-                }
-                ui.add_space(27.0);
+            let grown = if lyrics.synced {
+                1.0 + (SUNG_LINE_GROWTH - 1.0) * lit
+            } else {
+                1.0
+            };
+            let (drawn, scale) = drawn_from(grown);
+            let text = if line.text.is_empty() && lyrics.synced {
+                "\u{266a}"
+            } else {
+                line.text.as_str()
+            };
+            let galley = crate::bidi::layout(
+                ui.painter(),
+                text,
+                theme::bold(size * drawn),
+                color,
+                ui.available_width() / SUNG_LINE_GROWTH * drawn,
+                usize::MAX,
+                None,
+            );
+            let galley = scaled(galley, scale);
+            let response = ui.add(egui::Label::new(galley).sense(Sense::click()));
+            if lyrics.synced
+                && response.clicked()
+                && let Some(at_ms) = line.at_ms
+            {
+                app.actions.push(Action::Seek(at_ms));
+                app.actions.push(Action::FollowLyrics);
             }
-            // Words without timing can only be followed by the clock: sit
-            // at the part of the text the song is probably at.
-            if following && !lyrics.synced && now.duration_ms > 0 {
-                let fraction =
-                    (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
-                let content = ui.min_rect();
-                let y = content.top() + content.height() * fraction as f32;
-                ui.scroll_to_rect_animation(
-                    egui::Rect::from_min_max(
-                        egui::pos2(content.left(), y),
-                        egui::pos2(content.right(), y + 1.0),
-                    ),
-                    Some(Align::Center),
-                    animation,
+            if is_active && (entering_manual || (!context && follow)) {
+                show_sung_line(
+                    ui,
+                    response.rect,
+                    if entering_manual {
+                        Some(egui::style::ScrollAnimation::none())
+                    } else {
+                        Some(animation)
+                    },
                 );
             }
-            ui.add_space(below.max(60.0));
-        });
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
+            // A long previous line must not push the current one outside the
+            // context viewport. Scroll only if the current line cannot fit.
+            if context && is_active && follow && response.rect.bottom() > viewport.bottom() {
+                ui.scroll_to_rect(response.rect, Some(Align::Center));
+            }
+            ui.add_space(if context { context_gap } else { 27.0 });
+        }
+        if let Some(source) = credit(app.locale, &lyrics) {
+            theme::text(ui, source, theme::regular(12.0), palette.dim);
+        }
+        if !context && following && !lyrics.synced && now.duration_ms > 0 {
+            let fraction =
+                (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
+            let content = ui.min_rect();
+            let y = content.top() + content.height() * fraction as f32;
+            ui.scroll_to_rect_animation(
+                Rect::from_min_max(pos2(content.left(), y), pos2(content.right(), y + 1.0)),
+                Some(Align::Center),
+                animation,
+            );
+        }
+        if !context {
+            ui.add_space((viewport.height() * (1.0 - SUNG_LINE_AT)).max(60.0));
+        }
+    });
     if manual_scroll && app.lyrics_following {
         app.actions.push(Action::PauseLyricsFollow);
     }
@@ -1099,7 +1252,105 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fullscreen_content_width, preferred_backdrop_art};
+    use super::{credit, fullscreen_content_width, preferred_backdrop_art};
+
+    #[test]
+    fn lyrics_context_keeps_indices_and_handles_the_edges() {
+        use super::context_range;
+        assert_eq!(context_range(0, Some(0), 1, 2), 0..0);
+        assert_eq!(context_range(10, None, 1, 2), 0..3);
+        assert_eq!(context_range(10, Some(0), 1, 2), 0..3);
+        assert_eq!(context_range(10, Some(5), 1, 2), 4..8);
+        assert_eq!(context_range(10, Some(9), 1, 2), 8..10);
+        assert_eq!(context_range(2, Some(1), 3, 5), 0..2);
+        assert_eq!(context_range(10, Some(5), 0, 0), 5..6);
+        assert_eq!(context_range(10, Some(5), 255, 255), 2..10);
+    }
+
+    #[test]
+    fn moving_background_never_exposes_an_edge() {
+        use super::backdrop_uv;
+        for view in [egui::vec2(760.0, 520.0), egui::vec2(1920.0, 1080.0)] {
+            for image in [egui::vec2(640.0, 640.0), egui::vec2(1200.0, 500.0)] {
+                for phase in [0.0, 1.0, 60.0, 120.0, 9999.0] {
+                    let uv = backdrop_uv(view, image, phase);
+                    assert!(
+                        uv.left() >= 0.0
+                            && uv.right() <= 1.0
+                            && uv.top() >= 0.0
+                            && uv.bottom() <= 1.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn background_pause_resume_and_reduced_motion_preserve_the_exact_crop() {
+        use super::{BackdropMotion, backdrop_uv};
+        let view = egui::vec2(1280.0, 800.0);
+        let image = egui::vec2(640.0, 640.0);
+        let crop = |phase| backdrop_uv(view, image, phase);
+        let mut clock = BackdropMotion::default();
+        let initial = crop(clock.step(10.0, true));
+        let playing = crop(clock.step(10.033, true));
+        assert_ne!(playing, initial);
+        for time in [10.066, 12.0, 20.0] {
+            assert_eq!(
+                crop(clock.step(time, false)),
+                playing,
+                "pause freezes the last frame"
+            );
+        }
+        assert_eq!(
+            crop(clock.step(60.0, true)),
+            playing,
+            "resume begins at the paused frame"
+        );
+        let resumed = crop(clock.step(60.033, true));
+        assert_ne!(resumed, playing);
+        for time in [60.066, 70.0, 120.0] {
+            assert_eq!(
+                crop(clock.step(time, false)),
+                resumed,
+                "reduced motion freezes the last frame"
+            );
+        }
+        assert_eq!(crop(clock.step(121.0, true)), resumed);
+        let mut still = BackdropMotion::default();
+        assert_eq!(crop(still.step(500.0, false)), initial);
+        assert_eq!(crop(still.step(9999.0, false)), initial);
+    }
+
+    #[test]
+    fn the_words_credit_who_they_come_from() {
+        use crate::lyrics::{Lyrics, Source};
+        let locale = crate::i18n::Locale::English;
+        let from = |source| Lyrics {
+            source,
+            ..Lyrics::default()
+        };
+        assert_eq!(
+            credit(
+                locale,
+                &from(Some(Source::Spotify {
+                    provider: Some("Musixmatch".into())
+                }))
+            )
+            .as_deref(),
+            Some("Lyrics provided by Musixmatch")
+        );
+        assert_eq!(
+            credit(locale, &from(Some(Source::Spotify { provider: None }))).as_deref(),
+            Some("Lyrics from Spotify"),
+            "no provider is claimed when Spotify names none"
+        );
+        assert_eq!(
+            credit(locale, &from(Some(Source::Lrclib))).as_deref(),
+            Some("Lyrics from LRCLIB")
+        );
+        assert_eq!(credit(locale, &from(None)), None);
+    }
 
     /// A line growing into the sung line is laid out at one of two sizes all
     /// the way, and scaled to the rest, so the font atlas is asked for two

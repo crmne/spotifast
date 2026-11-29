@@ -79,6 +79,16 @@ pub struct HomeSettings {
     pub recommendations: HomeShelfSettings,
 }
 
+/// The side of the window Now playing, the queue, lyrics and listening
+/// activity open on. The library sidebar takes the other one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelSide {
+    Left,
+    #[default]
+    Right,
+}
+
 /// What moves behind the player bar's controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +109,76 @@ impl PlayerBarVis {
             Self::Waveform => Self::Off,
         }
     }
+}
+
+/// The image behind full-screen lyrics. Unknown future choices keep the
+/// artwork default instead of making the whole settings file unreadable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsBackground {
+    Artist,
+    #[default]
+    #[serde(other)]
+    Artwork,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsVisualizer {
+    Strip,
+    #[default]
+    #[serde(other)]
+    Integrated,
+}
+
+/// Presentation of full-screen lyrics; the side panel keeps its full text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricsPresentation {
+    #[serde(deserialize_with = "lyrics_previous")]
+    pub previous: u8,
+    #[serde(deserialize_with = "lyrics_next")]
+    pub next: u8,
+    #[serde(deserialize_with = "tolerant_preference")]
+    pub background: LyricsBackground,
+    #[serde(deserialize_with = "tolerant_preference")]
+    pub visualizer: LyricsVisualizer,
+}
+
+impl Default for LyricsPresentation {
+    fn default() -> Self {
+        Self {
+            previous: 1,
+            next: 2,
+            background: LyricsBackground::Artwork,
+            visualizer: LyricsVisualizer::Integrated,
+        }
+    }
+}
+
+fn tolerant_preference<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn lyrics_count<'de, D>(deserializer: D, max: u8, fallback: u8) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .map_or(fallback, |n| n.clamp(0.0, f64::from(max)) as u8))
+}
+fn lyrics_previous<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    lyrics_count(d, 3, 1)
+}
+fn lyrics_next<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    lyrics_count(d, 5, 2)
 }
 
 /// Mini-player visualizer mode.
@@ -317,6 +397,11 @@ pub struct Settings {
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
     pub player_bar_vis_click: bool,
+    /// Reveal the player controls on hover while its visualizer is moving.
+    #[serde(deserialize_with = "tolerant_preference")]
+    pub player_bar_auto_hide: bool,
+    #[serde(deserialize_with = "tolerant_preference")]
+    pub lyrics_presentation: LyricsPresentation,
     /// How many frames a second the player bar's visualizer and the mini
     /// player's analyser draw; 0 is uncapped. MilkDrop has its own.
     pub visualizer_fps: u32,
@@ -330,6 +415,11 @@ pub struct Settings {
     pub sidebar_compact: bool,
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
+    /// Podcasts and audiobooks in the library, Home, search and Recents.
+    /// Off leaves them out wherever one browses; what plays still plays.
+    pub show_podcasts: bool,
+    /// Where the side panels open; the library sidebar takes the other side.
+    pub panel_side: PanelSide,
     pub sidebar_width: f32,
     pub lyrics_width: f32,
     pub queue_width: f32,
@@ -519,12 +609,16 @@ impl Default for Settings {
             accent_from_art: true,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
+            player_bar_auto_hide: false,
+            lyrics_presentation: LyricsPresentation::default(),
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
             sidebar_visible: true,
             art_expanded: false,
             sidebar_compact: false,
             sidebar_grid: false,
+            show_podcasts: true,
+            panel_side: PanelSide::Right,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             queue_width: 360.0,
@@ -1026,6 +1120,54 @@ mod tests {
     use super::Settings;
 
     #[test]
+    fn lyrics_preferences_preserve_old_and_malformed_settings() {
+        use super::{LyricsBackground, LyricsPresentation, LyricsVisualizer};
+        let old: Settings = serde_json::from_str(r#"{"volume":37}"#).unwrap();
+        assert_eq!(old.volume, 37);
+        assert_eq!(old.lyrics_presentation, LyricsPresentation::default());
+        assert!(!old.player_bar_auto_hide);
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "volume": 37, "player_bar_auto_hide": "wrong",
+            "lyrics_presentation": { "previous": 300, "next": -1,
+                "background": "future", "visualizer": 99 }
+        }))
+        .unwrap();
+        assert_eq!(settings.volume, 37);
+        assert_eq!(settings.lyrics_presentation.previous, 3);
+        assert_eq!(settings.lyrics_presentation.next, 0);
+        assert_eq!(
+            settings.lyrics_presentation.background,
+            LyricsBackground::Artwork
+        );
+        assert_eq!(
+            settings.lyrics_presentation.visualizer,
+            LyricsVisualizer::Integrated
+        );
+        for value in [
+            serde_json::json!("bad"),
+            serde_json::json!(null),
+            serde_json::json!([]),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({
+                "volume": 37, "lyrics_presentation": {"previous": value, "next": value}
+            }))
+            .unwrap();
+            assert_eq!(settings.volume, 37);
+            assert_eq!(settings.lyrics_presentation.previous, 1);
+            assert_eq!(settings.lyrics_presentation.next, 2);
+        }
+        let mut saved = Settings {
+            player_bar_auto_hide: true,
+            ..Settings::default()
+        };
+        saved.lyrics_presentation.background = LyricsBackground::Artist;
+        saved.lyrics_presentation.visualizer = LyricsVisualizer::Strip;
+        let restored: Settings = serde_json::from_str(&saved.encode().unwrap()).unwrap();
+        assert_eq!(restored.lyrics_presentation, saved.lyrics_presentation);
+        assert!(restored.player_bar_auto_hide);
+    }
+
+    #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {
         use super::ThemeChoice;
         assert_eq!(Settings::default().theme, ThemeChoice::System);
@@ -1422,6 +1564,32 @@ mod tests {
         let json = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.sidebar_visible);
+    }
+
+    #[test]
+    fn side_panels_open_on_the_right_unless_moved() {
+        use super::PanelSide;
+        assert_eq!(Settings::default().panel_side, PanelSide::Right);
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(older.panel_side, PanelSide::Right);
+        let read: Settings = serde_json::from_str(r#"{"panel_side": "left"}"#).unwrap();
+        assert_eq!(read.panel_side, PanelSide::Left);
+        let json = serde_json::to_value(&read).unwrap();
+        assert_eq!(json["panel_side"], "left");
+    }
+
+    #[test]
+    fn podcasts_show_unless_left_out() {
+        assert!(Settings::default().show_podcasts);
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert!(older.show_podcasts, "files from before keep their podcasts");
+        let left_out = Settings {
+            show_podcasts: false,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&left_out).unwrap();
+        let read: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!read.show_podcasts);
     }
 
     #[test]
@@ -1911,6 +2079,9 @@ pub struct SessionState {
     pub window_maximized: bool,
     /// Whether the queue panel was open.
     pub queue_open: Option<bool>,
+    /// Whether the Now playing panel was open. The queue wins if both were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now_playing_open: Option<bool>,
     /// Which tab the queue panel showed: `queue` or `recents`.
     pub queue_tab: Option<String>,
     /// Last outer position of the Winamp window.

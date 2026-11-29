@@ -28,10 +28,23 @@ framework behind a family of native desktop apps. It plays music through
 The interface includes complete
 [translations for all supported languages](docs/_reference/translating.md#languages-and-coverage).
 
+Full-screen lyrics keep the current line in a configurable context, with
+animated cover art or an artist portrait behind them. The player offers a
+slower spectrum, optional hover controls, full-width seeking and a compact
+visualizer strip. See [Using Spotifast](docs/_guide/using-spotifast.md#lyrics).
+
 **Playback needs Spotify Premium.** Free accounts can browse and search, but
 cannot play music through Spotifast.
 
 ![Spotifast Home with the playlist library, recommendations, queue, and player visible](docs/screenshot.png)
+
+The collapsible side player keeps playback controls below its Now playing,
+Queue, Lyrics and Listening activity sections. In Now playing, the compact
+cover and song title appear above the controls once the large cover and title
+scroll out of view. Collapse the side player to use the bottom bar, or press
+`N` to open Now playing. It follows Spotifast's album tint and light or dark
+appearance. See [Using Spotifast](docs/_guide/using-spotifast.md#now-playing).
+
 
 <details>
 <summary><strong>Watch Spotifast in action</strong></summary>

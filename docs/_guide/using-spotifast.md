@@ -81,6 +81,16 @@ open the podcast, or use its play button to play the episode. An episode you
 have started continues from where you left it. The same is true of Play on a
 podcast page, a saved episode, or a search result.
 
+### Leaving podcasts out
+
+Turn off **Podcasts and audiobooks** in Settings, under Appearance, to browse
+music only. The library's Podcasts shelf, the Your podcasts shelf and podcast
+tiles on Home, the Podcasts and Episodes tabs and results in search, and
+episodes in the queue's Recent tab are left out, and Home stops asking Spotify
+for your saved podcasts. An episode that is playing keeps playing, the queue and playlists
+still show the episodes in them, and a podcast link still opens its page.
+Turn it back on and everything returns as it was.
+
 ## Dragging beyond the visible list
 
 Since 0.8.0, hold a dragged song near the top or
@@ -219,6 +229,58 @@ podcast again instead of reusing the episodes loaded earlier, so new
 episodes appear without restarting Spotifast. The episodes already shown
 stay until the new list arrives.
 
+## Now playing
+
+The **Now playing** button in the bottom bar, or `N`, opens the side player.
+Its top row switches between **Now playing**, **Queue**, **Lyrics** and
+**Listening activity**. Playback controls stay at the bottom while the section
+above them scrolls: shuffle, previous, play or pause, next, repeat, playback
+position, volume, mute and devices. In **Now playing**, the compact cover,
+title, artists and heart slide into the footer after the large cover and title
+scroll off the top, then disappear when you scroll back. The compact row is
+always available in the other sections, with the same drag and song menu as
+the bottom bar. The expand button opens full-screen lyrics.
+The downward chevron collapses the whole player and brings back the bottom bar.
+Only one set of playback controls is shown at a time.
+
+Now playing shows where the songs come from, an artwork cover sized to the
+available height, the title and artists, an **About the artist** card, all
+credited artists and **Next in queue**. Click the cover or title to open the
+album, and an artist for their page. Drag the cover or title to queue the song,
+or right-click for its menu. An unliked song's heart saves it; a liked song's
+heart opens **Add to playlist**, including **Remove from Liked Songs**.
+The portrait, biography and monthly listeners need the Spotify playback session;
+without it the card shows what the library already knows. Episodes show their
+podcast instead, and local files only their tags.
+
+The player shares one remembered width across its sections. Queue keeps its
+**Queue** and **Recent** views and the existing queue rules. `Q` and `L` still
+open or close their sections; selecting an already active section in the top
+row keeps it open. Full-screen lyrics return to the previous section when you
+leave. Changing the queue column with `Q` in full screen takes precedence:
+an open column returns to Queue, and closing a column that started in Queue
+returns to the bottom bar. Starting full screen from the bottom bar returns to
+the bar. Selecting Lyrics or Listening activity while in full screen leaves it
+and selects that section.
+
+The existing **Player bar visualizer** choice also supplies a strip above the
+side player's controls when the window has room and audio is available. It
+stays off when set to **Off**. Clicking the strip cycles the selected visualizer
+when **Click player bar to change visualizer** is enabled. Side-player controls
+stay visible; **Reveal player controls on hover** applies to the bottom bar.
+The Library's expanded artwork stays hidden in Now playing, which already
+shows the large cover. It remains available in the other sections.
+Now playing and Queue retain their existing restart behaviour; Lyrics and
+Listening activity are not restored after restarting.
+
+## Side panels on the left or the right
+
+The side player opens beside the page, on the right by default, and the
+Library sidebar sits on the other side. Choose
+**Left** for **Side panels** in Settings, under Appearance, to swap them: the
+panels open on the left and the Library moves to the right. Each keeps the
+width you gave it.
+
 ## Playing from the sidebar
 
 Double-click a playlist, Liked Songs, album, artist, or podcast row in the
@@ -325,6 +387,8 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | `B` | Like or unlike the playing song |
 | `S` / `R` | Shuffle / cycle repeat |
 | `Q` | Queue panel, or the queue column in full screen |
+| `L` | Lyrics panel |
+| `N` | Now playing panel |
 | `F` | Enter or leave full screen lyrics |
 | `V` | Full screen lyrics: MilkDrop or the cover's art behind the words |
 | `N` / `P` | Full screen lyrics: next or previous MilkDrop preset |
@@ -531,6 +595,15 @@ energy, and not at all while nobody can see the window: minimised, in the
 tray, with the display off or the screen locked. MilkDrop has its own frame
 rate. Disable **Click player bar to change
 visualizer** in **Settings > Appearance** to prevent accidental changes.
+
+The wide spectrum's bars fall over roughly 900 milliseconds from full height,
+with the existing peak hold. The classic mini player's analyser is unchanged.
+Enable **Reveal player controls on hover** in **Settings > Appearance** to
+hide the metadata and controls while the visualizer is moving. Hover over
+the player bar, use Tab, or focus a control to reveal them and soften the
+picture. Controls stay visible during a drag or an open menu, and return when
+the visualizer is off, unavailable or at rest. The first pointer entry reveals
+the bar before empty-space clicks can change its visualizer.
 
 Spotifast follows the system when it asks for less motion: **Animation
 effects** turned off in Windows, **Reduce motion** on macOS, or GNOME's
@@ -852,6 +925,14 @@ from LRCLIB by its artist, title, album and length.
 Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
 
+Spotify's own lyrics come first while local playback is signed in, as in its
+apps; most are licensed from Musixmatch. When the words Spotify or a local file
+has carry no timing, they show at once and LRCLIB is asked for timed words:
+those for a recording of the same length, within three seconds, take their
+place and follow the song. A line under the lyrics in the panel says where they
+come from: **Lyrics provided by Musixmatch** when Spotify names it, or Spotify,
+LRCLIB or the song's file.
+
 The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow
 window has no room for the player bar's button. Press **F** or **Esc**, or
@@ -861,6 +942,30 @@ hand pauses following; choose **Follow** to resume. Since 0.11.0, a wide
 window shows the song's cover beside the lyrics, the two centred together,
 and a song without words, such as an instrumental, shows just its cover in
 the middle of the screen.
+
+In **Settings > Appearance**, **Previous lyrics lines** and **Next lyrics
+lines** set the timed context: one previous line, the current line and two
+next lines by default. These are the timed entries the source provides,
+including instrumental breaks. Scrolling manually opens the complete text;
+**Follow** returns to the current context. The lyrics side panel and untimed
+lyrics retain their full text. Long lines wrap and can still be scrolled in
+short windows.
+
+**Full screen background** chooses slowly moving blurred cover art or a blurred
+photo of the first artist. A missing or failed photo uses the cover. Episodes
+and local files without an identified Spotify artist use their cover too.
+The cover holds still in pause or when the system asks for reduced motion.
+Artist photos reuse the existing artist overview and artwork cache; they do
+not add a new service or request whether you follow an artist.
+
+The full-screen player has its seek bar across the window, with controls in a
+separate row above it. **Full screen visualizer** places the selected spectrum
+or waveform either **Inside the player bar** or in a **Compact strip above**.
+The strip reserves its own space, leaving lyrics and seeking unobstructed. An open
+queue keeps its column in wide full-screen windows even when the height is
+limited. The queue uses light text on the full-screen background in either app
+theme.
+The dedicated immersive MilkDrop view keeps its existing player layout.
 
 Press **V** in full screen lyrics, or click anywhere that isn't a line of
 lyrics or a control, to put MilkDrop behind the words instead of the cover's

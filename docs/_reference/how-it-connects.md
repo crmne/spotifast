@@ -76,7 +76,11 @@ Spotifast uses separate credentials for Web API access and local playback:
    per run; artist overviews are revalidated after ten minutes while viewed. A
    failed first read leaves the column out; an artist refresh keeps previously
    received counts visible. The artist query also carries the monthly listeners
-   shown on the artist page.
+   shown on the artist page, and the portrait and biography the **Now
+   playing** panel shows. While that panel is open, the playing song's first
+   artist is read the same way when the song changes, at most once every ten
+   minutes per artist, so songs by the same artist ask nothing more. Without
+   this session, the panel leaves those details out.
 
    The **Listening activity** panel also needs this session. While the panel
    is open, and only then, the session reads Spotify's private
@@ -282,9 +286,9 @@ song whose audio does not arrive is skipped as before.
   while the saved rows remain visible. Manual refresh starts immediately.
   Like and Unlike are kept over lagging reads until Spotify confirms them.
 - Spotifast has no telemetry, analytics, or hosted service. When the lyrics
-  panel is open and neither Spotify nor a local file has lyrics, it sends
-  the track's artist, title, album, and length to
-  [lrclib.net](https://lrclib.net). It also checks
+  panel is open and neither Spotify nor a local file has lyrics, or the
+  lyrics they have carry no timing, it sends the track's artist, title,
+  album, and length to [lrclib.net](https://lrclib.net). It also checks
   api.github.com once a day for updates. You can turn off automatic checks in
   Settings, or request one there at any time. On macOS, **Check for Updates**
   is also in the application menu. On a connection the system reports as
@@ -901,3 +905,11 @@ Previously loaded recommendations remain visible. This is not a permanent
 capability decision: refreshing Home tries the request again. Network, sign-in,
 rate-limit and server errors retain their normal error handling. No alternate
 recommendation source is substituted.
+
+The optional artist-photo background in full-screen lyrics reuses the first
+artist's overview read and the existing artwork loader. Opening that view or
+changing songs checks the same pending-read guard, retry delay and ten-minute
+refresh window as Now playing. It does not request follow status. A missing
+portrait, offline session, episode or local file without a Spotify artist
+keeps the album art behind the lyrics. Delayed results are cached by artist;
+a previous artist's portrait is never shown behind the current song.

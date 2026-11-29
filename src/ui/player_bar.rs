@@ -11,6 +11,49 @@ use crate::util;
 
 use super::widgets::{PlaylistChecks, SliderEvent, thin_slider};
 
+/// Controls keep their IDs between sections, but never across surfaces.
+#[derive(Clone, Copy)]
+pub(super) enum Surface {
+    Bar,
+    Fullscreen,
+    Panel,
+}
+
+impl Surface {
+    fn id(self, name: &str) -> egui::Id {
+        match self {
+            Self::Bar => egui::Id::new(name),
+            Self::Fullscreen => egui::Id::new(("fullscreen-player", name)),
+            Self::Panel => egui::Id::new(("side-player", name)),
+        }
+    }
+}
+
+pub(crate) fn cancel_gestures(ctx: &egui::Context) {
+    ctx.stop_dragging();
+    for surface in [Surface::Bar, Surface::Fullscreen, Surface::Panel] {
+        for name in ["seek-slider", "volume-slider"] {
+            ctx.data_mut(|data| data.remove::<f32>(surface.id(name)));
+        }
+    }
+    close_saved_popups(ctx);
+}
+
+pub(crate) fn close_saved_popups(ctx: &egui::Context) {
+    for surface in [Surface::Bar, Surface::Fullscreen, Surface::Panel] {
+        let id = surface.id(LIKED_POPUP_ID);
+        egui::Popup::close_id(ctx, id);
+        clear_saved_popup(ctx, id);
+    }
+}
+
+fn clear_saved_popup(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| {
+        data.remove::<String>(id.with("query"));
+        data.remove::<PlaylistChecks>(id.with("checks"));
+    });
+}
+
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
 /// How long the bar takes to cross over to a new song's tint.
@@ -43,38 +86,138 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<u64>(egui::Id::new(TINT_SESSION_ID)));
 }
 
+/// Full-screen progress has its own row; the normal player keeps its 88 px.
+const FULLSCREEN_BAR_HEIGHT: f32 = 112.0;
+const STRIP_HEIGHT: f32 = 92.0;
+const REVEAL_GRACE: f64 = 0.4;
+
+#[derive(Clone, Copy, Default)]
+struct ControlsReveal {
+    until: f64,
+    dragging: bool,
+    shown: bool,
+}
+
+fn controls_visible(auto_hide: bool, moving: bool, engaged: bool, grace: bool) -> bool {
+    !auto_hide || !moving || engaged || grace
+}
+
+fn reveal_controls(app: &App, ctx: &egui::Context, bar: Rect, moving: bool) -> (bool, bool) {
+    let id = egui::Id::new("player-bar-reveal");
+    let mut state = ctx
+        .data(|data| data.get_temp::<ControlsReveal>(id))
+        .unwrap_or_default();
+    let (time, hovered, pressed, down, keyboard) = ctx.input(|input| {
+        (
+            input.time,
+            input
+                .pointer
+                .hover_pos()
+                .is_some_and(|point| bar.contains(point)),
+            input.pointer.any_pressed(),
+            input.pointer.any_down(),
+            input.key_pressed(egui::Key::Tab),
+        )
+    });
+    if pressed && hovered {
+        state.dragging = true;
+    }
+    state.dragging &= down;
+    let focused = ctx
+        .memory(|memory| memory.focused())
+        .and_then(|id| ctx.read_response(id))
+        .is_some_and(|response| bar.contains(response.rect.center()));
+    let engaged = hovered
+        || keyboard
+        || focused
+        || state.dragging
+        || app.seek_preview.is_some()
+        || app.show_devices
+        || egui::Popup::is_any_open(ctx);
+    if engaged {
+        state.until = time + REVEAL_GRACE;
+    }
+    let grace = time < state.until;
+    if grace && !engaged {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(state.until - time));
+    }
+    let visible = controls_visible(app.settings.player_bar_auto_hide, moving, engaged, grace);
+    let was_visible = state.shown;
+    state.shown = visible;
+    ctx.data_mut(|data| data.insert_temp(id, state));
+    (visible, was_visible)
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    use crate::settings::{LyricsVisualizer, PlayerBarVis};
+    let fullscreen = app.lyrics_fullscreen.is_some() && !app.immersive();
+    let surface = if fullscreen {
+        Surface::Fullscreen
+    } else {
+        Surface::Bar
+    };
+    let strip = fullscreen
+        && app.settings.lyrics_presentation.visualizer == LyricsVisualizer::Strip
+        && app.settings.player_bar_vis != PlayerBarVis::Off
+        && app.visualizers_available();
+    let height = if fullscreen {
+        FULLSCREEN_BAR_HEIGHT
+    } else {
+        theme::PLAYER_BAR_HEIGHT
+    };
     let palette = app.palette;
     let fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
     egui::Panel::bottom("player-bar")
-        .exact_size(theme::PLAYER_BAR_HEIGHT)
+        .exact_size(height + if strip { STRIP_HEIGHT } else { 0.0 })
         .resizable(false)
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(16, 0)),
-        )
+        .frame(Frame::new().inner_margin(Margin::ZERO))
         .show(ui, |ui| {
-            let rect = ui.max_rect();
+            let all = ui.max_rect();
+            let bar = Rect::from_min_max(pos2(all.left(), all.bottom() - height), all.max);
+            ui.painter().rect_filled(bar, 0.0, fill);
+            let rect = bar.shrink2(vec2(16.0, 0.0));
             let now = app.now_playing();
-            // The whole bar, margins included, behind everything else.
-            let behind = rect.expand2(vec2(16.0, 0.0));
-            if visualizer(app, ui, behind, now.as_ref()) {
+            let moving = app.settings.player_bar_vis != PlayerBarVis::Off
+                && app.visualizers_available()
+                && (app.visualizer_sounding(now.as_ref())
+                    || (app.settings.player_bar_vis == PlayerBarVis::Spectrum
+                        && !app.player_bar_analyser.settled()));
+            let (visible, was_visible) = reveal_controls(app, ui.ctx(), bar, moving);
+            let amount = ui.ctx().animate_bool_with_time(
+                egui::Id::new("player-bar-controls"),
+                visible,
+                crate::motion::seconds(ui.ctx(), 0.18),
+            );
+            let soft = if app.settings.player_bar_auto_hide && moving {
+                amount
+            } else {
+                0.0
+            };
+            let visualizer_rect = if strip {
+                Rect::from_min_max(all.min, pos2(all.right(), bar.top()))
+            } else {
+                bar
+            };
+            if visualizer(app, ui, visualizer_rect, now.as_ref(), soft) {
                 theme::visualiser_frame(ui.ctx(), app.visualiser_fps());
             }
-            // Its empty space is the visualizer's control, as Winamp's
-            // visualizer was: a click moves to the next mode. The controls
-            // drawn after it take their own clicks.
-            if app.settings.player_bar_vis_click && app.visualizers_available() {
+            // Revealing the controls never changes the visualizer accidentally.
+            if app.settings.player_bar_vis_click
+                && app.visualizers_available()
+                && visible
+                && (!app.settings.player_bar_auto_hide || was_visible)
+            {
+                let cycle_rect = if fullscreen {
+                    Rect::from_min_max(bar.min, pos2(bar.right(), bar.bottom() - 30.0))
+                } else {
+                    bar
+                };
                 let empty = ui.interact(
-                    behind,
+                    cycle_rect,
                     ui.id().with("player-bar-visualizer"),
                     Sense::click(),
                 );
-                // An open tooltip stays while the pointer is inside its widget's
-                // rect, and this one spans the bar: offer it only while the empty
-                // space itself is hovered, not the controls over it.
                 let empty = if empty.hovered() {
                     empty.on_hover_text_at_pointer(gettext(
                         app.locale,
@@ -89,42 +232,83 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.painter().hline(
                 rect.x_range(),
-                rect.top() + 0.5,
+                bar.top() + 0.5,
                 egui::Stroke::new(1.0, palette.outline),
             );
-            let width = rect.width();
-            let side = (width * 0.3).clamp(200.0, 420.0);
-            let cy = rect.center().y;
-            let left = Rect::from_min_max(rect.min, pos2(rect.left() + side, rect.bottom()));
+            // Keep widgets, IDs and AccessKit nodes present even while hidden.
+            // Pointer entry and Tab reveal them before they can be activated.
+            let mut controls =
+                ui.new_child(UiBuilder::new().id_salt("player-controls").max_rect(rect));
+            controls.multiply_opacity(amount);
+            let ui = &mut controls;
+            let row = if fullscreen {
+                Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 30.0))
+            } else {
+                rect
+            };
+            let side = (row.width() * 0.3)
+                .clamp(200.0, 420.0)
+                .min(((row.width() - transport_width() - 16.0) / 2.0).max(0.0));
+            let left = Rect::from_min_max(row.min, pos2(row.left() + side, row.bottom()));
             let center = Rect::from_min_max(
-                pos2(rect.left() + side, rect.top()),
-                pos2(rect.right() - side, rect.bottom()),
+                pos2(row.left() + side, row.top()),
+                pos2(row.right() - side, row.bottom()),
             );
-
-            // egui's cross-axis centring is unreliable across nested layouts of
-            // mixed heights, so each region is placed in an explicit band that
-            // is sized to its content and centred on the bar's midline.
-            now_playing_block(app, ui, left, now.as_ref());
-
-            transport(app, ui, now.as_ref(), center);
-
-            let right_band =
-                Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));
+            now_playing_block(app, ui, left, now.as_ref(), surface);
+            transport(
+                app,
+                ui,
+                now.as_ref(),
+                center,
+                fullscreen.then_some(rect),
+                surface,
+            );
+            let right_band = Rect::from_min_size(
+                pos2(row.right() - side, row.center().y - 15.0),
+                vec2(side, 30.0),
+            );
             let mut right_ui = ui.new_child(
                 UiBuilder::new()
                     .max_rect(right_band)
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            let transport_right = center.center().x + transport_width() / 2.0;
-            extras(app, &mut right_ui, now.as_ref(), transport_right);
+            extras(
+                app,
+                &mut right_ui,
+                now.as_ref(),
+                center.center().x + transport_width() / 2.0,
+                surface,
+            );
         });
+}
+
+/// Fixed nine-tap geometric softening. The signal is sampled once and only
+/// painting is repeated; no offscreen pass, image allocation or disk work.
+fn softened(painter: &egui::Painter, rect: Rect, soft: f32, paint: impl Fn(&egui::Painter, Rect)) {
+    if soft < 0.01 {
+        paint(painter, rect);
+        return;
+    }
+    for (y, wy) in [(-1.0, 0.25), (0.0, 0.5), (1.0, 0.25)] {
+        for (x, wx) in [(-1.0, 0.25), (0.0, 0.5), (1.0, 0.25)] {
+            let mut layer = painter.clone();
+            layer.multiply_opacity(wx * wy);
+            paint(&layer, rect.translate(vec2(x, y) * (5.0 * soft)));
+        }
+    }
 }
 
 /// Draws the chosen spectrum or waveform of the song playing on this
 /// computer across `rect`, in colours drawn from the cover. It reads the
 /// same post-equalizer, pre-volume sound as the mini player's visualizer,
 /// so the volume never moves it. Returns whether it is still moving.
-fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>) -> bool {
+fn visualizer(
+    app: &mut App,
+    ui: &egui::Ui,
+    rect: Rect,
+    now: Option<&NowPlaying>,
+    soft: f32,
+) -> bool {
     use crate::settings::PlayerBarVis;
     use crate::vis;
     let mode = app.settings.player_bar_vis;
@@ -152,7 +336,9 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
                 .player_bar_analyser
                 .step(&samples, std::time::Instant::now());
             let peaks = app.player_bar_analyser.peaks();
-            spectrum(&painter, rect, &levels, &peaks, &colours, strength);
+            softened(&painter, rect, soft, |painter, rect| {
+                spectrum(painter, rect, &levels, &peaks, &colours, strength);
+            });
             sounding || !app.player_bar_analyser.settled()
         }
         PlayerBarVis::Waveform => {
@@ -165,13 +351,10 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
                 .winamp
                 .tap
                 .window(count * vis::SCOPE_STEP, app.visualizer_lag());
-            waveform(
-                &painter,
-                rect,
-                &vis::scope_line(&samples, count),
-                &colours,
-                strength,
-            );
+            let trace = vis::scope_line(&samples, count);
+            softened(&painter, rect, soft, |painter, rect| {
+                waveform(painter, rect, &trace, &colours, strength);
+            });
             true
         }
     }
@@ -392,7 +575,7 @@ fn waveform(
 
 /// Ease the final fill's RGB. Untinted custom panels keep their alpha while
 /// the colour returns to the panel colour.
-fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Color32 {
+pub(super) fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Color32 {
     let target = tint.map_or(panel, |tint| super::blend(panel, tint, TINT_STRENGTH));
     // Color32 stores premultiplied RGB, so interpolate unmultiplied channels.
     let [r, g, b, _] = target.to_srgba_unmultiplied();
@@ -417,7 +600,13 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
     }
 }
 
-fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option<&NowPlaying>) {
+pub(super) fn now_playing_block(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    region: Rect,
+    now: Option<&NowPlaying>,
+    surface: Surface,
+) {
     let palette = app.palette;
     let cy = region.center().y;
     let cover_rect = Rect::from_min_size(pos2(region.left() + 4.0, cy - 28.0), Vec2::splat(56.0));
@@ -466,7 +655,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         Sense::click()
     };
     let cover_response = ui
-        .interact(cover_rect, egui::Id::new("now-playing-cover"), drag_sense)
+        .interact(cover_rect, surface.id("now-playing-cover"), drag_sense)
         .on_hover_cursor(if song.is_some() {
             egui::CursorIcon::Grab
         } else {
@@ -479,7 +668,10 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         pos2(cover_rect.right() - 10.0, cover_rect.top() + 10.0),
         Vec2::splat(18.0),
     );
-    let offer_expand = art_available && !app.settings.art_expanded && app.settings.sidebar_visible;
+    let offer_expand = art_available
+        && !app.settings.art_expanded
+        && app.settings.sidebar_visible
+        && !app.show_now_playing_panel;
     let over_expand = offer_expand && ui.rect_contains_pointer(expand_rect);
     if cover_response.clicked() && !over_expand {
         if let Some(id) = &now.album_id {
@@ -598,23 +790,6 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     }
 
     if !now.is_episode {
-        let saved = app.is_saved(&now.uri).unwrap_or(false);
-        // A liked heart stays green under the pointer, like shuffle.
-        let (icon, color, hover, tooltip) = if saved {
-            (
-                Icon::HeartFilled,
-                palette.accent,
-                palette.accent_hover,
-                gettext(app.locale, "Add to playlist"),
-            )
-        } else {
-            (
-                Icon::Heart,
-                palette.secondary,
-                palette.text,
-                gettext(app.locale, "Save to Liked Songs"),
-            )
-        };
         // Sit the heart just past the actual text, not at the region's far
         // edge, so it stays visually attached to the title.
         let heart_x = (text_left + displayed_text_width + 21.0).min(region.right() - 21.0);
@@ -624,79 +799,100 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 .max_rect(heart_rect)
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
-        let response = theme::icon_button(&mut heart_ui, icon, 17.0, color, hover, &tooltip);
-        let popup_id = egui::Id::new(LIKED_POPUP_ID);
-        let query_id = popup_id.with("query");
-        let checks_id = popup_id.with("checks");
-        // What the menu holds while open, dropped once it closes.
-        let forget = |ui: &mut egui::Ui| {
-            ui.data_mut(|data| {
-                data.remove::<String>(query_id);
-                data.remove::<PlaylistChecks>(checks_id);
-            });
-        };
-        // A liked song's heart opens a checklist of Liked Songs and the
-        // playlists, as Spotify's phone app does: checks change nothing
-        // until Done, and a click outside drops them. The first click on a
-        // song not yet liked still likes it at once (#792).
-        match song.as_ref().filter(|_| saved) {
-            None => {
-                egui::Popup::close_id(ui.ctx(), popup_id);
-                forget(ui);
-                if response.clicked() {
-                    app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                }
+        saved_button(app, &mut heart_ui, now, song.as_ref(), surface);
+    }
+}
+
+pub(super) fn saved_button(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: &NowPlaying,
+    song: Option<&crate::api::models::PlayableItem>,
+    surface: Surface,
+) {
+    let palette = app.palette;
+    let saved = app.is_saved(&now.uri).unwrap_or(false);
+    // A liked heart stays green under the pointer, like shuffle.
+    let (icon, color, hover, tooltip) = if saved {
+        (
+            Icon::HeartFilled,
+            palette.accent,
+            palette.accent_hover,
+            gettext(app.locale, "Add to playlist"),
+        )
+    } else {
+        (
+            Icon::Heart,
+            palette.secondary,
+            palette.text,
+            gettext(app.locale, "Save to Liked Songs"),
+        )
+    };
+    let response = theme::icon_button(ui, icon, 17.0, color, hover, &tooltip);
+    let popup_id = surface.id(LIKED_POPUP_ID);
+    let query_id = popup_id.with("query");
+    let checks_id = popup_id.with("checks");
+    // A liked song's heart opens a checklist of Liked Songs and the
+    // playlists, as Spotify's phone app does: checks change nothing
+    // until Done, and a click outside drops them. The first click on a
+    // song not yet liked still likes it at once (#792).
+    match song.filter(|_| saved) {
+        None => {
+            egui::Popup::close_id(ui.ctx(), popup_id);
+            clear_saved_popup(ui.ctx(), popup_id);
+            if response.clicked() {
+                app.actions.push(Action::ToggleSaved(now.uri.clone()));
             }
-            Some(item) => {
-                let shown = egui::Popup::menu(&response)
-                    .id(popup_id)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .frame(super::widgets::menu_frame(&palette))
-                    .show(|ui| {
-                        let stored = ui.data(|data| data.get_temp::<String>(query_id));
-                        let fresh = stored.is_none();
-                        let mut query = stored.unwrap_or_default();
-                        let mut checks = ui
-                            .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
-                            .filter(|checks| checks.uri == item.uri())
-                            .unwrap_or_else(|| PlaylistChecks::new(app, item));
-                        let before = app.actions.len();
-                        let field = super::widgets::playlist_picker(
-                            ui,
-                            app,
-                            std::slice::from_ref(item),
-                            &mut query,
-                            Some(&mut checks),
-                        );
-                        if fresh {
-                            field.request_focus();
+        }
+        Some(item) => {
+            let shown = egui::Popup::menu(&response)
+                .id(popup_id)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .frame(super::widgets::menu_frame(&palette))
+                .show(|ui| {
+                    let stored = ui.data(|data| data.get_temp::<String>(query_id));
+                    let fresh = stored.is_none();
+                    let mut query = stored.unwrap_or_default();
+                    let mut checks = ui
+                        .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
+                        .filter(|checks| checks.uri == item.uri())
+                        .unwrap_or_else(|| PlaylistChecks::new(app, item));
+                    let before = app.actions.len();
+                    let field = super::widgets::playlist_picker(
+                        ui,
+                        app,
+                        std::slice::from_ref(item),
+                        &mut query,
+                        Some(&mut checks),
+                    );
+                    if fresh {
+                        field.request_focus();
+                    }
+                    super::widgets::menu_separator(ui, &palette);
+                    let done = ui
+                        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            theme::pill_button(ui, &palette, &gettext(app.locale, "Done"), true)
+                        })
+                        .inner
+                        .clicked();
+                    if done {
+                        if !checks.liked {
+                            app.actions.push(Action::ToggleSaved(now.uri.clone()));
                         }
-                        super::widgets::menu_separator(ui, &palette);
-                        let done = ui
-                            .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                theme::pill_button(ui, &palette, &gettext(app.locale, "Done"), true)
-                            })
-                            .inner
-                            .clicked();
-                        if done {
-                            if !checks.liked {
-                                app.actions.push(Action::ToggleSaved(now.uri.clone()));
-                            }
-                            let changes = checks.changes(app, item);
-                            app.actions.extend(changes);
-                        }
-                        ui.data_mut(|data| {
-                            data.insert_temp(query_id, query);
-                            data.insert_temp(checks_id, checks);
-                        });
-                        // Done or New playlist closes it.
-                        if done || app.actions.len() > before {
-                            ui.close();
-                        }
+                        let changes = checks.changes(app, item);
+                        app.actions.extend(changes);
+                    }
+                    ui.data_mut(|data| {
+                        data.insert_temp(query_id, query);
+                        data.insert_temp(checks_id, checks);
                     });
-                if shown.is_none() {
-                    forget(ui);
-                }
+                    // Done or New playlist closes it.
+                    if done || app.actions.len() > before {
+                        ui.close();
+                    }
+                });
+            if shown.is_none() {
+                clear_saved_popup(ui.ctx(), popup_id);
             }
         }
     }
@@ -712,7 +908,14 @@ fn transport_width() -> f32 {
     TRANSPORT_WIDTHS.iter().sum::<f32>() + TRANSPORT_GAP * 4.0
 }
 
-fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
+fn transport(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    region: Rect,
+    fullscreen: Option<Rect>,
+    surface: Surface,
+) {
     let palette = app.palette;
     // Everything here is placed with explicit rects: egui's implicit rows
     // centre each widget in the row height known when it is added, which
@@ -876,10 +1079,20 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         app.actions.push(Action::CycleRepeat);
     }
 
-    // Progress row, just below the buttons (disc bottom + 6px gap + half of
-    // the time text's line height).
-    let row_cy = cy + 31.0;
-    let slider_width = (region.width() - 120.0).clamp(120.0, 620.0);
+    progress(app, ui, now, region, cy + 31.0, fullscreen, surface);
+}
+
+fn progress(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    region: Rect,
+    row_cy: f32,
+    fullscreen: Option<Rect>,
+    surface: Surface,
+) {
+    let palette = app.palette;
+    let row_cy = fullscreen.map_or(row_cy, |rect| rect.bottom() - 15.0);
     let (position, duration) = now
         .map(|now| (now.position_ms, now.duration_ms))
         .unwrap_or((0, 0));
@@ -892,7 +1105,28 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     } else {
         palette.dim
     };
-    let slider_left = region.center().x - slider_width / 2.0;
+    let font = theme::regular(11.5);
+    let (left, right) = (
+        util::format_duration_ms(shown_position),
+        util::format_duration_ms(duration),
+    );
+    let measure = |text: &str| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), time_color)
+            .size()
+            .x
+    };
+    let (slider_left, slider_width) = if let Some(rect) = fullscreen {
+        let left_width = measure(&left) + 12.0;
+        let right_width = measure(&right) + 12.0;
+        (
+            rect.left() + left_width,
+            (rect.width() - left_width - right_width).max(1.0),
+        )
+    } else {
+        let width = (region.width() - 120.0).clamp(120.0, 620.0);
+        (region.center().x - width / 2.0, width)
+    };
     ui.painter().text(
         pos2(slider_left - 8.0, row_cy),
         egui::Align2::RIGHT_CENTER,
@@ -900,8 +1134,10 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         theme::regular(11.5),
         time_color,
     );
-    let slider_rect =
-        Rect::from_center_size(pos2(region.center().x, row_cy), vec2(slider_width, 16.0));
+    let slider_rect = Rect::from_center_size(
+        pos2(slider_left + slider_width / 2.0, row_cy),
+        vec2(slider_width, 24.0),
+    );
     let mut slider_ui = ui.new_child(
         UiBuilder::new()
             .max_rect(slider_rect)
@@ -915,7 +1151,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     match thin_slider(
         &mut slider_ui,
         &palette,
-        egui::Id::new("seek-slider"),
+        surface.id("seek-slider"),
         &gettext(app.locale, "Playback position (%)"),
         fraction,
         slider_width,
@@ -947,23 +1183,18 @@ const EXTRAS_WIDTH: f32 = 92.0 + 4.0 * (18.0 + theme::ICON_BUTTON_PAD) + 4.0 * 6
 /// Whether the full screen button has room beside the rest, keeping clear of
 /// the transport, with `room` points to the right of it.
 fn full_screen_button_fits(room: f32) -> bool {
-    room >= EXTRAS_WIDTH + 18.0 + theme::ICON_BUTTON_PAD + 6.0 + TRANSPORT_GAP
+    room >= EXTRAS_WIDTH + 2.0 * (18.0 + theme::ICON_BUTTON_PAD + 6.0) + TRANSPORT_GAP
 }
 
-fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
+fn extras(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    transport_right: f32,
+    surface: Surface,
+) {
     let palette = app.palette;
     ui.spacing_mut().item_spacing.x = 6.0;
-    let volume = now
-        .map(|now| now.volume_percent)
-        .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume));
-    let shown = match app.volume_preview {
-        Some(fraction) => (fraction * 100.0).round() as u8,
-        None => volume,
-    };
-    // Some remote devices, such as a phone playing over Bluetooth, refuse
-    // volume changes from other apps: show their volume but don't offer to
-    // change it.
-    let adjustable = !app.soloist_waiting() && now.is_none_or(|now| now.can_set_volume);
     // The bar's last control, right of the volume, like Spotify's. It gives
     // way before anything else, once Listening activity has; **F** stays.
     let room = ui.max_rect().right() - transport_right;
@@ -978,87 +1209,11 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             app.actions.push(Action::SetLyricsFullscreen(!inside));
         }
     }
-    let controls = ui.add_enabled_ui(adjustable, |ui| {
-        match thin_slider(
-            ui,
-            &palette,
-            egui::Id::new("volume-slider"),
-            &gettext(app.locale, "Volume (%)"),
-            shown as f32 / 100.0,
-            92.0,
-            Some(0.05),
-        ) {
-            SliderEvent::Dragging(value) => {
-                app.volume_preview = Some(value);
-                app.actions
-                    .push(Action::PreviewVolume((value * 100.0).round() as u8));
-            }
-            SliderEvent::Committed(value) => {
-                app.volume_preview = None;
-                app.actions
-                    .push(Action::SetVolume((value * 100.0).round() as u8));
-            }
-            SliderEvent::None => {}
-        }
-        let volume_icon = match shown {
-            0 => Icon::VolumeX,
-            1..=33 => Icon::Volume,
-            34..=66 => Icon::Volume1,
-            _ => Icon::Volume2,
-        };
-        if theme::icon_button(
-            ui,
-            volume_icon,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &if shown == 0 {
-                gettext(app.locale, "Unmute")
-            } else {
-                gettext(app.locale, "Mute")
-            },
-        )
-        .clicked()
-        {
-            app.actions.push(Action::ToggleMute);
-        }
-    });
-    if !adjustable {
-        ui.interact(
-            controls.response.rect,
-            egui::Id::new("volume-fixed"),
-            egui::Sense::hover(),
-        )
-        .on_hover_text(gettext(
-            app.locale,
-            "This device's volume can't be changed from Spotifast",
-        ));
-    }
+    // Keep Now playing reachable at the window's minimum width.
+    let slider_width = (room - (EXTRAS_WIDTH - 92.0) - 46.0).clamp(48.0, 92.0);
+    volume_controls(app, ui, now, slider_width, surface);
     ui.add_space(4.0);
-    let remote = now.is_some_and(|now| !now.local) && !app.targets_own_soloist();
-    // Playing elsewhere, the button shows that device's own icon.
-    let icon = now
-        .filter(|_| remote)
-        .and_then(|now| now.device_kind.as_deref())
-        .map_or(Icon::Speaker, super::devices::device_icon);
-    let devices = theme::icon_button(
-        ui,
-        icon,
-        18.0,
-        if remote {
-            palette.accent
-        } else {
-            palette.secondary
-        },
-        palette.text,
-        &gettext(app.locale, "Connect to a device"),
-    );
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::new(super::devices::BUTTON_RECT_ID), devices.rect)
-    });
-    if devices.clicked() {
-        app.actions.push(Action::ToggleDevicesPopup);
-    }
+    devices_button(app, ui, now);
     let queue_open = app.show_queue_panel || matches!(app.page(), Page::Queue);
     let queue_button = theme::icon_button(
         ui,
@@ -1102,10 +1257,30 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleLyricsPanel);
     }
-    // The Listening activity button is the first to go in a narrow window,
-    // so it never crowds the transport.
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
+    // Now playing stays reachable at the minimum width. Listening activity
+    // follows only once fullscreen and the transport have their room.
+    let button = 18.0 + theme::ICON_BUTTON_PAD;
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - button;
     if left - transport_right >= TRANSPORT_GAP
+        && theme::icon_button(
+            ui,
+            Icon::SquarePlay,
+            18.0,
+            if app.show_now_playing_panel {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(app.locale, "Now playing"),
+        )
+        .clicked()
+    {
+        app.actions.push(Action::ToggleNowPlayingPanel);
+    }
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - button;
+    if full_screen_button_fits(room)
+        && left - transport_right >= TRANSPORT_GAP
         && theme::icon_button(
             ui,
             Icon::Users,
@@ -1121,6 +1296,140 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         .clicked()
     {
         app.actions.push(Action::ToggleFriendsPanel);
+    }
+}
+
+pub(super) fn volume_controls(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    width: f32,
+    surface: Surface,
+) {
+    let palette = app.palette;
+    let volume = now
+        .map(|now| now.volume_percent)
+        .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume));
+    let shown = match app.volume_preview {
+        Some(fraction) => (fraction * 100.0).round() as u8,
+        None => volume,
+    };
+    // Some remote devices, such as a phone playing over Bluetooth, refuse
+    // volume changes from other apps: show their volume but don't offer to
+    // change it.
+    let adjustable = !app.soloist_waiting() && now.is_none_or(|now| now.can_set_volume);
+    let controls = ui.add_enabled_ui(adjustable, |ui| {
+        match thin_slider(
+            ui,
+            &palette,
+            surface.id("volume-slider"),
+            &gettext(app.locale, "Volume (%)"),
+            shown as f32 / 100.0,
+            width,
+            Some(0.05),
+        ) {
+            SliderEvent::Dragging(value) => {
+                app.volume_preview = Some(value);
+                app.actions
+                    .push(Action::PreviewVolume((value * 100.0).round() as u8));
+            }
+            SliderEvent::Committed(value) => {
+                app.volume_preview = None;
+                app.actions
+                    .push(Action::SetVolume((value * 100.0).round() as u8));
+            }
+            SliderEvent::None => {}
+        }
+        let volume_icon = match shown {
+            0 => Icon::VolumeX,
+            1..=33 => Icon::Volume,
+            34..=66 => Icon::Volume1,
+            _ => Icon::Volume2,
+        };
+        if theme::icon_button(
+            ui,
+            volume_icon,
+            18.0,
+            palette.secondary,
+            palette.text,
+            &if shown == 0 {
+                gettext(app.locale, "Unmute")
+            } else {
+                gettext(app.locale, "Mute")
+            },
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ToggleMute);
+        }
+    });
+    if !adjustable {
+        ui.interact(
+            controls.response.rect,
+            surface.id("volume-fixed"),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(gettext(
+            app.locale,
+            "This device's volume can't be changed from Spotifast",
+        ));
+    }
+}
+
+pub(super) fn devices_button(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>) {
+    let palette = app.palette;
+    let remote = now.is_some_and(|now| !now.local) && !app.targets_own_soloist();
+    // Playing elsewhere, the button shows that device's own icon.
+    let icon = now
+        .filter(|_| remote)
+        .and_then(|now| now.device_kind.as_deref())
+        .map_or(Icon::Speaker, super::devices::device_icon);
+    let devices = theme::icon_button(
+        ui,
+        icon,
+        18.0,
+        if remote {
+            palette.accent
+        } else {
+            palette.secondary
+        },
+        palette.text,
+        &gettext(app.locale, "Connect to a device"),
+    );
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new(super::devices::BUTTON_RECT_ID), devices.rect)
+    });
+    if devices.clicked() {
+        app.actions.push(Action::ToggleDevicesPopup);
+    }
+}
+
+/// The panel keeps transport and progress on a stable fixed footer.
+pub(super) fn panel_transport(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
+    let now = app.now_playing();
+    transport(app, ui, now.as_ref(), rect, Some(rect), Surface::Panel);
+}
+
+/// Draw only the visible visualizer surface, using the bar's analyzer and settings.
+pub(crate) fn panel_visualizer(app: &mut App, ui: &egui::Ui, rect: Rect) {
+    if !app.visualizers_available() {
+        return;
+    }
+    let now = app.now_playing();
+    if visualizer(app, ui, rect, now.as_ref(), 0.0) {
+        theme::visualiser_frame(ui.ctx(), app.visualiser_fps());
+    }
+    if app.settings.player_bar_vis_click {
+        let response = ui
+            .interact(
+                rect,
+                egui::Id::new("side-player-visualizer"),
+                Sense::click(),
+            )
+            .on_hover_text(gettext(app.locale, "Click to change the visualizer"));
+        if response.clicked() {
+            app.actions.push(Action::CyclePlayerBarVis);
+        }
     }
 }
 
@@ -1309,7 +1618,11 @@ mod player_bar_tint_tests {
     /// A window too narrow for it loses the button, not the volume.
     #[test]
     fn the_full_screen_button_goes_when_the_bar_is_tight() {
-        assert!(full_screen_button_fits(320.0));
+        assert!(full_screen_button_fits(360.0));
+        assert!(
+            !full_screen_button_fits(320.0),
+            "reserve Now playing before fullscreen"
+        );
         assert!(!full_screen_button_fits(200.0));
     }
 }

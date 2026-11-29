@@ -394,6 +394,8 @@ main fields are:
 | `accent_from_art` | `true` | Tint pages with album art, and colour the player bar visualizer with the cover's colours |
 | `player_bar_vis` | `off` | Since 0.11.0: what moves behind the player bar while a song plays on this computer: `off`, `spectrum` or `waveform` |
 | `player_bar_vis_click` | `true` | Allow clicks on empty player bar space to cycle visualizer modes |
+| `player_bar_auto_hide` | `false` | Hide controls and metadata while a visualizer is moving; hover, Tab, focused controls, dragging and menus reveal them with a softened visualizer |
+| `lyrics_presentation` | `{"previous":1,"next":2,"background":"artwork","visualizer":"integrated"}` | Full-screen timed context: `previous` 0–3, `next` 0–5; `background` is animated `artwork` or a blurred `artist` portrait; `visualizer` is `integrated` in the bar or a compact `strip` above it. Unknown choices and malformed individual values use defaults without resetting unrelated settings |
 | `visualizer_fps` | `60` | Frame rate of the player bar and mini player visualizers; `0` is uncapped. Half that out of focus, at most 30 while the system saves energy, none while the window is hidden. MilkDrop uses `milkdrop_fps` |
 | `library_sort` | `{}` | Per-section Library order overrides, since 0.8.0: `library`, `recently_played`, `name`, `recently_added`, `local`, or `spotify`, where supported |
 | `library_by_you` | `false` | Show only playlists owned by the signed-in account, alongside Liked Songs; applies only to the Playlists shelf |
@@ -402,6 +404,8 @@ main fields are:
 | `liked_songs_pinned` | `true` | Keep Liked Songs in the pin block; older settings place it first until moved |
 | `sidebar_compact` | `false` | Names only in the library sidebar, no covers |
 | `sidebar_grid` | `false` | Library entries as responsive cover cards instead of rows |
+| `panel_side` | `right` | Where Now playing, the queue, lyrics and listening activity open, `left` or `right`; the library sidebar takes the other side |
+| `show_podcasts` | `true` | Podcasts and audiobooks in the library, Home, search and the Recent tab; `false` leaves them out wherever you browse |
 | `tracklist_compact` | `false` | One-line track rows without covers |
 | `middle_click_autoscroll` | `false` | Linux only: middle-click a list to autoscroll it. Windows always autoscrolls and macOS never does |
 | `winamp_window` | `false` | The window is the Winamp mini player |
@@ -485,10 +489,14 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `collection-loading`, `shuffle-selected`, `shuffle-started`, `library-list`,
 `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
 `library-grid-wide`, `eq-user-presets`, `start-in-tray`, `rtl`, `player-bar-spectrum`, `player-bar-waveform`,
-`lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `signed-out`, `connecting`,
+`lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `lyrics-strip`,
+`lyrics-artist-photo`, `player-controls-auto-hide`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
-`sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, and `own-app`. The Library variants show the list or cover grid with
+`sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, `own-app`, `panels-left`, `now-playing`, and `no-podcasts`. The Library variants show the list or cover grid with
 a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
+`panels-left` opens the side panels on the left with the Library on the right,
+`now-playing` opens the Now playing panel, and `no-podcasts` leaves podcasts and
+audiobooks out.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
 update badge for checking its layout. `update-aur`, `update-homebrew`,
@@ -636,6 +644,9 @@ For example, `themes/gruvbox.json`:
 ```
 
 `base` is `dark` (the default) or `light`. Omitted colors inherit that palette.
+Spotifast's own Dark uses neutral greys close to Spotify's client: the page is
+`#121212`, and the library, side panels and player bar are black around it.
+A dark palette file that leaves out `window` or `panel` takes these.
 Supported colors are `window`, `panel`, `surface`, `surface_hover`,
 `surface_active`, `outline`, `text`, `secondary`, `dim`, `accent`,
 `accent_hover`, `on_accent`, `danger`, `warning`, `overlay`, `shadow`, and
