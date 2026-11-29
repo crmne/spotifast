@@ -75,6 +75,10 @@ impl Build {
 pub const TRIAL: Duration = Duration::from_secs(5 * 60);
 /// Early crashes in a row that make an unproven build bad here.
 pub const CRASH_LIMIT: u32 = 2;
+/// Early crashes in a row that make a build bad here after it once worked:
+/// one more than for an unproven build, as it has earned some trust, but
+/// one that now crashes at every start is no better than a new one (#1412).
+pub const PROVEN_CRASH_LIMIT: u32 = 3;
 /// Bad builds remembered: Spotify serves one build at a time, so a few cover
 /// any build it could still be serving.
 const BAD_LIMIT: usize = 8;
@@ -82,12 +86,14 @@ const BAD_LIMIT: usize = 8;
 /// What Spotifast has learned about builds on this computer, in `trial.json`.
 /// A build is on trial until it plays or keeps running for `TRIAL`; one that
 /// crashes early `CRASH_LIMIT` times in a row is bad, and never used again.
+/// A proven build that later crashes early `PROVEN_CRASH_LIMIT` times in a
+/// row is bad too.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Trial {
     /// The last build that played, or ran for `TRIAL`, here.
     #[serde(default)]
     pub proven: Option<String>,
-    /// The unproven build that crashed early, and how often in a row.
+    /// The build that crashed early, and how often in a row.
     #[serde(default)]
     pub crashed: Option<String>,
     #[serde(default)]
@@ -124,20 +130,24 @@ impl Trial {
         self.proven = Some(build.digest.clone());
         ended
     }
-    /// Records an early crash of `build`. Returns whether that made it bad:
-    /// it was on trial and crashed early `CRASH_LIMIT` times in a row. A
-    /// proven build's crash is not held against it.
-    pub fn crashed(&mut self, build: &Build) -> bool {
-        if !self.on_trial(&build.digest) {
-            return false;
+    /// How many early crashes in a row make `digest` bad here.
+    pub fn limit(&self, digest: &str) -> u32 {
+        if self.on_trial(digest) {
+            CRASH_LIMIT
+        } else {
+            PROVEN_CRASH_LIMIT
         }
+    }
+    /// Records an early crash of `build`. Returns whether that made it bad:
+    /// it crashed early `limit` times in a row, without a good run between.
+    pub fn crashed(&mut self, build: &Build) -> bool {
         if self.crashed.as_deref() == Some(build.digest.as_str()) {
             self.crashes += 1;
         } else {
             self.crashed = Some(build.digest.clone());
             self.crashes = 1;
         }
-        if self.crashes < CRASH_LIMIT {
+        if self.crashes < self.limit(&build.digest) {
             return false;
         }
         self.crashed = None;
@@ -730,17 +740,20 @@ mod tests {
         );
     }
     #[test]
-    fn crashes_count_in_a_row_and_never_against_a_proven_build() {
+    fn crashes_count_in_a_row_and_a_proven_build_gets_one_more() {
         let (first, second) = (build("first", 1), build("second", 2));
         let mut trial = Trial::default();
         assert!(!trial.crashed(&first));
         trial.proved(&first);
         assert_eq!(trial.crashed, None, "a good run clears the count");
         assert!(!trial.crashed(&first) && !trial.crashed(&first));
-        assert!(
-            !trial.is_bad(&first.digest),
-            "a proven build's crashes are its own business"
-        );
+        trial.proved(&first);
+        assert_eq!(trial.crashed, None, "a good run of a proven build too");
+        assert!(!trial.crashed(&first) && !trial.crashed(&first));
+        assert!(!trial.is_bad(&first.digest));
+        // #1412: a build that once worked, then crashes at every start.
+        assert!(trial.crashed(&first), "the third in a row is a pattern");
+        assert!(trial.is_bad(&first.digest));
         assert!(!trial.crashed(&second));
         let mut other = Trial::default();
         assert!(!other.crashed(&first));

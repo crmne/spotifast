@@ -384,6 +384,27 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                     bail!(Failure::Stopped);
                 }
                 let Some(previous) = fallback(&root, &build).await else {
+                    // Spotify may have published another build since this
+                    // one was installed: a build that once worked is not
+                    // looked at again until it nears expiry (#1412).
+                    let progress = |received, total| {
+                        notify(Update::Status(Status::Downloading { received, total }))
+                    };
+                    let next = tokio::select! {
+                        _ = stopped.changed() => return Ok(()),
+                        result = install::download(&root, &http, &progress) => result,
+                    };
+                    match next {
+                        Ok(next) if !install::trial(&root).await.is_bad(&next.digest) => {
+                            log::warn!("Trying Soloist {}, which Spotify now serves", next.label());
+                            build = next;
+                            continue;
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            log::warn!("Looking for another Soloist build failed: {error:#}")
+                        }
+                    }
                     log::warn!(
                         "No working Soloist build to go back to; waiting for Spotify to publish a new one"
                     );
@@ -421,33 +442,35 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
 /// often enough in a row to be bad here.
 async fn bad_now(root: &std::path::Path, build: &install::Build) -> Result<bool> {
     let mut trial = install::trial(root).await;
-    if !trial.on_trial(&build.digest) {
-        return Ok(false);
-    }
+    let limit = trial.limit(&build.digest);
     let bad = trial.crashed(build);
+    let crashes = trial.crashes;
     install::record(root, &trial).await?;
     if bad {
         log::warn!(
-            "Soloist {} crashed soon after starting {} times in a row; it will not be used again on this computer",
+            "Soloist {} crashed soon after starting {limit} times in a row; it will not be used again on this computer",
             build.label(),
-            install::CRASH_LIMIT
         );
     } else {
         log::warn!(
-            "Soloist {} crashed soon after starting; once more in a row and Spotifast stops using it",
+            "Soloist {} crashed soon after starting ({crashes} of {limit} in a row before Spotifast stops using it)",
             build.label()
         );
     }
     Ok(bad)
 }
 
-/// Ends the trial of a build that has played or kept running.
+/// Records a run of `build` that played or kept running: it ends its trial
+/// and its row of crashes. The build it replaced stays installed, so a
+/// build that later crashes at every start has one to go back to.
 async fn prove(root: &std::path::Path, build: &install::Build) -> Result<()> {
     let mut trial = install::trial(root).await;
-    if trial.proved(build) {
+    let before = trial.clone();
+    let ended = trial.proved(build);
+    if trial != before {
         install::record(root, &trial).await?;
-        // Nothing to go back to any more: the next start collects it.
-        let _ = tokio::fs::remove_file(root.join("previous.json")).await;
+    }
+    if ended {
         log::info!("Soloist {} works on this computer", build.label());
     }
     Ok(())
@@ -462,7 +485,7 @@ async fn fallback(root: &std::path::Path, build: &install::Build) -> Option<inst
 }
 
 /// Whether a player that exited by itself, after its API came up, counts
-/// against an unproven build: it failed (not a clean exit, not 10 for an
+/// against its build: it failed (not a clean exit, not 10 for an
 /// expired build), it never played, and it ran for less than `TRIAL`.
 fn early_crash(code: Option<i32>, played: bool, ran: Duration) -> bool {
     !matches!(code, Some(0 | 10)) && !played && ran < install::TRIAL
@@ -559,10 +582,11 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         bridge.child(child.id().context("Missing Soloist process")?);
     }
     let mut cancellation = stopped.clone();
-    // Whether the API came up, this build is on trial, and it has played:
-    // what decides whether an exit counts against the build.
+    // Whether the API came up, this run's good run is still to be recorded,
+    // and it has played: what decides whether an exit counts against the
+    // build.
     let mut api_up = false;
-    let mut on_trial = false;
+    let mut unproven = false;
     let mut played = false;
     let work = async {
         let port = tokio::time::timeout(Duration::from_secs(20), async {
@@ -599,7 +623,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             .context(Failure::SlowStart)??;
         install::adopt(root, build).await?;
         api_up = true;
-        on_trial = install::trial(root).await.on_trial(&build.digest);
+        unproven = true;
         client.listening(Some(port));
         notify(Update::Status(Status::Pairing {
             name: name.into(),
@@ -663,7 +687,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     log::warn!("Soloist exited: {exit}");
                     note_limit(&exit);
                     if exit.code() == Some(10) { return Ok(Outcome::Expired); }
-                    return Ok(Outcome::Crashed { early: on_trial && early_crash(exit.code(), played, started.elapsed()) });
+                    return Ok(Outcome::Crashed { early: early_crash(exit.code(), played, started.elapsed()) });
                 }
                 _ = changes.tick(), if pending_change => {
                     changed = Instant::now();
@@ -673,7 +697,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                 _ = tick.tick() => {
                     reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_auth_state"})).await?;
                     if logged_in { reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?; }
-                    if on_trial && started.elapsed() >= install::TRIAL { prove(root, build).await?; on_trial = false; }
+                    if unproven && started.elapsed() >= install::TRIAL { prove(root, build).await?; unproven = false; }
                     let mut current = build.clone();
                     current.checked = checked;
                     let waiting = install::trial(root).await.waiting(build);
@@ -744,7 +768,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                             else if matches!(message["status"].as_str(), Some("playing" | "buffering" | "paused")) { player_idle = false; }
                             if message["status"] == "playing" && !played {
                                 played = true;
-                                if on_trial { prove(root, build).await?; on_trial = false; }
+                                if unproven { prove(root, build).await?; unproven = false; }
                             }
                         }
                         idle = !active || player_idle;
@@ -789,7 +813,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         Ok(Outcome::Expired)
                     } else {
                         Ok(Outcome::Crashed {
-                            early: on_trial && early_crash(exit.code(), played, started.elapsed()),
+                            early: early_crash(exit.code(), played, started.elapsed()),
                         })
                     }
                 }
@@ -1052,18 +1076,53 @@ mod tests {
         assert!(!bad_now(&root, &new).await.unwrap());
         assert!(bad_now(&root, &new).await.unwrap());
         assert_eq!(fallback(&root, &new).await.unwrap().digest, old.digest);
-        // A proven build's crashes are never held against it.
-        prove(&root, &old).await.unwrap();
-        assert!(!bad_now(&root, &old).await.unwrap());
-        assert!(!bad_now(&root, &old).await.unwrap());
-        // Proving a build lets the one before it go; with nothing to go back
-        // to, the listener is told to use the built-in player.
+        // The working build stands in. With nothing before it, there is
+        // nothing to go back to.
         install::adopt(&root, &old).await.unwrap();
-        let newer = installed("1.3.10.50");
-        install::adopt(&root, &newer).await.unwrap();
-        assert_eq!(fallback(&root, &newer).await.unwrap().digest, old.digest);
-        prove(&root, &newer).await.unwrap();
-        assert!(fallback(&root, &newer).await.is_none());
+        prove(&root, &old).await.unwrap();
+        assert!(fallback(&root, &old).await.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    /// #1412: a build that played here once, then crashes at every start,
+    /// goes back to the build that worked before it, which proving the
+    /// newer one no longer deletes.
+    #[tokio::test]
+    async fn a_proven_build_that_starts_crashing_falls_back_to_the_one_before() {
+        let root =
+            std::env::temp_dir().join(format!("soloist-proven-test-{}", rand::random::<u64>()));
+        let installed = |name: &str| {
+            let bytes = name.as_bytes();
+            let build = install::Build {
+                version: name.into(),
+                built: install::now() - install::DAY,
+                checked: install::now(),
+                digest: format!("{:x}", Sha256::digest(bytes)),
+            };
+            install::private_dir(build.path(&root).parent().unwrap()).unwrap();
+            std::fs::write(build.path(&root), bytes).unwrap();
+            build
+        };
+        let (old, new) = (installed("1.3.10.42"), installed("1.4.0.7"));
+        install::adopt(&root, &old).await.unwrap();
+        prove(&root, &old).await.unwrap();
+        install::adopt(&root, &new).await.unwrap();
+        prove(&root, &new).await.unwrap();
+        assert_eq!(
+            fallback(&root, &new).await.unwrap().digest,
+            old.digest,
+            "the build before a proven one stays to go back to"
+        );
+        let keep = install::kept(&root, &new).await;
+        assert!(keep.contains(&old.digest), "and on disk");
+        // An odd crash, then a good run: the row starts again.
+        assert!(!bad_now(&root, &new).await.unwrap());
+        assert!(!bad_now(&root, &new).await.unwrap());
+        prove(&root, &new).await.unwrap();
+        assert!(!bad_now(&root, &new).await.unwrap());
+        assert!(!bad_now(&root, &new).await.unwrap());
+        assert!(bad_now(&root, &new).await.unwrap(), "every start crashes");
+        assert!(install::trial(&root).await.is_bad(&new.digest));
+        assert_eq!(fallback(&root, &new).await.unwrap().digest, old.digest);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
