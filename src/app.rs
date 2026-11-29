@@ -705,8 +705,9 @@ pub struct App {
     /// A play request made while the local engine was still connecting; it
     /// starts the moment the engine reports ready.
     queued_play: Option<PlayRequest>,
-    /// Last list sent to local playback. Used for autoplay because librespot
-    /// cannot continue a list without a context URI.
+    /// Last list, or song on its own, sent to local playback: what autoplay
+    /// asks Spotify to follow when it ends with nothing after it (see
+    /// `autoplay_list`).
     local_list: Option<Vec<String>>,
     /// Activated receiver waiting to appear in Spotify's device list.
     pending_transfer_to: Option<(String, Instant)>,
@@ -10739,7 +10740,7 @@ impl App {
                 self.queued_play = None;
                 let mut load = local_load(&request, shuffle);
                 load.repeat = Some(self.local_repeat());
-                self.local_list = load.context_uri.is_none().then(|| load.uris.clone());
+                self.local_list = autoplay_list(&load);
                 let shuffle_after = shuffle && load.shuffle.is_none() && !load.uris.is_empty();
                 self.backend.player(PlayerCommand::Load(load));
                 if shuffle_after {
@@ -15622,7 +15623,22 @@ fn local_load(request: &PlayRequest, shuffle: bool) -> LoadSpec {
     }
 }
 
-/// Returns the final track as the autoplay seed when a plain list ends.
+/// What autoplay follows if a load ends with nothing after it. librespot
+/// cannot continue a plain list, which has no context URI. A song on its
+/// own is a context, and librespot asks Spotify what follows it as it
+/// starts; but it asks once, and when that request fails (#1393: Spotify
+/// answered 502 Bad Gateway every time) the song ends in silence. Its end
+/// asks again, as a list's end does.
+fn autoplay_list(load: &LoadSpec) -> Option<Vec<String>> {
+    match &load.context_uri {
+        None => Some(load.uris.clone()),
+        Some(uri) if uri.starts_with("spotify:track:") => Some(vec![uri.clone()]),
+        Some(_) => None,
+    }
+}
+
+/// Returns the final track as the autoplay seed when a plain list, or a
+/// song on its own, ends.
 fn autoplay_seed(
     list: Option<&[String]>,
     autoplay: bool,
@@ -35307,6 +35323,64 @@ mod tests {
             ..stopped.clone()
         };
         assert_eq!(autoplay_seed(Some(&list), true, &playing, &dropped), None);
+    }
+
+    /// #1393: a song on its own whose autoplay request failed as it started
+    /// ends with nothing after it; its end asks Spotify again. A playlist
+    /// or album carries on by itself, so it is never seeded.
+    #[test]
+    fn a_song_on_its_own_that_ends_in_silence_seeds_autoplay() {
+        let one = local_load(
+            &PlayRequest::tracks(vec!["spotify:track:last".into()]),
+            false,
+        );
+        let list = autoplay_list(&one);
+        assert_eq!(
+            list.as_deref(),
+            Some(&["spotify:track:last".to_string()][..])
+        );
+        let track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:last".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        let playing = LocalState {
+            playback: Playback::Playing,
+            track: track.clone(),
+            position_ms: 198_500,
+            connected: true,
+            ..LocalState::default()
+        };
+        let stopped = LocalState {
+            playback: Playback::Stopped,
+            track,
+            connected: true,
+            ..LocalState::default()
+        };
+        assert_eq!(
+            autoplay_seed(list.as_deref(), true, &playing, &stopped).as_deref(),
+            Some("spotify:track:last")
+        );
+        assert_eq!(
+            autoplay_seed(list.as_deref(), false, &playing, &stopped),
+            None
+        );
+        let tracks = local_load(
+            &PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()]),
+            false,
+        );
+        assert_eq!(autoplay_list(&tracks), Some(tracks.uris.clone()));
+        for context in [
+            "spotify:playlist:p",
+            "spotify:album:a",
+            "spotify:station:track:t",
+        ] {
+            let load = LoadSpec {
+                context_uri: Some(context.into()),
+                ..LoadSpec::default()
+            };
+            assert_eq!(autoplay_list(&load), None, "{context}");
+        }
     }
 
     fn snapshot_at(percent: u8) -> LocalState {
