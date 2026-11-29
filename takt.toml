@@ -1,11 +1,5 @@
 # Takt (takt.now) runs this repository's heavy jobs on whichever machine
-# fits. Each job starts from a clean snapshot of the checkout, which mise
-# must trust before its cargo shim works there; prepare then fetches the
-# crates once per lockfile and toolchain. Linux-only checks (PipeWire,
-# Wayland) ask for `--feature linux`, macOS ones for `--feature darwin`,
-# and the Nix package build for `--feature nix` where a machine has it.
-requires = ["cargo"]
-
-[prepare]
-command = "mise trust --yes --quiet . 2>/dev/null; cargo fetch --locked"
-inputs = ["Cargo.lock", "rust-toolchain.toml", "mise.toml"]
+# fits, from a clean snapshot of the checkout. Linux jobs run in the
+# container the root Dockerfile describes (CI's packages, the pinned
+# toolchain and cargo-xwin), so any Linux machine can build and test;
+# macOS jobs (`--feature darwin`) run on the Mac itself.
