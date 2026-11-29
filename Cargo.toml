@@ -326,19 +326,21 @@ opt-level = 0
 # forwarded to egui, and no Windows drop shadow around transparent
 # undecorated windows such as the skins (emilk/egui#8834), and Windows
 # frames paced with DwmFlush instead of a vsync swap, so NVIDIA cannot show
-# a frame of only the clear colour (emilk/egui#8900, #656). Every egui
+# a frame of only the clear colour (emilk/egui#8900, #656), and a Wayland
+# connection the compositor closed reported as an error instead of a glutin
+# panic (emilk/egui#8969, #1067). Every egui
 # crate comes from the same revision so they share one emath and epaint.
 # Drop this once egui releases these changes.
-ecolor = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-eframe = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-egui = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-egui-wgpu = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-emath = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-epaint = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+ecolor = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+eframe = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui-wgpu = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_extras = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+emath = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+epaint = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
 # crmne/winit apps-0.30, shared with the same apps: winit 0.30.13 plus Wayland
 # `Occluded` for the xdg-shell suspended state with commits on the app's behalf
 # while it isn't presenting (rust-windowing/winit#4709, #4710), macOS Quit
@@ -351,10 +353,15 @@ epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "06da5ee2b
 # read on the existing data device, and file drag and drop on
 # Wayland through the one data device egui's
 # clipboard also uses, since Hyprland gives the clipboard and drags only to an
-# app's first data device (#614). eframe from the fork above calls the
+# app's first data device (#614), outputs and seats added while no window is
+# open bound only after a round trip, so one removed meanwhile cannot close
+# the connection (rust-windowing/winit#4867, #1067), macOS redraws held while
+# a scale factor change is queued after a display goes away (#758), and
+# Windows windows kept at their minimum size when the system moves them off
+# a removed monitor (winit#4868, #704). eframe from the fork above calls the
 # Occluded API and shares that device. Move both forks together with the
 # other apps.
-winit = { git = "https://github.com/crmne/winit", rev = "59ebfb727b8c83fcd28f8ca59c3733e32b4b4e9b" }
+winit = { git = "https://github.com/crmne/winit", rev = "e85070917e34c420b6273785820a9e29ca10dae1" }
 # crmne/cpal: cpal 0.18.2 with stream names and roles for PipeWire and
 # PulseAudio (RustAudio/cpal#1409), which fastframe-audio 0.14 uses to name
 # Spotifast in volume mixers. rodio 0.21 gets cpal from crates.io; patching
