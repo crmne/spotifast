@@ -6,6 +6,7 @@ mod owned;
 #[cfg(target_os = "linux")]
 mod priority;
 mod protocol;
+pub mod quality;
 mod redact;
 mod volume;
 use crate::{
@@ -161,6 +162,7 @@ pub enum Update {
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
     RolledBack,
+    Stream(Option<quality::Stream>),
     Registered,
 }
 pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
@@ -830,6 +832,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     exit_guard::watch(None);
     drop(bridge);
     notify(Update::Audio(false));
+    notify(Update::Stream(None));
     result
 }
 
@@ -1002,6 +1005,7 @@ async fn copy_output(
 ) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let mut lines = tokio::io::BufReader::new(stream).lines();
+    let mut reader = quality::Reader::default();
     let mut registered = false;
     while let Ok(Some(line)) = lines.next_line().await {
         let line = plain(&line);
@@ -1011,6 +1015,9 @@ async fn copy_output(
         if !registered && line.contains(REGISTERED_LINE) {
             registered = true;
             (watch.notify)(Update::Registered);
+        }
+        if let Some(stream) = reader.line(&line) {
+            (watch.notify)(Update::Stream(Some(stream)));
         }
         let line = format!("{}\n", redaction.line(&line));
         let mut file = file.lock().await;
@@ -1120,7 +1127,11 @@ mod tests {
                   \x1b[32mapi: websocket server listening on 127.0.0.1:50389\x1b[0m\n\
                   logged in as listener\n\
                   websocket: received message with ident: hm://connect-state/v1/cluster\n\
-                  websocket: received message with ident: hm://connect-state/v1/cluster\n",
+                  websocket: received message with ident: hm://connect-state/v1/cluster\n\
+                  \ttrack_uri: spotify:track:a\n\
+                  \tcodec: flac\n\
+                  \tbitrate: 1400000 bits/s\n\
+                  \tsample rate: 44100 Hz\n",
             )
             .await
             .unwrap();
@@ -1139,6 +1150,10 @@ mod tests {
             .filter(|update| matches!(update, Update::Registered))
             .count();
         assert_eq!(registered, 1, "registration is reported once");
+        assert!(updates.iter().any(|update| matches!(
+            update,
+            Update::Stream(Some(stream)) if stream.uri == "spotify:track:a" && stream.codec == "flac"
+        )));
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]

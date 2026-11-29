@@ -1122,6 +1122,91 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleFriendsPanel);
     }
+    stream_badge(app, ui, now, transport_right);
+}
+
+fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
+    let Some(stream) = now.and_then(|now| app.soloist_stream(&now.uri)) else {
+        return;
+    };
+    let palette = app.palette;
+    let colour = if stream.lossless() {
+        palette.accent
+    } else {
+        palette.secondary
+    };
+    let font = theme::semibold(12.0);
+    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
+    let padding = vec2(6.0, 2.0);
+    let size = galley.size() + padding * 2.0;
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
+    if left - transport_right < TRANSPORT_GAP {
+        return;
+    }
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, colour),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, colour);
+    response.on_hover_text(stream_detail(app.locale, stream));
+}
+
+fn stream_detail(locale: crate::i18n::Locale, stream: &crate::soloist::quality::Stream) -> String {
+    let mut lines = vec![format!(
+        "{}: {}",
+        gettext(locale, "Format"),
+        if stream.lossless() {
+            format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
+        } else {
+            stream.codec_name()
+        }
+    )];
+    if let Some(bits) = stream.bit_depth() {
+        lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
+    }
+    lines.push(format!(
+        "{}: {} kHz",
+        gettext(locale, "Sample rate"),
+        stream.khz()
+    ));
+    if stream.average_bitrate > 0 {
+        lines.push(format!(
+            "{}: {} kbps",
+            gettext(locale, "Bitrate"),
+            stream.kbps()
+        ));
+    }
+    if stream.bitrate > 0 {
+        lines.push(format!(
+            "{}: {} kbps",
+            gettext(locale, "Quality tier"),
+            stream.bitrate / 1000
+        ));
+    }
+    if !stream.sample_format.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            gettext(locale, "Decoded as"),
+            stream.sample_format
+        ));
+    }
+    if !stream.output.is_empty() {
+        lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
+    }
+    let normalization = match stream.gain_db {
+        Some(gain) => format!("{} ({gain:+.1} dB)", stream.normalization),
+        None if stream.normalization.is_empty() => gettext(locale, "On").into_owned(),
+        None => stream.normalization.clone(),
+    };
+    lines.push(format!(
+        "{}: {normalization}",
+        gettext(locale, "Normalization")
+    ));
+    lines.join("\n")
 }
 
 #[cfg(test)]

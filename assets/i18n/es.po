@@ -4295,6 +4295,46 @@ msgstr ""
 "PC o máquina virtual no lo ofrece. Instala el controlador gráfico o activa "
 "la aceleración por GPU de la máquina virtual. ¿Abrir {url} para saber más?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Formato"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "sin pérdida"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Profundidad de bits"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Frecuencia de muestreo"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Tasa de bits"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Nivel de calidad"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Decodificado como"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Salida"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "Activado"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Normalización"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Si no, se instalará la próxima vez que se inicie Spotifast."
 

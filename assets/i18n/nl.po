@@ -4289,6 +4289,46 @@ msgstr ""
 "stuurprogramma of zet GPU-versnelling aan voor de virtuele machine. {url} "
 "openen voor meer informatie?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Formaat"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "verliesvrij"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Bitdiepte"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Samplefrequentie"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Bitrate"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Kwaliteitsniveau"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Gedecodeerd als"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Uitvoer"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "Aan"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Normalisatie"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""
 #~ "Anders wordt de update geïnstalleerd wanneer Spotifast de volgende keer "

@@ -4296,6 +4296,46 @@ msgstr ""
 "oppure attiva l’accelerazione GPU della macchina virtuale. Aprire {url} per "
 "saperne di più?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Formato"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "senza perdita"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Profondità di bit"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Frequenza di campionamento"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Bitrate"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Livello di qualità"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Decodificato come"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Uscita"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "Attivato"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Normalizzazione"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Altrimenti si installa al prossimo avvio di Spotifast."
 

@@ -4123,6 +4123,46 @@ msgstr ""
 "有提供。请安装显卡驱动程序，或为虚拟机开启 GPU 加速。要打开 {url} 了解更多"
 "吗？"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "格式"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "无损"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "位深度"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "采样率"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "比特率"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "音质等级"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "解码为"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "输出"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "开启"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "音量均衡"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "否则会在下次启动 Spotifast 时安装。"
 

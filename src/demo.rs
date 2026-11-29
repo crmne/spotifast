@@ -1317,6 +1317,21 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     "soloist-bad-build" => Status::Failed(Failure::BadBuild),
                     _ => Status::Off,
                 };
+                if surface == "soloist-playing"
+                    && let Some(now) = app.now_playing()
+                {
+                    app.soloist_streams.push(crate::soloist::quality::Stream {
+                        uri: now.uri,
+                        codec: "flac".into(),
+                        bitrate: 1_400_000,
+                        average_bitrate: 1_655_066,
+                        sample_rate: 44_100,
+                        sample_format: "32-bit-float-pcm".into(),
+                        output: "32-bit-float-pcm, 44100 Hz".into(),
+                        normalization: "album".into(),
+                        gain_db: Some(-4.7),
+                    });
+                }
             }
             "prerelease-light-artwork" => {
                 for page in app.album_pages.values_mut() {

@@ -4083,3 +4083,43 @@ msgid ""
 "virtual machine does not provide one. Install the graphics driver, or turn "
 "on GPU acceleration for the virtual machine. Open {url} to read more?"
 msgstr ""
+
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr ""
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr ""
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr ""
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr ""
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr ""
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr ""
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr ""
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr ""
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr ""
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr ""

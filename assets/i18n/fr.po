@@ -4329,6 +4329,46 @@ msgstr ""
 "graphique ou activez l’accélération GPU de la machine virtuelle. Ouvrir "
 "{url} pour en savoir plus ?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Format"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "sans perte"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Profondeur de bits"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Fréquence d'échantillonnage"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Débit"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Niveau de qualité"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Décodé en"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Sortie"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "Activé"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Normalisation"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Sinon, elle s’installera au prochain démarrage de Spotifast."
 

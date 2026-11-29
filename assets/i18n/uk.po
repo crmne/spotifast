@@ -4319,6 +4319,46 @@ msgstr ""
 "драйвер або увімкніть GPU-прискорення для віртуальної машини. Відкрити "
 "{url}, щоб дізнатися більше?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Формат"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "без втрат"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Розрядність"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Частота дискретизації"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Бітрейт"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Рівень якості"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Декодовано як"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Вихід"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "Увімкнено"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Нормалізація"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Інакше оновлення встановиться під час наступного запуску Spotifast."
 
