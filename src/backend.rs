@@ -63,9 +63,10 @@ pub const PLAYLIST_PAGE_SIZE: u32 = 50;
 const RECONNECT_WINDOW: Duration = Duration::from_secs(600);
 const RECONNECT_LIMIT: usize = 6;
 /// Stalled playback reconnects its session at most this often in
-/// `RECONNECT_WINDOW` (#999). After that the player is left to give up on
-/// the song as librespot does, rather than reconnecting for a network that
-/// is only slow.
+/// `RECONNECT_WINDOW` (#999), counting only reconnects after which the song
+/// did not play again. After that the player is left to give up on the
+/// song as librespot does, rather than reconnecting for a network that is
+/// only slow.
 const STALL_RECOVERY_LIMIT: usize = 3;
 /// How long a session ended for stalled playback has to notice it ended. A
 /// session stuck on a request through the dead connection may not notice
@@ -1974,8 +1975,12 @@ struct Worker {
     /// The player of an engine whose session dropped, still playing what it
     /// had fetched, for the next engine to carry on with (#268).
     kept_player: Option<KeptPlayer>,
-    /// When stalled playback last reconnected its session (#999).
+    /// When stalled playback last reconnected its session without the
+    /// song playing again afterwards (#999).
     stall_recoveries: Vec<Instant>,
+    /// The reconnect under way is a stall recovery, whose pickup decides
+    /// whether it counts.
+    stall_pickup: bool,
     network_reachable: bool,
     waiting_for_network: bool,
     engine_attempt: u64,
@@ -2082,6 +2087,7 @@ impl Worker {
             resume_verify: None,
             kept_player: None,
             stall_recoveries: Vec::new(),
+            stall_pickup: false,
             network_reachable: true,
             waiting_for_network: false,
             engine_attempt: 0,
@@ -3810,6 +3816,7 @@ impl Worker {
             self.stall_recoveries.len()
         );
         engine.end_stalled_session();
+        self.stall_pickup = true;
         let attempt = self.engine_attempt;
         let commands = self.commands.clone();
         tokio::spawn(async move {
@@ -4484,10 +4491,16 @@ impl Worker {
             // Playback resumed or another track started. A song the player
             // carried through the reconnect still needs picking up, and a
             // stalled one loading again still needs to start.
+            if attempts > 0 && std::mem::take(&mut self.stall_pickup) {
+                // The recovery worked: it does not count against the next.
+                self.stall_recoveries.pop();
+            }
             return;
         }
         if attempts >= 3 {
             log::warn!("gave up picking playback up again after {attempts} tries");
+            self.stall_pickup = false;
+            engine.abandon_reload();
             return;
         }
         log::info!(
