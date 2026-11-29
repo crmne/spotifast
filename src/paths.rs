@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// the single-instance files a running installed copy holds locked and the
 /// logs of its runs.
 const FOLDERS: fastframe_dirs::App = fastframe_dirs::App {
-    not_copied: &["instance", "spotifast.log", "panic.log"],
+    not_copied: &["instance", "spotifast.log", "spotifast.1.log", "panic.log"],
     ..fastframe_dirs::App::new("spotifast", "me", "paolino", "spotifast")
 };
 
