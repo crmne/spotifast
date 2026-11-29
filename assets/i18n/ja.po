@@ -4267,6 +4267,46 @@ msgstr ""
 "するか、仮想マシンの GPU アクセラレーションを有効にしてください。詳しくは "
 "{url} を開きますか？"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "フォーマット"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "ロスレス"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "ビット深度"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "サンプルレート"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "ビットレート"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "音質ランク"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "デコード形式"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "出力"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "オン"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "音量の均一化"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""
 #~ "今再起動しない場合は、次に Spotifast を起動したときにインストールされま"

@@ -4259,6 +4259,46 @@ msgstr ""
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Format"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "förlustfri"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Bitdjup"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Samplingsfrekvens"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Bithastighet"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Kvalitetsnivå"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Avkodat som"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Utgång"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "På"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Normalisering"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Annars installeras den nästa gång Spotifast startar."
 

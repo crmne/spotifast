@@ -4282,6 +4282,46 @@ msgstr ""
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
 
+#: src/ui/player_bar.rs:1161
+msgid "Format"
+msgstr "Biçim"
+
+#: src/ui/player_bar.rs:1163
+msgid "lossless"
+msgstr "kayıpsız"
+
+#: src/ui/player_bar.rs:1169
+msgid "Bit depth"
+msgstr "Bit derinliği"
+
+#: src/ui/player_bar.rs:1173
+msgid "Sample rate"
+msgstr "Örnekleme hızı"
+
+#: src/ui/player_bar.rs:1179
+msgid "Bitrate"
+msgstr "Bit hızı"
+
+#: src/ui/player_bar.rs:1186
+msgid "Quality tier"
+msgstr "Kalite seviyesi"
+
+#: src/ui/player_bar.rs:1193
+msgid "Decoded as"
+msgstr "Çözüldüğü biçim"
+
+#: src/ui/player_bar.rs:1198
+msgid "Output"
+msgstr "Çıkış"
+
+#: src/ui/player_bar.rs:1202
+msgid "On"
+msgstr "Açık"
+
+#: src/ui/player_bar.rs:1207
+msgid "Normalization"
+msgstr "Normalleştirme"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Aksi halde Spotifast bir sonraki açılışta yüklenir."
 
