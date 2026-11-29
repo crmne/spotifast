@@ -229,7 +229,19 @@ Pausing or playing during the reconnect works on that song. A song that runs
 out of fetched audio, or the next song, which needs a new audio key, waits
 for the new session. The song plays on through failed reconnection attempts
 that are retried; choosing something else, changing audio settings, signing
-out, or a reconnection that gives up stops it.
+out, or a reconnection that gives up stops it. A song that was loading when
+the session dropped is not reported as unavailable: the new session loads
+it.
+
+A connection can also die without the session noticing, for example when a
+VPN comes up or the computer moves to another network: the song's audio
+stops arriving, and so does a song chosen next. When the player has said
+nothing for 5 seconds while a song plays or loads, Spotifast takes the
+connection for stalled. The song holds where its audio got to, shown
+loading, the session is ended as if it had dropped, and the replacement
+session loads the same song again from that point, with the same queue
+(#999). This happens at most three times in ten minutes; after that, a
+song whose audio does not arrive is skipped as before.
 
 ## What the client stores
 
