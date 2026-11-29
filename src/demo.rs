@@ -14890,6 +14890,44 @@ mod tests {
         }
 
         #[test]
+        fn bottom_cover_chevron_opens_the_side_player() {
+            let (ctx, mut app) = accessible_app("side-player-cover-chevron");
+            let size = egui::vec2(760.0, 520.0);
+            let page = app.page().clone();
+
+            for (library_visible, artwork_expanded) in [(true, false), (false, true)] {
+                app.apply(Action::ClosePlayerPanel, &ctx);
+                app.settings.sidebar_visible = library_visible;
+                app.settings.art_expanded = artwork_expanded;
+                draw(&ctx, &mut app, size, vec![]);
+                let cover = ctx
+                    .read_response(egui::Id::new("now-playing-cover"))
+                    .expect("bottom cover")
+                    .rect;
+                draw(
+                    &ctx,
+                    &mut app,
+                    size,
+                    vec![egui::Event::PointerMoved(cover.center())],
+                );
+                let chevron = ctx
+                    .read_response(egui::Id::new("now-playing-art-expand"))
+                    .expect("chevron on the bottom cover");
+                assert!(cover.contains_rect(chevron.rect));
+                draw(
+                    &ctx,
+                    &mut app,
+                    size,
+                    pointer_click(chevron.rect.center(), egui::PointerButton::Primary),
+                );
+                assert_eq!(app.player_panel_tab(), Some(PlayerPanelTab::NowPlaying));
+                assert_eq!(app.page(), &page);
+                assert_eq!(app.settings.art_expanded, artwork_expanded);
+            }
+            app.backend.shutdown();
+        }
+
+        #[test]
         fn side_player_saved_heart_opens_playlists_and_keeps_the_song_saved() {
             let (ctx, mut app) = accessible_app("side-player-liked-menu");
             app.apply(

@@ -231,8 +231,9 @@ stay until the new list arrives.
 
 ## Now playing
 
-The **Now playing** button in the bottom bar, or `N`, opens the side player.
-Its top row switches between **Now playing**, **Queue**, **Lyrics** and
+Hover over the cover in the bottom bar and click the upward chevron to open
+the side player in **Now playing**. The **Now playing** button and `N` also
+open it. Its top row switches between **Now playing**, **Queue**, **Lyrics** and
 **Listening activity**. Playback controls stay at the bottom while the section
 above them scrolls: shuffle, previous, play or pause, next, repeat, playback
 position, volume, mute and devices. A compact cover, title, artists and heart

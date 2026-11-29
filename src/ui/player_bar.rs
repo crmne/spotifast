@@ -4,7 +4,7 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, Vec2, 
 
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
-use crate::model::{Action, DragTrack, Page};
+use crate::model::{Action, DragTrack, Page, PlayerPanelTab};
 use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
@@ -657,17 +657,19 @@ pub(super) fn now_playing_block(
         } else {
             egui::CursorIcon::Default
         });
-    // Hovering the cover offers to dock the art large at the sidebar's
-    // bottom, the way Spotify expands it. (#92)
+    // In the main bottom bar, the chevron moves playback controls to the
+    // side player, where Now playing already shows the large cover.
+    let opens_side_player = matches!(surface, Surface::Bar) && !app.immersive();
     let art_available = now.art_url.is_some() || now.art_small.is_some();
     let expand_rect = Rect::from_center_size(
         pos2(cover_rect.right() - 10.0, cover_rect.top() + 10.0),
         Vec2::splat(18.0),
     );
-    let offer_expand = art_available
-        && !app.settings.art_expanded
-        && app.settings.sidebar_visible
-        && !app.show_now_playing_panel;
+    let offer_expand = opens_side_player
+        || (art_available
+            && !app.settings.art_expanded
+            && app.settings.sidebar_visible
+            && !app.show_now_playing_panel);
     let over_expand = offer_expand && ui.rect_contains_pointer(expand_rect);
     if cover_response.clicked() && !over_expand {
         if let Some(id) = &now.album_id {
@@ -679,7 +681,7 @@ pub(super) fn now_playing_block(
     if offer_expand && (cover_response.hovered() || over_expand) {
         let expand = ui.interact(
             expand_rect,
-            egui::Id::new("now-playing-art-expand"),
+            surface.id("now-playing-art-expand"),
             Sense::click(),
         );
         ui.painter()
@@ -688,7 +690,16 @@ pub(super) fn now_playing_block(
             ui,
             Rect::from_center_size(expand_rect.center(), Vec2::splat(12.0)),
         );
-        if expand.clicked() {
+        if opens_side_player {
+            let label = gettext(app.locale, "Now playing");
+            expand.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
+            });
+            if expand.on_hover_text(label).clicked() {
+                app.actions
+                    .push(Action::SelectPlayerPanelTab(PlayerPanelTab::NowPlaying));
+            }
+        } else if expand.clicked() {
             app.settings.art_expanded = true;
             app.actions.push(Action::SettingsChanged);
         }

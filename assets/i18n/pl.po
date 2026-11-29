@@ -165,7 +165,7 @@ msgstr "Brak wyników."
 msgid "Sort by recently played"
 msgstr "Sortuj według ostatnio odtwarzanych"
 
-#: src/ui/sidebar.rs:2078 src/ui/player_bar.rs:1031 src/ui/widgets.rs:1478
+#: src/ui/sidebar.rs:2078 src/ui/player_bar.rs:1042 src/ui/widgets.rs:1478
 #: src/ui/artist.rs:544 src/ui/collection.rs:373 src/ui/new_releases.rs:117
 #: src/ui/prerelease.rs:365 src/ui/search.rs:421 src/ui/show.rs:390
 msgid "Play"
@@ -227,7 +227,7 @@ msgstr "{name}, folder, zwinięty"
 msgid "{name}, folder, expanded"
 msgstr "{name}, folder, rozwinięty"
 
-#: src/ui/player_bar.rs:220 src/ui/player_bar.rs:1432
+#: src/ui/player_bar.rs:220 src/ui/player_bar.rs:1443
 msgid "Click to change the visualizer"
 msgstr "Kliknij, aby zmienić wizualizację"
 
@@ -240,101 +240,102 @@ msgstr "Nic nie jest odtwarzane"
 msgid "Pick a song, album, or playlist"
 msgstr "Wybierz utwór, album lub playlistę"
 
-#: src/ui/player_bar.rs:817 src/ui/widgets.rs:784
+#: src/ui/player_bar.rs:694 src/ui/player_bar.rs:1289 src/ui/player_panel.rs:86
+#: src/ui/queue.rs:368
+msgid "Now playing"
+msgstr "Teraz odtwarzane"
+
+#: src/ui/player_bar.rs:828 src/ui/widgets.rs:784
 msgid "Add to playlist"
 msgstr "Dodaj do playlisty"
 
-#: src/ui/player_bar.rs:824 src/ui/widgets.rs:749 src/ui/widgets.rs:1248
+#: src/ui/player_bar.rs:835 src/ui/widgets.rs:749 src/ui/widgets.rs:1248
 #: src/ui/widgets.rs:2282
 msgid "Save to Liked Songs"
 msgstr "Zapisz w Polubionych utworach"
 
-#: src/ui/player_bar.rs:877 src/ui/dialogs.rs:196
+#: src/ui/player_bar.rs:888 src/ui/dialogs.rs:196
 msgid "Done"
 msgstr "Gotowe"
 
-#: src/ui/player_bar.rs:971 src/ui/player_bar.rs:978 src/ui/collection.rs:427
+#: src/ui/player_bar.rs:982 src/ui/player_bar.rs:989 src/ui/collection.rs:427
 #: src/ui/new_releases.rs:146
 msgid "Shuffle"
 msgstr "Odtwarzanie losowe"
 
-#: src/ui/player_bar.rs:992
+#: src/ui/player_bar.rs:1003
 msgid "Previous"
 msgstr "Poprzedni"
 
-#: src/ui/player_bar.rs:1007 src/ui/lyrics.rs:516 src/ui/widgets.rs:3109
+#: src/ui/player_bar.rs:1018 src/ui/lyrics.rs:516 src/ui/widgets.rs:3109
 #: src/ui/widgets.rs:3183 src/ui/widgets.rs:3211 src/app.rs:15949
 #: src/ui/collection.rs:997
 msgid "Loading…"
 msgstr "Wczytywanie…"
 
-#: src/ui/player_bar.rs:1029 src/ui/friends.rs:153 src/ui/collection.rs:371
+#: src/ui/player_bar.rs:1040 src/ui/friends.rs:153 src/ui/collection.rs:371
 msgid "Pause"
 msgstr "Wstrzymaj"
 
-#: src/ui/player_bar.rs:1047
+#: src/ui/player_bar.rs:1058
 msgid "Next"
 msgstr "Następny"
 
-#: src/ui/player_bar.rs:1055
+#: src/ui/player_bar.rs:1066
 msgid "Repeat"
 msgstr "Powtarzaj"
 
-#: src/ui/player_bar.rs:1059
+#: src/ui/player_bar.rs:1070
 msgid "Repeat one"
 msgstr "Powtarzaj jeden utwór"
 
-#: src/ui/player_bar.rs:1064
+#: src/ui/player_bar.rs:1075
 msgid "Repeat off"
 msgstr "Wyłącz powtarzanie"
 
-#: src/ui/player_bar.rs:1158
+#: src/ui/player_bar.rs:1169
 msgid "Playback position (%)"
 msgstr "Pozycja odtwarzania (%)"
 
-#: src/ui/player_bar.rs:1207 src/ui/lyrics.rs:944
+#: src/ui/player_bar.rs:1218 src/ui/lyrics.rs:944
 msgid "Leave full screen (Esc)"
 msgstr "Wyjdź z pełnego ekranu (Esc)"
 
-#: src/ui/player_bar.rs:1209 src/ui/player_panel.rs:159 src/ui/keys.rs:313
+#: src/ui/player_bar.rs:1220 src/ui/player_panel.rs:159 src/ui/keys.rs:313
 msgid "Full screen lyrics"
 msgstr "Tekst na pełnym ekranie"
 
-#: src/ui/player_bar.rs:1231 src/ui/player_panel.rs:91 src/ui/queue.rs:23
+#: src/ui/player_bar.rs:1242 src/ui/player_panel.rs:91 src/ui/queue.rs:23
 #: src/ui/queue.rs:53 src/ui/queue.rs:183
 msgid "Queue"
 msgstr "Kolejka"
 
-#: src/ui/player_bar.rs:1257 src/ui/player_panel.rs:96 src/ui/lyrics.rs:86
+#: src/ui/player_bar.rs:1268 src/ui/player_panel.rs:96 src/ui/lyrics.rs:86
 #: src/ui/lyrics.rs:933
 msgid "Lyrics"
 msgstr "Tekst"
 
-#: src/ui/player_bar.rs:1278 src/ui/player_panel.rs:86 src/ui/queue.rs:368
-msgid "Now playing"
-msgstr "Teraz odtwarzane"
-
-#: src/ui/player_bar.rs:1297 src/ui/player_panel.rs:101 src/ui/friends.rs:24
+#: src/ui/player_bar.rs:1308 src/ui/player_panel.rs:101 src/ui/friends.rs:24
 msgid "Listening activity"
 msgstr "Aktywność słuchania"
 
-#: src/ui/player_bar.rs:1329
+#: src/ui/player_bar.rs:1340
 msgid "Volume (%)"
 msgstr "Głośność (%)"
 
-#: src/ui/player_bar.rs:1359
+#: src/ui/player_bar.rs:1370
 msgid "Unmute"
 msgstr "Włącz dźwięk"
 
-#: src/ui/player_bar.rs:1361
+#: src/ui/player_bar.rs:1372
 msgid "Mute"
 msgstr "Wycisz"
 
-#: src/ui/player_bar.rs:1377
+#: src/ui/player_bar.rs:1388
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Głośności tego urządzenia nie można zmienić w Spotifast"
 
-#: src/ui/player_bar.rs:1400 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1411 src/ui/devices.rs:401
 msgid "Connect to a device"
 msgstr "Połącz z urządzeniem"
 
