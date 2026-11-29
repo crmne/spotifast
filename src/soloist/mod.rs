@@ -536,13 +536,29 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     }
     let (builds, account) = (root.to_owned(), data.to_owned());
     let _ = tokio::task::spawn_blocking(move || reclaim(&builds, &account)).await;
-    let bridge = audio::Bridge::open(audio_config.clone(), output_volume.clone()).await;
+    // PipeWire can run beside PulseAudio with no audio of its own (#1217).
+    #[cfg(target_os = "linux")]
+    let server = audio::Server::probe().await;
+    #[cfg(target_os = "linux")]
+    let routes = server.routes();
+    #[cfg(not(target_os = "linux"))]
+    let routes = true;
+    let bridge = if routes {
+        audio::Bridge::open(audio_config.clone(), output_volume.clone()).await
+    } else {
+        None
+    };
     let mut command = tokio::process::Command::new(build.path(root));
     #[cfg(target_os = "linux")]
     if let Some(bridge) = &bridge {
         command.args(["--pipewire-device", &bridge.name]);
         let props = std::env::var("PIPEWIRE_PROPS").unwrap_or_default();
         command.env("PIPEWIRE_PROPS", audio::child_props(&props));
+    }
+    #[cfg(target_os = "linux")]
+    if server.hides_from_child() {
+        log::info!("PipeWire plays no audio here, so Soloist uses its ordinary output");
+        command.env("PIPEWIRE_REMOTE", audio::NO_PIPEWIRE);
     }
     command
         .args([

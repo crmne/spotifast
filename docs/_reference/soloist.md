@@ -229,8 +229,11 @@ needs no extra command-line tools, virtual audio driver, or persistent audio
 configuration. The private input is not a default device or a system-wide
 filter. No microphone or system mix is captured, and samples are never saved
 to disk. Pausing clears buffered samples; closing Soloist removes the route.
-If PipeWire is unavailable at startup, Soloist uses its ordinary output and
-EQ and visualizer controls stay hidden. A route that fails during playback
+If PipeWire is unavailable at startup, or runs without any sound card or
+output of its own (beside PulseAudio, for screen sharing and cameras), Soloist
+uses its ordinary output and EQ and visualizer controls stay hidden. In the
+second case Spotifast keeps Soloist off PipeWire, which would otherwise take
+its audio where nothing plays it. A route that fails during playback
 does not stop the player: Spotifast rebuilds the route up to three times while
 Soloist keeps running, and restarts the player as described under Setup only
 if that does not work. Only Soloist's own audio reaches the EQ, the visualizers

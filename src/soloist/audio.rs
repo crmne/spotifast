@@ -371,6 +371,43 @@ impl Bridge {
     }
 }
 
+/// What the PipeWire Spotifast reaches does with audio.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Server {
+    /// It plays audio, or didn't say: the private route goes through it.
+    Audio,
+    /// It runs, but without a sink or a sound card: PulseAudio or another
+    /// server plays the audio, and anything sent to PipeWire is lost.
+    Silent,
+    /// Nothing answers, so Soloist can't reach it either.
+    Absent,
+}
+#[cfg(target_os = "linux")]
+impl Server {
+    /// Asks PipeWire, off the async runtime: it takes a round trip, and a
+    /// second if it has no output yet.
+    pub async fn probe() -> Self {
+        tokio::task::spawn_blocking(pipewire::probe)
+            .await
+            .unwrap_or(Self::Audio)
+    }
+    /// Whether Soloist's private route can be heard through it.
+    pub fn routes(self) -> bool {
+        self == Self::Audio
+    }
+    /// Whether Soloist must be kept off it. Soloist plays through PipeWire
+    /// whenever it can connect, whatever plays the audio, so a silent one
+    /// would swallow it; unreachable, Soloist takes its ordinary output.
+    pub fn hides_from_child(self) -> bool {
+        self == Self::Silent
+    }
+}
+/// A PipeWire remote nothing listens on, which Soloist's library fails to
+/// reach, so it falls back to PulseAudio.
+#[cfg(target_os = "linux")]
+pub const NO_PIPEWIRE: &str = "spotifast-no-pipewire";
+
 /// The stream properties Soloist runs with, added to any the user set.
 ///
 /// Only this child's stream stays at unity: its documented volume events
@@ -443,6 +480,19 @@ mod tests {
 
     /// The route is rebuilt under Soloist's running stream, which must wait
     /// for it rather than be destroyed or fall back to a speaker.
+    /// Only a PipeWire that plays audio carries the route, and only one that
+    /// runs without playing any is kept from Soloist (#1217).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soloist_is_routed_through_pipewire_only_when_it_plays_audio() {
+        assert!(Server::Audio.routes());
+        assert!(!Server::Audio.hides_from_child());
+        assert!(!Server::Silent.routes());
+        assert!(Server::Silent.hides_from_child());
+        assert!(!Server::Absent.routes());
+        assert!(!Server::Absent.hides_from_child());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn soloist_s_stream_waits_for_a_rebuilt_route_and_keeps_the_user_s_props() {
@@ -600,6 +650,12 @@ mod pipewire {
     /// to time out, about 40 s (#1265); it is gone by itself within
     /// milliseconds. The input stays silent meanwhile either way.
     const FOREIGN_GRACE: Duration = Duration::from_secs(1);
+    /// How long a PipeWire without any audio output gets to show one, for a
+    /// session manager still bringing the devices up.
+    const AUDIO_SETTLE: Duration = Duration::from_secs(1);
+    /// How long a PipeWire that doesn't answer gets before it is taken to be
+    /// the audio server, as it was before it was asked.
+    const PROBE_LIMIT: Duration = Duration::from_secs(3);
     /// How many timer ticks the streams may refuse to change state.
     const ACTIVATE_TRIES: u32 = 20;
 
@@ -700,6 +756,97 @@ mod pipewire {
                     now.duration_since(since) >= FOREIGN_GRACE && self.removed.insert(*link)
                 })
                 .collect()
+        }
+    }
+
+    /// Whether a registry object shows PipeWire playing audio: a sink, or a
+    /// sound card it manages, though its sinks may not be up yet. Soloist's
+    /// private inputs, ours or another Spotifast's, are not outputs.
+    fn plays_audio(kind: &pw::types::ObjectType, class: &str, name: &str) -> bool {
+        match kind {
+            pw::types::ObjectType::Node => {
+                matches!(class, "Audio/Sink" | "Audio/Duplex")
+                    && !name.starts_with("spotifast.soloist.")
+            }
+            pw::types::ObjectType::Device => class == "Audio/Device",
+            _ => false,
+        }
+    }
+
+    /// Asks the PipeWire Spotifast reaches whether it is the audio server.
+    /// It can run beside PulseAudio for screen sharing and cameras alone,
+    /// with no sink at all, where a route through it is heard nowhere (#1217).
+    pub(super) fn probe() -> Server {
+        pw::init();
+        let Ok(mainloop) = pw::main_loop::MainLoopRc::new(None) else {
+            return Server::Audio;
+        };
+        let Ok(context) = pw::context::ContextRc::new(&mainloop, None) else {
+            return Server::Audio;
+        };
+        let Ok(core) = context.connect_rc(None) else {
+            return Server::Absent;
+        };
+        let Ok(registry) = core.get_registry_rc() else {
+            return Server::Audio;
+        };
+        let audio = Rc::new(Cell::new(false));
+        let found = audio.clone();
+        let found_loop = mainloop.clone();
+        let _registry_listener = registry
+            .add_listener_local()
+            .global(move |global| {
+                let Some(props) = global.props else { return };
+                let class = props.get("media.class").unwrap_or_default();
+                let name = props.get("node.name").unwrap_or_default();
+                if plays_audio(&global.type_, class, name) {
+                    found.set(true);
+                    found_loop.quit();
+                }
+            })
+            .register();
+        let synced = Rc::new(Cell::new(false));
+        let Ok(pending) = core.sync(0) else {
+            return Server::Audio;
+        };
+        let done = synced.clone();
+        let _core_listener = core
+            .add_listener_local()
+            .done(move |id, seq| {
+                if id == pw::core::PW_ID_CORE && seq == pending {
+                    done.set(true);
+                }
+            })
+            .register();
+        let started = Instant::now();
+        let timer_loop = mainloop.clone();
+        let timer_synced = synced.clone();
+        let timer_audio = audio.clone();
+        let timer = mainloop.loop_().add_timer(move |_| {
+            let waited = started.elapsed();
+            // An output seen ends the wait at once: only a PipeWire without
+            // one gets the time to bring its devices up.
+            let settled = timer_audio.get() || waited >= AUDIO_SETTLE;
+            if (timer_synced.get() && settled) || waited >= PROBE_LIMIT {
+                timer_loop.quit();
+            }
+        });
+        if timer
+            .update_timer(
+                Some(Duration::from_millis(50)),
+                Some(Duration::from_millis(50)),
+            )
+            .into_result()
+            .is_err()
+        {
+            return Server::Audio;
+        }
+        mainloop.run();
+        // Only a graph seen whole, with no output in it, is one without audio.
+        if audio.get() || !synced.get() {
+            Server::Audio
+        } else {
+            Server::Silent
         }
     }
 
@@ -2129,6 +2276,33 @@ mod pipewire {
             // A link that went and an id used again starts over.
             assert!(strangers.due(&[], after).is_empty());
             assert!(strangers.due(&[6], after + FOREIGN_GRACE).is_empty());
+        }
+
+        #[test]
+        fn only_a_sink_or_a_sound_card_shows_pipewire_playing_audio() {
+            use pw::types::ObjectType;
+            let audio = |kind, class, name| plays_audio(&kind, class, name);
+            assert!(audio(
+                ObjectType::Node,
+                "Audio/Sink",
+                "alsa_output.pci-0000_00_1f.3.analog-stereo"
+            ));
+            assert!(audio(ObjectType::Node, "Audio/Duplex", "pro-audio"));
+            assert!(
+                audio(ObjectType::Device, "Audio/Device", "alsa_card.pci"),
+                "a card counts while its sinks are still coming up"
+            );
+            // PipeWire running beside PulseAudio, for video only (#1217).
+            assert!(!audio(ObjectType::Node, "", "Dummy-Driver"));
+            assert!(!audio(ObjectType::Node, "", "Freewheel-Driver"));
+            assert!(!audio(ObjectType::Node, "Video/Source", "v4l2_input"));
+            assert!(!audio(ObjectType::Device, "Video/Device", "v4l2_device"));
+            assert!(!audio(ObjectType::Node, "Stream/Output/Audio", "game"));
+            assert!(
+                !audio(ObjectType::Node, "Audio/Sink", "spotifast.soloist.0123"),
+                "a private input plays nothing"
+            );
+            assert!(!audio(ObjectType::Link, "Audio/Sink", "anything"));
         }
 
         #[test]
@@ -3569,6 +3743,21 @@ mod pipewire {
             tokio::time::sleep(Duration::from_millis(150)).await;
             assert!(state.stop.load(Ordering::Acquire));
             assert!(tap.window(512, 0).iter().all(|v| *v == 0.0));
+        }
+
+        /// What the private instance plays audio through, as the caller set
+        /// it up: `SOLOIST_PROBE_EXPECT` is `audio`, `silent` or `absent`.
+        #[test]
+        #[ignore = "requires a private PipeWire instance and SOLOIST_PROBE_EXPECT"]
+        fn the_probe_tells_a_pipewire_without_audio_apart() {
+            assert!(std::env::var("PIPEWIRE_RUNTIME_DIR").is_ok());
+            let expected = match std::env::var("SOLOIST_PROBE_EXPECT").as_deref() {
+                Ok("audio") => Server::Audio,
+                Ok("silent") => Server::Silent,
+                Ok("absent") => Server::Absent,
+                other => panic!("SOLOIST_PROBE_EXPECT: {other:?}"),
+            };
+            assert_eq!(probe(), expected);
         }
 
         /// A Pulse client's test stream on the private input, as Wine opens
