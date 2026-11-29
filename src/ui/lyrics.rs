@@ -8,6 +8,7 @@ use crate::lyrics::Spot;
 use crate::model::{Action, Loadable};
 use crate::theme::{self, Icon};
 
+use super::lyric_dots::{self, Spring};
 use super::widgets;
 
 const LINE_SIZE: f32 = 27.0;
@@ -193,6 +194,10 @@ fn paint_background(
 
 /// How tall the row of an interlude's dots is.
 const DOTS_HEIGHT: f32 = 34.0;
+/// A full dot's radius, and the space from one dot's centre to the next, as
+/// shares of the lyrics' font size.
+const DOT_RADIUS: f32 = 0.22;
+const DOT_SPACING: f32 = 0.72;
 
 /// The row of dots of an interlude, as laid out this frame.
 struct DotsRow {
@@ -203,18 +208,25 @@ struct DotsRow {
     closing: f32,
 }
 
-/// The dots shown while nobody sings, in a row that opens for the wait and
-/// closes after it. `None` outside the wait.
+/// The three dots shown while nobody sings, as in Spicy Lyrics, in a row
+/// that opens for the wait and closes after it. `id` keeps the dots' springs
+/// from one frame to the next. `None` outside the wait.
 fn interlude_row(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
+    id: egui::Id,
     wait: crate::lyrics::Interlude,
     position_ms: u32,
 ) -> Option<DotsRow> {
-    let open = wait.openness(position_ms)?;
+    let Some(open) = wait.openness(position_ms) else {
+        ui.data_mut(|data| data.remove::<lyric_dots::Dots>(id));
+        return None;
+    };
     let waiting = wait.contains(position_ms);
-    // With less motion asked for, the row opens and closes at once.
-    let open = match crate::motion::reduced(ui.ctx()) {
+    // With less motion asked for, the row opens and closes at once and the
+    // dots only fill.
+    let still = crate::motion::reduced(ui.ctx());
+    let open = match still {
         true if waiting => 1.0,
         true => 0.0,
         false => open,
@@ -226,43 +238,52 @@ fn interlude_row(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), full * open), Sense::hover());
     ui.spacing_mut().item_spacing.y = gap;
     let place = Rect::from_min_size(rect.min, vec2(rect.width(), DOTS_HEIGHT));
-    if waiting {
-        let length = (wait.to_ms - wait.from_ms).max(1) as f32;
-        let progress = (position_ms - wait.from_ms) as f32 / length;
-        interlude_dots(ui, palette, place, progress, open);
-    }
-    Some(DotsRow {
+    let row = DotsRow {
         place,
         closing: if waiting { 0.0 } else { full * open },
-    })
+    };
+    if !waiting {
+        return Some(row);
+    }
+    let (from, to) = (wait.from_ms, wait.to_ms);
+    let targets = lyric_dots::targets(position_ms, from, to);
+    let (poses, (size, fade)) = if still {
+        (targets, (1.0, 1.0))
+    } else {
+        // The time since the last frame, however long ago that was.
+        let dt = ui.input(|input| input.unstable_dt);
+        let mut dots = ui
+            .data(|data| data.get_temp::<lyric_dots::Dots>(id))
+            .unwrap_or_else(lyric_dots::Dots::waiting);
+        let poses = dots.follow(targets, dt);
+        ui.data_mut(|data| data.insert_temp(id, dots));
+        (poses, lyric_dots::group(position_ms, from, to))
+    };
+    if size > 0.01 {
+        paint_dots(ui.painter(), palette, place, poses, size, fade);
+    }
+    Some(row)
 }
 
-/// Three dots that fill one after another across a wait, as in Spicy Lyrics.
-/// `progress` is how far through the wait the song is, from 0 to 1.
-fn interlude_dots(
-    ui: &egui::Ui,
+/// Draws the three dots at the left of `place`, the group `size` times its
+/// full size about its middle.
+fn paint_dots(
+    painter: &egui::Painter,
     palette: &theme::Palette,
-    rect: Rect,
-    progress: f32,
-    opacity: f32,
+    place: Rect,
+    poses: [lyric_dots::Pose; 3],
+    size: f32,
+    fade: f32,
 ) {
-    let time = ui.input(|input| input.time) as f32;
-    let dim = palette.text.gamma_multiply(0.28);
-    for index in 0..3 {
-        // How much of this dot is filled: the wait is split between the three.
-        let filled = (progress * 3.0 - index as f32).clamp(0.0, 1.0);
-        // The dot being filled breathes a little.
-        let breath = if filled > 0.0 && filled < 1.0 {
-            1.0 + 0.12 * (time * 5.0).sin()
-        } else {
-            1.0
-        };
-        let radius = (4.5 + 2.5 * filled) * breath;
-        let centre = pos2(rect.left() + 10.0 + index as f32 * 20.0, rect.center().y);
-        ui.painter().circle_filled(
-            centre,
-            radius,
-            blend(dim, palette.text, filled).gamma_multiply(opacity),
+    let radius = LINE_SIZE * DOT_RADIUS;
+    let spacing = LINE_SIZE * DOT_SPACING;
+    let middle = pos2(place.left() + 4.0 + spacing + radius, place.center().y);
+    for (index, pose) in poses.into_iter().enumerate() {
+        let away = vec2((index as f32 - 1.0) * spacing, pose.lift * LINE_SIZE);
+        painter.circle_filled(
+            middle + away * size,
+            radius * pose.scale * size,
+            palette.text.gamma_multiply(0.85 * pose.opacity * fade),
         );
     }
 }
@@ -716,29 +737,6 @@ fn paint_letters(
     glow
 }
 
-/// A value that chases a target like a spring: it overshoots and settles.
-#[derive(Clone, Copy, Debug, Default)]
-struct Spring {
-    value: f32,
-    speed: f32,
-}
-
-impl Spring {
-    /// Moves `dt` seconds toward `target`, with the natural `frequency`, in
-    /// hertz, and the `damping` ratio (below 1 it overshoots).
-    fn follow(&mut self, target: f32, dt: f32, frequency: f32, damping: f32) {
-        let omega = std::f32::consts::TAU * frequency;
-        let mut left = dt.clamp(0.0, 0.05);
-        while left > 0.0 {
-            let step = left.min(1.0 / 240.0);
-            let accel = omega * omega * (target - self.value) - 2.0 * damping * omega * self.speed;
-            self.speed += accel * step;
-            self.value += self.speed * step;
-            left -= step;
-        }
-    }
-}
-
 /// How a word's glow comes and goes as it is sung from 0 to 1: it comes up
 /// quickly, holds, and fades toward the end.
 fn glow_curve(t: f32) -> f32 {
@@ -1028,7 +1026,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     if wait.before != index {
                         continue;
                     }
-                    let Some(row) = interlude_row(ui, &palette, *wait, position) else {
+                    let id = egui::Id::new("lyric-dots").with((&now.uri, number));
+                    let Some(row) = interlude_row(ui, &palette, id, *wait, position) else {
                         continue;
                     };
                     if follow && !opening && spot == Some(Spot::Interlude(number)) {
@@ -1154,20 +1153,21 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         app.lyrics_following = false;
     }
     app.lyrics_line_shown = Some(followed);
-    // The words of the line being sung light up and rise with the clock, so
-    // the panel redraws every frame while one with word times is sung, and
-    // about thirty times a second otherwise while it plays.
+    // The dots and the words of the line being sung move with the clock, so
+    // the panel redraws every frame during an interlude or a line with word
+    // times, and about thirty times a second otherwise while it plays.
     if now.playing && lyrics.synced {
-        let words = !matches!(spot, Some(Spot::Interlude(_)))
-            && lyrics
+        let moving = matches!(spot, Some(Spot::Interlude(_)))
+            || lyrics
                 .active_line(position)
                 .and_then(|index| lyrics.lines.get(index))
                 .is_some_and(|line| !line.words.is_empty());
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(if words {
-            16
-        } else {
-            33
-        }));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(if moving {
+                16
+            } else {
+                33
+            }));
     }
 }
 
