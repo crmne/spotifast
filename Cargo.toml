@@ -388,13 +388,14 @@ hyper-proxy2 = { git = "https://github.com/crmne/hyper-proxy2", rev = "efca48113
 # local files played at any sample rate (#1838) and in any channel
 # layout (#1840), audio keys asked for one at a time with a back-off after
 # a refusal (#1844), loads dropped once skipped past (#1845), and the key
-# prefetched for the next track only (#1846).
+# prefetched for the next track only (#1846), and local files indexed once
+# with only the start of each read (#1877).
 # Every librespot crate comes from the fork so one copy exists. Drop each
 # patch once upstream merges it.
-librespot-audio = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-connect = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-core = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-metadata = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-oauth = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-playback = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
+librespot-audio = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
+librespot-connect = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
+librespot-core = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
+librespot-metadata = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
+librespot-oauth = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
+librespot-playback = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
+librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "9cfb94f5fefcb10867926954ee45ce933486d8cd" }
