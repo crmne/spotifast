@@ -146,12 +146,14 @@ impl Placement {
         }
     }
 
-    /// The same placement, for a piece that starts `x` to the right and is
-    /// measured from its own corner.
-    pub fn from_part_at(self, x: f32) -> Self {
+    /// The same placement for a piece that starts `x` to the right, taking its
+    /// points from its own corner to places measured from the whole's corner.
+    /// The piece is then painted where the whole is, so that egui's snapping to
+    /// whole pixels cannot move it apart from its neighbours.
+    pub fn of_part_at(self, x: f32) -> Self {
         Self {
             scale: self.scale,
-            shift: (x * (self.scale - 1.0) + self.shift.0, self.shift.1),
+            shift: (x * self.scale + self.shift.0, self.shift.1),
         }
     }
 
@@ -230,7 +232,9 @@ mod tests {
             word.apply(letter.apply((15.0, 5.0)))
         );
         // Seen from a letter that starts 12 to the right.
-        let (x, y) = both.from_part_at(12.0).apply((3.0, 5.0));
-        assert_eq!((x + 12.0, y), both.apply((15.0, 5.0)));
+        assert_eq!(
+            both.of_part_at(12.0).apply((3.0, 5.0)),
+            both.apply((15.0, 5.0))
+        );
     }
 }

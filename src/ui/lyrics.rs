@@ -843,9 +843,8 @@ fn paint_letters(
         after = x + size.x;
         let pose = spring.follow(lyric_motion::letter_target(sung, index, count), dt);
         let own = Placement::around((x + size.x * 0.5, size.y * 0.5), pose, font.size);
-        let placement = own.then(word).from_part_at(x);
+        let placement = own.then(word).of_part_at(x);
         let galley = placed(&galley, placement);
-        let at = at + vec2(x, 0.0);
         let filled = (sung * count as f32 - index as f32).clamp(0.0, 1.0);
         if filled <= 0.0 {
             painter.galley(at, galley, base);
