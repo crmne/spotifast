@@ -697,8 +697,11 @@ pub struct App {
     /// `Loaded(None)` when no lyrics are available.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
     /// Whether the panel follows the current line. Manual scrolling disables
-    /// it until Follow is used or the track changes.
+    /// it until Follow is used, the track changes, or the lyrics are left
+    /// alone with the current line in view.
     pub lyrics_following: bool,
+    /// When the lyrics were last scrolled by hand, in egui's time.
+    pub lyrics_scrolled_at: Option<f64>,
     /// The line the panel last positioned itself for (`Some(None)` before
     /// the first line), so it moves once per change; `None` until it has
     /// positioned itself at all for this track.
@@ -1451,6 +1454,7 @@ impl App {
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
+            lyrics_scrolled_at: None,
             lyrics_line_shown: None,
             show_devices: false,
             toasts: Vec::new(),
@@ -13614,7 +13618,17 @@ impl App {
                 self.lyrics_following = true;
                 self.lyrics_line_shown = None;
             }
-            Action::PauseLyricsFollow => self.lyrics_following = false,
+            Action::PauseLyricsFollow => {
+                self.lyrics_following = false;
+                self.lyrics_scrolled_at = Some(ctx.input(|input| input.time));
+            }
+            Action::ResumeLyricsFollow => {
+                // A middle-click scroll still going on keeps the view.
+                if !self.autoscroll.active() {
+                    self.lyrics_following = true;
+                    self.lyrics_scrolled_at = None;
+                }
+            }
             Action::RetryLyrics => {
                 self.lyrics_retries = 0;
                 self.request_lyrics();
@@ -15053,6 +15067,12 @@ impl App {
         }
         if autoscroll.stop_following_lyrics {
             self.lyrics_following = false;
+        }
+        // A middle-click scroll is a scroll by hand for as long as it lasts.
+        if autoscroll.stop_following_lyrics
+            || (self.autoscroll.active() && self.lyrics_scrolled_at.is_some())
+        {
+            self.lyrics_scrolled_at = Some(ctx.input(|input| input.time));
         }
         if let Some(offset) = autoscroll.playlist_scroll {
             self.winamp.playlist_scroll = offset;
@@ -27991,6 +28011,23 @@ mod tests {
             app.lyrics_line_shown, None,
             "the fullscreen line cannot stop the returning panel from positioning itself"
         );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn lyrics_follow_again_after_a_hand_scroll_from_the_line_they_left() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.lyrics_line_shown = Some(Some(3));
+        app.actions.push(Action::PauseLyricsFollow);
+        app.apply_actions(&ctx);
+        assert!(!app.lyrics_following);
+        assert!(app.lyrics_scrolled_at.is_some());
+        app.actions.push(Action::ResumeLyricsFollow);
+        app.apply_actions(&ctx);
+        assert!(app.lyrics_following);
+        assert_eq!(app.lyrics_scrolled_at, None);
+        assert_eq!(app.lyrics_line_shown, Some(Some(3)));
         app.backend.shutdown();
     }
 

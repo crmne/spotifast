@@ -1376,7 +1376,10 @@ pub enum Action {
     SetLyricsFullscreen(bool),
     LyricsLineShown(Option<usize>),
     FollowLyrics,
+    /// The listener scrolled the lyrics by hand.
     PauseLyricsFollow,
+    /// Follow again after a scroll by hand, without moving at once.
+    ResumeLyricsFollow,
     RetryLyrics,
     ToggleDevicesPopup,
     /// Ask GitHub for the latest release and report the result to the user.

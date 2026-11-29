@@ -38,6 +38,38 @@ fn show_sung_line(
         None => ui.scroll_to_rect(target, Some(Align::Min)),
     }
 }
+/// How long the lyrics are left alone after a scroll by hand before they may
+/// follow the song again, as in Spicy Lyrics.
+const FOLLOW_AGAIN_SECONDS: f64 = 0.75;
+/// How much of the line being sung has to show for that, in points.
+const FOLLOW_AGAIN_SHOWING: f32 = 5.0;
+
+/// Takes up following again after a scroll by hand, once the lyrics have been
+/// left alone for a moment and some of `line`, the one being sung, is in view.
+/// A reader who is further off keeps their place until the song gets there.
+fn follow_again(app: &mut App, ui: &egui::Ui, line: Rect) {
+    if app.lyrics_following {
+        return;
+    }
+    let Some(scrolled_at) = app.lyrics_scrolled_at else {
+        return;
+    };
+    let (now, holding) = ui.input(|input| (input.time, input.pointer.primary_down()));
+    let wait = scrolled_at + FOLLOW_AGAIN_SECONDS - now;
+    if wait > 0.0 {
+        // A paused song draws nothing new by itself, so ask for the frame.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        return;
+    }
+    let view = ui.clip_rect();
+    let showing = line.bottom().min(view.bottom()) - line.top().max(view.top());
+    if !holding && showing >= FOLLOW_AGAIN_SHOWING {
+        app.actions.push(Action::ResumeLyricsFollow);
+        ui.ctx().request_repaint();
+    }
+}
+
 /// How long a line takes to light up when it starts being sung.
 const LIGHT_UP_SECONDS: f32 = 0.22;
 /// How long a line that has been sung takes to let its light go: slowly, so
@@ -1038,7 +1070,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         Spot::Interlude(index) => waits.get(index).map(|wait| wait.before * 2),
         Spot::Line(index) => Some(index * 2 + 1),
     });
-    let follow = app.lyrics_following && app.lyrics_line_shown != Some(followed);
+    let following = app.lyrics_following;
+    let follow = following && app.lyrics_line_shown != Some(followed);
     // At the opening of the song the view sits at the top.
     let opening = match spot {
         Some(Spot::Start) => true,
@@ -1085,6 +1118,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
                         let place = row.place.translate(vec2(0.0, -closing));
                         show_sung_line(ui, place, PANEL_SUNG_AT, Some(animation));
+                    }
+                    if spot == Some(Spot::Interlude(number)) {
+                        follow_again(app, ui, row.place);
                     }
                     closing += row.closing;
                 }
@@ -1238,6 +1274,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::Seek(at_ms));
                     app.lyrics_following = true;
+                    app.lyrics_line_shown = None;
+                }
+                if spot == Some(Spot::Line(index)) {
+                    follow_again(app, ui, rect);
                 }
                 if follow && !opening && spot == Some(Spot::Line(index)) {
                     let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
@@ -1267,14 +1307,19 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         },
     );
     crate::autoscroll::lyrics(ui, scroll.id);
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
+    // Scrolling by hand means the reader wants to look elsewhere. The song is
+    // picked back up once they stop with its line in view, or by the Follow
+    // button in the header.
     if ui.rect_contains_pointer(scroll.inner_rect)
         && ui.input(|input| input.smooth_scroll_delta.y != 0.0)
     {
-        app.lyrics_following = false;
+        app.actions.push(Action::PauseLyricsFollow);
     }
-    app.lyrics_line_shown = Some(followed);
+    // While the reader looks elsewhere, remember where the view was left, so
+    // following again moves only once the song is somewhere else.
+    if following {
+        app.lyrics_line_shown = Some(followed);
+    }
     // The dots and the words of the line being sung move with the clock, so
     // the panel redraws every frame during an interlude or a line with word
     // times, and about thirty times a second otherwise while it plays.
@@ -1836,11 +1881,13 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
     let position = lyric_position(app, now.position_ms);
     let active = lyrics.active_line(position);
     // A Follow click resets the remembered line after drawing. Other frames
-    // record the shown line before any line-click action restores following.
-    if !app
-        .actions
-        .iter()
-        .any(|action| matches!(action, Action::FollowLyrics))
+    // that follow the song record the shown line before any line-click action
+    // restores following.
+    if app.lyrics_following
+        && !app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::FollowLyrics))
     {
         app.actions.push(Action::LyricsLineShown(active));
     }
@@ -1943,6 +1990,9 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 if is_active && follow {
                     show_sung_line(ui, rect, SUNG_LINE_AT, Some(animation));
                 }
+                if is_active {
+                    follow_again(app, ui, rect);
+                }
                 ui.add_space(27.0);
             }
             // Words without timing can only be followed by the clock: sit
@@ -1964,9 +2014,15 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             credit_row(app, ui, &lyrics);
             ui.add_space(below.max(60.0));
         });
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
-    if manual_scroll && app.lyrics_following {
+    // Scrolling by hand means the reader wants to look elsewhere. The song is
+    // picked back up once they stop with its line in view, or by the Follow
+    // button. A click that lands during the glide still follows.
+    if manual_scroll
+        && !app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::FollowLyrics))
+    {
         app.actions.push(Action::PauseLyricsFollow);
     }
     if now.playing
