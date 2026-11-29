@@ -230,7 +230,14 @@ inputs:
 
 ```nix
 inputs.spotifast.url = "github:crmne/spotifast";
+inputs.spotifast.inputs.nixpkgs.follows = "nixpkgs";
 ```
+
+The second line builds Spotifast with your system's nixpkgs. On Linux the
+window draws through your system's graphics driver, which only loads into a
+program built with the same or a newer C library; built with the flake's own
+nixpkgs, an older one than your system's stops Spotifast with "Found no
+glutin configs matching the template".
 
 On NixOS, install the default package:
 
