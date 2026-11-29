@@ -990,6 +990,17 @@ fn native_options(
         viewport,
         persist_window,
         persistence_path,
+        // Two frames in flight on macOS, always. egui-wgpu lets a live
+        // resize keep two and drops back to the configured count on the
+        // next event that is not a resize; shrinking the drawable pool
+        // while frames are still in flight makes `nextDrawable` wait up to
+        // its one-second timeout, so a resized window stalled for a second
+        // at a time (#1244). This costs at most one frame of latency.
+        #[cfg(target_os = "macos")]
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            surface: eframe::egui_wgpu::SurfaceConfig::HIGH_THROUGHPUT,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -1202,6 +1213,29 @@ mod native_window_tests {
             cfg!(target_os = "macos"),
             "{names:?}"
         );
+    }
+
+    /// Metal keeps two frames in flight while a window resizes and after,
+    /// so the end of a resize never shrinks the drawable pool under frames
+    /// still on screen, which stalled the window for a second (#1244).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metal_keeps_two_frames_in_flight_through_a_resize() {
+        let mini = MiniWindow {
+            size: egui::vec2(550.0, 232.0),
+            geometry: Geometry::default(),
+            on_top: false,
+            taskbar: true,
+            storage_path: "cache/winamp.ron".into(),
+        };
+        for options in [
+            native_options(false, None, None, Geometry::default()),
+            native_options(false, Some(mini), None, Geometry::default()),
+        ] {
+            let surface = options.wgpu_options.surface;
+            assert_eq!(surface.desired_maximum_frame_latency, Some(2));
+            assert_eq!(surface.present_mode, eframe::wgpu::PresentMode::AutoVsync);
+        }
     }
 
     /// Both windows ask for vsync: AppKit resize animations need it, and on
