@@ -6,6 +6,7 @@ mod owned;
 #[cfg(target_os = "linux")]
 mod priority;
 mod protocol;
+mod redact;
 mod volume;
 use crate::{
     credentials::{Grant, Lease},
@@ -160,6 +161,9 @@ pub enum Update {
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
     RolledBack,
+    /// Soloist logged its first Connect cluster message: it has registered
+    /// with Spotify, so the device list can name it now.
+    Registered,
 }
 pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
@@ -570,6 +574,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             "127.0.0.1:0",
             "--cache-size",
             "512",
+            "--verbose",
         ])
         .arg("--data-dir")
         .arg(data)
@@ -584,6 +589,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // What makes realtime for its audio threads safe to ask for.
     #[cfg(target_os = "linux")]
     priority::bound_realtime(&mut command);
+    #[cfg(target_os = "linux")]
+    let terminal = terminal::attach(&mut command)
+        .inspect_err(|error| log::warn!("Soloist's output stays on a pipe: {error}"))
+        .ok();
     // Soloist currently requires the key in argv. Never log this command or
     // the child's output: it stays in the private data directory, without the
     // key. See the documented upstream limitation.
@@ -591,7 +600,20 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // is let go only after the child has been reaped below.
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
     let started = Instant::now();
-    keep_output(&data.join("soloist-output.log"), &key.value, &mut child).await;
+    let listening = Arc::new(tokio::sync::Notify::new());
+    let mut outputs: Vec<Output> = Vec::new();
+    #[cfg(target_os = "linux")]
+    outputs.extend(terminal.map(terminal::reader));
+    outputs.extend(child.stdout.take().map(|stdout| Box::new(stdout) as Output));
+    outputs.extend(child.stderr.take().map(|stderr| Box::new(stderr) as Output));
+    keep_output(
+        &data.join("soloist-output.log"),
+        redact::Redaction::new(&key.value, &key.account),
+        notify,
+        &listening,
+        outputs,
+    )
+    .await;
     #[cfg(target_os = "macos")]
     exit_guard::watch(child.id());
     if let Some(bridge) = &bridge {
@@ -626,7 +648,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     );
                     break Ok(Some(port));
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::select! {
+                    _ = listening.notified() => {}
+                    _ = tokio::time::sleep(PORT_FALLBACK) => {}
+                }
             }
         })
         .await
@@ -902,20 +927,107 @@ mod exit_guard {
 /// Soloist's own account of why it stopped goes to a file beside its data.
 /// Each start replaces the file, and a long run stops at `OUTPUT_LIMIT`, so
 /// what led to an early exit is what stays.
-async fn keep_output(path: &std::path::Path, key: &str, child: &mut tokio::process::Child) {
+async fn keep_output(
+    path: &std::path::Path,
+    redaction: redact::Redaction,
+    notify: &Notify,
+    listening: &Arc<tokio::sync::Notify>,
+    outputs: Vec<Output>,
+) {
     let Ok(file) = tokio::fs::File::create(path).await else {
         return;
     };
     let file = Arc::new(tokio::sync::Mutex::new((file, 0)));
-    if let Some(stdout) = child.stdout.take() {
-        tokio::spawn(copy_output(stdout, key.to_owned(), file.clone()));
-    }
-    if let Some(stderr) = child.stderr.take() {
-        tokio::spawn(copy_output(stderr, key.to_owned(), file));
+    let redaction = Arc::new(redaction);
+    let watch = Watch {
+        notify: notify.clone(),
+        listening: listening.clone(),
+    };
+    for output in outputs {
+        tokio::spawn(copy_output(
+            output,
+            redaction.clone(),
+            watch.clone(),
+            file.clone(),
+        ));
     }
 }
 
+type Output = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
+
+#[cfg(target_os = "linux")]
+mod terminal {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    pub fn attach(command: &mut tokio::process::Command) -> std::io::Result<OwnedFd> {
+        let (mut master, mut slave) = (-1, -1);
+        if unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let (master, slave) =
+            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        for fd in [&master, &slave] {
+            if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        let mut mode: libc::termios = unsafe { std::mem::zeroed() };
+        unsafe {
+            if libc::tcgetattr(slave.as_raw_fd(), &mut mode) == 0 {
+                libc::cfmakeraw(&mut mode);
+                libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &mode);
+            }
+        }
+        command.stdout(slave.try_clone()?).stderr(slave);
+        Ok(master)
+    }
+
+    pub fn reader(master: OwnedFd) -> super::Output {
+        Box::new(tokio::fs::File::from_std(std::fs::File::from(master)))
+    }
+}
+
+fn plain(line: &str) -> Cow<'_, str> {
+    if !line.contains('\u{1b}') {
+        return Cow::Borrowed(line);
+    }
+    let mut text = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            text.push(c);
+        } else if chars.clone().next() == Some('[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    Cow::Owned(text)
+}
+
+#[derive(Clone)]
+struct Watch {
+    notify: Notify,
+    listening: Arc<tokio::sync::Notify>,
+}
+
 const OUTPUT_LIMIT: usize = 1 << 20;
+
+const LISTENING_LINE: &str = "websocket server listening on ";
+const REGISTERED_LINE: &str = "hm://connect-state/v1/cluster";
+const PORT_FALLBACK: Duration = Duration::from_millis(250);
 
 /// How long a playing Soloist has to find its rebuilt audio route.
 const REROUTE_LIMIT: Duration = Duration::from_secs(5);
@@ -926,13 +1038,23 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
 /// Drains one of the child's streams to the end, as a full pipe would stall it.
 async fn copy_output(
     stream: impl tokio::io::AsyncRead + Unpin,
-    key: String,
+    redaction: Arc<redact::Redaction>,
+    watch: Watch,
     file: Arc<tokio::sync::Mutex<(tokio::fs::File, usize)>>,
 ) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let mut lines = tokio::io::BufReader::new(stream).lines();
+    let mut registered = false;
     while let Ok(Some(line)) = lines.next_line().await {
-        let line = format!("{}\n", line.replace(&key, "<key>"));
+        let line = plain(&line);
+        if line.contains(LISTENING_LINE) {
+            watch.listening.notify_one();
+        }
+        if !registered && line.contains(REGISTERED_LINE) {
+            registered = true;
+            (watch.notify)(Update::Registered);
+        }
+        let line = format!("{}\n", redaction.line(&line));
         let mut file = file.lock().await;
         if file.1 + line.len() <= OUTPUT_LIMIT {
             file.1 += line.len();
@@ -1014,24 +1136,50 @@ fn exited(system: &mut sysinfo::System, pid: sysinfo::Pid) -> bool {
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn soloist_output_is_kept_without_the_key() {
+    async fn soloist_output_is_redacted_and_its_signals_reported() {
         use tokio::io::AsyncWriteExt;
         // The system's temporary folder, as the other tests here use: a
         // checkout copied without its target folder has no ./target.
         let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
         let file = tokio::fs::File::create(&path).await.unwrap();
-        let (mut child, stream) = tokio::io::duplex(64);
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        let listening = Arc::new(tokio::sync::Notify::new());
         let copy = tokio::spawn(copy_output(
             stream,
-            "secret".into(),
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening: listening.clone(),
+            },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
-        child.write_all(b"started with secret\n").await.unwrap();
+        child
+            .write_all(
+                b"started with secret\n\
+                  \x1b[32mapi: websocket server listening on 127.0.0.1:50389\x1b[0m\n\
+                  logged in as listener\n\
+                  websocket: received message with ident: hm://connect-state/v1/cluster\n\
+                  websocket: received message with ident: hm://connect-state/v1/cluster\n",
+            )
+            .await
+            .unwrap();
         drop(child);
         copy.await.unwrap();
         let kept = tokio::fs::read_to_string(&path).await.unwrap();
         tokio::fs::remove_file(&path).await.unwrap();
-        assert_eq!(kept, "started with <key>\n");
+        assert!(kept.starts_with("started with <key>\napi: websocket server listening on 127.0.0.1:50389\nlogged in as <account>\n"));
+        assert!(!kept.contains('\u{1b}'));
+        tokio::time::timeout(Duration::from_secs(1), listening.notified())
+            .await
+            .expect("the listening line wakes the port wait");
+        let updates = updates.lock().unwrap();
+        let registered = updates
+            .iter()
+            .filter(|update| matches!(update, Update::Registered))
+            .count();
+        assert_eq!(registered, 1, "registration is reported once");
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]

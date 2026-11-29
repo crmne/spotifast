@@ -3414,6 +3414,12 @@ impl App {
             Update::UpdateReady(version) => self.soloist_update = Some(version),
             Update::UpdateFailed => self.toast_error(gettext(self.locale, "Soloist could not download its renewal. It will retry tomorrow; the current build is still installed.")),
             Update::RolledBack => self.toast(gettext(self.locale, "Spotify's new Soloist build kept crashing on this computer, so Spotifast went back to the previous one.")),
+            Update::Registered => {
+                // Read the device list now rather than on the next retry.
+                if self.soloist_device_id.is_none() {
+                    self.devices_fetched_at = None;
+                }
+            }
         }
     }
 
