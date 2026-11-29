@@ -12,8 +12,10 @@ album is playing. Your songs always play first.
 Above both, **Playing from** names where the playing song came from: the
 playlist, album, artist, or podcast, which opens when clicked, Liked
 Songs, or a radio named after the song, playlist, album, or artist it is
-based on, which opens the radio's page. The line shows only while a song is
-playing from somewhere Spotify reports.
+based on, which opens the radio's page. Spotifast also remembers the
+collection when you start from a sorted or filtered view. The origin stays
+visible through pause and resume and while the same collection continues,
+even if a playback update omits the collection.
 
 These are the rules the app follows. The queue tests in `src/app.rs`
 check every one of them.
