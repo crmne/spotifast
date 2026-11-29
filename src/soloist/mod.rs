@@ -976,10 +976,9 @@ mod tests {
     #[tokio::test]
     async fn soloist_output_is_kept_without_the_key() {
         use tokio::io::AsyncWriteExt;
-        let path = std::env::current_dir()
-            .unwrap()
-            .join("target")
-            .join(format!("soloist-output-{}", rand::random::<u64>()));
+        // The system's temporary folder, as the other tests here use: a
+        // checkout copied without its target folder has no ./target.
+        let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
         let file = tokio::fs::File::create(&path).await.unwrap();
         let (mut child, stream) = tokio::io::duplex(64);
         let copy = tokio::spawn(copy_output(
