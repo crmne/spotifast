@@ -4393,11 +4393,14 @@ mod tests {
         let history = serde_json::to_vec(app.plays.plays()).unwrap();
         let history_size = history.len() as u64;
         std::fs::write(app.dirs.history_file(), history).unwrap();
-        let wait = |app: &mut App, expected: [Size; 3]| {
+        // `art: false` leaves the artwork cache out of the comparison: a demo
+        // cover fetched while the audio cache clears can land in it.
+        let wait = |app: &mut App, expected: [Size; 3], art: bool| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 let text = settings_text(&ctx, app, "Storage");
-                if app.storage_usage.sizes == expected {
+                let sizes = &app.storage_usage.sizes;
+                if (!art || sizes[0] == expected[0]) && sizes[1..] == expected[1..] {
                     break text;
                 }
                 assert!(
@@ -4411,6 +4414,7 @@ mod tests {
         let text = wait(
             &mut app,
             [Size::Bytes(13), Size::Bytes(27), Size::Bytes(history_size)],
+            true,
         );
         for label in [
             "Artwork cache · 13 B".to_owned(),
@@ -4428,9 +4432,14 @@ mod tests {
         wait(
             &mut app,
             [Size::Bytes(0), Size::Bytes(27), Size::Bytes(history_size)],
+            true,
         );
         app.apply(Action::ClearPlayHistory, &ctx);
-        wait(&mut app, [Size::Bytes(0), Size::Bytes(27), Size::Bytes(2)]);
+        wait(
+            &mut app,
+            [Size::Bytes(0), Size::Bytes(27), Size::Bytes(2)],
+            true,
+        );
         assert!(app.plays.is_empty());
         app.apply(Action::ClearAudioCache, &ctx);
         assert!(app.clearing_audio_cache);
@@ -4445,7 +4454,11 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        wait(&mut app, [Size::Bytes(0), Size::Bytes(0), Size::Bytes(2)]);
+        wait(
+            &mut app,
+            [Size::Bytes(0), Size::Bytes(0), Size::Bytes(2)],
+            false,
+        );
         app.backend.shutdown();
     }
 
