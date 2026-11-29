@@ -235,9 +235,11 @@ The **Now playing** button in the bottom bar, or `N`, opens the side player.
 Its top row switches between **Now playing**, **Queue**, **Lyrics** and
 **Listening activity**. Playback controls stay at the bottom while the section
 above them scrolls: shuffle, previous, play or pause, next, repeat, playback
-position, volume, mute and devices. A compact cover, title, artists and heart
-stay in that footer in every section, with the same drag and song menu as the
-bottom bar. The expand button opens full-screen lyrics.
+position, volume, mute and devices. In **Now playing**, the compact cover,
+title, artists and heart slide into the footer after the large cover and title
+scroll off the top, then disappear when you scroll back. The compact row is
+always available in the other sections, with the same drag and song menu as
+the bottom bar. The expand button opens full-screen lyrics.
 The downward chevron collapses the whole player and brings back the bottom bar.
 Only one set of playback controls is shown at a time.
 

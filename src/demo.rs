@@ -15082,13 +15082,134 @@ mod tests {
             }
         }
         #[test]
-        fn side_player_song_metadata_and_heart_remain_available_in_every_section() {
+        fn side_player_reveals_compact_song_only_after_the_heading_scrolls_away() {
+            for light in [false, true] {
+                for size in [egui::vec2(760.0, 520.0), egui::vec2(1240.0, 800.0)] {
+                    let (ctx, mut app) =
+                        accessible_app(&format!("side-player-scroll-{light}-{size:?}"));
+                    app.palette = if light {
+                        crate::theme::Palette::light()
+                    } else {
+                        crate::theme::Palette::dark()
+                    };
+                    crate::theme::apply(&ctx, &app.palette);
+                    app.settings.queue_width = 280.0;
+                    app.settings.player_bar_vis = crate::settings::PlayerBarVis::Off;
+                    let Some(PlayableItem::Track(track)) =
+                        &mut app.remote.as_mut().unwrap().state.item
+                    else {
+                        panic!("the demo plays a track");
+                    };
+                    // Give the details enough height to scroll past the heading
+                    // even when the entire side player has room to grow.
+                    track.artists.extend((1..20).map(artist_ref));
+                    let title = track.name.clone();
+                    app.apply(
+                        Action::SelectPlayerPanelTab(PlayerPanelTab::NowPlaying),
+                        &ctx,
+                    );
+
+                    let cover_id = egui::Id::new(("side-player", "now-playing-cover"));
+                    let mut time = 0.0;
+                    let mut frame = |events| {
+                        time += 1.0 / 60.0;
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    size,
+                                )),
+                                time: Some(time),
+                                events,
+                                ..Default::default()
+                            },
+                            |ui| {
+                                crate::ui::player_panel::show(&mut app, ui);
+                            },
+                        );
+                        output.textures_delta.clear();
+                        let footer = egui::containers::panel::PanelState::load(
+                            &ctx,
+                            egui::Id::new("side-player-controls"),
+                        )
+                        .unwrap()
+                        .outer_rect;
+                        let visible_titles = output
+                            .shapes
+                            .iter()
+                            .filter(|clipped| {
+                                matches!(&clipped.shape, egui::Shape::Text(text)
+                                if text.galley.job.text == title
+                                    && clipped.clip_rect.intersects(text.visual_bounding_rect()))
+                            })
+                            .count();
+                        assert!(visible_titles <= 1, "no duplicate title at {size:?}");
+                        let tree = output.platform_output.accesskit_update.unwrap();
+                        (footer, tree, visible_titles)
+                    };
+                    let wheel = |delta| {
+                        vec![
+                            egui::Event::PointerMoved(egui::pos2(size.x - 110.0, 150.0)),
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, delta),
+                                phase: egui::TouchPhase::Move,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ]
+                    };
+                    frame(vec![]);
+                    let (initial, tree, titles) = frame(vec![]);
+                    assert_eq!(titles, 1);
+                    assert!(ctx.read_response(cover_id).is_none());
+                    assert!(bounds(&tree, "Add to playlist").bottom() < initial.top());
+                    let seek = bounds(&tree, "Playback position (%)");
+                    let volume = bounds(&tree, "Volume (%)");
+
+                    frame(wheel(-32.0));
+                    for _ in 0..30 {
+                        let (footer, _, _) = frame(vec![]);
+                        assert_eq!(footer, initial, "a small scroll keeps the row hidden");
+                    }
+
+                    frame(wheel(-3000.0));
+                    let mut animated = false;
+                    for _ in 0..45 {
+                        let (footer, tree, _) = frame(vec![]);
+                        animated |= (initial.height() + 1.0..initial.height() + 63.0)
+                            .contains(&footer.height());
+                        assert_eq!(bounds(&tree, "Playback position (%)"), seek);
+                        assert_eq!(bounds(&tree, "Volume (%)"), volume);
+                    }
+                    assert!(animated, "the compact row opens progressively");
+                    let (expanded, tree, titles) = frame(vec![]);
+                    assert_eq!(titles, 1);
+                    assert!(expanded.height() > initial.height());
+                    let cover = ctx.read_response(cover_id).expect("compact cover");
+                    assert!(expanded.contains_rect(cover.rect));
+                    assert!(expanded.contains_rect(bounds(&tree, "Add to playlist")));
+
+                    frame(wheel(3000.0));
+                    for _ in 0..45 {
+                        frame(vec![]);
+                    }
+                    let (restored, tree, titles) = frame(vec![]);
+                    assert_eq!(restored, initial);
+                    assert_eq!(titles, 1);
+                    assert!(ctx.read_response(cover_id).is_none());
+                    assert!(bounds(&tree, "Add to playlist").bottom() < restored.top());
+                    app.backend.shutdown();
+                }
+            }
+        }
+
+        #[test]
+        fn side_player_song_metadata_and_heart_stay_in_the_footer_of_other_tabs() {
             let (ctx, mut app) = accessible_app("side-player-persistent-song");
             app.settings.queue_width = 280.0;
             let size = egui::vec2(760.0, 520.0);
             let song = app.now_playing().unwrap();
             for tab in [
-                PlayerPanelTab::NowPlaying,
                 PlayerPanelTab::Queue,
                 PlayerPanelTab::Lyrics,
                 PlayerPanelTab::Friends,

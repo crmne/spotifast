@@ -121,7 +121,7 @@ msgid "Albums"
 msgstr "專輯"
 
 #: src/ui/sidebar.rs:1184 src/model.rs:825 src/ui/library.rs:22
-#: src/ui/search.rs:540 src/ui/now_playing.rs:321
+#: src/ui/search.rs:540 src/ui/now_playing.rs:359
 msgid "Artists"
 msgstr "藝人"
 
@@ -223,11 +223,11 @@ msgid "Click to change the visualizer"
 msgstr "點按以切換視覺效果"
 
 #: src/ui/player_bar.rs:629 src/ui/lyrics.rs:117 src/ui/lyrics.rs:1016
-#: src/ui/now_playing.rs:47
+#: src/ui/now_playing.rs:53
 msgid "Nothing playing"
 msgstr "未在播放"
 
-#: src/ui/player_bar.rs:635 src/app.rs:11545 src/ui/now_playing.rs:48
+#: src/ui/player_bar.rs:635 src/app.rs:11545 src/ui/now_playing.rs:54
 msgid "Pick a song, album, or playlist"
 msgstr "選擇歌曲、專輯或播放清單"
 
@@ -287,25 +287,25 @@ msgstr "播放進度 (%)"
 msgid "Leave full screen (Esc)"
 msgstr "退出全螢幕 (Esc)"
 
-#: src/ui/player_bar.rs:1206 src/ui/player_panel.rs:159 src/ui/keys.rs:313
+#: src/ui/player_bar.rs:1206 src/ui/player_panel.rs:204 src/ui/keys.rs:313
 msgid "Full screen lyrics"
 msgstr "全螢幕歌詞"
 
-#: src/ui/player_bar.rs:1228 src/ui/player_panel.rs:91 src/ui/queue.rs:23
+#: src/ui/player_bar.rs:1228 src/ui/player_panel.rs:136 src/ui/queue.rs:23
 #: src/ui/queue.rs:53 src/ui/queue.rs:183
 msgid "Queue"
 msgstr "待播清單"
 
-#: src/ui/player_bar.rs:1254 src/ui/player_panel.rs:96 src/ui/lyrics.rs:86
+#: src/ui/player_bar.rs:1254 src/ui/player_panel.rs:141 src/ui/lyrics.rs:86
 #: src/ui/lyrics.rs:933
 msgid "Lyrics"
 msgstr "歌詞"
 
-#: src/ui/player_bar.rs:1275 src/ui/player_panel.rs:86 src/ui/queue.rs:368
+#: src/ui/player_bar.rs:1275 src/ui/player_panel.rs:131 src/ui/queue.rs:368
 msgid "Now playing"
 msgstr "正在播放"
 
-#: src/ui/player_bar.rs:1294 src/ui/player_panel.rs:101 src/ui/friends.rs:24
+#: src/ui/player_bar.rs:1294 src/ui/player_panel.rs:146 src/ui/friends.rs:24
 msgid "Listening activity"
 msgstr "收聽動態"
 
@@ -329,7 +329,7 @@ msgstr "無法從 Spotifast 變更此裝置的音量"
 msgid "Connect to a device"
 msgstr "連接至裝置"
 
-#: src/ui/player_panel.rs:147
+#: src/ui/player_panel.rs:192
 msgid "Collapse player"
 msgstr "收合播放器"
 
@@ -587,7 +587,7 @@ msgctxt "artist"
 msgid "Unfollow"
 msgstr "取消追蹤"
 
-#: src/ui/widgets.rs:1511 src/ui/artist.rs:560 src/ui/now_playing.rs:258
+#: src/ui/widgets.rs:1511 src/ui/artist.rs:560 src/ui/now_playing.rs:296
 msgctxt "artist"
 msgid "Follow"
 msgstr "追蹤"
@@ -2843,7 +2843,7 @@ msgstr "發行倒數計時"
 
 #. Translators: {count} is the number of people who listened
 #. to an artist in the last 28 days, as Spotify counts them.
-#: src/ui/artist.rs:487 src/ui/now_playing.rs:279
+#: src/ui/artist.rs:487 src/ui/now_playing.rs:317
 #, rust-format
 msgid "{count} monthly listener"
 msgid_plural "{count} monthly listeners"
@@ -2861,7 +2861,7 @@ msgstr[0] "{count} 位追蹤者"
 msgid "Starting…"
 msgstr "正在啟動…"
 
-#: src/ui/artist.rs:558 src/ui/now_playing.rs:256
+#: src/ui/artist.rs:558 src/ui/now_playing.rs:294
 msgctxt "artist"
 msgid "Following"
 msgstr "追蹤中"
@@ -4256,19 +4256,19 @@ msgstr ""
 "器沒有提供。請安裝顯示卡驅動程式，或為虛擬機器開啟 GPU 加速。要開啟 {url} 了"
 "解更多嗎？"
 
-#: src/ui/now_playing.rs:214
+#: src/ui/now_playing.rs:252
 msgid "About the artist"
 msgstr "關於藝人"
 
-#: src/ui/now_playing.rs:356
+#: src/ui/now_playing.rs:394
 msgid "Next in queue"
 msgstr "待播清單中的下一首"
 
-#: src/ui/now_playing.rs:364
+#: src/ui/now_playing.rs:402
 msgid "Open queue"
 msgstr "開啟待播清單"
 
-#: src/ui/now_playing.rs:406
+#: src/ui/now_playing.rs:444
 msgid "Nothing else is queued."
 msgstr "待播清單中沒有其他內容。"
 

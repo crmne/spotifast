@@ -121,7 +121,7 @@ msgid "Albums"
 msgstr "Álbuns"
 
 #: src/ui/sidebar.rs:1184 src/model.rs:825 src/ui/library.rs:22
-#: src/ui/search.rs:540 src/ui/now_playing.rs:321
+#: src/ui/search.rs:540 src/ui/now_playing.rs:359
 msgid "Artists"
 msgstr "Artistas"
 
@@ -227,11 +227,11 @@ msgid "Click to change the visualizer"
 msgstr "Clique para mudar o visualizador"
 
 #: src/ui/player_bar.rs:629 src/ui/lyrics.rs:117 src/ui/lyrics.rs:1016
-#: src/ui/now_playing.rs:47
+#: src/ui/now_playing.rs:53
 msgid "Nothing playing"
 msgstr "Nada em reprodução"
 
-#: src/ui/player_bar.rs:635 src/app.rs:11545 src/ui/now_playing.rs:48
+#: src/ui/player_bar.rs:635 src/app.rs:11545 src/ui/now_playing.rs:54
 msgid "Pick a song, album, or playlist"
 msgstr "Escolhe uma música, um álbum ou uma playlist"
 
@@ -291,25 +291,25 @@ msgstr "Posição de reprodução (%)"
 msgid "Leave full screen (Esc)"
 msgstr "Sair do ecrã inteiro (Esc)"
 
-#: src/ui/player_bar.rs:1206 src/ui/player_panel.rs:159 src/ui/keys.rs:313
+#: src/ui/player_bar.rs:1206 src/ui/player_panel.rs:204 src/ui/keys.rs:313
 msgid "Full screen lyrics"
 msgstr "Letra em ecrã inteiro"
 
-#: src/ui/player_bar.rs:1228 src/ui/player_panel.rs:91 src/ui/queue.rs:23
+#: src/ui/player_bar.rs:1228 src/ui/player_panel.rs:136 src/ui/queue.rs:23
 #: src/ui/queue.rs:53 src/ui/queue.rs:183
 msgid "Queue"
 msgstr "Fila"
 
-#: src/ui/player_bar.rs:1254 src/ui/player_panel.rs:96 src/ui/lyrics.rs:86
+#: src/ui/player_bar.rs:1254 src/ui/player_panel.rs:141 src/ui/lyrics.rs:86
 #: src/ui/lyrics.rs:933
 msgid "Lyrics"
 msgstr "Letra"
 
-#: src/ui/player_bar.rs:1275 src/ui/player_panel.rs:86 src/ui/queue.rs:368
+#: src/ui/player_bar.rs:1275 src/ui/player_panel.rs:131 src/ui/queue.rs:368
 msgid "Now playing"
 msgstr "A reproduzir"
 
-#: src/ui/player_bar.rs:1294 src/ui/player_panel.rs:101 src/ui/friends.rs:24
+#: src/ui/player_bar.rs:1294 src/ui/player_panel.rs:146 src/ui/friends.rs:24
 msgid "Listening activity"
 msgstr "Atividade de audição"
 
@@ -333,7 +333,7 @@ msgstr "O volume deste dispositivo não pode ser alterado a partir do Spotifast"
 msgid "Connect to a device"
 msgstr "Ligar a um dispositivo"
 
-#: src/ui/player_panel.rs:147
+#: src/ui/player_panel.rs:192
 msgid "Collapse player"
 msgstr "Recolher leitor"
 
@@ -593,7 +593,7 @@ msgctxt "artist"
 msgid "Unfollow"
 msgstr "Deixar de seguir"
 
-#: src/ui/widgets.rs:1511 src/ui/artist.rs:560 src/ui/now_playing.rs:258
+#: src/ui/widgets.rs:1511 src/ui/artist.rs:560 src/ui/now_playing.rs:296
 msgctxt "artist"
 msgid "Follow"
 msgstr "Seguir"
@@ -2974,7 +2974,7 @@ msgstr "Contagem decrescente para o lançamento"
 
 #. Translators: {count} is the number of people who listened
 #. to an artist in the last 28 days, as Spotify counts them.
-#: src/ui/artist.rs:487 src/ui/now_playing.rs:279
+#: src/ui/artist.rs:487 src/ui/now_playing.rs:317
 #, rust-format
 msgid "{count} monthly listener"
 msgid_plural "{count} monthly listeners"
@@ -2994,7 +2994,7 @@ msgstr[1] "{count} seguidores"
 msgid "Starting…"
 msgstr "A iniciar…"
 
-#: src/ui/artist.rs:558 src/ui/now_playing.rs:256
+#: src/ui/artist.rs:558 src/ui/now_playing.rs:294
 msgctxt "artist"
 msgid "Following"
 msgstr "A seguir"
@@ -4429,19 +4429,19 @@ msgstr ""
 "controlador gráfico ou ative a aceleração por GPU da máquina virtual. Abrir "
 "{url} para saber mais?"
 
-#: src/ui/now_playing.rs:214
+#: src/ui/now_playing.rs:252
 msgid "About the artist"
 msgstr "Sobre o artista"
 
-#: src/ui/now_playing.rs:356
+#: src/ui/now_playing.rs:394
 msgid "Next in queue"
 msgstr "A seguir na fila"
 
-#: src/ui/now_playing.rs:364
+#: src/ui/now_playing.rs:402
 msgid "Open queue"
 msgstr "Abrir fila"
 
-#: src/ui/now_playing.rs:406
+#: src/ui/now_playing.rs:444
 msgid "Nothing else is queued."
 msgstr "Não há mais nada na fila."
 

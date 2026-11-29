@@ -122,7 +122,7 @@ msgid "Albums"
 msgstr "Альбомы"
 
 #: src/ui/sidebar.rs:1184 src/model.rs:825 src/ui/library.rs:22
-#: src/ui/search.rs:540 src/ui/now_playing.rs:321
+#: src/ui/search.rs:540 src/ui/now_playing.rs:359
 msgid "Artists"
 msgstr "Исполнители"
 
@@ -232,11 +232,11 @@ msgid "Click to change the visualizer"
 msgstr "Нажмите, чтобы сменить визуализатор"
 
 #: src/ui/player_bar.rs:629 src/ui/lyrics.rs:117 src/ui/lyrics.rs:1016
-#: src/ui/now_playing.rs:47
+#: src/ui/now_playing.rs:53
 msgid "Nothing playing"
 msgstr "Ничего не играет"
 
-#: src/ui/player_bar.rs:635 src/app.rs:11545 src/ui/now_playing.rs:48
+#: src/ui/player_bar.rs:635 src/app.rs:11545 src/ui/now_playing.rs:54
 msgid "Pick a song, album, or playlist"
 msgstr "Выбери трек, альбом или плейлист"
 
@@ -296,25 +296,25 @@ msgstr "Позиция воспроизведения (%)"
 msgid "Leave full screen (Esc)"
 msgstr "Выйти из полноэкранного режима (Esc)"
 
-#: src/ui/player_bar.rs:1206 src/ui/player_panel.rs:159 src/ui/keys.rs:313
+#: src/ui/player_bar.rs:1206 src/ui/player_panel.rs:204 src/ui/keys.rs:313
 msgid "Full screen lyrics"
 msgstr "Текст песни на весь экран"
 
-#: src/ui/player_bar.rs:1228 src/ui/player_panel.rs:91 src/ui/queue.rs:23
+#: src/ui/player_bar.rs:1228 src/ui/player_panel.rs:136 src/ui/queue.rs:23
 #: src/ui/queue.rs:53 src/ui/queue.rs:183
 msgid "Queue"
 msgstr "Очередь"
 
-#: src/ui/player_bar.rs:1254 src/ui/player_panel.rs:96 src/ui/lyrics.rs:86
+#: src/ui/player_bar.rs:1254 src/ui/player_panel.rs:141 src/ui/lyrics.rs:86
 #: src/ui/lyrics.rs:933
 msgid "Lyrics"
 msgstr "Текст песни"
 
-#: src/ui/player_bar.rs:1275 src/ui/player_panel.rs:86 src/ui/queue.rs:368
+#: src/ui/player_bar.rs:1275 src/ui/player_panel.rs:131 src/ui/queue.rs:368
 msgid "Now playing"
 msgstr "Сейчас играет"
 
-#: src/ui/player_bar.rs:1294 src/ui/player_panel.rs:101 src/ui/friends.rs:24
+#: src/ui/player_bar.rs:1294 src/ui/player_panel.rs:146 src/ui/friends.rs:24
 msgid "Listening activity"
 msgstr "Что слушают"
 
@@ -338,7 +338,7 @@ msgstr "Громкость этого устройства нельзя изме
 msgid "Connect to a device"
 msgstr "Подключиться к устройству"
 
-#: src/ui/player_panel.rs:147
+#: src/ui/player_panel.rs:192
 msgid "Collapse player"
 msgstr "Свернуть проигрыватель"
 
@@ -597,7 +597,7 @@ msgctxt "artist"
 msgid "Unfollow"
 msgstr "Отписаться"
 
-#: src/ui/widgets.rs:1511 src/ui/artist.rs:560 src/ui/now_playing.rs:258
+#: src/ui/widgets.rs:1511 src/ui/artist.rs:560 src/ui/now_playing.rs:296
 msgctxt "artist"
 msgid "Follow"
 msgstr "Подписаться"
@@ -2975,7 +2975,7 @@ msgstr "Обратный отсчёт до релиза"
 
 #. Translators: {count} is the number of people who listened
 #. to an artist in the last 28 days, as Spotify counts them.
-#: src/ui/artist.rs:487 src/ui/now_playing.rs:279
+#: src/ui/artist.rs:487 src/ui/now_playing.rs:317
 #, rust-format
 msgid "{count} monthly listener"
 msgid_plural "{count} monthly listeners"
@@ -2997,7 +2997,7 @@ msgstr[2] "{count} подписчиков"
 msgid "Starting…"
 msgstr "Запуск…"
 
-#: src/ui/artist.rs:558 src/ui/now_playing.rs:256
+#: src/ui/artist.rs:558 src/ui/now_playing.rs:294
 msgctxt "artist"
 msgid "Following"
 msgstr "В подписках"
@@ -4443,19 +4443,19 @@ msgstr ""
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
 
-#: src/ui/now_playing.rs:214
+#: src/ui/now_playing.rs:252
 msgid "About the artist"
 msgstr "Об исполнителе"
 
-#: src/ui/now_playing.rs:356
+#: src/ui/now_playing.rs:394
 msgid "Next in queue"
 msgstr "Далее в очереди"
 
-#: src/ui/now_playing.rs:364
+#: src/ui/now_playing.rs:402
 msgid "Open queue"
 msgstr "Открыть очередь"
 
-#: src/ui/now_playing.rs:406
+#: src/ui/now_playing.rs:444
 msgid "Nothing else is queued."
 msgstr "Больше в очереди ничего нет."
 

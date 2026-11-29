@@ -2,7 +2,7 @@
 //! its Now Playing view: the cover, the song and its artists, the first
 //! artist's card, the song's artists, and what plays next.
 
-use egui::{Frame, Margin, Sense, Vec2};
+use egui::{Align, Frame, Layout, Margin, Rect, Sense, Vec2};
 
 use crate::api::models::{ArtistRef, PlayableItem, pick_image};
 use crate::app::{App, NowPlaying};
@@ -11,7 +11,7 @@ use crate::model::{Action, Page, RowContext};
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets;
+use super::{player_bar, widgets};
 
 /// The panel's id, which egui remembers its width under.
 pub(crate) const PANEL_ID: &str = super::player_panel::PANEL_ID;
@@ -20,9 +20,14 @@ const BIOGRAPHY_ROWS: usize = 4;
 /// The corner of the cover and the cards.
 const RADIUS: f32 = 8.0;
 
-pub(super) fn section(app: &mut App, ui: &mut egui::Ui) {
-    let now = app.now_playing();
-    if let Some(from) = now.as_ref().and_then(|_| app.playing_from()) {
+/// Whether the cover and title have scrolled above the visible section.
+pub(super) fn section(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    unreserved_song_height: f32,
+) -> bool {
+    if let Some(from) = now.and_then(|_| app.playing_from()) {
         if let Some(page) = from.page {
             if theme::link(ui, from.name, theme::bold(16.0), app.palette.text).clicked() {
                 app.actions.push(Action::Open(page));
@@ -34,29 +39,33 @@ pub(super) fn section(app: &mut App, ui: &mut egui::Ui) {
     }
     let art_side = ui
         .available_width()
-        .min((ui.available_height() * 0.6).max(64.0));
+        .min(((ui.available_height() - unreserved_song_height) * 0.6).max(64.0));
     egui::ScrollArea::vertical()
         .id_salt("now-playing-panel-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| match now {
-            Some(now) => contents(app, ui, &now, art_side),
-            None => widgets::empty_state(
-                ui,
-                &app.palette,
-                Icon::Music,
-                &gettext(app.locale, "Nothing playing"),
-                &gettext(app.locale, "Pick a song, album, or playlist"),
-            ),
-        });
+            Some(now) => contents(app, ui, now, art_side).bottom() <= ui.clip_rect().top(),
+            None => {
+                widgets::empty_state(
+                    ui,
+                    &app.palette,
+                    Icon::Music,
+                    &gettext(app.locale, "Nothing playing"),
+                    &gettext(app.locale, "Pick a song, album, or playlist"),
+                );
+                false
+            }
+        })
+        .inner
 }
 
-fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art_side: f32) {
+fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art_side: f32) -> Rect {
     ui.horizontal(|ui| {
         ui.add_space(((ui.available_width() - art_side) / 2.0).max(0.0));
         cover(app, ui, now, art_side);
     });
     ui.add_space(14.0);
-    title(app, ui, now);
+    let heading = title(app, ui, now);
     // An episode, a local file, or a song without artists has no card.
     if !now.is_episode
         && !local_file(now)
@@ -72,6 +81,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, art_side: f32) {
     ui.add_space(14.0);
     next_up(app, ui);
     ui.add_space(12.0);
+    heading
 }
 
 /// The cover at the panel's width; a click opens its album or podcast.
@@ -133,11 +143,17 @@ fn cover_page(now: &NowPlaying) -> Option<Page> {
         .or_else(|| now.show_id.clone().map(Page::Show))
 }
 
-/// The song's large title and artists. Its heart stays in the persistent footer.
-fn title(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
+/// The large title and artists, with the same save action as the compact row.
+fn title(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) -> Rect {
     let palette = app.palette;
     ui.horizontal_top(|ui| {
-        let text_width = ui.available_width().max(40.0);
+        let heart_size = 29.0;
+        let heart_width = if now.is_episode {
+            0.0
+        } else {
+            heart_size + ui.spacing().item_spacing.x
+        };
+        let text_width = (ui.available_width() - heart_width).max(40.0);
         ui.vertical(|ui| {
             ui.set_width(text_width);
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -185,7 +201,29 @@ fn title(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying) {
             let response = artists.response.interact(Sense::drag());
             song_interaction(app, ui, now, &response);
         });
-    });
+        if !now.is_episode {
+            ui.allocate_ui_with_layout(
+                Vec2::splat(heart_size),
+                Layout::top_down(Align::Center),
+                |ui| {
+                    let rect = ui.max_rect();
+                    ui.set_min_size(rect.size());
+                    if ui.is_rect_visible(rect) {
+                        let song = app.now_playing_item();
+                        player_bar::saved_button(
+                            app,
+                            ui,
+                            now,
+                            song.as_ref(),
+                            player_bar::Surface::Panel,
+                        );
+                    }
+                },
+            );
+        }
+    })
+    .response
+    .rect
 }
 
 /// A card for the first artist: their portrait, monthly listeners, the
