@@ -549,6 +549,10 @@ pub struct App {
     /// This computer's audio outputs, listed when the device picker asks.
     pub output_devices: Loadable<Vec<fastframe_audio::DeviceInfo>>,
     devices_fetched_at: Option<Instant>,
+    /// The last device list read failed. A Soloist that just signed in is
+    /// then looked for at the usual pace, not once a second, so a failing
+    /// read does not stack up one error toast after another.
+    devices_failed: bool,
     pub selected_device: Option<String>,
     pub queue: Loadable<Queue>,
     queue_fetched_at: Option<Instant>,
@@ -1029,6 +1033,9 @@ const STARTS_WINDOWED: bool =
 /// How long a returning listener may see the loading screen for one step of
 /// Soloist's start. Past this the app opens and a banner carries on.
 const SOLOIST_LOADING_GRACE: Duration = Duration::from_secs(10);
+/// How soon to look again for a Soloist that just signed in: Spotify lists it
+/// about a second later.
+const SOLOIST_DEVICE_RETRY: Duration = Duration::from_secs(1);
 /// Every start reports pairing until Soloist answers, and a dropped session
 /// usually comes back. Only past this does it need the listener.
 pub(crate) const SOLOIST_PAIRING_GRACE: Duration = Duration::from_secs(20);
@@ -1314,6 +1321,7 @@ impl App {
             devices_loading: false,
             output_devices: Loadable::NotLoaded,
             devices_fetched_at: None,
+            devices_failed: false,
             selected_device: None,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
@@ -4648,13 +4656,17 @@ impl App {
                 }
                 self.poll_remote(true);
             }
-            if (self.show_devices
-                || (matches!(self.soloist_status, crate::soloist::Status::Ready { .. })
-                    && self.soloist_device_id.is_none()))
+            let awaited = self.soloist_device_awaited();
+            let fresh = if self.soloist_device_retry_soon() {
+                SOLOIST_DEVICE_RETRY
+            } else {
+                DEVICES_FRESH
+            };
+            if (self.show_devices || awaited)
                 && !self.devices_loading
                 && self
                     .devices_fetched_at
-                    .is_none_or(|at| at.elapsed() > DEVICES_FRESH)
+                    .is_none_or(|at| at.elapsed() > fresh)
             {
                 self.refresh_devices();
             }
@@ -8262,6 +8274,7 @@ impl App {
             ApiResponse::Devices(result) => {
                 self.devices_loading = false;
                 self.devices_fetched_at = Some(Instant::now());
+                self.devices_failed = result.is_err();
                 match result {
                     Ok(devices) => {
                         self.devices = devices;
@@ -14799,6 +14812,21 @@ impl App {
         }
     }
 
+    /// Soloist is signed in and Spotify's account has yet to list it.
+    fn soloist_device_awaited(&self) -> bool {
+        matches!(self.soloist_status, crate::soloist::Status::Ready { .. })
+            && self.soloist_device_id.is_none()
+    }
+
+    /// Whether to look again within `SOLOIST_DEVICE_RETRY` for a Soloist
+    /// that just signed in: during the pairing grace, while the last read
+    /// of the list worked.
+    fn soloist_device_retry_soon(&self) -> bool {
+        self.soloist_device_awaited()
+            && !self.devices_failed
+            && self.soloist_status_at.elapsed() < SOLOIST_PAIRING_GRACE
+    }
+
     /// The soonest that playback, a pending play or polling needs the logic
     /// to run again, if any of them does.
     fn next_pass(&self) -> Option<Duration> {
@@ -14815,7 +14843,17 @@ impl App {
         let pushed = self
             .remote_push_due()
             .map(|due| due.saturating_duration_since(Instant::now()));
-        [playing, pending, polling, pushed]
+        // No wait while a list is on its way: its answer wakes the logic.
+        let soloist = (self.soloist_device_retry_soon()
+            && self.is_connected()
+            && !self.offline
+            && !self.devices_loading)
+            .then(|| {
+                self.devices_fetched_at.map_or(Duration::ZERO, |at| {
+                    SOLOIST_DEVICE_RETRY.saturating_sub(at.elapsed())
+                })
+            });
+        [playing, pending, polling, pushed, soloist]
             .into_iter()
             .flatten()
             .min()
@@ -23970,6 +24008,59 @@ mod tests {
         app.bind_soloist_device();
         assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
         assert!(!app.soloist_waiting());
+        app.backend.shutdown();
+    }
+
+    /// The list asked for as Soloist signs in comes back without it.
+    #[test]
+    fn a_soloist_that_just_signed_in_is_looked_for_again_soon() {
+        use crate::soloist::{Status, Update};
+        let ctx = egui::Context::default();
+        let mut app = test_app("soloist-device-retry");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.settings.soloist_enabled = true;
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices_loading = false;
+        app.devices_fetched_at = Some(Instant::now());
+        assert!(
+            app.next_pass()
+                .is_some_and(|due| due <= SOLOIST_DEVICE_RETRY)
+        );
+        app.devices_fetched_at = Some(Instant::now() - SOLOIST_DEVICE_RETRY * 2);
+        assert_eq!(app.next_pass(), Some(Duration::ZERO));
+        app.tick(&ctx);
+        assert!(app.devices_loading);
+        assert_ne!(app.next_pass(), Some(Duration::ZERO), "no timer spin");
+        // A song chosen once the app opens waits on this look.
+        app.devices_loading = false;
+        app.soloist_status_at = Instant::now() - SOLOIST_LOADING_GRACE;
+        app.tick(&ctx);
+        assert!(app.devices_loading);
+        // A list that cannot be read is not asked for once a second, which
+        // would stack up one error toast after another.
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::Network(
+            "down".into(),
+        ))));
+        assert!(!app.devices_loading);
+        app.devices_fetched_at = Some(Instant::now() - SOLOIST_DEVICE_RETRY * 2);
+        app.tick(&ctx);
+        assert!(!app.devices_loading, "a failed read waits the usual time");
+        app.devices_fetched_at = None;
+        app.tick(&ctx);
+        assert!(app.devices_loading);
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        // Past the grace, a player Spotify is slow to list gets the usual pace.
+        app.devices_loading = false;
+        app.soloist_status_at = Instant::now() - SOLOIST_PAIRING_GRACE;
+        app.tick(&ctx);
+        assert!(!app.devices_loading);
         app.backend.shutdown();
     }
 
