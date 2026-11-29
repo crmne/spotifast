@@ -2429,10 +2429,6 @@ msgstr ""
 msgid "Version"
 msgstr ""
 
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
-msgstr ""
-
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
 msgstr ""
@@ -4084,42 +4080,70 @@ msgid ""
 "on GPU acceleration for the virtual machine. Open {url} to read more?"
 msgstr ""
 
-#: src/ui/player_bar.rs:1161
+#: src/ui/player_bar.rs:1169
 msgid "Format"
 msgstr ""
 
-#: src/ui/player_bar.rs:1163
+#: src/ui/soloist.rs:1006
 msgid "lossless"
 msgstr ""
 
-#: src/ui/player_bar.rs:1169
+#: src/ui/player_bar.rs:1177
 msgid "Bit depth"
 msgstr ""
 
-#: src/ui/player_bar.rs:1173
+#: src/ui/player_bar.rs:1181
 msgid "Sample rate"
 msgstr ""
 
-#: src/ui/player_bar.rs:1179
+#: src/ui/player_bar.rs:1187
 msgid "Bitrate"
 msgstr ""
 
-#: src/ui/player_bar.rs:1186
+#: src/ui/player_bar.rs:1194
 msgid "Quality tier"
 msgstr ""
 
-#: src/ui/player_bar.rs:1193
+#: src/ui/player_bar.rs:1201
 msgid "Decoded as"
 msgstr ""
 
-#: src/ui/player_bar.rs:1198
+#: src/ui/player_bar.rs:1206
 msgid "Output"
 msgstr ""
 
-#: src/ui/player_bar.rs:1202
+#: src/ui/player_bar.rs:1211
 msgid "On"
 msgstr ""
 
-#: src/ui/player_bar.rs:1207
+#: src/ui/player_bar.rs:1216
 msgid "Normalization"
+msgstr ""
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr ""
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr ""
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr ""
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr ""
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr ""
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr ""
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
 msgstr ""

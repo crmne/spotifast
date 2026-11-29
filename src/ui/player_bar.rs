@@ -1152,10 +1152,18 @@ fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transpor
         egui::StrokeKind::Inside,
     );
     painter.galley(rect.min + padding, galley, colour);
-    response.on_hover_text(stream_detail(app.locale, stream));
+    response.on_hover_text(stream_detail(
+        app.locale,
+        stream,
+        app.settings.soloist_normalize,
+    ));
 }
 
-fn stream_detail(locale: crate::i18n::Locale, stream: &crate::soloist::quality::Stream) -> String {
+fn stream_detail(
+    locale: crate::i18n::Locale,
+    stream: &crate::soloist::quality::Stream,
+    normalize: bool,
+) -> String {
     let mut lines = vec![format!(
         "{}: {}",
         gettext(locale, "Format"),
@@ -1198,6 +1206,7 @@ fn stream_detail(locale: crate::i18n::Locale, stream: &crate::soloist::quality::
         lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
     }
     let normalization = match stream.gain_db {
+        _ if !normalize => gettext(locale, "Off").into_owned(),
         Some(gain) => format!("{} ({gain:+.1} dB)", stream.normalization),
         None if stream.normalization.is_empty() => gettext(locale, "On").into_owned(),
         None => stream.normalization.clone(),

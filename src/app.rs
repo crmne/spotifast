@@ -491,6 +491,7 @@ pub struct App {
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
+    pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
     pub soloist_key: String,
     pub soloist_device_id: Option<String>,
@@ -1040,6 +1041,7 @@ const SOLOIST_RETRIES: [Duration; 3] = [
 ];
 /// A player that ran this long starts its retries from the first again.
 const SOLOIST_STABLE: Duration = Duration::from_secs(60);
+const SOLOIST_PREFS_SETTLE: Duration = Duration::from_millis(600);
 const SOLOIST_BIND_POLL: Duration = Duration::from_millis(500);
 const SOLOIST_BIND_FAST: Duration = Duration::from_secs(20);
 const SOLOIST_STREAMS_KEPT: usize = 3;
@@ -1285,6 +1287,7 @@ impl App {
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
             soloist_streams: Vec::new(),
+            soloist_prefs_changed: None,
             soloist_onboarding,
             soloist_key: String::new(),
             soloist_device_id: None,
@@ -2008,6 +2011,13 @@ impl App {
             .iter()
             .rev()
             .find(|stream| stream.uri == uri || stream.uri.is_empty())
+    }
+
+    fn soloist_prefs(&self) -> crate::soloist::quality::Prefs {
+        crate::soloist::quality::Prefs {
+            quality: self.settings.soloist_quality,
+            normalize: self.settings.soloist_normalize,
+        }
     }
 
     /// Only the Mac rerenderer owns a fader after capture. Windows observes
@@ -3360,6 +3370,26 @@ impl App {
         }
     }
 
+    fn apply_soloist_prefs_when_due(&mut self, ctx: &egui::Context) {
+        let Some(changed) = self.soloist_prefs_changed else {
+            return;
+        };
+        let due = changed + SOLOIST_PREFS_SETTLE;
+        let now = Instant::now();
+        if now < due {
+            ctx.request_repaint_after(due - now);
+            return;
+        }
+        self.soloist_prefs_changed = None;
+        self.save_settings();
+        if self.settings.soloist_enabled {
+            self.on_soloist(crate::soloist::Update::Status(
+                crate::soloist::Status::Starting,
+            ));
+            self.apply(Action::RetrySoloist, ctx);
+        }
+    }
+
     fn retry_soloist_when_due(&mut self, ctx: &egui::Context) {
         let Some(at) = self.soloist_retry_at else {
             return;
@@ -3376,6 +3406,7 @@ impl App {
         self.backend.send(Command::Soloist {
             enabled: true,
             key: None,
+            prefs: self.soloist_prefs(),
         });
     }
 
@@ -3448,6 +3479,7 @@ impl App {
                     self.backend.send(Command::Soloist {
                         enabled: true,
                         key: None,
+                        prefs: self.soloist_prefs(),
                     });
                 }
                 self.reset_data();
@@ -4533,6 +4565,7 @@ impl App {
     fn tick(&mut self, ctx: &egui::Context) {
         self.poll_custom_themes(ctx);
         self.retry_soloist_when_due(ctx);
+        self.apply_soloist_prefs_when_due(ctx);
         if self.queued_play.is_some() && self.soloist_waiting() && !self.soloist_recovering() {
             self.soloist_give_up();
         }
@@ -13826,6 +13859,7 @@ impl App {
                 self.backend.send(Command::Soloist {
                     enabled,
                     key: (!key.trim().is_empty()).then_some(key),
+                    prefs: self.soloist_prefs(),
                 });
             }
             Action::RetrySoloist => {
@@ -13834,6 +13868,7 @@ impl App {
                 self.backend.send(Command::Soloist {
                     enabled: false,
                     key: None,
+                    prefs: self.soloist_prefs(),
                 });
                 self.apply(Action::SetSoloist(true), ctx);
             }

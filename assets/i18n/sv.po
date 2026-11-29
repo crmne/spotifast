@@ -2523,10 +2523,6 @@ msgstr "Status"
 msgid "Version"
 msgstr "Version"
 
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
-msgstr "Spotify sköter den. Soloist rapporterar inte vilket format den spelar."
-
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
 msgstr "Spotify-åtkomst"
@@ -4255,45 +4251,73 @@ msgstr ""
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
 
-#: src/ui/player_bar.rs:1161
+#: src/ui/player_bar.rs:1169
 msgid "Format"
 msgstr "Format"
 
-#: src/ui/player_bar.rs:1163
+#: src/ui/soloist.rs:1006
 msgid "lossless"
 msgstr "förlustfri"
 
-#: src/ui/player_bar.rs:1169
+#: src/ui/player_bar.rs:1177
 msgid "Bit depth"
 msgstr "Bitdjup"
 
-#: src/ui/player_bar.rs:1173
+#: src/ui/player_bar.rs:1181
 msgid "Sample rate"
 msgstr "Samplingsfrekvens"
 
-#: src/ui/player_bar.rs:1179
+#: src/ui/player_bar.rs:1187
 msgid "Bitrate"
 msgstr "Bithastighet"
 
-#: src/ui/player_bar.rs:1186
+#: src/ui/player_bar.rs:1194
 msgid "Quality tier"
 msgstr "Kvalitetsnivå"
 
-#: src/ui/player_bar.rs:1193
+#: src/ui/player_bar.rs:1201
 msgid "Decoded as"
 msgstr "Avkodat som"
 
-#: src/ui/player_bar.rs:1198
+#: src/ui/player_bar.rs:1206
 msgid "Output"
 msgstr "Utgång"
 
-#: src/ui/player_bar.rs:1202
+#: src/ui/player_bar.rs:1211
 msgid "On"
 msgstr "På"
 
-#: src/ui/player_bar.rs:1207
+#: src/ui/player_bar.rs:1216
 msgid "Normalization"
 msgstr "Normalisering"
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr "Soloist startar om för att tillämpa en ändring."
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr "Håller låtar på liknande volym. Av spelar varje låt som den mastrades."
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr "Spotifys standard"
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr "Normal"
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr "Hög"
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr "Mycket hög"
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
+msgstr "Förlustfri"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Annars installeras den nästa gång Spotifast startar."

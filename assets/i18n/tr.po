@@ -2552,10 +2552,6 @@ msgstr "Durum"
 msgid "Version"
 msgstr "Sürüm"
 
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
-msgstr "Spotify yönetir. Soloist çaldığı biçimi bildirmez."
-
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
 msgstr "Spotify erişimi"
@@ -4278,45 +4274,73 @@ msgstr ""
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
 
-#: src/ui/player_bar.rs:1161
+#: src/ui/player_bar.rs:1169
 msgid "Format"
 msgstr "Biçim"
 
-#: src/ui/player_bar.rs:1163
+#: src/ui/soloist.rs:1006
 msgid "lossless"
 msgstr "kayıpsız"
 
-#: src/ui/player_bar.rs:1169
+#: src/ui/player_bar.rs:1177
 msgid "Bit depth"
 msgstr "Bit derinliği"
 
-#: src/ui/player_bar.rs:1173
+#: src/ui/player_bar.rs:1181
 msgid "Sample rate"
 msgstr "Örnekleme hızı"
 
-#: src/ui/player_bar.rs:1179
+#: src/ui/player_bar.rs:1187
 msgid "Bitrate"
 msgstr "Bit hızı"
 
-#: src/ui/player_bar.rs:1186
+#: src/ui/player_bar.rs:1194
 msgid "Quality tier"
 msgstr "Kalite seviyesi"
 
-#: src/ui/player_bar.rs:1193
+#: src/ui/player_bar.rs:1201
 msgid "Decoded as"
 msgstr "Çözüldüğü biçim"
 
-#: src/ui/player_bar.rs:1198
+#: src/ui/player_bar.rs:1206
 msgid "Output"
 msgstr "Çıkış"
 
-#: src/ui/player_bar.rs:1202
+#: src/ui/player_bar.rs:1211
 msgid "On"
 msgstr "Açık"
 
-#: src/ui/player_bar.rs:1207
+#: src/ui/player_bar.rs:1216
 msgid "Normalization"
 msgstr "Normalleştirme"
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr "Soloist, bir değişikliği uygulamak için yeniden başlar."
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr "Şarkıları benzer bir ses düzeyinde tutar. Kapalıyken her şarkı master edildiği gibi çalar."
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr "Spotify varsayılanı"
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr "Normal"
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr "Yüksek"
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr "Çok yüksek"
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
+msgstr "Kayıpsız"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Aksi halde Spotifast bir sonraki açılışta yüklenir."

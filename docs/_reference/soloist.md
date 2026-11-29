@@ -72,7 +72,8 @@ audio route is established, even while paused. This is automatic and separate
 from account verification. Shared controls for the tray, startup and Spotifast updates remain
 under **Application**. **Settings → Spotify Soloist** holds its rows: status,
 with the one action that helps when it needs you, version and expiry, audio
-quality, **Spotify access** and **Turn off Soloist**, with a link to this guide.
+quality, **Normalize volume**, **Spotify access** and **Turn off Soloist**, with
+a link to this guide.
 Setup itself stays in setup: with Soloist off, **Set up Soloist** there tries
 your saved key first and asks for one only if it has none.
 At launch, starting and account verification use the same loading screen as
@@ -147,8 +148,17 @@ not currently publish a checksum manifest for independent verification.
 
 Volume, shuffle and repeat use the normal player controls. Soloist's
 [public API](https://developer.spotify.com/documentation/soloist/reference/websocket-api)
-does not currently expose preferences for quality, normalization, autoplay,
-gapless playback or crossfade.
+does not expose playback preferences, but at startup Soloist reads the Spotify
+client's preference keys from its data folder. Before each start Spotifast writes
+`audio.play_bitrate_enumeration` and
+`audio.play_bitrate_non_metered_enumeration` for **Audio quality** (Normal,
+High, Very high or Lossless; **Spotify's default** writes neither), and
+`audio.normalize_v2` for **Normalize volume**, into `settings/prefs` and every
+`settings/Users/*/prefs`, keeping their other lines. A change in Settings
+restarts Soloist about half a second after the last one. Lossless needs an
+account that includes it. Soloist logs a normalization mode and gain for every
+song even with normalization off; its output is then unscaled. Autoplay,
+gapless playback and crossfade are not exposed.
 
 The badge in the player bar shows the codec Soloist reports for the playing
 song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the

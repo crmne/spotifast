@@ -9386,8 +9386,14 @@ mod tests {
                 !enabled,
                 "{text:?}"
             );
+            let text = settings_text(&ctx, &mut app, "Normalize volume");
+            assert_eq!(
+                text.iter()
+                    .any(|label| label == "Keep loud and quiet tracks at a similar level."),
+                !enabled,
+                "{text:?}"
+            );
             for title in [
-                "Normalize volume",
                 "Autoplay",
                 "Gapless playback",
                 "Local files",
@@ -9462,7 +9468,14 @@ mod tests {
                 "{title}: {text:?}"
             );
         }
-        for title in ["Normalize volume", "Local files", "Audio cache"] {
+        let text = settings_text(&ctx, &mut app, "Normalize volume");
+        assert!(
+            !text
+                .iter()
+                .any(|label| label == "Keep loud and quiet tracks at a similar level."),
+            "{text:?}"
+        );
+        for title in ["Local files", "Audio cache"] {
             let text = settings_text(&ctx, &mut app, title);
             assert_eq!(
                 text.iter().filter(|label| *label == title).count(),
