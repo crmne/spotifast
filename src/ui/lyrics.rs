@@ -4,6 +4,7 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, 
 
 use crate::app::App;
 use crate::i18n::{gettext, pgettext};
+use crate::lyrics::Spot;
 use crate::model::{Action, Loadable};
 use crate::theme::{self, Icon};
 
@@ -190,17 +191,61 @@ fn paint_background(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// How tall the place for the dots above the first line is.
+/// How tall the row of an interlude's dots is.
 const DOTS_HEIGHT: f32 = 34.0;
 
-/// Three dots that fill one after another across the wait before the first
-/// line, as in Spicy Lyrics. `progress` is how far through the wait the song
-/// is, from 0 to 1; with `None` the place is kept but nothing is drawn.
-fn interlude_dots(ui: &mut egui::Ui, palette: &theme::Palette, progress: Option<f32>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), DOTS_HEIGHT), Sense::hover());
-    let Some(progress) = progress else {
-        return;
+/// The row of dots of an interlude, as laid out this frame.
+struct DotsRow {
+    /// Where the row is once open, for the view to scroll to.
+    place: Rect,
+    /// The height it has yet to lose after its wait, which the lines below
+    /// will move up by.
+    closing: f32,
+}
+
+/// The dots shown while nobody sings, in a row that opens for the wait and
+/// closes after it. `None` outside the wait.
+fn interlude_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    wait: crate::lyrics::Interlude,
+    position_ms: u32,
+) -> Option<DotsRow> {
+    let open = wait.openness(position_ms)?;
+    let waiting = wait.contains(position_ms);
+    // With less motion asked for, the row opens and closes at once.
+    let open = match crate::motion::reduced(ui.ctx()) {
+        true if waiting => 1.0,
+        true => 0.0,
+        false => open,
     };
+    let full = DOTS_HEIGHT + LINE_GAP;
+    // The row's height is all the room it takes, so none of it is left to
+    // jump away when it goes.
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), full * open), Sense::hover());
+    ui.spacing_mut().item_spacing.y = gap;
+    let place = Rect::from_min_size(rect.min, vec2(rect.width(), DOTS_HEIGHT));
+    if waiting {
+        let length = (wait.to_ms - wait.from_ms).max(1) as f32;
+        let progress = (position_ms - wait.from_ms) as f32 / length;
+        interlude_dots(ui, palette, place, progress, open);
+    }
+    Some(DotsRow {
+        place,
+        closing: if waiting { 0.0 } else { full * open },
+    })
+}
+
+/// Three dots that fill one after another across a wait, as in Spicy Lyrics.
+/// `progress` is how far through the wait the song is, from 0 to 1.
+fn interlude_dots(
+    ui: &egui::Ui,
+    palette: &theme::Palette,
+    rect: Rect,
+    progress: f32,
+    opacity: f32,
+) {
     let time = ui.input(|input| input.time) as f32;
     let dim = palette.text.gamma_multiply(0.28);
     for index in 0..3 {
@@ -214,28 +259,31 @@ fn interlude_dots(ui: &mut egui::Ui, palette: &theme::Palette, progress: Option<
         };
         let radius = (4.5 + 2.5 * filled) * breath;
         let centre = pos2(rect.left() + 10.0 + index as f32 * 20.0, rect.center().y);
-        ui.painter()
-            .circle_filled(centre, radius, blend(dim, palette.text, filled));
+        ui.painter().circle_filled(
+            centre,
+            radius,
+            blend(dim, palette.text, filled).gamma_multiply(opacity),
+        );
     }
 }
 
-/// How visible a line is by where it sits from the line being sung: the
-/// lines to come stay readable and fall away with distance, the ones sung
-/// fall away faster. The line being sung returns the part of it still to be
-/// sung, which its words light up from.
-fn line_opacity(index: usize, active: Option<usize>, synced: bool) -> f32 {
+/// How visible a line is by where it sits from what is being sung: the lines
+/// to come, from `started` on, stay readable and fall away with distance; the
+/// ones sung fall away faster, counted back from `reference`. A line being
+/// sung returns the part of it still to be sung, which its words light up
+/// from.
+fn line_opacity(index: usize, sung: bool, started: usize, reference: usize, synced: bool) -> f32 {
     if !synced {
         return 0.75;
     }
     // The lines to come stay readable but well below the white of what is
     // sung, and so does the part of the line still to be sung.
-    match active {
-        None => (UPCOMING_NEXT - 0.08 * index as f32).max(UPCOMING_LEAST),
-        Some(active) if index == active => UNSUNG_PART,
-        Some(active) if index > active => {
-            (UPCOMING_NEXT - 0.08 * (index - active - 1) as f32).max(UPCOMING_LEAST)
-        }
-        Some(active) => (SUNG_NEXT - 0.07 * (active - index - 1) as f32).max(0.08),
+    if sung {
+        UNSUNG_PART
+    } else if index >= started {
+        (UPCOMING_NEXT - 0.08 * (index - started) as f32).max(UPCOMING_LEAST)
+    } else {
+        (SUNG_NEXT - 0.07 * reference.saturating_sub(index + 1) as f32).max(0.08)
     }
 }
 
@@ -934,18 +982,27 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     };
 
     let position = lyric_position(app, now.position_ms);
-    let active = lyrics.active_line(position);
-    // How far through the wait for the first line the song is.
-    let intro = if lyrics.synced && active.is_none() {
-        lyrics
-            .lines
-            .iter()
-            .find_map(|line| line.at_ms)
-            .map(|first| (position as f32 / first.max(1) as f32).clamp(0.0, 1.0))
-    } else {
-        None
+    // The waits shown as dots, and what the view follows.
+    let waits = lyrics.interludes();
+    let spot = lyrics.synced.then(|| lyrics.spot(&waits, position));
+    let started = lyrics.started_lines(position);
+    let reference = (0..lyrics.lines.len())
+        .find(|index| lyrics.is_sung(*index, position))
+        .unwrap_or(started);
+    // Interludes and lines counted in one run: even for the wait before a
+    // line, odd for the line itself.
+    let followed = spot.and_then(|spot| match spot {
+        Spot::Start => None,
+        Spot::Interlude(index) => waits.get(index).map(|wait| wait.before * 2),
+        Spot::Line(index) => Some(index * 2 + 1),
+    });
+    let follow = app.lyrics_following && app.lyrics_line_shown != Some(followed);
+    // At the opening of the song the view sits at the top.
+    let opening = match spot {
+        Some(Spot::Start) => true,
+        Some(Spot::Interlude(index)) => waits.get(index).is_some_and(|wait| wait.from_ms == 0),
+        _ => false,
     };
-    let follow = app.lyrics_following && app.lyrics_line_shown != Some(active);
     let scroll = crate::autoscroll::show(
         ui,
         egui::ScrollArea::vertical()
@@ -955,7 +1012,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             // Before the first line there is nothing to highlight, so the
             // panel sits at the top rather than wherever it was left.
-            if follow && lyrics.synced && active.is_none() {
+            if follow && opening {
                 let top = ui.cursor().min;
                 ui.scroll_to_rect(
                     egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)),
@@ -964,25 +1021,42 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             }
             // Room above the first line to sit where a sung line sits.
             ui.add_space((ui.clip_rect().height() * PANEL_TOP_ROOM).max(12.0));
-            // Until the first line starts, three dots count the wait.
-            interlude_dots(ui, &palette, intro);
+            // Height still to be lost above the line the view moves to.
+            let mut closing = 0.0;
             for (index, line) in lyrics.lines.iter().enumerate() {
-                let is_active = active == Some(index);
-                let past = active.is_some_and(|active| index < active);
+                for (number, wait) in waits.iter().enumerate() {
+                    if wait.before != index {
+                        continue;
+                    }
+                    let Some(row) = interlude_row(ui, &palette, *wait, position) else {
+                        continue;
+                    };
+                    if follow && !opening && spot == Some(Spot::Interlude(number)) {
+                        let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
+                        let place = row.place.translate(vec2(0.0, -closing));
+                        show_sung_line(ui, place, PANEL_SUNG_AT, Some(animation));
+                    }
+                    closing += row.closing;
+                }
+                // The dots stand for a wordless line they cover.
+                if lyrics.is_covered_rest(index, &waits) {
+                    continue;
+                }
+                let sung = lyrics.is_sung(index, position);
                 let id = egui::Id::new("lyric-line").with(index);
-                // Every line settles to a place in the fall-off from the line
+                // Every line settles to a place in the fall-off from what is
                 // being sung, and the line being sung lights up word by word.
                 let base = ui.ctx().animate_value_with_time(
                     id.with("base"),
-                    line_opacity(index, active, lyrics.synced),
+                    line_opacity(index, sung, started, reference, lyrics.synced),
                     crate::motion::seconds(ui.ctx(), FADE_SECONDS),
                 );
                 let glow = ui.ctx().animate_bool_with_time(
                     id.with("glow"),
-                    is_active,
+                    sung,
                     crate::motion::seconds(
                         ui.ctx(),
-                        if is_active {
+                        if sung {
                             LIGHT_UP_SECONDS
                         } else {
                             LIGHT_DOWN_SECONDS
@@ -993,7 +1067,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 // a line with no word times lights up whole, as in Spicy
                 // Lyrics. A line with word times lights up word by word from
                 // those times. `line_progress` would only guess at the words.
-                let progress = if is_active || past { 1.0 } else { 0.0 };
+                let progress = if index < started { 1.0 } else { 0.0 };
                 let base_colour = palette.text.gamma_multiply(base);
                 let font = theme::bold(LINE_SIZE);
                 // A timed line with no words is the band playing on.
@@ -1044,9 +1118,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::Seek(at_ms));
                     app.lyrics_following = true;
                 }
-                if is_active && follow {
+                if follow && !opening && spot == Some(Spot::Line(index)) {
                     let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
-                    show_sung_line(ui, rect, PANEL_SUNG_AT, Some(animation));
+                    let place = rect.translate(vec2(0.0, -closing));
+                    show_sung_line(ui, place, PANEL_SUNG_AT, Some(animation));
                 }
                 ui.add_space(LINE_GAP);
             }
@@ -1078,14 +1153,16 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     {
         app.lyrics_following = false;
     }
-    app.lyrics_line_shown = Some(active);
+    app.lyrics_line_shown = Some(followed);
     // The words of the line being sung light up and rise with the clock, so
     // the panel redraws every frame while one with word times is sung, and
     // about thirty times a second otherwise while it plays.
-    if now.playing && lyrics.synced && (active.is_some() || intro.is_some()) {
-        let words = active
-            .and_then(|index| lyrics.lines.get(index))
-            .is_some_and(|line| !line.words.is_empty());
+    if now.playing && lyrics.synced {
+        let words = !matches!(spot, Some(Spot::Interlude(_)))
+            && lyrics
+                .active_line(position)
+                .and_then(|index| lyrics.lines.get(index))
+                .is_some_and(|line| !line.words.is_empty());
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if words {
             16
         } else {

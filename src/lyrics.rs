@@ -16,6 +16,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
+mod timeline;
+
+pub use timeline::{Interlude, Spot};
+
 const API: &str = "https://lrclib.net/api";
 /// Lyrics do not change; a cached answer is good for this long.
 const CACHE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -58,6 +62,9 @@ pub struct Word {
 pub struct Line {
     /// When the line starts; `None` in lyrics that carry no timing.
     pub at_ms: Option<u32>,
+    /// When the line stops being sung, if the source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u32>,
     pub text: String,
     /// The line's syllables with their own times, when the source has them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -753,6 +760,10 @@ const SPICY_KEY_VARIABLE: &str = "SPICY_LYRICS_SECRET_KEY";
 /// longer than this is fetched again, and one nobody asks for is deleted.
 const SPICY_KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
+/// How a stored answer's file name starts. The number goes up when more of
+/// the answer is kept, so older files are fetched again.
+const SPICY_PREFIX: &str = "spicy2-";
+
 /// Spicy Lyrics' answer for a Spotify track, with each word's own time when
 /// the sync has them. `None` without a key, for a local file, when nobody has
 /// synced the track, and for any failure, so the next source takes over.
@@ -763,7 +774,7 @@ pub async fn fetch_spicy(http: &reqwest::Client, cache_dir: &Path, uri: &str) ->
         .strip_prefix("spotify:track:")
         .filter(|_| !key.is_empty())?;
     sweep_spicy(cache_dir);
-    let path = cache_dir.join(format!("spicy-{id}.json"));
+    let path = cache_dir.join(format!("{SPICY_PREFIX}{id}.json"));
     if older_than(&path, SPICY_KEEP) {
         let _ = std::fs::remove_file(&path);
     }
@@ -795,8 +806,8 @@ pub async fn fetch_spicy(http: &reqwest::Client, cache_dir: &Path, uri: &str) ->
     found
 }
 
-/// Deletes the stored Spicy Lyrics answers that outlived [`SPICY_KEEP`], once
-/// per run.
+/// Deletes the stored Spicy Lyrics answers that outlived [`SPICY_KEEP`] or
+/// were stored in an older format, once per run.
 fn sweep_spicy(cache_dir: &Path) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -804,11 +815,12 @@ fn sweep_spicy(cache_dir: &Path) {
             return;
         };
         for path in entries.flatten().map(|entry| entry.path()) {
-            let ours = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("spicy-"));
-            if ours && older_than(&path, SPICY_KEEP) {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let current = name.starts_with(SPICY_PREFIX);
+            let outdated = !current && name.starts_with("spicy") && name.ends_with(".json");
+            if outdated || (current && older_than(&path, SPICY_KEEP)) {
                 let _ = std::fs::remove_file(&path);
             }
         }
@@ -838,8 +850,8 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
             .as_array()?
             .iter()
             .filter_map(|vocal| {
-                let words: Vec<Word> = vocal
-                    .get("Lead")?
+                let lead = vocal.get("Lead")?;
+                let words: Vec<Word> = lead
                     .get("Syllables")?
                     .as_array()?
                     .iter()
@@ -862,6 +874,12 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
                     })
                     .collect();
                 let at_ms = words.first()?.from_ms;
+                let end_ms = words
+                    .iter()
+                    .map(|word| word.to_ms)
+                    .chain(ms(lead.get("EndTime")))
+                    .max()
+                    .filter(|end| *end > at_ms);
                 let mut text = String::new();
                 for word in &words {
                     text.push_str(&word.text);
@@ -871,6 +889,7 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
                 }
                 Some(Line {
                     at_ms: Some(at_ms),
+                    end_ms,
                     text: text.trim_end().to_string(),
                     words,
                 })
@@ -881,8 +900,10 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
             .iter()
             .filter_map(|vocal| {
                 let text = text_of(vocal).filter(|text| !text.is_empty())?;
+                let at_ms = ms(vocal.get("StartTime"))?;
                 Some(Line {
-                    at_ms: Some(ms(vocal.get("StartTime"))?),
+                    at_ms: Some(at_ms),
+                    end_ms: ms(vocal.get("EndTime")).filter(|end| *end > at_ms),
                     text,
                     ..Default::default()
                 })
@@ -1336,6 +1357,20 @@ mod tests {
         assert!(
             from_spicy(&serde_json::json!({"Body": {"Type": "Static", "Lines": []}})).is_none()
         );
+    }
+
+    #[test]
+    fn spicy_keeps_when_lines_end() {
+        let json = serde_json::json!({"Body": {"Type": "Syllable", "Content": [
+            {"Type": "Vocal", "Lead": {"StartTime": 1.0, "EndTime": 2.5, "Syllables": [
+                {"Text": "hey", "StartTime": 1.0, "EndTime": 2.0}
+            ]}}
+        ]}});
+        assert_eq!(from_spicy(&json).unwrap().lines[0].end_ms, Some(2_500));
+        let json = serde_json::json!({"Body": {"Type": "Line", "Content": [
+            {"Type": "Vocal", "Text": "hi", "StartTime": 4.0, "EndTime": 6.0}
+        ]}});
+        assert_eq!(from_spicy(&json).unwrap().lines[0].end_ms, Some(6_000));
     }
 
     #[test]
