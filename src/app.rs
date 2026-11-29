@@ -2173,7 +2173,7 @@ impl App {
     /// Track shown as current, including a recent unconfirmed play request.
     pub fn current_track_uri(&self) -> Option<String> {
         if let Some(intent) = &self.intent_track
-            && (intent.at.elapsed() < PLAYBACK_HOLD || self.queued_play.is_some())
+            && self.intent_held(intent)
         {
             return Some(intent.uri.clone());
         }
@@ -2303,6 +2303,20 @@ impl App {
         });
     }
 
+    /// Whether the song the user asked for is still shown over what a
+    /// playback surface reports. It is for a few seconds, while a play
+    /// waits for the engine, and for as long as this computer's engine is
+    /// loading that very song: a load Spotify keeps waiting, for an audio
+    /// key it refused, still ends in that song or in an error, never in the
+    /// song before it (#1438).
+    fn intent_held(&self, intent: &TrackIntent) -> bool {
+        intent.at.elapsed() < PLAYBACK_HOLD
+            || self.queued_play.is_some()
+            || (matches!(intent.confirmation, TrackConfirmation::Local)
+                && self.local.loading
+                && self.local.loading_uri.as_deref() == Some(intent.uri.as_str()))
+    }
+
     /// The local engine is the playback authority. A real track change wins
     /// even when the queue's optimistic guess named a different track.
     fn reconcile_local_track_intent(&mut self, track_changed: bool, reported: Option<&str>) {
@@ -2420,7 +2434,7 @@ impl App {
     /// while the responsible playback surface catches up.
     fn requested_track_preview(&self) -> Option<NowPlaying> {
         let intent = self.intent_track.as_ref()?;
-        if intent.at.elapsed() >= PLAYBACK_HOLD && self.queued_play.is_none() {
+        if !self.intent_held(intent) {
             return None;
         }
         let mut now = self.cached_track_preview(&intent.uri, intent.position_ms)?;
@@ -7893,7 +7907,7 @@ impl App {
         }
         // A recent play or pop must be reflected in the fetched current row.
         if let Some(intent) = &self.intent_track
-            && (intent.at.elapsed() < PLAYBACK_HOLD || self.queued_play.is_some())
+            && self.intent_held(intent)
             && fetched
                 .currently_playing
                 .as_ref()
@@ -20781,6 +20795,57 @@ mod tests {
             "the real engine track wins without waiting for a timeout"
         );
         assert!(app.intent_track.is_none());
+    }
+
+    /// #1438: Spotify can keep a load waiting for a minute, refusing its
+    /// audio key. The song Next moved to stays shown while the engine
+    /// loads it, past the hold, instead of the song before it coming back;
+    /// a load that fails gives way to what the engine reports.
+    #[test]
+    fn the_song_next_moved_to_stays_shown_while_the_engine_loads_it() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:honey".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.queue = loaded_queue("spotify:track:honey", &["spotify:track:next"]);
+        app.apply(Action::Next, &ctx);
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:next")
+        );
+
+        // #given the engine loading the song, its state still naming the
+        // one before
+        let mut loading = app.local.clone();
+        loading.loading = true;
+        loading.loading_uri = Some("spotify:track:next".into());
+        app.handle_local(loading);
+
+        // #when the hold has run out
+        app.intent_track.as_mut().unwrap().at =
+            Instant::now() - PLAYBACK_HOLD - Duration::from_secs(1);
+
+        // #then the chosen song is still the one shown
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:next"),
+            "the song before does not come back while this one loads"
+        );
+
+        // #and a failed load lets the engine's report stand
+        let mut failed = app.local.clone();
+        failed.loading = false;
+        failed.loading_uri = None;
+        failed.error = Some(crate::player::AUDIO_KEY_REFUSED.into());
+        app.handle_local(failed);
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:honey")
+        );
     }
 
     /// Remote state is polled rather than pushed. Ignore a poll already in
