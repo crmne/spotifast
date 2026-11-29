@@ -2581,10 +2581,6 @@ msgstr "État"
 msgid "Version"
 msgstr "Version"
 
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
-msgstr "Spotify la gère. Soloist n’indique pas le format lu."
-
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
 msgstr "Accès à Spotify"
@@ -4333,45 +4329,73 @@ msgstr ""
 "graphique ou activez l’accélération GPU de la machine virtuelle. Ouvrir "
 "{url} pour en savoir plus ?"
 
-#: src/ui/player_bar.rs:1161
+#: src/ui/player_bar.rs:1169
 msgid "Format"
 msgstr "Format"
 
-#: src/ui/player_bar.rs:1163
+#: src/ui/soloist.rs:1006
 msgid "lossless"
 msgstr "sans perte"
 
-#: src/ui/player_bar.rs:1169
+#: src/ui/player_bar.rs:1177
 msgid "Bit depth"
 msgstr "Profondeur de bits"
 
-#: src/ui/player_bar.rs:1173
+#: src/ui/player_bar.rs:1181
 msgid "Sample rate"
 msgstr "Fréquence d'échantillonnage"
 
-#: src/ui/player_bar.rs:1179
+#: src/ui/player_bar.rs:1187
 msgid "Bitrate"
 msgstr "Débit"
 
-#: src/ui/player_bar.rs:1186
+#: src/ui/player_bar.rs:1194
 msgid "Quality tier"
 msgstr "Niveau de qualité"
 
-#: src/ui/player_bar.rs:1193
+#: src/ui/player_bar.rs:1201
 msgid "Decoded as"
 msgstr "Décodé en"
 
-#: src/ui/player_bar.rs:1198
+#: src/ui/player_bar.rs:1206
 msgid "Output"
 msgstr "Sortie"
 
-#: src/ui/player_bar.rs:1202
+#: src/ui/player_bar.rs:1211
 msgid "On"
 msgstr "Activé"
 
-#: src/ui/player_bar.rs:1207
+#: src/ui/player_bar.rs:1216
 msgid "Normalization"
 msgstr "Normalisation"
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr "Soloist redémarre pour appliquer une modification."
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr "Garde les morceaux à un volume similaire. Désactivé, chacun est lu tel qu'il a été masterisé."
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr "Valeur par défaut de Spotify"
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr "Normale"
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr "Élevée"
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr "Très élevée"
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
+msgstr "Sans perte"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Sinon, elle s’installera au prochain démarrage de Spotifast."

@@ -244,6 +244,7 @@ pub struct Config {
     pub notify: Notify,
     pub audio_config: crate::player::EngineConfig,
     pub output_volume: OutputVolume,
+    pub prefs: quality::Prefs,
 }
 
 async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -> Result<()> {
@@ -256,6 +257,7 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
         notify,
         audio_config,
         output_volume,
+        prefs,
     } = args;
     ensure!(install::supported(), Failure::Unsupported);
     notify(Update::Status(Status::Starting));
@@ -362,6 +364,7 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                 client: &client,
                 audio_config: &audio_config,
                 output_volume: &output_volume,
+                prefs,
             },
             stopped.clone(),
         )
@@ -518,6 +521,7 @@ struct Player<'a> {
     client: &'a Client,
     audio_config: &'a crate::player::EngineConfig,
     output_volume: &'a OutputVolume,
+    prefs: quality::Prefs,
 }
 struct CancelDownload(tokio::task::AbortHandle);
 impl Drop for CancelDownload {
@@ -537,12 +541,17 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         client,
         audio_config,
         output_volume,
+        prefs,
     } = player;
     for file in ["ws.addr", "ws.port"] {
         let _ = tokio::fs::remove_file(data.join(file)).await;
     }
     let (builds, account) = (root.to_owned(), data.to_owned());
-    let _ = tokio::task::spawn_blocking(move || reclaim(&builds, &account)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        reclaim(&builds, &account);
+        quality::apply(&account, &prefs);
+    })
+    .await;
     // PipeWire can run beside PulseAudio with no audio of its own (#1217).
     #[cfg(target_os = "linux")]
     let server = audio::Server::probe().await;
@@ -1529,6 +1538,7 @@ mod tests {
             }),
             audio_config,
             output_volume: OutputVolume::default(),
+            prefs: quality::Prefs::default(),
         });
         let result = tokio::time::timeout(Duration::from_secs(120), async {
             while let Some(event) = receive.recv().await {

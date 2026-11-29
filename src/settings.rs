@@ -263,6 +263,8 @@ impl SlowAppBanner {
 pub struct Settings {
     /// Run the optional, separately downloaded Spotify Soloist player.
     pub soloist_enabled: bool,
+    pub soloist_quality: Option<u8>,
+    pub soloist_normalize: bool,
     /// The Spotify Connect name other devices see.
     pub device_name: String,
     /// 96, 160, or 320 kbps.
@@ -499,6 +501,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             soloist_enabled: false,
+            soloist_quality: None,
+            soloist_normalize: true,
             device_name: "Spotifast".to_string(),
             bitrate: 320,
             normalisation: false,

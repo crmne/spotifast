@@ -1,3 +1,87 @@
+use std::path::Path;
+
+pub const LEVELS: [u8; 4] = [2, 3, 4, 5];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prefs {
+    pub quality: Option<u8>,
+    pub normalize: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            quality: None,
+            normalize: true,
+        }
+    }
+}
+
+impl Prefs {
+    fn entries(&self) -> [(&'static str, Option<String>); 3] {
+        let quality = self
+            .quality
+            .filter(|level| LEVELS.contains(level))
+            .map(|level| level.to_string());
+        [
+            ("audio.play_bitrate_enumeration", quality.clone()),
+            ("audio.play_bitrate_non_metered_enumeration", quality),
+            ("audio.normalize_v2", Some(self.normalize.to_string())),
+        ]
+    }
+}
+
+pub fn apply(data: &Path, prefs: &Prefs) {
+    let settings = data.join("settings");
+    if std::fs::create_dir_all(&settings).is_err() {
+        return;
+    }
+    let users = std::fs::read_dir(settings.join("Users"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|user| user.path().join("prefs"))
+        .filter(|path| path.is_file());
+    for path in std::iter::once(settings.join("prefs")).chain(users) {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => continue,
+        };
+        let updated = with_prefs(&text, prefs);
+        if updated == text {
+            continue;
+        }
+        let staged = path.with_extension("spotifast");
+        if let Err(error) =
+            std::fs::write(&staged, updated).and_then(|()| std::fs::rename(&staged, &path))
+        {
+            log::warn!("Couldn't write Soloist's playback preferences: {error}");
+        }
+    }
+}
+
+fn with_prefs(text: &str, prefs: &Prefs) -> String {
+    let entries = prefs.entries();
+    let owned = |line: &str| {
+        entries.iter().any(|(key, _)| {
+            line.strip_prefix(key)
+                .is_some_and(|rest| rest.starts_with('='))
+        })
+    };
+    let mut kept: String = text
+        .lines()
+        .filter(|line| !owned(line))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    for (key, value) in &entries {
+        if let Some(value) = value {
+            kept.push_str(&format!("{key}={value}\n"));
+        }
+    }
+    kept
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stream {
     pub uri: String,
@@ -167,5 +251,23 @@ mod tests {
         assert_eq!(flac.gain_db, Some(-5.038745));
         assert_eq!(flac.normalization, "album");
         assert!(flac.lossless());
+    }
+
+    #[test]
+    fn prefs_replace_only_their_own_keys() {
+        let text = "app.locale=\"en\"\naudio.play_bitrate_enumeration=2\naudio.gapless_migrated_to_ps=true\n";
+        let lossless = Prefs {
+            quality: Some(5),
+            normalize: false,
+        };
+        let written = with_prefs(text, &lossless);
+        assert!(written.starts_with("app.locale=\"en\"\naudio.gapless_migrated_to_ps=true\n"));
+        assert!(written.contains("audio.play_bitrate_enumeration=5\n"));
+        assert!(written.contains("audio.play_bitrate_non_metered_enumeration=5\n"));
+        assert!(written.contains("audio.normalize_v2=false\n"));
+        assert_eq!(with_prefs(&written, &lossless), written);
+        let default = with_prefs(&written, &Prefs::default());
+        assert!(!default.contains("play_bitrate"));
+        assert!(default.contains("audio.normalize_v2=true\n"));
     }
 }

@@ -739,6 +739,7 @@ pub enum Command {
     Soloist {
         enabled: bool,
         key: Option<String>,
+        prefs: crate::soloist::quality::Prefs,
     },
     SoloistDevice(Option<crate::api::models::Device>),
     SoloistUpdate {
@@ -2282,7 +2283,11 @@ impl Worker {
                 continue;
             }
             match command {
-                Command::Soloist { enabled, key } => {
+                Command::Soloist {
+                    enabled,
+                    key,
+                    prefs,
+                } => {
                     if enabled
                         && key.is_none()
                         && self.soloist.as_ref().is_some_and(|soloist| {
@@ -2325,6 +2330,7 @@ impl Worker {
                                 notify,
                                 audio_config: self.engine_config.clone(),
                                 output_volume: self.soloist_output_volume.clone(),
+                                prefs,
                             }));
                     }
                 }
