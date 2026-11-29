@@ -14576,6 +14576,8 @@ impl App {
         self.sync_media_controls(ctx);
         self.sync_window_title(ctx);
         self.remember_geometry(ctx);
+        #[cfg(windows)]
+        self.refit_undersized_window(ctx);
         #[cfg(target_os = "macos")]
         self.sync_notch_widget(ctx);
         #[cfg(target_os = "macos")]
@@ -14610,6 +14612,51 @@ impl App {
         } else if self.lyrics_fullscreen.is_none() && self.lyrics_fullscreen_restoring.is_none() {
             self.window_geometry.remember(ctx);
         }
+    }
+
+    /// Gives the main window back its minimum size when the system has left
+    /// it far under it, as Windows does when the monitor it was on goes away
+    /// (#704). Once for each size the system leaves it at, so a window the
+    /// system keeps that small is not asked again every frame. Not for the
+    /// mini player, which sizes itself, nor a window that is minimized,
+    /// maximized, full screen or switching to the other one.
+    #[cfg(any(windows, test))]
+    fn refit_undersized_window(&mut self, ctx: &egui::Context) {
+        if self.window_hidden
+            || self.switch_intent
+            || self.settings.winamp_window
+            || self.lyrics_fullscreen.is_some()
+            || self.lyrics_fullscreen_restoring.is_some()
+            || crate::window::fixed_size()
+        {
+            return;
+        }
+        let refit = ctx.input(|input| {
+            let viewport = input.viewport();
+            let placed = viewport.minimized == Some(true)
+                || viewport.maximized == Some(true)
+                || viewport.fullscreen == Some(true);
+            let inner = viewport.inner_rect?.size();
+            (!placed).then_some(inner)
+        });
+        let id = egui::Id::new("refit-undersized-window");
+        let Some(inner) = refit else {
+            return;
+        };
+        let Some(size) = crate::window::refit_size(inner, ctx.zoom_factor()) else {
+            ctx.data_mut(|data| data.remove::<egui::Vec2>(id));
+            return;
+        };
+        if ctx.data(|data| data.get_temp::<egui::Vec2>(id)) == Some(inner) {
+            return;
+        }
+        ctx.data_mut(|data| data.insert_temp(id, inner));
+        log::info!(
+            "the main window was left at {} by {} points, under its minimum; resizing it",
+            inner.x.round(),
+            inner.y.round()
+        );
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
     }
 
     /// Whether the system reports the connection as metered or charged by
@@ -27757,6 +27804,55 @@ mod tests {
                 .collect();
             assert_eq!(commands, vec![was_fullscreen]);
         }
+    }
+
+    /// Windows leaves the main window far under its minimum when the monitor
+    /// it was on goes away (#704). The window asks for its minimum back, once
+    /// for each size it is left at, and never as the mini player or while
+    /// minimized.
+    #[test]
+    fn a_main_window_left_under_its_minimum_asks_for_it_back() {
+        fn frame(
+            ctx: &egui::Context,
+            app: &mut App,
+            size: egui::Vec2,
+            minimized: bool,
+        ) -> Vec<egui::Vec2> {
+            let mut input = egui::RawInput::default();
+            let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            viewport.minimized = Some(minimized);
+            viewport.inner_rect = Some(egui::Rect::from_min_size(egui::pos2(40.0, 40.0), size));
+            let mut output = ctx.run_ui(input, |ui| app.refit_undersized_window(ui.ctx()));
+            output.textures_delta.clear();
+            output
+                .viewport_output
+                .remove(&egui::ViewportId::ROOT)
+                .map(|viewport| viewport.commands)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|command| match command {
+                    egui::ViewportCommand::InnerSize(size) => Some(size),
+                    _ => None,
+                })
+                .collect()
+        }
+        let min = egui::Vec2::from(crate::window::MAIN_MIN_SIZE);
+        let tiny = egui::vec2(247.0, 261.0);
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        assert_eq!(frame(&ctx, &mut app, egui::vec2(1240.0, 800.0), false), []);
+        assert_eq!(frame(&ctx, &mut app, tiny, false), [min]);
+        // The system keeps it there: asked once, not every frame.
+        assert_eq!(frame(&ctx, &mut app, tiny, false), []);
+        // Left that small again later, it asks again.
+        assert_eq!(frame(&ctx, &mut app, min, false), []);
+        assert_eq!(frame(&ctx, &mut app, tiny, false), [min]);
+
+        let ctx = egui::Context::default();
+        assert_eq!(frame(&ctx, &mut app, tiny, true), []);
+        app.settings.winamp_window = true;
+        assert_eq!(frame(&ctx, &mut app, tiny, false), []);
+        app.backend.shutdown();
     }
 
     #[test]
