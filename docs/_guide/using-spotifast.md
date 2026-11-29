@@ -857,6 +857,9 @@ A wait between lines shows them when the lyrics say where a line ends or mark
 the pause with an empty line. Where the lyrics mark them, the panel shows
 background vocals smaller under their line, and the second voice of a duet on
 the right.
+Where the lyrics time each word, the panel's words wait a little small, grow
+and hop as they are sung, and stay at full size once sung. A word held for a
+second or more does it letter by letter.
 
 The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow

@@ -9,6 +9,7 @@ use crate::model::{Action, Loadable};
 use crate::theme::{self, Icon};
 
 use super::lyric_dots::{self, Spring};
+use super::lyric_motion::{self, Motion, Placement};
 use super::widgets;
 
 const LINE_SIZE: f32 = 27.0;
@@ -374,39 +375,21 @@ struct Side {
     right: bool,
 }
 
-/// How far a word rises while it is sung, as a share of the font size.
-const WORD_LIFT: f32 = 0.10;
-/// How far each letter of a held syllable rises, as a share of the font size.
-const LETTER_LIFT: f32 = 0.14;
-/// How long a word takes to settle back after it has been sung.
-const SETTLE_MS: f32 = 300.0;
-/// The springs that chase a word's rise and its glow: how fast they swing
-/// (in hertz) and how quickly they die down (below 1, they overshoot). These
-/// are the values Spicy Lyrics uses for its words.
-const LIFT_FREQUENCY: f32 = 1.45;
-const LIFT_DAMPING: f32 = 0.4;
+/// How long after its end a syllable is still moving: by then its springs have
+/// come to rest.
+const SETTLE_MS: f32 = 1_800.0;
+/// The spring that chases a word's glow: how fast it swings (in hertz) and how
+/// quickly it dies down (below 1, it overshoots). These are the values Spicy
+/// Lyrics uses.
 const GLOW_FREQUENCY: f32 = 1.2;
 const GLOW_DAMPING: f32 = 0.56;
 /// How strong the glow is at its brightest, from 0 to 1; 0 turns it off.
 const GLOW_STRENGTH: f32 = 0.0;
 /// How opaque the light under the word is at its brightest.
 const GLOW_ALPHA: f32 = 0.20;
-/// A syllable sung at least this long lifts letter by letter.
-const HELD_MS: u32 = 650;
-
-/// How high a word is, from 0 to 1, `elapsed_ms` after it starts to be sung
-/// over `rise_ms`: it rises while it is sung and settles back after, as in
-/// Spicy Lyrics.
-fn lift(elapsed_ms: f32, rise_ms: f32) -> f32 {
-    if elapsed_ms <= 0.0 {
-        return 0.0;
-    }
-    if elapsed_ms < rise_ms {
-        return (elapsed_ms / rise_ms * std::f32::consts::FRAC_PI_2).sin();
-    }
-    let settled = ((elapsed_ms - rise_ms) / SETTLE_MS).min(1.0);
-    0.5 + 0.5 * (settled * std::f32::consts::PI).cos()
-}
+/// The soft edge of the fill inside a letter of a held syllable, as a share of
+/// the font size.
+const LETTER_FEATHER: f32 = 0.15;
 
 /// How far through its words the line being sung is, by the clock: the
 /// lyrics carry a time for each line, not for each word. Not used while the
@@ -686,47 +669,66 @@ fn flow_line(
                 let elapsed = position as f32 - (begin as f32 - LIGHT_LEAD_MS);
                 let wipe = (elapsed / length).clamp(0.0, 1.0);
                 let lit = blend(base, lit, glow);
-                let held = end.saturating_sub(begin) >= HELD_MS && unit.text.chars().count() > 1;
+                let held = end.saturating_sub(begin) >= lyric_motion::HELD_MS;
                 let id = salt.with(unit_index);
-                // A word that is being sung, and a moment either side of it,
-                // is chased by springs; the rest stay put.
-                let moving = elapsed > -150.0 && elapsed < length * 1.7 + SETTLE_MS + 700.0;
-                let (rise, halo) = if moving && !held {
-                    let mut state: [Spring; 2] = ui.data(|data| data.get_temp(id)).unwrap_or_default();
-                    state[0].follow(lift(elapsed, length), dt, LIFT_FREQUENCY, LIFT_DAMPING);
-                    state[1].follow(glow_curve(wipe), dt, GLOW_FREQUENCY, GLOW_DAMPING);
-                    ui.data_mut(|data| data.insert_temp(id, state));
-                    (state[0].value, state[1].value)
+                // A syllable that is being sung, and a moment either side of
+                // it, is carried by springs; the rest stay put, waiting small
+                // or sung at full size.
+                let settled = elapsed >= length + SETTLE_MS;
+                let moving = elapsed > -150.0 && !settled;
+                let target = lyric_motion::word_target(wipe);
+                let (pose, halo) = if moving {
+                    let (mut motion, mut shine): (Motion, Spring) =
+                        ui.data(|data| data.get_temp(id)).unwrap_or_else(|| {
+                            let waiting = lyric_motion::word_target(0.0);
+                            (Motion::resting(waiting), Spring::default())
+                        });
+                    let pose = motion.follow(target, dt);
+                    shine.follow(glow_curve(wipe), dt, GLOW_FREQUENCY, GLOW_DAMPING);
+                    ui.data_mut(|data| data.insert_temp(id, (motion, shine)));
+                    (pose, shine.value)
                 } else {
-                    (0.0, 0.0)
+                    // Seeking back starts from rest again.
+                    ui.data_mut(|data| data.remove::<(Motion, Spring)>(id));
+                    (target, 0.0)
                 };
-                if held && moving {
-                    // A held note: each letter rises in its turn, on its own
-                    // spring, in a glow of the whole word.
-                    let mut springs: Vec<Spring> =
-                        ui.data(|data| data.get_temp(id)).unwrap_or_default();
-                    springs.resize(unit.text.chars().count(), Spring::default());
-                    let halo = paint_letters(
+                let size = galley.size();
+                let joined_before = unit_index > 0 && units[unit_index - 1].glue;
+                let anchor = lyric_motion::anchor(joined_before, unit.glue);
+                let word = Placement::around((size.x * anchor, size.y * 0.5), pose, font.size);
+                if held && !settled {
+                    // A held note: each letter swells and rises in its turn,
+                    // on its own springs, inside the movement of the whole.
+                    let letters = id.with("letters");
+                    let mut springs: Vec<Motion> = ui
+                        .data(|data| data.get_temp(letters))
+                        .filter(|_| moving)
+                        .unwrap_or_default();
+                    paint_letters(
                         ui.painter(),
                         at,
-                        &unit.text,
+                        (&unit.text, &galley),
                         &font,
                         (base, lit),
-                        (elapsed, length),
-                        (springs.as_mut_slice(), dt),
+                        (wipe, word),
+                        (&mut springs, if moving { dt } else { 0.0 }),
                     );
-                    ui.data_mut(|data| data.insert_temp(id, springs));
+                    ui.data_mut(|data| data.insert_temp(letters, springs));
                     paint_glow(ui.painter(), at, &galley, lit, halo, font.size);
                     continue;
                 }
-                let at = at - vec2(0.0, rise * font.size * WORD_LIFT);
+                let left = word.shift.0;
+                let wide = size.x * word.scale;
+                let galley = placed(&galley, word);
                 paint_glow(ui.painter(), at, &galley, lit, halo, font.size);
                 if wipe <= 0.0 {
                     ui.painter().galley(at, galley, base);
                 } else if wipe >= 1.0 {
                     ui.painter().galley(at, galley, lit);
                 } else {
-                    paint_wipe(ui.painter(), at, &galley, base, lit, wipe, font.size * 0.6);
+                    let span = (left, wide);
+                    let feather = font.size * 0.6;
+                    paint_wipe(ui.painter(), at, &galley, (base, lit), wipe, span, feather);
                 }
                 continue;
             }
@@ -738,22 +740,58 @@ fn flow_line(
     response
 }
 
+/// A copy of `galley` drawn where `placement` puts it. egui cannot scale one
+/// text, so its glyphs are moved. The text itself stays at its resting place,
+/// which egui snaps to whole pixels, so that a slow movement stays smooth.
+fn placed(
+    galley: &std::sync::Arc<egui::Galley>,
+    placement: Placement,
+) -> std::sync::Arc<egui::Galley> {
+    let mut moved = galley.clone();
+    if placement == Placement::STILL {
+        return moved;
+    }
+    let whole = std::sync::Arc::make_mut(&mut moved);
+    let mut bounds = Rect::NOTHING;
+    for line in &mut whole.rows {
+        let origin = line.pos.to_vec2();
+        let to = |point: egui::Pos2| {
+            let (x, y) = placement.apply((point.x + origin.x, point.y + origin.y));
+            pos2(x, y) - origin
+        };
+        let row = std::sync::Arc::make_mut(&mut line.row);
+        for vertex in &mut row.visuals.mesh.vertices {
+            vertex.pos = to(vertex.pos);
+        }
+        // A row of spaces has nothing to draw, and no bounds to move.
+        if row.visuals.mesh.is_empty() {
+            continue;
+        }
+        let old = row.visuals.mesh_bounds;
+        row.visuals.mesh_bounds = Rect::from_min_max(to(old.min), to(old.max));
+        bounds = bounds.union(row.visuals.mesh_bounds.translate(origin));
+    }
+    whole.mesh_bounds = bounds;
+    moved
+}
+
 /// A galley with its left part in `lit` and the rest in `base`, `progress` of
 /// the way across (0 is all `base`, 1 all `lit`), and a soft edge `feather`
-/// wide between them: the karaoke fill of a syllable being sung. The edge is
-/// a few clipped copies of the text, each a step of the way between colours.
+/// wide between them: the karaoke fill of a syllable being sung. The text
+/// starts `left` of `at` and is `width` wide. The edge is a few clipped copies
+/// of the text, each a step of the way between colours.
 fn paint_wipe(
     painter: &egui::Painter,
     at: egui::Pos2,
     galley: &std::sync::Arc<egui::Galley>,
-    base: Color32,
-    lit: Color32,
+    (base, lit): (Color32, Color32),
     progress: f32,
+    (left, width): (f32, f32),
     feather: f32,
 ) {
     const STEPS: usize = 4;
-    let size = galley.size();
-    let edge = (size.x + 2.0 * feather) * progress - feather;
+    let height = galley.size().y;
+    let edge = left + (width + 2.0 * feather) * progress - feather;
     let step = feather / STEPS as f32;
     let mut bands = vec![(f32::MIN, edge - feather, lit)];
     for i in 0..STEPS {
@@ -764,8 +802,8 @@ fn paint_wipe(
     bands.push((edge, f32::MAX, base));
     for (from, to, colour) in bands {
         let clip = Rect::from_min_max(
-            pos2(at.x + from, at.y - size.y),
-            pos2(at.x + to, at.y + 2.0 * size.y),
+            pos2(at.x + from, at.y - height),
+            pos2(at.x + to, at.y + 2.0 * height),
         )
         .intersect(painter.clip_rect());
         if clip.is_positive() {
@@ -776,41 +814,50 @@ fn paint_wipe(
     }
 }
 
-/// A held syllable letter by letter: the letters are lit and lifted one
-/// after another across its length, each on its own spring. Returns how
-/// strongly the word glows, for the caller to draw.
-#[allow(clippy::too_many_arguments)]
+/// A held syllable letter by letter: `sung` of the way through, each letter is
+/// filled in its turn and moved by its own springs, within the placement of
+/// the whole syllable.
 fn paint_letters(
     painter: &egui::Painter,
     at: egui::Pos2,
-    text: &str,
+    (text, whole): (&str, &egui::Galley),
     font: &egui::FontId,
     (base, lit): (Color32, Color32),
-    (elapsed, length): (f32, f32),
-    (springs, dt): (&mut [Spring], f32),
-) -> f32 {
-    let letters: Vec<char> = text.chars().collect();
-    let count = letters.len() as f32;
-    // The letters start one after another over the first 70% of the length,
-    // each rising over half of it.
-    let stagger = length * 0.7 / count;
-    let rise = (length * 0.5).max(160.0);
-    let mut x = at.x;
-    let mut glow = 0.0f32;
-    for (index, letter) in letters.into_iter().enumerate() {
-        let galley =
-            painter.layout_no_wrap(letter.to_string(), font.clone(), Color32::PLACEHOLDER);
-        let own = elapsed - stagger * index as f32;
-        let reached = (own / (rise * 0.6)).clamp(0.0, 1.0);
-        let colour = blend(base, lit, reached * reached * (3.0 - 2.0 * reached));
-        springs[index].follow(lift(own, rise), dt, LIFT_FREQUENCY, LIFT_DAMPING);
-        glow = glow.max(glow_curve(own / (rise * 1.5)));
-        let up = springs[index].value * font.size * LETTER_LIFT;
-        let width = galley.size().x;
-        painter.galley(pos2(x, at.y - up), galley, colour);
-        x += width;
+    (sung, word): (f32, Placement),
+    (springs, dt): (&mut Vec<Motion>, f32),
+) {
+    let count = text.chars().count();
+    // Each letter sits where the whole syllable has it, kerning included.
+    let places: Vec<f32> = whole
+        .rows
+        .iter()
+        .flat_map(|line| line.row.glyphs.iter().map(|glyph| line.pos.x + glyph.pos.x))
+        .collect();
+    let waiting = Motion::resting(lyric_motion::letter_target(0.0, 0, count));
+    springs.resize(count, waiting);
+    let mut after = 0.0;
+    for (index, (letter, spring)) in text.chars().zip(springs).enumerate() {
+        let galley = painter.layout_no_wrap(letter.to_string(), font.clone(), Color32::PLACEHOLDER);
+        let size = galley.size();
+        let x = places.get(index).copied().unwrap_or(after);
+        after = x + size.x;
+        let pose = spring.follow(lyric_motion::letter_target(sung, index, count), dt);
+        let own = Placement::around((x + size.x * 0.5, size.y * 0.5), pose, font.size);
+        let placement = own.then(word).from_part_at(x);
+        let galley = placed(&galley, placement);
+        let at = at + vec2(x, 0.0);
+        let filled = (sung * count as f32 - index as f32).clamp(0.0, 1.0);
+        if filled <= 0.0 {
+            painter.galley(at, galley, base);
+        } else if filled >= 1.0 {
+            painter.galley(at, galley, lit);
+        } else {
+            let eased = (filled * std::f32::consts::FRAC_PI_2).sin();
+            let span = (placement.shift.0, size.x * placement.scale);
+            let feather = font.size * LETTER_FEATHER;
+            paint_wipe(painter, at, &galley, (base, lit), eased, span, feather);
+        }
     }
-    glow
 }
 
 /// How a word's glow comes and goes as it is sung from 0 to 1: it comes up

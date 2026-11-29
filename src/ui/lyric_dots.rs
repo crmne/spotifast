@@ -23,7 +23,7 @@ pub(super) struct Spring {
 
 impl Spring {
     /// A spring at rest on `value`.
-    fn resting(value: f32) -> Self {
+    pub fn resting(value: f32) -> Self {
         Self { value, speed: 0.0 }
     }
 
@@ -55,7 +55,7 @@ pub(super) struct Pose {
 
 /// A smooth curve through three points, with no bend at its ends (a natural
 /// cubic spline).
-fn curve(points: [(f32, f32); 3], x: f32) -> f32 {
+pub(super) fn curve(points: [(f32, f32); 3], x: f32) -> f32 {
     let [(x0, y0), (x1, y1), (x2, y2)] = points;
     let (first, second) = (x1 - x0, x2 - x1);
     let bend = 3.0 * ((y2 - y1) / second - (y1 - y0) / first) / (first + second);

@@ -12,6 +12,7 @@ mod keys;
 pub mod library;
 pub mod login;
 mod lyric_dots;
+mod lyric_motion;
 mod lyrics;
 pub mod new_releases;
 pub mod player_bar;
