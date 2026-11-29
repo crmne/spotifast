@@ -27941,6 +27941,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "0.999.0".into(),
             url: "https://example.invalid/release".into(),
+            published_at: None,
         });
         change_power(&app, |conditions| conditions.metered = true);
         app.handle_backend_events(vec![Event::UpdateSupport(Ok(Installation {
@@ -28005,6 +28006,7 @@ mod tests {
             app.update = Some(crate::updates::Release {
                 version,
                 url: "https://example.invalid/release".into(),
+                published_at: None,
             });
             app.handle_backend_events(vec![Event::UpdateSupport(Ok(Installation {
                 executable: "/test/spotifast".into(),
@@ -28046,6 +28048,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "0.999.0".into(),
             url: "https://example.invalid/release".into(),
+            published_at: None,
         });
         change_power(&app, |conditions| conditions.metered = true);
         app.handle_backend_events(vec![Event::UpdateSupport(Ok(Installation {
@@ -29991,6 +29994,7 @@ mod tests {
                 result: Ok(Some(crate::updates::Release {
                     version: "1.2.3".into(),
                     url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+                    published_at: None,
                 })),
             }]);
             let ctx = egui::Context::default();
@@ -30011,6 +30015,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "1.2.3".into(),
             url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+            published_at: None,
         });
         app.update_download = DownloadState::Downloading {
             received: 0,
@@ -30045,6 +30050,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "1.2.3".into(),
             url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+            published_at: None,
         });
         app.update_checking = true;
         app.handle_backend_events(vec![Event::UpdateChecked {
@@ -30096,6 +30102,7 @@ mod tests {
             result: Ok(Some(crate::updates::Release {
                 version: "1.2.3".into(),
                 url: "https://github.com/crmne/spotifast/releases/tag/v1.2.3".into(),
+                published_at: None,
             })),
         }]);
 

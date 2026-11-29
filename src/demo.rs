@@ -1585,6 +1585,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: "0.7.1".into(),
                     url: "https://spotifast.rocks/download/".into(),
+                    published_at: None,
                 });
             }
             // The update window with a download ready to install.
@@ -1596,6 +1597,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: "0.18.0".into(),
                     url: "https://github.com/crmne/spotifast/releases/tag/v0.18.0".into(),
+                    published_at: None,
                 });
                 app.update_support = Some(Ok(installation.clone()));
                 app.update_download = crate::updates::DownloadState::Ready(Box::new(
@@ -1658,6 +1660,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: version.into(),
                     url: format!("https://github.com/crmne/spotifast/releases/tag/v{version}"),
+                    published_at: None,
                 });
                 app.update_support = Some(Err(Notice {
                     reason: reason.to_string(),
@@ -4042,6 +4045,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "9.9.9".into(),
             url: "https://example.invalid/release".into(),
+            published_at: None,
         });
         let installation = Installation {
             executable: std::path::PathBuf::from("/test/spotifast"),
@@ -13172,6 +13176,7 @@ mod tests {
                 app.update = label.map(|_| crate::updates::Release {
                     version: "9.9.9".into(),
                     url: "https://example.invalid/releases".into(),
+                    published_at: None,
                 });
                 // Keep the original 760-point coverage without a right panel,
                 // and the reported 1080-point size with one. Full-height panel
