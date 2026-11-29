@@ -321,19 +321,21 @@ opt-level = 0
 # (emilk/egui#8656), right-to-left runs wrapped in reading order with the
 # caret, arrows and selection kept right, winit's Ime::DeleteSurrounding
 # forwarded to egui, and no Windows drop shadow around transparent
-# undecorated windows such as the skins (emilk/egui#8834). Every egui
+# undecorated windows such as the skins (emilk/egui#8834), and Windows
+# frames paced with DwmFlush instead of a vsync swap, so NVIDIA cannot show
+# a frame of only the clear colour (emilk/egui#8900, #656). Every egui
 # crate comes from the same revision so they share one emath and epaint.
 # Drop this once egui releases these changes.
-ecolor = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-eframe = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui-wgpu = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-emath = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-epaint = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
+ecolor = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+eframe = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+egui = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+egui-wgpu = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+egui_extras = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+emath = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+epaint = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "06da5ee2b57c16d5b2fb5240c7b22aaf305e1cfa" }
 # crmne/winit apps-0.30, shared with the same apps: winit 0.30.13 plus Wayland
 # `Occluded` for the xdg-shell suspended state with commits on the app's behalf
 # while it isn't presenting (rust-windowing/winit#4709, #4710), macOS Quit
