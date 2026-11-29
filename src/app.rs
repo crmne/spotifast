@@ -14589,8 +14589,20 @@ impl App {
         });
     }
 
+    /// What the update helper said when it started this copy again
+    /// instead of the new version. Windows Installer can install an update
+    /// that only a restart of the computer puts in place (#1055): that is
+    /// news, not a failure, so it is shown as information.
     pub fn report_update_failure(&mut self, error: String) {
-        self.toast_error(error);
+        if error == fastframe_update::Launch::RESTART_TO_FINISH {
+            log::info!("{error}");
+            self.toast(gettext(
+                self.locale,
+                "The update is installed. Restart your computer to finish it.",
+            ));
+        } else {
+            self.toast_error(error);
+        }
     }
 
     fn check_for_updates(&mut self, manual: bool) {
@@ -30081,6 +30093,25 @@ mod tests {
             app.toasts.last().map(|toast| &toast.kind),
             Some(&ToastKind::Error)
         );
+    }
+
+    /// An MSI update Windows finishes at the next restart is installed, so
+    /// it reads as information. A rolled-back update is still an error.
+    #[test]
+    fn an_update_windows_finishes_on_restart_is_information() {
+        let mut app = headless_app();
+        app.report_update_failure(fastframe_update::Launch::RESTART_TO_FINISH.into());
+        let toast = app.toasts.last().unwrap();
+        assert_eq!(
+            toast.message,
+            "The update is installed. Restart your computer to finish it."
+        );
+        assert_eq!(toast.kind, ToastKind::Info);
+
+        app.report_update_failure(fastframe_update::Launch::RESTORED.into());
+        let toast = app.toasts.last().unwrap();
+        assert_eq!(toast.message, fastframe_update::Launch::RESTORED);
+        assert_eq!(toast.kind, ToastKind::Error);
     }
 
     #[test]
