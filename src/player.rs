@@ -733,6 +733,12 @@ impl Engine {
         lock(&self.watch).reloading.is_some()
     }
 
+    /// Whether audio has played since the last stalled song was loaded
+    /// again, asked once.
+    pub fn take_recovered(&self) -> bool {
+        std::mem::take(&mut lock(&self.watch).recovered)
+    }
+
     /// The stalled song could not be picked up again: it is stopped, and
     /// shown so, and the player's events count as news again.
     pub fn abandon_reload(&self) {
@@ -1298,6 +1304,11 @@ struct Watch {
     /// request says on the way out (unavailable, ended, and the one stop
     /// asked for) is not news; anything from another request is.
     reloading: Option<Reload>,
+    /// The play request the last reload replaced, until audio has played
+    /// through a later one.
+    reloaded_from: Option<u64>,
+    /// Audio played after the last reload: that recovery worked.
+    recovered: bool,
     /// The session the player loads through, whose audio-key back-off is
     /// a wait of its own, not a stall.
     session: Option<Session>,
@@ -1349,6 +1360,14 @@ impl Watch {
                 self.loading = None;
                 self.stalled = false;
                 self.reloading = None;
+            }
+            PlayerEvent::PositionChanged {
+                play_request_id, ..
+            } if self.reloaded_from.is_some() && self.reloaded_from != Some(*play_request_id) => {
+                // Sound came through the reload, not just its start.
+                self.reloaded_from = None;
+                self.recovered = true;
+                self.stalled = false;
             }
             PlayerEvent::PositionChanged { .. }
             | PlayerEvent::PositionCorrection { .. }
@@ -1421,6 +1440,8 @@ impl Watch {
             request: self.request,
             stop_pending: true,
         });
+        self.reloaded_from = self.request;
+        self.recovered = false;
         self.heard_at = Some(now);
         true
     }
@@ -2681,6 +2702,51 @@ mod tests {
             track_id: uri(),
         };
         assert_eq!(again.observe(&stopped, &mut state, start), Seen::Apply);
+    }
+
+    /// A reload that starts but never plays sound (the audio servers still
+    /// unreachable after the reconnect) is not a recovery that worked:
+    /// only a position from the reloaded request is.
+    #[test]
+    fn only_sound_from_the_reload_counts_as_recovered() {
+        let start = Instant::now();
+        let mut watch = Watch {
+            stalled: true,
+            request: Some(1),
+            ..Watch::default()
+        };
+        let mut state = playing_at(30_000);
+        assert!(watch.begin_reload(start));
+        for event in [
+            PlayerEvent::PositionChanged {
+                play_request_id: 1,
+                track_id: uri(),
+                position_ms: 30_000,
+            },
+            PlayerEvent::Loading {
+                play_request_id: 8,
+                track_id: uri(),
+                position_ms: 30_000,
+            },
+        ] {
+            watch.observe(&event, &mut state, start);
+            assert!(!watch.recovered);
+        }
+        assert!(watch.check(&mut state, start + STALL_AFTER, false));
+        assert!(!watch.recovered, "it stalled again");
+
+        assert!(watch.begin_reload(start + STALL_AFTER));
+        watch.request = Some(9);
+        watch.observe(
+            &PlayerEvent::PositionChanged {
+                play_request_id: 9,
+                track_id: uri(),
+                position_ms: 31_000,
+            },
+            &mut state,
+            start + STALL_AFTER,
+        );
+        assert!(watch.recovered);
     }
 
     /// #999: a load that librespot gives up on while the song is already

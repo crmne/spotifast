@@ -243,9 +243,9 @@ opening, say) or for an audio key Spotify is holding back does not count.
 The song holds where its audio got to, shown loading, the session is ended
 as if it had dropped, and the replacement session loads the same song again
 from that point, with the same queue (#999). Pausing while it holds keeps
-it paused. Three such reconnects in ten minutes after which the song did
-not play again stop the recovery; after that, a song whose audio does not
-arrive is skipped as before.
+it paused. Three such reconnects in ten minutes after which no sound
+played, or six in half an hour in all, stop the recovery; after that, a
+song whose audio does not arrive is skipped as before.
 
 ## What the client stores
 

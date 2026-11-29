@@ -68,6 +68,11 @@ const RECONNECT_LIMIT: usize = 6;
 /// song as librespot does, rather than reconnecting for a network that is
 /// only slow.
 const STALL_RECOVERY_LIMIT: usize = 3;
+/// However many of them worked, stalled playback reconnects at most this
+/// often in `STALL_TOTAL_WINDOW`: a route that lets the session back but
+/// never the audio would otherwise reconnect forever.
+const STALL_TOTAL_LIMIT: usize = 6;
+const STALL_TOTAL_WINDOW: Duration = Duration::from_secs(30 * 60);
 /// How long a session ended for stalled playback has to notice it ended. A
 /// session stuck on a request through the dead connection may not notice
 /// at all; then the engine is replaced outright.
@@ -96,13 +101,20 @@ fn session_drops_exhausted(reconnects: &mut Vec<Instant>, now: Instant) -> bool 
 }
 
 /// Whether stalled playback may reconnect its session now, counting it
-/// when it may.
-fn stall_recovery_allowed(recoveries: &mut Vec<Instant>, now: Instant) -> bool {
-    recoveries.retain(|at| now.duration_since(*at) < RECONNECT_WINDOW);
-    if recoveries.len() >= STALL_RECOVERY_LIMIT {
+/// when it may: in `failed`, from which a recovery that worked is taken
+/// back, and in `total`, from which nothing is.
+fn stall_recovery_allowed(
+    failed: &mut Vec<Instant>,
+    total: &mut Vec<Instant>,
+    now: Instant,
+) -> bool {
+    failed.retain(|at| now.duration_since(*at) < RECONNECT_WINDOW);
+    total.retain(|at| now.duration_since(*at) < STALL_TOTAL_WINDOW);
+    if failed.len() >= STALL_RECOVERY_LIMIT || total.len() >= STALL_TOTAL_LIMIT {
         return false;
     }
-    recoveries.push(now);
+    failed.push(now);
+    total.push(now);
     true
 }
 
@@ -1978,6 +1990,8 @@ struct Worker {
     /// When stalled playback last reconnected its session without the
     /// song playing again afterwards (#999).
     stall_recoveries: Vec<Instant>,
+    /// Every stall reconnect, worked or not, for the hard cap.
+    stall_total: Vec<Instant>,
     /// The reconnect under way is a stall recovery, whose pickup decides
     /// whether it counts.
     stall_pickup: bool,
@@ -2087,6 +2101,7 @@ impl Worker {
             resume_verify: None,
             kept_player: None,
             stall_recoveries: Vec::new(),
+            stall_total: Vec::new(),
             stall_pickup: false,
             network_reachable: true,
             waiting_for_network: false,
@@ -3807,7 +3822,16 @@ impl Worker {
         if !engine.stalled() {
             return;
         }
-        if !stall_recovery_allowed(&mut self.stall_recoveries, Instant::now()) {
+        if std::mem::take(&mut self.stall_pickup) && engine.take_recovered() {
+            // Sound played after the last recovery: it worked, and does not
+            // count against this one.
+            self.stall_recoveries.pop();
+        }
+        if !stall_recovery_allowed(
+            &mut self.stall_recoveries,
+            &mut self.stall_total,
+            Instant::now(),
+        ) {
             log::warn!("local playback stalled again; leaving the song to the player");
             return;
         }
@@ -4491,10 +4515,6 @@ impl Worker {
             // Playback resumed or another track started. A song the player
             // carried through the reconnect still needs picking up, and a
             // stalled one loading again still needs to start.
-            if attempts > 0 && std::mem::take(&mut self.stall_pickup) {
-                // The recovery worked: it does not count against the next.
-                self.stall_recoveries.pop();
-            }
             return;
         }
         if attempts >= 3 {
@@ -10345,11 +10365,11 @@ mod tests {
     #[test]
     fn stalled_playback_reconnects_three_times_in_ten_minutes() {
         let start = Instant::now();
-        let mut recoveries = Vec::new();
+        let (mut recoveries, mut total) = (Vec::new(), Vec::new());
         for _ in 0..STALL_RECOVERY_LIMIT {
-            assert!(stall_recovery_allowed(&mut recoveries, start));
+            assert!(stall_recovery_allowed(&mut recoveries, &mut total, start));
         }
-        assert!(!stall_recovery_allowed(&mut recoveries, start));
+        assert!(!stall_recovery_allowed(&mut recoveries, &mut total, start));
         assert_eq!(
             recoveries.len(),
             STALL_RECOVERY_LIMIT,
@@ -10357,7 +10377,31 @@ mod tests {
         );
         assert!(stall_recovery_allowed(
             &mut recoveries,
+            &mut total,
             start + RECONNECT_WINDOW
+        ));
+    }
+
+    /// Recoveries that worked are taken back, but a route where each one
+    /// only seems to (the session comes back, the audio never does) still
+    /// stops after six in half an hour.
+    #[test]
+    fn stall_recoveries_that_worked_still_stop_at_six_in_half_an_hour() {
+        let start = Instant::now();
+        let (mut recoveries, mut total) = (Vec::new(), Vec::new());
+        let mut allowed = 0;
+        for stall in 0..20u64 {
+            let at = start + Duration::from_secs(12 * stall);
+            if stall_recovery_allowed(&mut recoveries, &mut total, at) {
+                allowed += 1;
+                recoveries.pop();
+            }
+        }
+        assert_eq!(allowed, STALL_TOTAL_LIMIT);
+        assert!(stall_recovery_allowed(
+            &mut recoveries,
+            &mut total,
+            start + STALL_TOTAL_WINDOW
         ));
     }
 
