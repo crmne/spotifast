@@ -234,8 +234,10 @@ EQ and visualizer controls stay hidden. A route that fails during playback
 does not stop the player: Spotifast rebuilds the route up to three times while
 Soloist keeps running, and restarts the player as described under Setup only
 if that does not work. Only Soloist's own audio reaches the EQ, the visualizers
-and the output: if PipeWire links anything else into the private input,
-Spotifast removes the link, and the input is silent until it has gone.
+and the output: if PipeWire links anything else into the private input
+and the link is still there a second later, Spotifast removes it, and the
+input is silent until it has gone. The second lets programs that try every
+output at startup, as Wine and Proton games do, finish their test.
 
 Linux without PipeWire keeps Soloist's direct output, without EQ or visualizers.
 The Mac and Windows routes are described below. Local files and full queue
