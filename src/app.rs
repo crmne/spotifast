@@ -1039,6 +1039,8 @@ const SOLOIST_RETRIES: [Duration; 3] = [
 ];
 /// A player that ran this long starts its retries from the first again.
 const SOLOIST_STABLE: Duration = Duration::from_secs(60);
+const SOLOIST_BIND_POLL: Duration = Duration::from_millis(500);
+const SOLOIST_BIND_FAST: Duration = Duration::from_secs(20);
 /// How long to wait before each new try at lyrics that failed.
 const LYRICS_RETRIES: [Duration; 4] = [
     Duration::from_secs(5),
@@ -3296,6 +3298,11 @@ impl App {
             Update::UpdateReady(version) => self.soloist_update = Some(version),
             Update::UpdateFailed => self.toast_error(gettext(self.locale, "Soloist could not download its renewal. It will retry tomorrow; the current build is still installed.")),
             Update::RolledBack => self.toast(gettext(self.locale, "Spotify's new Soloist build kept crashing on this computer, so Spotifast went back to the previous one.")),
+            Update::Registered => {
+                if self.soloist_device_id.is_none() {
+                    self.devices_fetched_at = None;
+                }
+            }
         }
     }
 
@@ -4647,15 +4654,25 @@ impl App {
                 }
                 self.poll_remote(true);
             }
-            if (self.show_devices
-                || (matches!(self.soloist_status, crate::soloist::Status::Ready { .. })
-                    && self.soloist_device_id.is_none()))
+            let binding_soloist =
+                matches!(self.soloist_status, crate::soloist::Status::Ready { .. })
+                    && self.soloist_device_id.is_none();
+            let fast = binding_soloist && self.soloist_status_at.elapsed() < SOLOIST_BIND_FAST;
+            let fresh = if fast {
+                SOLOIST_BIND_POLL
+            } else {
+                DEVICES_FRESH
+            };
+            if (self.show_devices || binding_soloist)
                 && !self.devices_loading
                 && self
                     .devices_fetched_at
-                    .is_none_or(|at| at.elapsed() > DEVICES_FRESH)
+                    .is_none_or(|at| at.elapsed() > fresh)
             {
                 self.refresh_devices();
+            }
+            if fast {
+                ctx.request_repaint_after(SOLOIST_BIND_POLL);
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
             if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)

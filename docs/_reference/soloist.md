@@ -299,8 +299,11 @@ those names alone do not establish an integration.
 
 ## Credentials, privacy and terms
 
-What Soloist prints goes to `soloist-output.log` in its private folder for your
-account, with your key removed, and each start replaces the file. It is not
+Soloist runs with `--verbose`, which names each file it opens. What it prints
+goes to `soloist-output.log` in its private folder for your account, with your
+key, your account name, your home folder, long identifiers and URL queries
+replaced, and each start replaces the file. On Linux Spotifast reads it through
+a terminal, which makes Soloist write each line as it happens. It is not
 part of `spotifast.log`. Read it before sharing it: it comes from Spotify's
 program, and Spotifast cannot say what else it contains.
 
