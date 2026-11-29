@@ -3,15 +3,17 @@ name: Docs
 on:
   push:
     branches: [main]
-    # A release tag deploys too: the newest tag is the docs at /, and path
-    # filters do not apply to tag pushes.
-    tags: ['v*']
     paths:
       - docs/**
       - .github/workflows/docs.yml
       - .github/scripts/indexnow.rb
   release:
     types: [published]
+  # The release workflow calls this once a stable release is published, so
+  # the site at / (built from the newest tag) switches to the new version
+  # only when its files can be downloaded. A tag push alone does not deploy:
+  # the release commit already carries the new version in docs/_config.yml,
+  # and deploying it at the tag would link files not uploaded yet (#1370).
   workflow_call:
   workflow_dispatch:
 

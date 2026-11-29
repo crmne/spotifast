@@ -417,6 +417,18 @@ jobs:
           # off "latest", so the app's update check never offers it.
           prerelease: ${{ contains(github.ref_name, '-') }}
 
+  # The website's download page at / follows the newest tag, whose
+  # docs/_config.yml names this version (release step 1), so deploy it now
+  # that every file it links is published. Stable releases only.
+  docs:
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    needs: publish
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+
   packaging:
     # The optional Flatpak job may fail without blocking native packages.
     if: ${{ !cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}

@@ -220,20 +220,25 @@ A release is not the tag alone. Do these in order:
    `nix build .#default` locally or in CI. Wait for every required CI job on the release commit before tagging.
    Commit and push this before the tag so the binaries report the right
    version. Include written notes in `packaging/release-notes/vVERSION.md`
-   so the release publishes the real description immediately.
+   so the release publishes the real description immediately. For a stable
+   release, the same commit sets `docs/_config.yml` `spotifast_version` and
+   `docs/_data/versions.yml`: the selector carries only the latest stable
+   version, so replace its version entry, make it `current`, and point it at
+   `/download/`. Do not retain older version entries; they remain available
+   through the Changelog link. A prerelease leaves both alone.
 2. Push the `v*` tag, which triggers the release workflow. Wait for every
    required artifact and `checksums.txt`, then verify the published written
    notes, screenshot and download links. Never publish generated placeholder notes.
 3. A prerelease stops here. Keep the stable version current on the website,
    Homebrew, and AUR. The prerelease remains available from GitHub's releases
    page.
-4. For a stable release, only after the GitHub release exists, update
-   `docs/_config.yml` `spotifast_version` and
-   `docs/_data/versions.yml`. The selector carries only the latest stable
-   version: replace its version entry, make it `current`, and point it at
-   `/download/`. Do not retain older version entries; they remain available
-   through the Changelog link. Never make the download page point at files
-   that do not exist yet.
+4. For a stable release, the release workflow deploys the website once the
+   GitHub release is published: the site at `/` is built from the newest
+   tag, whose docs now name the new version, so the download page never
+   points at files that do not exist yet. Check that
+   https://spotifast.rocks/download/ names the new version. Push no docs
+   change to `main` between the tag and the published release, since that
+   deploy would build `/` from the new tag early.
 5. Update the Homebrew cask in the maintainer's tap and the AUR package from
    the release's `checksums.txt`. The packaging workflow handles configured
    destinations when `PUBLISH_HOMEBREW` and `PUBLISH_AUR` are enabled. Otherwise
