@@ -852,7 +852,9 @@ Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
 In the panel, three dots count a wait of three seconds or more without singing.
 A wait between lines shows them when the lyrics say where a line ends or mark
-the pause with an empty line.
+the pause with an empty line. Where the lyrics mark them, the panel shows
+background vocals smaller under their line, and the second voice of a duet on
+the right.
 
 The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow

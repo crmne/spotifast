@@ -1,7 +1,7 @@
 //! Where a song is among its timed lines: which of them are being sung, where
 //! the band plays alone, and which one the view follows.
 
-use super::{Line, Lyrics};
+use super::{Line, Lyrics, Word};
 
 /// A wait at least this long before a line is shown as an interlude, as in
 /// Spicy Lyrics.
@@ -57,15 +57,24 @@ pub enum Spot {
     Line(usize),
 }
 
+/// When a background voice starts and stops.
+pub fn voice_span(voice: &[Word]) -> Option<(u32, u32)> {
+    let from = voice.iter().map(|word| word.from_ms).min()?;
+    let to = voice.iter().map(|word| word.to_ms).max()?;
+    Some((from, to))
+}
+
 /// Whether a timed line has no words: the band playing on.
 fn is_rest(line: &Line) -> bool {
-    line.words.is_empty() && matches!(line.text.trim(), "" | "\u{266a}")
+    line.words.is_empty()
+        && line.background.is_empty()
+        && matches!(line.text.trim(), "" | "\u{266a}")
 }
 
 impl Lyrics {
-    /// Whether line `index` is being sung. A line whose source gives no end
-    /// lasts until the next one starts.
-    pub fn is_sung(&self, index: usize, position_ms: u32) -> bool {
+    /// Whether the lead voice of line `index` is being sung. A line whose
+    /// source gives no end lasts until the next one starts.
+    pub fn lead_is_sung(&self, index: usize, position_ms: u32) -> bool {
         let Some(line) = self.lines.get(index).filter(|_| self.synced) else {
             return false;
         };
@@ -79,6 +88,18 @@ impl Lyrics {
                 .unwrap_or(u32::MAX)
         });
         (from..to).contains(&position_ms)
+    }
+
+    /// Whether any voice of line `index` is being sung.
+    pub fn is_sung(&self, index: usize, position_ms: u32) -> bool {
+        self.lead_is_sung(index, position_ms)
+            || (self.synced
+                && self.lines.get(index).is_some_and(|line| {
+                    line.background.iter().any(|voice| {
+                        voice_span(voice)
+                            .is_some_and(|(from, to)| (from..to).contains(&position_ms))
+                    })
+                }))
     }
 
     /// How many lines have started by `position_ms`.
@@ -150,7 +171,13 @@ impl Lyrics {
                 .map_or(Spot::Start, Spot::Line);
         };
         let last = sung.last().unwrap_or(first);
-        let ends = self.lines[first].end_ms;
+        let line = &self.lines[first];
+        let ends = line
+            .background
+            .iter()
+            .filter_map(|voice| voice_span(voice).map(|(_, to)| to))
+            .chain(line.end_ms)
+            .max();
         let later = self.lines.get(first + 2).and_then(|line| line.at_ms);
         let holds = match (ends, later) {
             (_, None) => true,
@@ -244,10 +271,24 @@ mod tests {
     #[test]
     fn a_line_stops_being_sung_at_its_end() {
         let lyrics = synced(vec![line(0, 2_000, "a"), line(3_000, 4_000, "b")]);
-        assert!(lyrics.is_sung(0, 1_999));
-        assert!(!lyrics.is_sung(0, 2_000));
+        assert!(lyrics.lead_is_sung(0, 1_999));
+        assert!(!lyrics.lead_is_sung(0, 2_000));
         assert_eq!(lyrics.spot(&[], 2_500), Spot::Line(0));
         assert_eq!(lyrics.spot(&[], 3_000), Spot::Line(1));
+    }
+
+    #[test]
+    fn a_background_voice_outlives_its_line() {
+        let mut first = line(0, 2_000, "a");
+        first.background = vec![vec![Word {
+            text: "oh".to_string(),
+            from_ms: 1_500,
+            to_ms: 2_600,
+            joined: false,
+        }]];
+        let lyrics = synced(vec![first, line(3_000, 4_000, "b")]);
+        assert!(!lyrics.lead_is_sung(0, 2_500));
+        assert!(lyrics.is_sung(0, 2_500));
     }
 
     #[test]

@@ -209,14 +209,16 @@ struct DotsRow {
 }
 
 /// The three dots shown while nobody sings, as in Spicy Lyrics, in a row
-/// that opens for the wait and closes after it. `id` keeps the dots' springs
-/// from one frame to the next. `None` outside the wait.
+/// that opens for the wait and closes after it, at the `right` edge when the
+/// other voice of a duet comes next. `id` keeps the dots' springs from one
+/// frame to the next. `None` outside the wait.
 fn interlude_row(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     id: egui::Id,
     wait: crate::lyrics::Interlude,
     position_ms: u32,
+    right: bool,
 ) -> Option<DotsRow> {
     let Some(open) = wait.openness(position_ms) else {
         ui.data_mut(|data| data.remove::<lyric_dots::Dots>(id));
@@ -260,24 +262,31 @@ fn interlude_row(
         (poses, lyric_dots::group(position_ms, from, to))
     };
     if size > 0.01 {
-        paint_dots(ui.painter(), palette, place, poses, size, fade);
+        paint_dots(ui.painter(), palette, place, right, poses, size, fade);
     }
     Some(row)
 }
 
-/// Draws the three dots at the left of `place`, the group `size` times its
+/// Draws the three dots at one side of `place`, the group `size` times its
 /// full size about its middle.
 fn paint_dots(
     painter: &egui::Painter,
     palette: &theme::Palette,
     place: Rect,
+    right: bool,
     poses: [lyric_dots::Pose; 3],
     size: f32,
     fade: f32,
 ) {
     let radius = LINE_SIZE * DOT_RADIUS;
     let spacing = LINE_SIZE * DOT_SPACING;
-    let middle = pos2(place.left() + 4.0 + spacing + radius, place.center().y);
+    let from_edge = 4.0 + spacing + radius;
+    let x = if right {
+        place.right() - from_edge
+    } else {
+        place.left() + from_edge
+    };
+    let middle = pos2(x, place.center().y);
     for (index, pose) in poses.into_iter().enumerate() {
         let away = vec2((index as f32 - 1.0) * spacing, pose.lift * LINE_SIZE);
         painter.circle_filled(
@@ -316,6 +325,22 @@ const UPCOMING_LEAST: f32 = 0.14;
 const UNSUNG_PART: f32 = 0.30;
 /// The line just before the one being sung, once it has faded.
 const SUNG_NEXT: f32 = 0.30;
+
+/// A background voice's size next to the line's, how bright its sung words
+/// get, and how much dimmer its other words are than the line's.
+const BACKGROUND_SIZE: f32 = 0.75;
+const BACKGROUND_LIT: f32 = 0.72;
+const BACKGROUND_DIM: f32 = 0.85;
+/// How much of the width the two voices of a duet leave free on the far side.
+const DUET_INSET: f32 = 0.15;
+
+/// Where across the panel a line goes: the width it leaves free, and whether
+/// it hugs the right edge, as the other voice of a duet does.
+#[derive(Clone, Copy, Default)]
+struct Side {
+    inset: f32,
+    right: bool,
+}
 
 /// How far a word rises while it is sung, as a share of the font size.
 const WORD_LIFT: f32 = 0.10;
@@ -505,10 +530,12 @@ fn flow_line(
     glow: f32,
     progress: f32,
     timed: Option<(&[crate::lyrics::Word], u32)>,
+    side: Side,
     salt: egui::Id,
     sense: Sense,
 ) -> egui::Response {
-    let width = ui.available_width();
+    let full = ui.available_width();
+    let width = (full - side.inset).max(0.0);
     let source: Vec<Unit> = match timed {
         Some((words, _)) if !words.is_empty() => words
             .iter()
@@ -591,7 +618,24 @@ fn flow_line(
         places.push(vec2(x, y));
         x += widths[index] + if unit.space_after { space } else { 0.0 };
     }
-    let (rect, response) = ui.allocate_exact_size(vec2(width, y + line_height), sense);
+    if side.right {
+        // Each row ends at the right edge.
+        let mut start = 0;
+        while start < places.len() {
+            let row = places[start].y;
+            let end = places[start..]
+                .iter()
+                .position(|place| place.y != row)
+                .map_or(places.len(), |count| start + count);
+            let spare = (width - places[end - 1].x - widths[end - 1]).max(0.0);
+            for place in &mut places[start..end] {
+                place.x += spare;
+            }
+            start = end;
+        }
+    }
+    let offset = vec2(if side.right { side.inset } else { 0.0 }, 0.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(full, y + line_height), sense);
     if ui.is_rect_visible(rect) {
         let total = units.iter().map(|unit| unit.weight).sum::<f32>().max(0.01);
         let mut done = 0.0;
@@ -602,7 +646,7 @@ fn flow_line(
             let from = done / total;
             done += unit.weight;
             let to = done / total;
-            let at = rect.min + place;
+            let at = rect.min + offset + place;
             // A timed syllable fills from left to right as it is sung, with a
             // soft edge; the others light up all at once, one after another.
             if let (Some((begin, end)), Some((_, position))) = (unit.span, timed) {
@@ -650,7 +694,7 @@ fn flow_line(
                 } else if wipe >= 1.0 {
                     ui.painter().galley(at, galley, lit);
                 } else {
-                    paint_wipe(ui.painter(), at, &galley, base, lit, wipe, LINE_SIZE * 0.6);
+                    paint_wipe(ui.painter(), at, &galley, base, lit, wipe, font.size * 0.6);
                 }
                 continue;
             }
@@ -1001,6 +1045,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         Some(Spot::Interlude(index)) => waits.get(index).is_some_and(|wait| wait.from_ms == 0),
         _ => false,
     };
+    let duet = lyrics.lines.iter().any(|line| line.opposite);
     let scroll = crate::autoscroll::show(
         ui,
         egui::ScrollArea::vertical()
@@ -1019,6 +1064,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             }
             // Room above the first line to sit where a sung line sits.
             ui.add_space((ui.clip_rect().height() * PANEL_TOP_ROOM).max(12.0));
+            let inset = if duet {
+                ui.available_width() * DUET_INSET
+            } else {
+                0.0
+            };
             // Height still to be lost above the line the view moves to.
             let mut closing = 0.0;
             for (index, line) in lyrics.lines.iter().enumerate() {
@@ -1027,7 +1077,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         continue;
                     }
                     let id = egui::Id::new("lyric-dots").with((&now.uri, number));
-                    let Some(row) = interlude_row(ui, &palette, id, *wait, position) else {
+                    let Some(row) = interlude_row(ui, &palette, id, *wait, position, line.opposite)
+                    else {
                         continue;
                     };
                     if follow && !opening && spot == Some(Spot::Interlude(number)) {
@@ -1041,7 +1092,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 if lyrics.is_covered_rest(index, &waits) {
                     continue;
                 }
-                let sung = lyrics.is_sung(index, position);
+                let sung = lyrics.lead_is_sung(index, position);
                 let id = egui::Id::new("lyric-line").with(index);
                 // Every line settles to a place in the fall-off from what is
                 // being sung, and the line being sung lights up word by word.
@@ -1080,6 +1131,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     Sense::hover()
                 };
+                let side = Side {
+                    inset,
+                    right: line.opposite,
+                };
                 let response = if crate::bidi::is_rtl(text) {
                     // Right-to-left words are not told apart here: the whole
                     // line takes the colour its words would have on average.
@@ -1104,14 +1159,81 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         glow,
                         progress,
                         (!line.words.is_empty()).then_some((line.words.as_slice(), position)),
+                        side,
                         egui::Id::new("lyric-word").with(index),
                         sense,
                     )
                 };
                 crate::autoscroll::row(ui, &response);
                 let rect = response.rect;
+                let mut clicked = response.clicked();
+                // The background voices, smaller, under their line, each
+                // lit by its own times.
+                for (number, voice) in line.background.iter().enumerate() {
+                    let Some((from, to)) = crate::lyrics::voice_span(voice) else {
+                        continue;
+                    };
+                    let sung = (from..to).contains(&position);
+                    let id = id.with(("background", number));
+                    let base = ui.ctx().animate_value_with_time(
+                        id.with("base"),
+                        line_opacity(index, sung, started, reference, lyrics.synced),
+                        crate::motion::seconds(ui.ctx(), FADE_SECONDS),
+                    );
+                    let glow = ui.ctx().animate_bool_with_time(
+                        id.with("glow"),
+                        sung,
+                        crate::motion::seconds(
+                            ui.ctx(),
+                            if sung {
+                                LIGHT_UP_SECONDS
+                            } else {
+                                LIGHT_DOWN_SECONDS
+                            },
+                        ),
+                    );
+                    let base_colour = palette.text.gamma_multiply(base * BACKGROUND_DIM);
+                    let lit = palette.text.gamma_multiply(BACKGROUND_LIT);
+                    let font = theme::bold(LINE_SIZE * BACKGROUND_SIZE);
+                    let mut text = String::new();
+                    for word in voice {
+                        text.push_str(&word.text);
+                        if !word.joined {
+                            text.push(' ');
+                        }
+                    }
+                    let text = text.trim_end();
+                    let response = if crate::bidi::is_rtl(text) {
+                        let galley = crate::bidi::layout(
+                            ui.painter(),
+                            text,
+                            font,
+                            blend(base_colour, lit, glow),
+                            ui.available_width(),
+                            usize::MAX,
+                            None,
+                        );
+                        ui.add(egui::Label::new(galley).sense(sense))
+                    } else {
+                        flow_line(
+                            ui,
+                            text,
+                            font,
+                            base_colour,
+                            lit,
+                            glow,
+                            0.0,
+                            Some((voice.as_slice(), position)),
+                            side,
+                            egui::Id::new("lyric-background").with((index, number)),
+                            sense,
+                        )
+                    };
+                    crate::autoscroll::row(ui, &response);
+                    clicked |= response.clicked();
+                }
                 if lyrics.synced
-                    && response.clicked()
+                    && clicked
                     && let Some(at_ms) = line.at_ms
                 {
                     app.actions.push(Action::Seek(at_ms));

@@ -18,7 +18,7 @@ use sha1::{Digest, Sha1};
 
 mod timeline;
 
-pub use timeline::{Interlude, Spot};
+pub use timeline::{Interlude, Spot, voice_span};
 
 const API: &str = "https://lrclib.net/api";
 /// Lyrics do not change; a cached answer is good for this long.
@@ -69,6 +69,12 @@ pub struct Line {
     /// The line's syllables with their own times, when the source has them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
+    /// Background voices sung around the line, each with its own syllables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<Vec<Word>>,
+    /// Sung by the other voice of a duet, so shown on the other side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opposite: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -762,7 +768,7 @@ const SPICY_KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 /// How a stored answer's file name starts. The number goes up when more of
 /// the answer is kept, so older files are fetched again.
-const SPICY_PREFIX: &str = "spicy2-";
+const SPICY_PREFIX: &str = "spicy3-";
 
 /// Spicy Lyrics' answer for a Spotify track, with each word's own time when
 /// the sync has them. `None` without a key, for a local file, when nobody has
@@ -827,9 +833,9 @@ fn sweep_spicy(cache_dir: &Path) {
     });
 }
 
-/// Parses a Spicy Lyrics answer: syllable-timed lyrics keep their syllables,
-/// line-timed ones become timed lines, and plain ones plain lines. The
-/// background voices of a syllable-timed song are left out.
+/// Parses a Spicy Lyrics answer: syllable-timed lyrics keep their syllables
+/// and background voices, line-timed ones become timed lines, and plain ones
+/// plain lines. Timed lines keep their end and their side of a duet.
 pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
     let body = json.get("Body").unwrap_or(json);
     let field = |name: &str| body.get(name).or_else(|| json.get(name));
@@ -844,6 +850,37 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
             .and_then(serde_json::Value::as_str)
             .map(|text| text.trim().to_string())
     };
+    let opposite = |vocal: &serde_json::Value| {
+        vocal
+            .get("OppositeAligned")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let syllables = |voice: &serde_json::Value| -> Vec<Word> {
+        voice
+            .get("Syllables")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|syllable| {
+                let raw = syllable.get("Text")?.as_str()?;
+                let text = raw.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                let part = syllable
+                    .get("IsPartOfWord")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                Some(Word {
+                    text: text.to_string(),
+                    from_ms: ms(syllable.get("StartTime"))?,
+                    to_ms: ms(syllable.get("EndTime"))?,
+                    joined: part && !raw.ends_with(char::is_whitespace),
+                })
+            })
+            .collect()
+    };
     let kind = field("Type")?.as_str()?;
     let mut lines: Vec<Line> = match kind {
         "Syllable" => field("Content")?
@@ -851,28 +888,7 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
             .iter()
             .filter_map(|vocal| {
                 let lead = vocal.get("Lead")?;
-                let words: Vec<Word> = lead
-                    .get("Syllables")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|syllable| {
-                        let raw = syllable.get("Text")?.as_str()?;
-                        let text = raw.trim();
-                        if text.is_empty() {
-                            return None;
-                        }
-                        let part = syllable
-                            .get("IsPartOfWord")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false);
-                        Some(Word {
-                            text: text.to_string(),
-                            from_ms: ms(syllable.get("StartTime"))?,
-                            to_ms: ms(syllable.get("EndTime"))?,
-                            joined: part && !raw.ends_with(char::is_whitespace),
-                        })
-                    })
-                    .collect();
+                let words = syllables(lead);
                 let at_ms = words.first()?.from_ms;
                 let end_ms = words
                     .iter()
@@ -887,11 +903,21 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
                         text.push(' ');
                     }
                 }
+                let background = vocal
+                    .get("Background")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(&syllables)
+                    .filter(|voice| !voice.is_empty())
+                    .collect();
                 Some(Line {
                     at_ms: Some(at_ms),
                     end_ms,
                     text: text.trim_end().to_string(),
                     words,
+                    background,
+                    opposite: opposite(vocal),
                 })
             })
             .collect(),
@@ -905,6 +931,7 @@ pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
                     at_ms: Some(at_ms),
                     end_ms: ms(vocal.get("EndTime")).filter(|end| *end > at_ms),
                     text,
+                    opposite: opposite(vocal),
                     ..Default::default()
                 })
             })
@@ -1360,17 +1387,26 @@ mod tests {
     }
 
     #[test]
-    fn spicy_keeps_when_lines_end() {
+    fn spicy_keeps_ends_background_voices_and_duet_sides() {
         let json = serde_json::json!({"Body": {"Type": "Syllable", "Content": [
-            {"Type": "Vocal", "Lead": {"StartTime": 1.0, "EndTime": 2.5, "Syllables": [
-                {"Text": "hey", "StartTime": 1.0, "EndTime": 2.0}
-            ]}}
+            {"Type": "Vocal", "OppositeAligned": true,
+             "Lead": {"StartTime": 1.0, "EndTime": 2.5, "Syllables": [
+                 {"Text": "hey", "StartTime": 1.0, "EndTime": 2.0}
+             ]},
+             "Background": [{"StartTime": 2.0, "EndTime": 3.0, "Syllables": [
+                 {"Text": "(hey)", "StartTime": 2.0, "EndTime": 3.0}
+             ]}]}
         ]}});
-        assert_eq!(from_spicy(&json).unwrap().lines[0].end_ms, Some(2_500));
+        let line = &from_spicy(&json).unwrap().lines[0];
+        assert_eq!(line.end_ms, Some(2_500));
+        assert!(line.opposite);
+        assert_eq!(line.background[0][0].text, "(hey)");
         let json = serde_json::json!({"Body": {"Type": "Line", "Content": [
             {"Type": "Vocal", "Text": "hi", "StartTime": 4.0, "EndTime": 6.0}
         ]}});
-        assert_eq!(from_spicy(&json).unwrap().lines[0].end_ms, Some(6_000));
+        let line = &from_spicy(&json).unwrap().lines[0];
+        assert_eq!(line.end_ms, Some(6_000));
+        assert!(!line.opposite);
     }
 
     #[test]
