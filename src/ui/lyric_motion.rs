@@ -1,7 +1,7 @@
 //! How a timed syllable moves as it is sung, after Spicy Lyrics: it waits a
-//! little small and low, swells past its full size and hops on springs, and
-//! stays at full size once sung. A held one does the same letter by letter, the
-//! letters near the one being sung following it.
+//! little small and low, swells past its full size and hops on springs, lights
+//! up meanwhile, and stays at full size once sung. A held one does the same
+//! letter by letter, the letters near the one being sung following it.
 
 use super::lyric_dots::{Spring, curve};
 
@@ -21,6 +21,14 @@ pub(super) struct Pose {
     /// How far it is moved down, as a share of the lyrics' font size:
     /// negative is up.
     pub lift: f32,
+    /// How brightly it shines: 0 not at all, about 1 at its brightest.
+    pub glow: f32,
+}
+
+/// How a glow comes and goes over a turn: it comes up quickly, holds, and
+/// fades toward the end.
+fn shine(sung: f32) -> f32 {
+    curve([(0.0, 0.0), (0.15, 1.0), (0.6, 1.0), (1.0, 0.0)], sung)
 }
 
 /// Where a syllable is headed `sung` of the way through, from 0 to 1.
@@ -29,12 +37,14 @@ pub(super) fn word_target(sung: f32) -> Pose {
         return Pose {
             scale: 1.0,
             lift: 0.0,
+            glow: 0.0,
         };
     }
     let sung = sung.max(0.0);
     Pose {
         scale: curve([(0.0, WAITING_SCALE), (0.7, 1.0505), (1.0, 1.0)], sung),
         lift: curve([(0.0, WAITING_LIFT), (0.9, -1.0 / 60.0), (1.0, 0.0)], sung),
+        glow: shine(sung),
     }
 }
 
@@ -44,16 +54,17 @@ pub(super) fn word_target(sung: f32) -> Pose {
 /// the ones to come wait.
 pub(super) fn letter_target(sung: f32, index: usize, count: usize) -> Pose {
     // A letter moves twice as far as its place on the curve says.
-    let moved = |scale: f32, lift: f32| Pose {
+    let moved = |scale: f32, lift: f32, glow: f32| Pose {
         scale,
         lift: 2.0 * lift,
+        glow,
     };
-    let waiting = moved(WAITING_SCALE, WAITING_LIFT);
+    let waiting = moved(WAITING_SCALE, WAITING_LIFT, 0.0);
     if sung <= 0.0 {
         return waiting;
     }
     if sung >= 1.0 {
-        return moved(1.0, 0.0);
+        return moved(1.0, 0.0, 0.0);
     }
     let along = sung * count as f32;
     let singing = (along as usize).min(count.saturating_sub(1));
@@ -64,11 +75,15 @@ pub(super) fn letter_target(sung: f32, index: usize, count: usize) -> Pose {
     let peak = moved(
         curve([(0.0, WAITING_SCALE), (0.7, 1.175), (1.0, 1.0)], part),
         curve([(0.0, WAITING_LIFT), (0.9, -1.0 / 56.0), (1.0, 0.0)], part),
+        shine(part),
     );
-    let share = 1.0 / (1.0 + ((singing - index) as f32).powf(2.8));
+    let away = (singing - index) as f32;
+    let share = 1.0 / (1.0 + away.powf(2.8));
     Pose {
         scale: waiting.scale + (peak.scale - waiting.scale) * share,
         lift: waiting.lift + (peak.lift - waiting.lift) * share,
+        // The light reaches further along the word than the movement does.
+        glow: peak.glow / (1.0 + away * 0.9),
     }
 }
 
@@ -77,6 +92,7 @@ pub(super) fn letter_target(sung: f32, index: usize, count: usize) -> Pose {
 pub(super) struct Motion {
     scale: Spring,
     lift: Spring,
+    glow: Spring,
 }
 
 impl Motion {
@@ -85,6 +101,7 @@ impl Motion {
         Self {
             scale: Spring::resting(pose.scale),
             lift: Spring::resting(pose.lift),
+            glow: Spring::resting(pose.glow),
         }
     }
 
@@ -92,9 +109,11 @@ impl Motion {
     pub fn follow(&mut self, target: Pose, dt: f32) -> Pose {
         self.scale.follow(target.scale, dt, 0.88, 0.64);
         self.lift.follow(target.lift, dt, 1.45, 0.4);
+        self.glow.follow(target.glow, dt, 1.18, 0.56);
         Pose {
             scale: self.scale.value.max(0.0),
             lift: self.lift.value,
+            glow: self.glow.value.max(0.0),
         }
     }
 }
@@ -197,6 +216,21 @@ mod tests {
     }
 
     #[test]
+    fn only_what_is_being_sung_shines() {
+        assert!(near(word_target(0.0).glow, 0.0));
+        assert!(near(word_target(0.15).glow, 1.0));
+        // The curve swells past 1 between the points where it is 1.
+        assert!(word_target(0.375).glow > 1.3);
+        assert!(near(word_target(1.0).glow, 0.0));
+        // The third of four letters is being sung.
+        let sung = (2.0 + 0.375) / 4.0;
+        let [first, second, third, fourth] =
+            [0, 1, 2, 3].map(|index| letter_target(sung, index, 4).glow);
+        assert!(third > second && second > first && first > 0.0);
+        assert_eq!(fourth, 0.0);
+    }
+
+    #[test]
     fn springs_start_at_rest_and_reach_their_targets() {
         let mut motion = Motion::resting(word_target(0.0));
         assert_eq!(motion.follow(word_target(0.0), 0.0), word_target(0.0));
@@ -221,6 +255,7 @@ mod tests {
         let grown = Pose {
             scale: 2.0,
             lift: 0.0,
+            glow: 0.0,
         };
         let word = Placement::around((10.0, 5.0), grown, 20.0);
         assert_eq!(word.apply((10.0, 5.0)), (10.0, 5.0));

@@ -8,7 +8,8 @@ use crate::lyrics::Spot;
 use crate::model::{Action, Loadable};
 use crate::theme::{self, Icon};
 
-use super::lyric_dots::{self, Spring};
+use super::lyric_dots;
+use super::lyric_glow;
 use super::lyric_motion::{self, Motion, Placement};
 use super::widgets;
 
@@ -378,15 +379,18 @@ struct Side {
 /// How long after its end a syllable is still moving: by then its springs have
 /// come to rest.
 const SETTLE_MS: f32 = 1_800.0;
-/// The spring that chases a word's glow: how fast it swings (in hertz) and how
-/// quickly it dies down (below 1, it overshoots). These are the values Spicy
-/// Lyrics uses.
-const GLOW_FREQUENCY: f32 = 1.2;
-const GLOW_DAMPING: f32 = 0.56;
-/// How strong the glow is at its brightest, from 0 to 1; 0 turns it off.
-const GLOW_STRENGTH: f32 = 0.0;
-/// How opaque the light under the word is at its brightest.
-const GLOW_ALPHA: f32 = 0.20;
+/// How strong the light around the words being sung is: 1 as in Spicy Lyrics,
+/// 0 turns it off.
+const GLOW_STRENGTH: f32 = 1.0;
+/// How opaque a syllable's light is when its glow is 1, and how far it
+/// spreads, as a share of the font size.
+const WORD_GLOW: f32 = 0.35;
+const WORD_GLOW_SPREAD: f32 = 0.075;
+/// The same for each letter of a held syllable, which shines far more.
+const LETTER_GLOW: f32 = 1.85;
+const LETTER_GLOW_SPREAD: f32 = 0.2;
+/// A light fainter than this is not drawn.
+const FAINTEST_GLOW: f32 = 0.02;
 /// The soft edge of the fill inside a letter of a held syllable, as a share of
 /// the font size.
 const LETTER_FEATHER: f32 = 0.15;
@@ -677,21 +681,20 @@ fn flow_line(
                 let settled = elapsed >= length + SETTLE_MS;
                 let moving = elapsed > -150.0 && !settled;
                 let target = lyric_motion::word_target(wipe);
-                let (pose, halo) = if moving {
-                    let (mut motion, mut shine): (Motion, Spring) =
-                        ui.data(|data| data.get_temp(id)).unwrap_or_else(|| {
-                            let waiting = lyric_motion::word_target(0.0);
-                            (Motion::resting(waiting), Spring::default())
-                        });
+                let pose = if moving {
+                    let mut motion: Motion = ui
+                        .data(|data| data.get_temp(id))
+                        .unwrap_or_else(|| Motion::resting(lyric_motion::word_target(0.0)));
                     let pose = motion.follow(target, dt);
-                    shine.follow(glow_curve(wipe), dt, GLOW_FREQUENCY, GLOW_DAMPING);
-                    ui.data_mut(|data| data.insert_temp(id, (motion, shine)));
-                    (pose, shine.value)
+                    ui.data_mut(|data| data.insert_temp(id, motion));
+                    pose
                 } else {
                     // Seeking back starts from rest again.
-                    ui.data_mut(|data| data.remove::<(Motion, Spring)>(id));
-                    (target, 0.0)
+                    ui.data_mut(|data| data.remove::<Motion>(id));
+                    target
                 };
+                // Only the line being sung shines.
+                let shine = glow * GLOW_STRENGTH;
                 let size = galley.size();
                 let joined_before = unit_index > 0 && units[unit_index - 1].glue;
                 let anchor = lyric_motion::anchor(joined_before, unit.glue);
@@ -710,17 +713,24 @@ fn flow_line(
                         (&unit.text, &galley),
                         &font,
                         (base, lit),
-                        (wipe, word),
+                        (wipe, word, shine),
                         (&mut springs, if moving { dt } else { 0.0 }),
                     );
                     ui.data_mut(|data| data.insert_temp(letters, springs));
-                    paint_glow(ui.painter(), at, &galley, lit, halo, font.size);
                     continue;
+                }
+                let opacity = (pose.glow * WORD_GLOW * shine).min(1.0);
+                if opacity > FAINTEST_GLOW {
+                    let piece = [(unit.text.as_str(), &*galley)];
+                    let halos = lyric_glow::halos(ui.ctx(), &piece, font.size, WORD_GLOW_SPREAD);
+                    for halo in halos.iter().flatten() {
+                        let colour = lit.gamma_multiply(opacity);
+                        lyric_glow::paint(ui.painter(), at, halo, word, colour);
+                    }
                 }
                 let left = word.shift.0;
                 let wide = size.x * word.scale;
                 let galley = placed(&galley, word);
-                paint_glow(ui.painter(), at, &galley, lit, halo, font.size);
                 if wipe <= 0.0 {
                     ui.painter().galley(at, galley, base);
                 } else if wipe >= 1.0 {
@@ -816,14 +826,14 @@ fn paint_wipe(
 
 /// A held syllable letter by letter: `sung` of the way through, each letter is
 /// filled in its turn and moved by its own springs, within the placement of
-/// the whole syllable.
+/// the whole syllable, and lit as strongly as `shine` lets it.
 fn paint_letters(
     painter: &egui::Painter,
     at: egui::Pos2,
     (text, whole): (&str, &egui::Galley),
     font: &egui::FontId,
     (base, lit): (Color32, Color32),
-    (sung, word): (f32, Placement),
+    (sung, word, shine): (f32, Placement, f32),
     (springs, dt): (&mut Vec<Motion>, f32),
 ) {
     let count = text.chars().count();
@@ -836,14 +846,41 @@ fn paint_letters(
     let waiting = Motion::resting(lyric_motion::letter_target(0.0, 0, count));
     springs.resize(count, waiting);
     let mut after = 0.0;
-    for (index, (letter, spring)) in text.chars().zip(springs).enumerate() {
-        let galley = painter.layout_no_wrap(letter.to_string(), font.clone(), Color32::PLACEHOLDER);
-        let size = galley.size();
-        let x = places.get(index).copied().unwrap_or(after);
-        after = x + size.x;
-        let pose = spring.follow(lyric_motion::letter_target(sung, index, count), dt);
-        let own = Placement::around((x + size.x * 0.5, size.y * 0.5), pose, font.size);
-        let placement = own.then(word).of_part_at(x);
+    let letters: Vec<_> = text
+        .chars()
+        .zip(springs)
+        .enumerate()
+        .map(|(index, (letter, spring))| {
+            let letter = letter.to_string();
+            let galley = painter.layout_no_wrap(letter.clone(), font.clone(), Color32::PLACEHOLDER);
+            let size = galley.size();
+            let x = places.get(index).copied().unwrap_or(after);
+            after = x + size.x;
+            let pose = spring.follow(lyric_motion::letter_target(sung, index, count), dt);
+            let own = Placement::around((x + size.x * 0.5, size.y * 0.5), pose, font.size);
+            let placement = own.then(word).of_part_at(x);
+            let opacity = (pose.glow * LETTER_GLOW * shine).min(1.0);
+            (letter, galley, placement, opacity)
+        })
+        .collect();
+    // All the light goes down first, under every letter.
+    if letters.iter().any(|letter| letter.3 > FAINTEST_GLOW) {
+        let pieces: Vec<_> = letters
+            .iter()
+            .map(|(letter, galley, ..)| (letter.as_str(), &**galley))
+            .collect();
+        let halos = lyric_glow::halos(painter.ctx(), &pieces, font.size, LETTER_GLOW_SPREAD);
+        for (halo, (_, _, placement, opacity)) in halos.iter().zip(&letters) {
+            if let Some(halo) = halo
+                && *opacity > FAINTEST_GLOW
+            {
+                let colour = lit.gamma_multiply(*opacity);
+                lyric_glow::paint(painter, at, halo, *placement, colour);
+            }
+        }
+    }
+    for (index, (_, galley, placement, _)) in letters.into_iter().enumerate() {
+        let wide = galley.size().x * placement.scale;
         let galley = placed(&galley, placement);
         let filled = (sung * count as f32 - index as f32).clamp(0.0, 1.0);
         if filled <= 0.0 {
@@ -852,51 +889,11 @@ fn paint_letters(
             painter.galley(at, galley, lit);
         } else {
             let eased = (filled * std::f32::consts::FRAC_PI_2).sin();
-            let span = (placement.shift.0, size.x * placement.scale);
+            let span = (placement.shift.0, wide);
             let feather = font.size * LETTER_FEATHER;
             paint_wipe(painter, at, &galley, (base, lit), eased, span, feather);
         }
     }
-}
-
-/// How a word's glow comes and goes as it is sung from 0 to 1: it comes up
-/// quickly, holds, and fades toward the end.
-fn glow_curve(t: f32) -> f32 {
-    if t <= 0.0 || t >= 1.0 {
-        0.0
-    } else if t < 0.15 {
-        t / 0.15
-    } else if t < 0.6 {
-        1.0
-    } else {
-        (1.0 - t) / 0.4
-    }
-}
-
-/// A soft glow under the word: a blurred patch of light, in the way of a
-/// shadow but bright, so it fades smoothly instead of echoing the letters.
-fn paint_glow(
-    painter: &egui::Painter,
-    at: egui::Pos2,
-    galley: &std::sync::Arc<egui::Galley>,
-    colour: Color32,
-    strength: f32,
-    size: f32,
-) {
-    let strength = (strength * GLOW_STRENGTH).clamp(0.0, 1.0);
-    if strength < 0.02 {
-        return;
-    }
-    let rect = Rect::from_min_size(at, galley.size()).expand2(vec2(size * 0.1, size * 0.05));
-    painter.add(
-        egui::epaint::Shadow {
-            offset: [0, 0],
-            blur: (size * 0.8).min(255.0) as u8,
-            spread: 0,
-            color: colour.gamma_multiply(GLOW_ALPHA * strength),
-        }
-        .as_shape(rect, egui::CornerRadius::same((size * 0.4).min(127.0) as u8)),
-    );
 }
 
 /// Who the lyrics came from, at the end of the lyrics: the provider's terms

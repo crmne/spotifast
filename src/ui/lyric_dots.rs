@@ -53,17 +53,28 @@ pub(super) struct Pose {
     pub opacity: f32,
 }
 
-/// A smooth curve through three points, with no bend at its ends (a natural
-/// cubic spline).
-pub(super) fn curve(points: [(f32, f32); 3], x: f32) -> f32 {
-    let [(x0, y0), (x1, y1), (x2, y2)] = points;
-    let (first, second) = (x1 - x0, x2 - x1);
-    let bend = 3.0 * ((y2 - y1) / second - (y1 - y0) / first) / (first + second);
-    let (from, to, from_y, to_y, from_bend, to_bend) = if x <= x1 {
-        (x0, x1, y0, y1, 0.0, bend)
-    } else {
-        (x1, x2, y1, y2, bend, 0.0)
-    };
+/// A smooth curve through the points, with no bend at its ends (a natural
+/// cubic spline). The points go from left to right.
+pub(super) fn curve<const N: usize>(points: [(f32, f32); N], x: f32) -> f32 {
+    // How much the curve bends at each point, none at the ends: one equation
+    // for each point between, solved in a sweep forward and one back.
+    let mut bend = [0.0f32; N];
+    let mut carried = [0.0f32; N];
+    for i in 1..N - 1 {
+        let before = points[i].0 - points[i - 1].0;
+        let after = points[i + 1].0 - points[i].0;
+        let turn =
+            (points[i + 1].1 - points[i].1) / after - (points[i].1 - points[i - 1].1) / before;
+        let pivot = 2.0 * (before + after) - before * carried[i - 1];
+        carried[i] = after / pivot;
+        bend[i] = (6.0 * turn - before * bend[i - 1]) / pivot;
+    }
+    for i in (1..N - 1).rev() {
+        bend[i] -= carried[i] * bend[i + 1];
+    }
+    let end = (1..N - 1).find(|i| x <= points[*i].0).unwrap_or(N - 1);
+    let ((from, from_y), (to, to_y)) = (points[end - 1], points[end]);
+    let (from_bend, to_bend) = (bend[end - 1], bend[end]);
     let width = to - from;
     let (left, right) = (to - x, x - from);
     (from_bend * left.powi(3) + to_bend * right.powi(3)) / (6.0 * width)
