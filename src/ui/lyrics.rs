@@ -814,6 +814,19 @@ fn placed(
         for vertex in &mut row.visuals.mesh.vertices {
             vertex.pos = to(vertex.pos);
         }
+        // The emoji plugin paints its pictures from the glyphs, so they go
+        // along, as in `scaled`.
+        for glyph in &mut row.glyphs {
+            glyph.pos = to(glyph.pos);
+            glyph.advance_width *= placement.scale;
+            glyph.line_height *= placement.scale;
+            glyph.font_ascent *= placement.scale;
+            glyph.font_height *= placement.scale;
+            glyph.font_face_ascent *= placement.scale;
+            glyph.font_face_height *= placement.scale;
+            glyph.uv_rect.offset *= placement.scale;
+            glyph.uv_rect.size *= placement.scale;
+        }
         // A row of spaces has nothing to draw, and no bounds to move.
         if row.visuals.mesh.is_empty() {
             continue;
