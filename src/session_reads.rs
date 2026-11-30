@@ -1839,29 +1839,10 @@ pub async fn album_tracks(session: &Session, albums: &[Album]) -> Result<Vec<Tra
 fn album_track_lists(
     response: &BatchedExtensionResponse,
 ) -> Result<HashMap<String, Vec<SpotifyUri>>, Failure> {
-    let retry = |reason: String| Failure::Retry(anyhow::anyhow!(reason));
-    let mut lists = HashMap::new();
-    for array in &response.extended_metadata {
-        let provider = array.header.provider_error_status;
-        if !matches!(provider, 0 | 200) {
-            return Err(retry(format!("metadata provider answered {provider}")));
-        }
-        if array.extension_kind.enum_value() != Ok(ExtensionKind::ALBUM_V4) {
-            continue;
-        }
-        for data in &array.extension_data {
-            match data.header.status_code {
-                0 | 200 => {}
-                404 | 451 => continue,
-                code => return Err(retry(format!("{} answered {code}", data.entity_uri))),
-            }
-            let album = data
-                .extension_data
-                .as_ref()
-                .and_then(|any| {
-                    librespot_protocol::metadata::Album::parse_from_bytes(&any.value).ok()
-                })
-                .ok_or_else(|| retry(format!("unreadable metadata for {}", data.entity_uri)))?;
+    answered_albums(response)?
+        .into_iter()
+        .map(|(uri, album)| {
+            let album = album.map_err(|reason| Failure::Retry(anyhow::anyhow!(reason)))?;
             let songs = album
                 .disc
                 .iter()
@@ -1869,10 +1850,96 @@ fn album_track_lists(
                 .filter_map(|track| SpotifyId::from_raw(track.gid()).ok())
                 .map(|id| SpotifyUri::Track { id })
                 .collect();
-            lists.insert(data.entity_uri.clone(), songs);
+            Ok((uri, songs))
+        })
+        .collect()
+}
+
+/// Whether each of `uris` is an EP, as Spotify's own metadata types it,
+/// from one batched read rather than one read per album. An album the
+/// answer has no usable entry for is left out, so only that album goes
+/// untyped; a refused read fails them all.
+pub async fn album_types(
+    session: &Session,
+    uris: &[String],
+) -> Result<HashMap<String, bool>, Failure> {
+    let request = album_request(uris.iter().map(String::as_str));
+    if request.entity_request.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let response = session.spclient().get_extended_metadata(request).await?;
+    album_eps(&response)
+}
+
+/// Which albums of an `ALBUM_V4` metadata answer are EPs, by album URI.
+/// An entry Spotify refused or sent unreadable is left out.
+fn album_eps(response: &BatchedExtensionResponse) -> Result<HashMap<String, bool>, Failure> {
+    Ok(answered_albums(response)?
+        .into_iter()
+        .filter_map(|(uri, album)| match album {
+            Ok(album) => {
+                let ep = album.type_() == librespot_protocol::metadata::album::Type::EP;
+                Some((uri, ep))
+            }
+            Err(reason) => {
+                log::debug!("album type unavailable: {reason}");
+                None
+            }
+        })
+        .collect())
+}
+
+/// One `ALBUM_V4` metadata request for `uris`, in their order.
+fn album_request<'a>(uris: impl Iterator<Item = &'a str>) -> BatchedEntityRequest {
+    let mut request = BatchedEntityRequest::new();
+    for uri in uris {
+        request.entity_request.push(EntityRequest {
+            entity_uri: uri.to_string(),
+            query: vec![ExtensionQuery {
+                extension_kind: EnumOrUnknown::new(ExtensionKind::ALBUM_V4),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    request
+}
+
+/// An album entry of an `ALBUM_V4` metadata answer: the album, or why
+/// Spotify did not give it.
+type AlbumEntry = (String, Result<librespot_protocol::metadata::Album, String>);
+
+/// The albums an `ALBUM_V4` metadata answer holds, with their URIs. An
+/// album Spotify no longer has is left out, and an entry it refused or sent
+/// unreadable carries the reason; a refusal of the whole read is a retry.
+fn answered_albums(response: &BatchedExtensionResponse) -> Result<Vec<AlbumEntry>, Failure> {
+    let mut albums = Vec::new();
+    for array in &response.extended_metadata {
+        let provider = array.header.provider_error_status;
+        if !matches!(provider, 0 | 200) {
+            return Err(Failure::Retry(anyhow::anyhow!(
+                "metadata provider answered {provider}"
+            )));
+        }
+        if array.extension_kind.enum_value() != Ok(ExtensionKind::ALBUM_V4) {
+            continue;
+        }
+        for data in &array.extension_data {
+            let album = match data.header.status_code {
+                0 | 200 => data
+                    .extension_data
+                    .as_ref()
+                    .and_then(|any| {
+                        librespot_protocol::metadata::Album::parse_from_bytes(&any.value).ok()
+                    })
+                    .ok_or_else(|| format!("unreadable metadata for {}", data.entity_uri)),
+                404 | 451 => continue,
+                code => Err(format!("{} answered {code}", data.entity_uri)),
+            };
+            albums.push((data.entity_uri.clone(), album));
         }
     }
-    Ok(lists)
+    Ok(albums)
 }
 
 /// One request for the details of every track and episode among `uris`,
@@ -2975,6 +3042,109 @@ mod tests {
         }
         array.extension_data.push(data);
         array
+    }
+
+    fn album_bytes(kind: librespot_protocol::metadata::album::Type) -> Vec<u8> {
+        let mut album = librespot_protocol::metadata::Album::new();
+        album.set_gid(vec![0x03; 16]);
+        album.set_type(kind);
+        album.write_to_bytes().unwrap()
+    }
+
+    /// One batched answer types every album it holds: an EP is one, a
+    /// single is not, and an album Spotify no longer has, refused or sent
+    /// unreadable is left out for the caller to report as unavailable. Only
+    /// a refusal of the whole read fails the batch.
+    #[test]
+    fn a_batch_says_which_albums_are_eps() {
+        use librespot_protocol::metadata::album::Type;
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![
+            answer(
+                ExtensionKind::ALBUM_V4,
+                "spotify:album:ep",
+                200,
+                Some(album_bytes(Type::EP)),
+            ),
+            answer(
+                ExtensionKind::ALBUM_V4,
+                "spotify:album:single",
+                200,
+                Some(album_bytes(Type::SINGLE)),
+            ),
+            answer(ExtensionKind::ALBUM_V4, "spotify:album:gone", 404, None),
+        ];
+        response.extended_metadata.push(answer(
+            ExtensionKind::ALBUM_V4,
+            "spotify:album:busy",
+            503,
+            None,
+        ));
+        response.extended_metadata.push(answer(
+            ExtensionKind::ALBUM_V4,
+            "spotify:album:garbled",
+            200,
+            Some(vec![0xff, 0xff]),
+        ));
+        let types = album_eps(&response).unwrap();
+        assert_eq!(
+            types.get("spotify:album:ep"),
+            Some(&true),
+            "a bad neighbour costs nothing"
+        );
+        assert_eq!(types.get("spotify:album:single"), Some(&false));
+        for left_out in ["gone", "busy", "garbled"] {
+            assert!(!types.contains_key(&format!("spotify:album:{left_out}")));
+        }
+
+        response.extended_metadata[0]
+            .header
+            .mut_or_insert_default()
+            .provider_error_status = 500;
+        assert!(
+            album_eps(&response).is_err(),
+            "a refused read fails the batch"
+        );
+    }
+
+    /// Album songs stay strict: an album entry Spotify refused fails the
+    /// read rather than leave its songs out.
+    #[test]
+    fn album_songs_fail_on_a_refused_entry() {
+        use librespot_protocol::metadata::album::Type;
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![
+            answer(
+                ExtensionKind::ALBUM_V4,
+                "spotify:album:ep",
+                200,
+                Some(album_bytes(Type::EP)),
+            ),
+            answer(ExtensionKind::ALBUM_V4, "spotify:album:gone", 404, None),
+        ];
+        assert!(album_track_lists(&response).is_ok());
+        response.extended_metadata.push(answer(
+            ExtensionKind::ALBUM_V4,
+            "spotify:album:busy",
+            503,
+            None,
+        ));
+        assert!(album_track_lists(&response).is_err());
+    }
+
+    /// The batch asks for each album as metadata, in the order given.
+    #[test]
+    fn an_album_batch_asks_for_each_album_in_order() {
+        let request = album_request(["spotify:album:a", "spotify:album:b"].into_iter());
+        let asked: Vec<&str> = request
+            .entity_request
+            .iter()
+            .map(|entity| entity.entity_uri.as_str())
+            .collect();
+        assert_eq!(asked, ["spotify:album:a", "spotify:album:b"]);
+        assert!(request.entity_request.iter().all(|entity| {
+            entity.query[0].extension_kind.enum_value() == Ok(ExtensionKind::ALBUM_V4)
+        }));
     }
 
     fn track_bytes() -> Vec<u8> {
