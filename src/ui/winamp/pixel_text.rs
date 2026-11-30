@@ -3,6 +3,12 @@
 //! Each line is rasterized once at skin resolution with monochrome hinting and
 //! no anti-aliasing, then cached and nearest-neighbor scaled with the skin.
 //!
+//! A bar only six skin pixels tall, the main window's marquee or the shaded
+//! playlist, is too thin for that: shrinking the skin-sized line into it
+//! drops rows from every kanji. Its lines are drawn in the screen's own
+//! pixels instead, the same hard way, at the largest size that fits; only
+//! a size too small for hard pixels to keep every stroke is smoothed.
+//!
 //! A line is shaped before it is drawn, with the shaper epaint itself uses, so
 //! Arabic letters join instead of standing as isolated forms, and its runs are
 //! placed in visual order, so a right-to-left title reads the way every other
@@ -21,6 +27,9 @@ use unicode_bidi::{Level, ParagraphBidiInfo};
 
 /// Eight points at 96 dpi, as Windows rounded it.
 pub const SIZE_PX: u32 = 11;
+/// The smallest size, in pixels to the em, a bar's line is drawn at in
+/// hard pixels; smaller, it is smoothed.
+const MIN_HARD_PPEM: u32 = 8;
 /// Lines kept before the cache is emptied; a queue is far shorter.
 const CACHE_LIMIT: usize = 512;
 
@@ -55,6 +64,9 @@ static FACES: LazyLock<Vec<(&'static [u8], u32)>> = LazyLock::new(|| {
 struct Face {
     font: skrifa::FontRef<'static>,
     hinting: Option<HintingInstance>,
+    /// The hinting programme at the other sizes a line has been drawn at,
+    /// made when a bar first needs one.
+    sized_hinting: HashMap<u32, Option<HintingInstance>>,
     /// The shaper's parsed GSUB and GPOS tables, so a run is shaped by the
     /// same face that draws it.
     shaper: ShaperData,
@@ -63,6 +75,33 @@ struct Face {
 }
 
 impl Face {
+    /// Readies the hinting programme for `ppem` pixels to the em.
+    fn prepare(&mut self, ppem: u32) {
+        if ppem == SIZE_PX {
+            return;
+        }
+        let font = &self.font;
+        self.sized_hinting.entry(ppem).or_insert_with(|| {
+            HintingInstance::new(
+                &font.outline_glyphs(),
+                Size::new(ppem as f32),
+                LocationRef::default(),
+                Target::Mono,
+            )
+            .ok()
+        });
+    }
+
+    /// The hinting programme for `ppem`, if the face has one and it is
+    /// ready; without one the outlines are drawn as they are.
+    fn hinting_at(&self, ppem: u32) -> Option<&HintingInstance> {
+        if ppem == SIZE_PX {
+            self.hinting.as_ref()
+        } else {
+            self.sized_hinting.get(&ppem).and_then(Option::as_ref)
+        }
+    }
+
     /// The glyphs of a run in the order they are drawn, left to right: a
     /// right-to-left run comes back already in that order, with its letters
     /// joined and its ligatures formed.
@@ -96,6 +135,8 @@ pub struct PixelText {
     /// prefixes it measures would otherwise crowd `widths` while a long
     /// list is scrolled through, shaping the visible rows again each frame.
     fitted: HashMap<(String, u32), String>,
+    /// Lines drawn for a bar's height on the screen, by that height.
+    sized: HashMap<(String, u32), Line>,
     faces: Vec<Face>,
 }
 
@@ -105,6 +146,7 @@ impl PixelText {
         self.lines.clear();
         self.widths.clear();
         self.fitted.clear();
+        self.sized.clear();
     }
 
     fn faces(&mut self) -> &[Face] {
@@ -129,6 +171,7 @@ impl PixelText {
                 self.faces.push(Face {
                     font,
                     hinting,
+                    sized_hinting: HashMap::new(),
                     shaper,
                     scale,
                 });
@@ -219,37 +262,104 @@ impl PixelText {
         }
         if !self.lines.contains_key(text) {
             let image = self.rasterise(text);
-            let [width, height] = image.size;
-            let inked: Vec<u32> = (0..height)
-                .filter(|y| (0..width).any(|x| image[(x, *y)].a() > 0))
-                .map(|y| y as u32)
-                .collect();
-            let (ink_top, ink_height) = match (inked.first(), inked.last()) {
-                (Some(first), Some(last)) => (*first, last - first + 1),
-                _ => (0, height as u32),
-            };
-            let texture =
-                ctx.load_texture(format!("pledit:{text}"), image, TextureOptions::NEAREST);
-            self.lines.insert(
-                text.to_string(),
-                Line {
-                    texture,
-                    width: width as u32,
-                    height: height as u32,
-                    ink_top,
-                    ink_height,
-                },
+            let line = upload(
+                ctx,
+                format!("pledit:{text}"),
+                image,
+                TextureOptions::NEAREST,
             );
+            self.lines.insert(text.to_string(), line);
         }
         &self.lines[text]
     }
 
+    /// A line for a bar `height` screen pixels tall, drawn in the screen's
+    /// own pixels at the largest whole size whose ink fits the bar, to be
+    /// shown one texel to a screen pixel. The skin-sized line shrunk into
+    /// a six-pixel bar lost whole rows of every kanji, and stretched into
+    /// a bar half as tall again it doubled every other row, so Japanese
+    /// came out crushed (#104).
+    pub fn line_for_height(&mut self, ctx: &egui::Context, text: &str, height: u32) -> &Line {
+        let key = (text.to_string(), height.max(1));
+        if self.sized.len() >= CACHE_LIMIT {
+            self.sized.clear();
+        }
+        if !self.sized.contains_key(&key) {
+            let image = self.rasterise_for_height(text, key.1);
+            let name = format!("pledit:{}:{text}", key.1);
+            let line = upload(ctx, name, image, TextureOptions::NEAREST);
+            self.sized.insert(key.clone(), line);
+        }
+        &self.sized[&key]
+    }
+
+    /// The line at the largest whole pixel size whose ink is no taller than
+    /// `height`, in hard pixels where the size allows them.
+    fn rasterise_for_height(&mut self, text: &str, height: u32) -> ColorImage {
+        let (ppem, image) = self.fit(text, height, false);
+        if ppem >= MIN_HARD_PPEM {
+            return image;
+        }
+        // Too small for hard pixels: a stroke thinner than a pixel misses
+        // every pixel centre, and hinting this small can lose whole glyphs.
+        // Smoothed, every stroke leaves at least a shade.
+        self.fit(text, height, true).1
+    }
+
+    /// The largest whole pixel size whose ink is no taller than `height`,
+    /// and the line drawn at it. Ink grows with the size, so the skin's
+    /// size gives the first guess and the drawing moves it a pixel or so
+    /// either way.
+    fn fit(&mut self, text: &str, height: u32, smooth: bool) -> (u32, ColorImage) {
+        let skin_ink = ink_rows(&self.rasterise_at(text, SIZE_PX, smooth)).1.max(1);
+        let mut ppem = ((SIZE_PX * height) as f32 / skin_ink as f32)
+            .round()
+            .max(1.0) as u32;
+        let mut image = self.rasterise_at(text, ppem, smooth);
+        for _ in 0..4 {
+            if ppem == 1 || ink_rows(&image).1 <= height {
+                break;
+            }
+            ppem -= 1;
+            image = self.rasterise_at(text, ppem, smooth);
+        }
+        for _ in 0..4 {
+            let larger = self.rasterise_at(text, ppem + 1, smooth);
+            if ink_rows(&larger).1 > height {
+                break;
+            }
+            ppem += 1;
+            image = larger;
+        }
+        (ppem, image)
+    }
+
+    /// The line at the skin's size, as the playlist draws it.
     fn rasterise(&mut self, text: &str) -> ColorImage {
-        let faces = self.faces();
+        self.rasterise_at(text, SIZE_PX, false)
+    }
+
+    /// The line with its face `ppem` pixels to the em: in hard pixels from
+    /// the outlines hinted for that size, or from the outlines as they are
+    /// with smoothed edges when `smooth`.
+    fn rasterise_at(&mut self, text: &str, ppem: u32, smooth: bool) -> ColorImage {
+        self.faces();
+        if !smooth && ppem != SIZE_PX {
+            let mut used: Vec<usize> = text
+                .chars()
+                .map(|character| Self::face_for(&self.faces, character).0)
+                .collect();
+            used.sort_unstable();
+            used.dedup();
+            for index in used {
+                self.faces[index].prepare(ppem);
+            }
+        }
+        let faces = &self.faces;
         let Some(primary) = faces.first() else {
             return ColorImage::filled([1, 1], Color32::TRANSPARENT);
         };
-        let size = Size::new(SIZE_PX as f32);
+        let size = Size::new(ppem as f32);
         let location = LocationRef::default();
         let metrics = primary.font.metrics(size, location);
         let ascent = metrics.ascent.ceil();
@@ -257,8 +367,13 @@ impl PixelText {
 
         let mut paths = Vec::new();
         let mut x = 0.0f32;
+        let placement = Placement {
+            ascent,
+            ppem,
+            hinted: !smooth,
+        };
         for (rtl, run) in runs(text) {
-            draw_run(faces, &text[run], rtl, ascent, &mut x, &mut paths);
+            draw_run(faces, &text[run], rtl, placement, &mut x, &mut paths);
         }
 
         let width = (x.ceil() as u32).max(1);
@@ -267,7 +382,7 @@ impl PixelText {
             return image;
         };
         let mut paint = tiny_skia::Paint {
-            anti_alias: false,
+            anti_alias: smooth,
             ..tiny_skia::Paint::default()
         };
         paint.set_color_rgba8(255, 255, 255, 255);
@@ -282,13 +397,53 @@ impl PixelText {
         }
         for y in 0..height {
             for x in 0..width {
-                if pixmap.pixel(x, y).is_some_and(|pixel| pixel.alpha() > 0) {
-                    image[(x as usize, y as usize)] = Color32::WHITE;
+                let alpha = pixmap.pixel(x, y).map_or(0, |pixel| pixel.alpha());
+                if alpha > 0 {
+                    image[(x as usize, y as usize)] = if smooth {
+                        Color32::from_white_alpha(alpha)
+                    } else {
+                        Color32::WHITE
+                    };
                 }
             }
         }
         image
     }
+}
+
+/// The first row that carries ink, and how many rows the ink spans.
+fn ink_rows(image: &ColorImage) -> (u32, u32) {
+    let [width, height] = image.size;
+    let inked: Vec<u32> = (0..height)
+        .filter(|y| (0..width).any(|x| image[(x, *y)].a() > 0))
+        .map(|y| y as u32)
+        .collect();
+    match (inked.first(), inked.last()) {
+        (Some(first), Some(last)) => (*first, last - first + 1),
+        _ => (0, height as u32),
+    }
+}
+
+/// A drawn line made a texture, with the rows its ink covers.
+fn upload(ctx: &egui::Context, name: String, image: ColorImage, options: TextureOptions) -> Line {
+    let [width, height] = image.size;
+    let (ink_top, ink_height) = ink_rows(&image);
+    Line {
+        texture: ctx.load_texture(name, image, options),
+        width: width as u32,
+        height: height as u32,
+        ink_top,
+        ink_height,
+    }
+}
+
+/// Where and how a run's glyphs are drawn: the baseline's depth in the
+/// raster, the face's pixels to the em, and whether its hinting applies.
+#[derive(Clone, Copy)]
+struct Placement {
+    ascent: f32,
+    ppem: u32,
+    hinted: bool,
 }
 
 /// A line's runs in the order they are drawn, each with whether it reads
@@ -342,24 +497,33 @@ fn draw_run(
     faces: &[Face],
     text: &str,
     rtl: bool,
-    ascent: f32,
+    placement: Placement,
     x: &mut f32,
     paths: &mut Vec<tiny_skia::Path>,
 ) {
-    let size = Size::new(SIZE_PX as f32);
+    let Placement {
+        ascent,
+        ppem,
+        hinted,
+    } = placement;
+    let size = Size::new(ppem as f32);
     let location = LocationRef::default();
     for (index, segment) in segments(faces, text, rtl) {
         let face = &faces[index];
         let glyphs = face.shape(&segment, rtl);
+        // `face.scale` turns font units into pixels at the skin's size;
+        // this turns them into pixels at the size asked for.
+        let scale = face.scale * ppem as f32 / SIZE_PX as f32;
+        let hinting = face.hinting_at(ppem).filter(|_| hinted);
         for (info, position) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
             let glyph = skrifa::GlyphId::new(info.glyph_id);
             // A mark rides above or below its base, so it starts where the
             // shaper puts it rather than on the pen's own baseline.
-            let dx = (position.x_offset as f32 * face.scale).round();
-            let rise = (position.y_offset as f32 * face.scale).round();
+            let dx = (position.x_offset as f32 * scale).round();
+            let rise = (position.y_offset as f32 * scale).round();
             if let Some(outline) = face.font.outline_glyphs().get(glyph) {
                 let mut pen = Pen::new((*x + dx).round(), ascent - rise);
-                match &face.hinting {
+                match hinting {
                     Some(hinting) => {
                         let _ = outline.draw(DrawSettings::hinted(hinting, false), &mut pen);
                     }
@@ -371,7 +535,7 @@ fn draw_run(
                     paths.push(path);
                 }
             }
-            *x += (position.x_advance as f32 * face.scale).round();
+            *x += (position.x_advance as f32 * scale).round();
         }
     }
 }
@@ -590,6 +754,45 @@ mod tests {
         assert!(text.width(&fitted) <= room, "{fitted:?} does not fit");
         assert_eq!(text.fitted(label, room), fitted, "the kept answer changed");
         assert_eq!(text.fitted("Otomo", 10_000.0), "Otomo");
+    }
+
+    /// A bar a few screen pixels tall gets a line drawn to fit it, not the
+    /// skin-sized line shrunk into it, which drops whole rows of every
+    /// kanji (#104), and in the same hard pixels the playlist uses. On a
+    /// machine with no CJK face the kanji are question marks, and their
+    /// ink must fit the bar all the same.
+    #[test]
+    fn a_line_for_a_bar_is_drawn_as_tall_as_the_bar() {
+        let mut text = PixelText::default();
+        for line in [
+            "Otomo",
+            "\u{661f}\u{91ce} \u{900f} - \u{591c}\u{660e}\u{3051}\u{306e}\u{8857}\u{89d2} (4:25)",
+        ] {
+            let mut widths = Vec::new();
+            for height in [6, 12, 18, 24] {
+                let image = text.rasterise_for_height(line, height);
+                let (_, ink) = ink_rows(&image);
+                assert!(
+                    ink <= height && ink + 2 >= height,
+                    "{line:?} for {height} pixels has {ink} rows of ink"
+                );
+                // A twelve-pixel bar, the skin at its usual double size,
+                // is tall enough for the hard pixels the playlist uses.
+                let hard = image
+                    .pixels
+                    .iter()
+                    .all(|pixel| *pixel == Color32::WHITE || *pixel == Color32::TRANSPARENT);
+                assert!(
+                    hard || height < 12,
+                    "{line:?} for {height} pixels is not in hard pixels"
+                );
+                widths.push(image.size[0]);
+            }
+            assert!(
+                widths.windows(2).all(|pair| pair[0] < pair[1]),
+                "{line:?} does not grow with the bar: {widths:?}"
+            );
+        }
     }
 
     #[test]
