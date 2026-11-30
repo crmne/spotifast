@@ -1721,7 +1721,61 @@ async fn metadata_tolerating(
         return Ok(HashMap::new());
     }
     let response = session.spclient().get_extended_metadata(request).await?;
-    answers_tolerating(&asked, tolerated, response)
+    answers_tolerating(Market::of(session).as_ref(), &asked, tolerated, response)
+}
+
+/// Where the account listens and on which catalogue: what decides, as the
+/// Web API's market does, whether Spotify lets it play a song.
+#[derive(Clone, Debug, PartialEq)]
+struct Market {
+    country: String,
+    catalogue: String,
+}
+
+impl Market {
+    /// The signed-in session's market; `None` before Spotify names the
+    /// account's country.
+    fn of(session: &Session) -> Option<Self> {
+        let data = session.user_data();
+        let catalogue = data
+            .attributes
+            .get("catalogue")
+            .cloned()
+            .unwrap_or_else(|| "premium".to_string());
+        (!data.country.is_empty()).then_some(Self {
+            country: data.country,
+            catalogue,
+        })
+    }
+
+    /// Whether the account may play `track` here, judged as librespot's
+    /// player judges it before playing: released, and not withheld from this
+    /// country on this catalogue. A song Spotify relinks to another
+    /// recording plays as that one, as the Web API reports it playable.
+    fn plays(&self, track: &SessionTrack) -> bool {
+        let now = librespot_core::date::Date::now_utc();
+        let released = now >= track.earliest_live_timestamp
+            && (track.availability.is_empty()
+                || track.availability.iter().any(|window| now >= window.start));
+        (released && self.allows(&track.restrictions)) || !track.alternatives.is_empty()
+    }
+
+    /// The first restriction on this catalogue decides: an allow list must
+    /// name the country, a deny list must not.
+    fn allows(&self, restrictions: &[librespot_metadata::restriction::Restriction]) -> bool {
+        let applies = |restriction: &&librespot_metadata::restriction::Restriction| {
+            restriction.catalogue_strs.contains(&self.catalogue)
+        };
+        for restriction in restrictions.iter().filter(applies) {
+            if let Some(allowed) = &restriction.countries_allowed {
+                return allowed.contains(&self.country);
+            }
+            if let Some(forbidden) = &restriction.countries_forbidden {
+                return !forbidden.contains(&self.country);
+            }
+        }
+        true
+    }
 }
 
 /// Song details looked up for queues, by URI. Bounded: a long session
@@ -1914,6 +1968,7 @@ fn batch<'a>(
 /// unanswered, refused, or unreadable without failing the page. Kinds the
 /// request never asked for are passed over.
 fn answers_tolerating(
+    market: Option<&Market>,
     asked: &BTreeSet<String>,
     tolerated: &BTreeSet<String>,
     response: BatchedExtensionResponse,
@@ -1944,7 +1999,7 @@ fn answers_tolerating(
             let Some(item) = data
                 .extension_data
                 .as_ref()
-                .and_then(|any| playable(kind, &any.value))
+                .and_then(|any| playable(kind, &any.value, market))
             else {
                 if optional {
                     continue;
@@ -1960,12 +2015,13 @@ fn answers_tolerating(
     Ok(playables)
 }
 
-fn playable(kind: ExtensionKind, bytes: &[u8]) -> Option<PlayableItem> {
+fn playable(kind: ExtensionKind, bytes: &[u8], market: Option<&Market>) -> Option<PlayableItem> {
     match kind {
         ExtensionKind::TRACK_V4 => {
             let message = librespot_protocol::metadata::Track::parse_from_bytes(bytes).ok()?;
             Some(PlayableItem::Track(track(
                 SessionTrack::try_from(&message).ok()?,
+                market,
             )))
         }
         ExtensionKind::EPISODE_V4 => {
@@ -1984,8 +2040,11 @@ fn playable(kind: ExtensionKind, bytes: &[u8]) -> Option<PlayableItem> {
     }
 }
 
-fn track(track: SessionTrack) -> Track {
+/// A song as the Web API gives it. With the account's market known, the
+/// song says whether the account may play it, as the Web API's does.
+fn track(track: SessionTrack, market: Option<&Market>) -> Track {
     Track {
+        is_playable: market.map(|market| market.plays(&track)),
         id: Some(track.id.to_id()),
         uri: track.id.to_uri(),
         name: track.name,
@@ -2712,6 +2771,78 @@ mod tests {
         image
     }
 
+    /// A song with one streaming restriction on the premium catalogue,
+    /// shaped by `rule`.
+    fn restricted_message(
+        rule: impl FnOnce(&mut librespot_protocol::metadata::Restriction),
+    ) -> librespot_protocol::metadata::Track {
+        let mut message = librespot_protocol::metadata::Track::new();
+        message.set_gid(GID.to_vec());
+        message
+            .album
+            .mut_or_insert_default()
+            .set_gid(vec![0x03; 16]);
+        let mut restriction = librespot_protocol::metadata::Restriction::new();
+        restriction.catalogue_str.push("premium".into());
+        rule(&mut restriction);
+        message.restriction.push(restriction);
+        message
+    }
+
+    fn restricted(
+        rule: impl FnOnce(&mut librespot_protocol::metadata::Restriction),
+    ) -> SessionTrack {
+        SessionTrack::try_from(&restricted_message(rule)).unwrap()
+    }
+
+    fn india() -> Market {
+        Market {
+            country: "IN".into(),
+            catalogue: "premium".into(),
+        }
+    }
+
+    /// A song plays where its restriction on the account's catalogue lets
+    /// it: an allow list must name the country, a deny list must not, and a
+    /// restriction on another catalogue does not apply.
+    #[test]
+    fn a_song_plays_only_where_its_restrictions_allow() {
+        let market = india();
+        assert!(market.plays(&restricted(|_| {})));
+        assert!(market.plays(&restricted(|r| r.set_countries_forbidden("USGB".into()))));
+        assert!(!market.plays(&restricted(|r| r.set_countries_forbidden("USIN".into()))));
+        assert!(market.plays(&restricted(|r| r.set_countries_allowed("GBIN".into()))));
+        assert!(!market.plays(&restricted(|r| r.set_countries_allowed("USGB".into()))));
+        assert!(market.plays(&restricted(|r| {
+            r.catalogue_str = vec!["free".into()];
+            r.set_countries_allowed("US".into());
+        })));
+    }
+
+    /// A song withheld here that Spotify relinks to another recording plays
+    /// as that one, as the Web API reports it playable.
+    #[test]
+    fn a_relinked_song_plays() {
+        let mut message = restricted_message(|r| r.set_countries_forbidden("IN".into()));
+        let mut alternative = librespot_protocol::metadata::Track::new();
+        alternative.set_gid(vec![0x09; 16]);
+        message.alternative.push(alternative);
+        assert!(india().plays(&SessionTrack::try_from(&message).unwrap()));
+    }
+
+    /// Rows say whether the account may play the song once the session
+    /// knows its market, and say nothing before then.
+    #[test]
+    fn rows_say_whether_the_song_plays_once_the_market_is_known() {
+        let withheld = || restricted(|r| r.set_countries_forbidden("IN".into()));
+        assert_eq!(track(withheld(), Some(&india())).is_playable, Some(false));
+        assert_eq!(
+            track(restricted(|_| {}), Some(&india())).is_playable,
+            Some(true)
+        );
+        assert_eq!(track(withheld(), None).is_playable, None);
+    }
+
     /// A track as the metadata service describes it, mapped to what the
     /// Web API would have said: uris, the album cover on the image host,
     /// and the numbers the rows show.
@@ -2737,7 +2868,7 @@ mod tests {
         covers.image.push(cover(0xab, 300));
         covers.image.push(cover(0xcd, 0));
 
-        let track = track(SessionTrack::try_from(&message).unwrap());
+        let track = track(SessionTrack::try_from(&message).unwrap(), None);
         assert_eq!(track.uri, format!("spotify:track:{}", id_of(&GID)));
         assert_eq!(track.id.as_deref(), Some(id_of(&GID).as_str()));
         assert_eq!(track.name, "Never Gonna Give You Up");
@@ -3050,7 +3181,7 @@ mod tests {
         asked: &BTreeSet<String>,
         response: BatchedExtensionResponse,
     ) -> Result<HashMap<String, PlayableItem>, Failure> {
-        answers_tolerating(asked, &BTreeSet::new(), response)
+        answers_tolerating(None, asked, &BTreeSet::new(), response)
     }
 
     /// Spotify's answer is read by URI and kind, whether it marks the batch
@@ -3182,8 +3313,8 @@ mod tests {
     /// Bytes that are not the kind asked for read as nothing.
     #[test]
     fn bytes_of_the_wrong_kind_read_as_nothing() {
-        assert!(playable(ExtensionKind::TRACK_V4, b"not a track").is_none());
-        assert!(playable(ExtensionKind::ALBUM_V4, &track_bytes()).is_none());
+        assert!(playable(ExtensionKind::TRACK_V4, b"not a track", None).is_none());
+        assert!(playable(ExtensionKind::ALBUM_V4, &track_bytes(), None).is_none());
     }
 
     #[test]
@@ -3422,6 +3553,7 @@ mod tests {
             answer(ExtensionKind::TRACK_V4, STATION_SEED, 500, None),
         ] {
             let found = answers_tolerating(
+                None,
                 &asked,
                 &tolerated,
                 response([seed_answer, other(), third()]),
@@ -3435,7 +3567,8 @@ mod tests {
         }
 
         // An unanswered seed is tolerated the same way.
-        let found = answers_tolerating(&asked, &tolerated, response([other(), third()])).unwrap();
+        let found =
+            answers_tolerating(None, &asked, &tolerated, response([other(), third()])).unwrap();
         assert_eq!(found.len(), 2);
     }
 
@@ -3458,6 +3591,7 @@ mod tests {
         ] {
             assert!(
                 answers_tolerating(
+                    None,
                     &asked,
                     &tolerated,
                     response([seed_answer.clone(), other_answer]),
@@ -3466,7 +3600,7 @@ mod tests {
             );
         }
         assert!(
-            answers_tolerating(&asked, &tolerated, response([seed_answer])).is_err(),
+            answers_tolerating(None, &asked, &tolerated, response([seed_answer])).is_err(),
             "an unanswered other song"
         );
 
@@ -3481,7 +3615,7 @@ mod tests {
             .mut_or_insert_default()
             .provider_error_status = 500;
         assert!(
-            answers_tolerating(&asked, &tolerated, response([failed_batch])).is_err(),
+            answers_tolerating(None, &asked, &tolerated, response([failed_batch])).is_err(),
             "a provider error over the batch"
         );
     }

@@ -60,6 +60,10 @@ fn local_file_uris(
 /// Newest episodes read from each saved podcast for Home's podcast shelf.
 const HOME_EPISODES_PER_SHOW: u32 = 5;
 pub const PLAYLIST_PAGE_SIZE: u32 = 50;
+/// Rows a session page holds while a sorted table loads the whole list:
+/// two round trips per page, so a long list takes a handful of them
+/// instead of dozens.
+pub const PLAYLIST_BULK_PAGE_SIZE: u32 = 500;
 const RECONNECT_WINDOW: Duration = Duration::from_secs(600);
 const RECONNECT_LIMIT: usize = 6;
 /// Stalled playback reconnects its session at most this often in
@@ -252,6 +256,10 @@ pub enum ApiRequest {
         id: String,
         offset: u32,
         generation: u64,
+        /// Part of loading the whole list for a sorted or filtered table:
+        /// read a far bigger page over the session when it can, since the
+        /// order is not final, nor the matches found, until the last row.
+        bulk: bool,
     },
     /// A slice of a playlist read only for who added its songs; the rows
     /// on screen stay untouched.
@@ -1245,6 +1253,8 @@ pub struct Backend {
     #[cfg(test)]
     playlist_item_requests: std::sync::Mutex<Vec<(String, u32, u64)>>,
     #[cfg(test)]
+    playlist_item_bulk: std::sync::Mutex<Vec<bool>>,
+    #[cfg(test)]
     playlist_sample_requests: std::sync::Mutex<Vec<(String, u32, u64)>>,
     #[cfg(test)]
     playlist_add_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1349,6 +1359,8 @@ impl Backend {
             network_statuses: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             playlist_item_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            playlist_item_bulk: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             playlist_sample_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1526,12 +1538,17 @@ impl Backend {
             id,
             offset,
             generation,
+            bulk,
         } = &request
         {
             self.playlist_item_requests
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push((id.clone(), *offset, *generation));
+            self.playlist_item_bulk
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(*bulk);
         }
         #[cfg(test)]
         if let ApiRequest::PlaylistSample {
@@ -1642,6 +1659,17 @@ impl Backend {
         std::mem::take(
             &mut *self
                 .playlist_item_requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    /// Whether each playlist page asked for since the last call was a bulk one.
+    #[cfg(test)]
+    pub fn take_playlist_item_bulk(&self) -> Vec<bool> {
+        std::mem::take(
+            &mut *self
+                .playlist_item_bulk
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
@@ -5746,6 +5774,34 @@ async fn handle(
             Vec::new(),
         );
     }
+    // A sorted or filtered table waits on every row. The session reads ten times as
+    // many to a page as the Web API, without an app's rate limit; the usual
+    // route still answers a page the session cannot.
+    if let ApiRequest::PlaylistItems {
+        id,
+        offset,
+        generation,
+        bulk: true,
+    } = &request
+        && let Some(engine) = session_engine
+    {
+        let read = session_reads::items(engine.session(), id, *offset, PLAYLIST_BULK_PAGE_SIZE);
+        match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
+            Ok(Ok(page)) => {
+                log::debug!("Spotify route operation=whole playlist source=session");
+                let response = ApiResponse::PlaylistItems {
+                    id: id.clone(),
+                    offset: *offset,
+                    generation: *generation,
+                    result: Ok(page),
+                };
+                observe_playlists(api, &response);
+                return (response, Vec::new());
+            }
+            Ok(Err(_)) => log::debug!("session bulk page failed; using the usual route"),
+            Err(_) => log::debug!("session bulk page timed out; using the usual route"),
+        }
+    }
     let operation = operation_for(api, &request);
     // A session whose long-lived connection has dropped still answers over
     // its HTTP client, so the engine's presence is the only liveness test;
@@ -5871,6 +5927,7 @@ async fn handle(
             id,
             offset,
             generation,
+            ..
         } => ApiResponse::PlaylistItems {
             result: routed!(playlist_items(&id, offset, PLAYLIST_PAGE_SIZE)),
             id,
@@ -6538,6 +6595,7 @@ fn session_response(request: &ApiRequest, answer: SessionAnswer) -> Option<ApiRe
                 id,
                 offset,
                 generation,
+                ..
             },
             SessionAnswer::Rows(result),
         ) => ApiResponse::PlaylistItems {
@@ -9983,6 +10041,7 @@ mod session_tests {
             id: "pl1".into(),
             offset: 150,
             generation: 1,
+            bulk: false,
         };
         assert_eq!(
             session_read(&items),
@@ -10040,6 +10099,7 @@ mod session_tests {
             id: "pl1".into(),
             offset: 150,
             generation: 7,
+            bulk: false,
         };
         assert!(matches!(
             session_response(&items, rows()),
