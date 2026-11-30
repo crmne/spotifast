@@ -6,6 +6,7 @@ mod owned;
 #[cfg(target_os = "linux")]
 mod priority;
 mod protocol;
+mod redact;
 mod volume;
 use crate::{
     credentials::{Grant, Lease},
@@ -160,6 +161,9 @@ pub enum Update {
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
     RolledBack,
+    /// Soloist logged its first Connect cluster message: it has registered
+    /// with Spotify, so the device list can name it now.
+    Registered,
 }
 pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
@@ -384,6 +388,27 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                     bail!(Failure::Stopped);
                 }
                 let Some(previous) = fallback(&root, &build).await else {
+                    // Spotify may have published another build since this
+                    // one was installed: a build that once worked is not
+                    // looked at again until it nears expiry (#1412).
+                    let progress = |received, total| {
+                        notify(Update::Status(Status::Downloading { received, total }))
+                    };
+                    let next = tokio::select! {
+                        _ = stopped.changed() => return Ok(()),
+                        result = install::download(&root, &http, &progress) => result,
+                    };
+                    match next {
+                        Ok(next) if !install::trial(&root).await.is_bad(&next.digest) => {
+                            log::warn!("Trying Soloist {}, which Spotify now serves", next.label());
+                            build = next;
+                            continue;
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            log::warn!("Looking for another Soloist build failed: {error:#}")
+                        }
+                    }
                     log::warn!(
                         "No working Soloist build to go back to; waiting for Spotify to publish a new one"
                     );
@@ -421,33 +446,35 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
 /// often enough in a row to be bad here.
 async fn bad_now(root: &std::path::Path, build: &install::Build) -> Result<bool> {
     let mut trial = install::trial(root).await;
-    if !trial.on_trial(&build.digest) {
-        return Ok(false);
-    }
+    let limit = trial.limit(&build.digest);
     let bad = trial.crashed(build);
+    let crashes = trial.crashes;
     install::record(root, &trial).await?;
     if bad {
         log::warn!(
-            "Soloist {} crashed soon after starting {} times in a row; it will not be used again on this computer",
+            "Soloist {} crashed soon after starting {limit} times in a row; it will not be used again on this computer",
             build.label(),
-            install::CRASH_LIMIT
         );
     } else {
         log::warn!(
-            "Soloist {} crashed soon after starting; once more in a row and Spotifast stops using it",
+            "Soloist {} crashed soon after starting ({crashes} of {limit} in a row before Spotifast stops using it)",
             build.label()
         );
     }
     Ok(bad)
 }
 
-/// Ends the trial of a build that has played or kept running.
+/// Records a run of `build` that played or kept running: it ends its trial
+/// and its row of crashes. The build it replaced stays installed, so a
+/// build that later crashes at every start has one to go back to.
 async fn prove(root: &std::path::Path, build: &install::Build) -> Result<()> {
     let mut trial = install::trial(root).await;
-    if trial.proved(build) {
+    let before = trial.clone();
+    let ended = trial.proved(build);
+    if trial != before {
         install::record(root, &trial).await?;
-        // Nothing to go back to any more: the next start collects it.
-        let _ = tokio::fs::remove_file(root.join("previous.json")).await;
+    }
+    if ended {
         log::info!("Soloist {} works on this computer", build.label());
     }
     Ok(())
@@ -462,7 +489,7 @@ async fn fallback(root: &std::path::Path, build: &install::Build) -> Option<inst
 }
 
 /// Whether a player that exited by itself, after its API came up, counts
-/// against an unproven build: it failed (not a clean exit, not 10 for an
+/// against its build: it failed (not a clean exit, not 10 for an
 /// expired build), it never played, and it ran for less than `TRIAL`.
 fn early_crash(code: Option<i32>, played: bool, ran: Duration) -> bool {
     !matches!(code, Some(0 | 10)) && !played && ran < install::TRIAL
@@ -513,13 +540,29 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     }
     let (builds, account) = (root.to_owned(), data.to_owned());
     let _ = tokio::task::spawn_blocking(move || reclaim(&builds, &account)).await;
-    let bridge = audio::Bridge::open(audio_config.clone(), output_volume.clone()).await;
+    // PipeWire can run beside PulseAudio with no audio of its own (#1217).
+    #[cfg(target_os = "linux")]
+    let server = audio::Server::probe().await;
+    #[cfg(target_os = "linux")]
+    let routes = server.routes();
+    #[cfg(not(target_os = "linux"))]
+    let routes = true;
+    let bridge = if routes {
+        audio::Bridge::open(audio_config.clone(), output_volume.clone()).await
+    } else {
+        None
+    };
     let mut command = tokio::process::Command::new(build.path(root));
     #[cfg(target_os = "linux")]
     if let Some(bridge) = &bridge {
         command.args(["--pipewire-device", &bridge.name]);
         let props = std::env::var("PIPEWIRE_PROPS").unwrap_or_default();
         command.env("PIPEWIRE_PROPS", audio::child_props(&props));
+    }
+    #[cfg(target_os = "linux")]
+    if server.hides_from_child() {
+        log::info!("PipeWire plays no audio here, so Soloist uses its ordinary output");
+        command.env("PIPEWIRE_REMOTE", audio::NO_PIPEWIRE);
     }
     command
         .args([
@@ -531,6 +574,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             "127.0.0.1:0",
             "--cache-size",
             "512",
+            "--verbose",
         ])
         .arg("--data-dir")
         .arg(data)
@@ -545,6 +589,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // What makes realtime for its audio threads safe to ask for.
     #[cfg(target_os = "linux")]
     priority::bound_realtime(&mut command);
+    #[cfg(target_os = "linux")]
+    let terminal = terminal::attach(&mut command)
+        .inspect_err(|error| log::warn!("Soloist's output stays on a pipe: {error}"))
+        .ok();
     // Soloist currently requires the key in argv. Never log this command or
     // the child's output: it stays in the private data directory, without the
     // key. See the documented upstream limitation.
@@ -552,17 +600,31 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // is let go only after the child has been reaped below.
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
     let started = Instant::now();
-    keep_output(&data.join("soloist-output.log"), &key.value, &mut child).await;
+    let listening = Arc::new(tokio::sync::Notify::new());
+    let mut outputs: Vec<Output> = Vec::new();
+    #[cfg(target_os = "linux")]
+    outputs.extend(terminal.map(terminal::reader));
+    outputs.extend(child.stdout.take().map(|stdout| Box::new(stdout) as Output));
+    outputs.extend(child.stderr.take().map(|stderr| Box::new(stderr) as Output));
+    keep_output(
+        &data.join("soloist-output.log"),
+        redact::Redaction::new(&key.value, &key.account),
+        notify,
+        &listening,
+        outputs,
+    )
+    .await;
     #[cfg(target_os = "macos")]
     exit_guard::watch(child.id());
     if let Some(bridge) = &bridge {
         bridge.child(child.id().context("Missing Soloist process")?);
     }
     let mut cancellation = stopped.clone();
-    // Whether the API came up, this build is on trial, and it has played:
-    // what decides whether an exit counts against the build.
+    // Whether the API came up, this run's good run is still to be recorded,
+    // and it has played: what decides whether an exit counts against the
+    // build.
     let mut api_up = false;
-    let mut on_trial = false;
+    let mut unproven = false;
     let mut played = false;
     let work = async {
         let port = tokio::time::timeout(Duration::from_secs(20), async {
@@ -586,7 +648,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     );
                     break Ok(Some(port));
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::select! {
+                    _ = listening.notified() => {}
+                    _ = tokio::time::sleep(PORT_FALLBACK) => {}
+                }
             }
         })
         .await
@@ -599,7 +664,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             .context(Failure::SlowStart)??;
         install::adopt(root, build).await?;
         api_up = true;
-        on_trial = install::trial(root).await.on_trial(&build.digest);
+        unproven = true;
         client.listening(Some(port));
         notify(Update::Status(Status::Pairing {
             name: name.into(),
@@ -663,7 +728,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     log::warn!("Soloist exited: {exit}");
                     note_limit(&exit);
                     if exit.code() == Some(10) { return Ok(Outcome::Expired); }
-                    return Ok(Outcome::Crashed { early: on_trial && early_crash(exit.code(), played, started.elapsed()) });
+                    return Ok(Outcome::Crashed { early: early_crash(exit.code(), played, started.elapsed()) });
                 }
                 _ = changes.tick(), if pending_change => {
                     changed = Instant::now();
@@ -673,7 +738,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                 _ = tick.tick() => {
                     reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_auth_state"})).await?;
                     if logged_in { reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?; }
-                    if on_trial && started.elapsed() >= install::TRIAL { prove(root, build).await?; on_trial = false; }
+                    if unproven && started.elapsed() >= install::TRIAL { prove(root, build).await?; unproven = false; }
                     let mut current = build.clone();
                     current.checked = checked;
                     let waiting = install::trial(root).await.waiting(build);
@@ -744,7 +809,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                             else if matches!(message["status"].as_str(), Some("playing" | "buffering" | "paused")) { player_idle = false; }
                             if message["status"] == "playing" && !played {
                                 played = true;
-                                if on_trial { prove(root, build).await?; on_trial = false; }
+                                if unproven { prove(root, build).await?; unproven = false; }
                             }
                         }
                         idle = !active || player_idle;
@@ -789,7 +854,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         Ok(Outcome::Expired)
                     } else {
                         Ok(Outcome::Crashed {
-                            early: on_trial && early_crash(exit.code(), played, started.elapsed()),
+                            early: early_crash(exit.code(), played, started.elapsed()),
                         })
                     }
                 }
@@ -862,20 +927,107 @@ mod exit_guard {
 /// Soloist's own account of why it stopped goes to a file beside its data.
 /// Each start replaces the file, and a long run stops at `OUTPUT_LIMIT`, so
 /// what led to an early exit is what stays.
-async fn keep_output(path: &std::path::Path, key: &str, child: &mut tokio::process::Child) {
+async fn keep_output(
+    path: &std::path::Path,
+    redaction: redact::Redaction,
+    notify: &Notify,
+    listening: &Arc<tokio::sync::Notify>,
+    outputs: Vec<Output>,
+) {
     let Ok(file) = tokio::fs::File::create(path).await else {
         return;
     };
     let file = Arc::new(tokio::sync::Mutex::new((file, 0)));
-    if let Some(stdout) = child.stdout.take() {
-        tokio::spawn(copy_output(stdout, key.to_owned(), file.clone()));
-    }
-    if let Some(stderr) = child.stderr.take() {
-        tokio::spawn(copy_output(stderr, key.to_owned(), file));
+    let redaction = Arc::new(redaction);
+    let watch = Watch {
+        notify: notify.clone(),
+        listening: listening.clone(),
+    };
+    for output in outputs {
+        tokio::spawn(copy_output(
+            output,
+            redaction.clone(),
+            watch.clone(),
+            file.clone(),
+        ));
     }
 }
 
+type Output = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
+
+#[cfg(target_os = "linux")]
+mod terminal {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    pub fn attach(command: &mut tokio::process::Command) -> std::io::Result<OwnedFd> {
+        let (mut master, mut slave) = (-1, -1);
+        if unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let (master, slave) =
+            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        for fd in [&master, &slave] {
+            if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        let mut mode: libc::termios = unsafe { std::mem::zeroed() };
+        unsafe {
+            if libc::tcgetattr(slave.as_raw_fd(), &mut mode) == 0 {
+                libc::cfmakeraw(&mut mode);
+                libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &mode);
+            }
+        }
+        command.stdout(slave.try_clone()?).stderr(slave);
+        Ok(master)
+    }
+
+    pub fn reader(master: OwnedFd) -> super::Output {
+        Box::new(tokio::fs::File::from_std(std::fs::File::from(master)))
+    }
+}
+
+fn plain(line: &str) -> Cow<'_, str> {
+    if !line.contains('\u{1b}') {
+        return Cow::Borrowed(line);
+    }
+    let mut text = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            text.push(c);
+        } else if chars.clone().next() == Some('[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    Cow::Owned(text)
+}
+
+#[derive(Clone)]
+struct Watch {
+    notify: Notify,
+    listening: Arc<tokio::sync::Notify>,
+}
+
 const OUTPUT_LIMIT: usize = 1 << 20;
+
+const LISTENING_LINE: &str = "websocket server listening on ";
+const REGISTERED_LINE: &str = "hm://connect-state/v1/cluster";
+const PORT_FALLBACK: Duration = Duration::from_millis(250);
 
 /// How long a playing Soloist has to find its rebuilt audio route.
 const REROUTE_LIMIT: Duration = Duration::from_secs(5);
@@ -886,13 +1038,23 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
 /// Drains one of the child's streams to the end, as a full pipe would stall it.
 async fn copy_output(
     stream: impl tokio::io::AsyncRead + Unpin,
-    key: String,
+    redaction: Arc<redact::Redaction>,
+    watch: Watch,
     file: Arc<tokio::sync::Mutex<(tokio::fs::File, usize)>>,
 ) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let mut lines = tokio::io::BufReader::new(stream).lines();
+    let mut registered = false;
     while let Ok(Some(line)) = lines.next_line().await {
-        let line = format!("{}\n", line.replace(&key, "<key>"));
+        let line = plain(&line);
+        if line.contains(LISTENING_LINE) {
+            watch.listening.notify_one();
+        }
+        if !registered && line.contains(REGISTERED_LINE) {
+            registered = true;
+            (watch.notify)(Update::Registered);
+        }
+        let line = format!("{}\n", redaction.line(&line));
         let mut file = file.lock().await;
         if file.1 + line.len() <= OUTPUT_LIMIT {
             file.1 += line.len();
@@ -974,25 +1136,50 @@ fn exited(system: &mut sysinfo::System, pid: sysinfo::Pid) -> bool {
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn soloist_output_is_kept_without_the_key() {
+    async fn soloist_output_is_redacted_and_its_signals_reported() {
         use tokio::io::AsyncWriteExt;
-        let path = std::env::current_dir()
-            .unwrap()
-            .join("target")
-            .join(format!("soloist-output-{}", rand::random::<u64>()));
+        // The system's temporary folder, as the other tests here use: a
+        // checkout copied without its target folder has no ./target.
+        let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
         let file = tokio::fs::File::create(&path).await.unwrap();
-        let (mut child, stream) = tokio::io::duplex(64);
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        let listening = Arc::new(tokio::sync::Notify::new());
         let copy = tokio::spawn(copy_output(
             stream,
-            "secret".into(),
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening: listening.clone(),
+            },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
-        child.write_all(b"started with secret\n").await.unwrap();
+        child
+            .write_all(
+                b"started with secret\n\
+                  \x1b[32mapi: websocket server listening on 127.0.0.1:50389\x1b[0m\n\
+                  logged in as listener\n\
+                  websocket: received message with ident: hm://connect-state/v1/cluster\n\
+                  websocket: received message with ident: hm://connect-state/v1/cluster\n",
+            )
+            .await
+            .unwrap();
         drop(child);
         copy.await.unwrap();
         let kept = tokio::fs::read_to_string(&path).await.unwrap();
         tokio::fs::remove_file(&path).await.unwrap();
-        assert_eq!(kept, "started with <key>\n");
+        assert!(kept.starts_with("started with <key>\napi: websocket server listening on 127.0.0.1:50389\nlogged in as <account>\n"));
+        assert!(!kept.contains('\u{1b}'));
+        tokio::time::timeout(Duration::from_secs(1), listening.notified())
+            .await
+            .expect("the listening line wakes the port wait");
+        let updates = updates.lock().unwrap();
+        let registered = updates
+            .iter()
+            .filter(|update| matches!(update, Update::Registered))
+            .count();
+        assert_eq!(registered, 1, "registration is reported once");
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]
@@ -1053,18 +1240,53 @@ mod tests {
         assert!(!bad_now(&root, &new).await.unwrap());
         assert!(bad_now(&root, &new).await.unwrap());
         assert_eq!(fallback(&root, &new).await.unwrap().digest, old.digest);
-        // A proven build's crashes are never held against it.
-        prove(&root, &old).await.unwrap();
-        assert!(!bad_now(&root, &old).await.unwrap());
-        assert!(!bad_now(&root, &old).await.unwrap());
-        // Proving a build lets the one before it go; with nothing to go back
-        // to, the listener is told to use the built-in player.
+        // The working build stands in. With nothing before it, there is
+        // nothing to go back to.
         install::adopt(&root, &old).await.unwrap();
-        let newer = installed("1.3.10.50");
-        install::adopt(&root, &newer).await.unwrap();
-        assert_eq!(fallback(&root, &newer).await.unwrap().digest, old.digest);
-        prove(&root, &newer).await.unwrap();
-        assert!(fallback(&root, &newer).await.is_none());
+        prove(&root, &old).await.unwrap();
+        assert!(fallback(&root, &old).await.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    /// #1412: a build that played here once, then crashes at every start,
+    /// goes back to the build that worked before it, which proving the
+    /// newer one no longer deletes.
+    #[tokio::test]
+    async fn a_proven_build_that_starts_crashing_falls_back_to_the_one_before() {
+        let root =
+            std::env::temp_dir().join(format!("soloist-proven-test-{}", rand::random::<u64>()));
+        let installed = |name: &str| {
+            let bytes = name.as_bytes();
+            let build = install::Build {
+                version: name.into(),
+                built: install::now() - install::DAY,
+                checked: install::now(),
+                digest: format!("{:x}", Sha256::digest(bytes)),
+            };
+            install::private_dir(build.path(&root).parent().unwrap()).unwrap();
+            std::fs::write(build.path(&root), bytes).unwrap();
+            build
+        };
+        let (old, new) = (installed("1.3.10.42"), installed("1.4.0.7"));
+        install::adopt(&root, &old).await.unwrap();
+        prove(&root, &old).await.unwrap();
+        install::adopt(&root, &new).await.unwrap();
+        prove(&root, &new).await.unwrap();
+        assert_eq!(
+            fallback(&root, &new).await.unwrap().digest,
+            old.digest,
+            "the build before a proven one stays to go back to"
+        );
+        let keep = install::kept(&root, &new).await;
+        assert!(keep.contains(&old.digest), "and on disk");
+        // An odd crash, then a good run: the row starts again.
+        assert!(!bad_now(&root, &new).await.unwrap());
+        assert!(!bad_now(&root, &new).await.unwrap());
+        prove(&root, &new).await.unwrap();
+        assert!(!bad_now(&root, &new).await.unwrap());
+        assert!(!bad_now(&root, &new).await.unwrap());
+        assert!(bad_now(&root, &new).await.unwrap(), "every start crashes");
+        assert!(install::trial(&root).await.is_bad(&new.digest));
+        assert_eq!(fallback(&root, &new).await.unwrap().digest, old.digest);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

@@ -2,6 +2,10 @@
   description = "Spotify, native and fast";
 
   inputs = {
+    # Keep the lock current. On Linux the window draws through the system's
+    # graphics driver, which loads only into a program built with the same or
+    # a newer glibc, so a lock older than the user's NixOS fails to open a
+    # window (#904).
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # rust-toolchain.toml pins the compiler so local builds and CI agree.
     # This reads that file rather than restating the version here.
@@ -79,6 +83,8 @@
                 libxcursor
                 libxi
                 libxrandr
+                # Soloist, started as a child, dlopens libpulse when it plays.
+                libpulseaudio
               ]
             )
           );
@@ -106,6 +112,8 @@
                   libxcursor
                   libxi
                   libxrandr
+                  # Soloist, started as a child, dlopens libpulse when it plays.
+                  libpulseaudio
                 ]
               );
             in

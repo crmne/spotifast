@@ -1586,6 +1586,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: "0.7.1".into(),
                     url: "https://spotifast.rocks/download/".into(),
+                    published_at: None,
                 });
             }
             // The update window with a download ready to install.
@@ -1597,6 +1598,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: "0.18.0".into(),
                     url: "https://github.com/crmne/spotifast/releases/tag/v0.18.0".into(),
+                    published_at: None,
                 });
                 app.update_support = Some(Ok(installation.clone()));
                 app.update_download = crate::updates::DownloadState::Ready(Box::new(
@@ -1659,6 +1661,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: version.into(),
                     url: format!("https://github.com/crmne/spotifast/releases/tag/v{version}"),
+                    published_at: None,
                 });
                 app.update_support = Some(Err(Notice {
                     reason: reason.to_string(),
@@ -4050,6 +4053,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "9.9.9".into(),
             url: "https://example.invalid/release".into(),
+            published_at: None,
         });
         let installation = Installation {
             executable: std::path::PathBuf::from("/test/spotifast"),
@@ -4100,6 +4104,67 @@ mod tests {
             vec![accessible_action(restart, AccessibleAction::Click, None)],
         );
         assert!(matches!(app.update_download, DownloadState::Installing));
+        app.backend.shutdown();
+    }
+
+    /// Cmd+F selects what is already in the search field, so typing
+    /// replaces the query rather than adding to it.
+    #[test]
+    fn cmd_f_selects_the_search_query() {
+        let (ctx, mut app) = accessible_app("search-select-on-focus");
+        app.open(Page::Home);
+        let id = egui::Id::new("global-search");
+        let press_cmd_f = || {
+            vec![egui::Event::Key {
+                key: egui::Key::F,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }]
+        };
+
+        // The shortcut becomes an action in this frame; the top bar focuses
+        // the field and sets the selection on the next.
+        accessible_frame(&ctx, &mut app, press_cmd_f());
+        accessible_frame(&ctx, &mut app, vec![]);
+        accessible_frame(&ctx, &mut app, vec![]);
+
+        let range = egui::TextEdit::load_state(&ctx, id)
+            .and_then(|state| state.cursor.char_range())
+            .expect("the search field's cursor");
+        assert_eq!(
+            (range.secondary.index.0, range.primary.index.0),
+            (0, 6),
+            "the whole query is selected"
+        );
+        assert!(
+            ctx.memory(|memory| memory.has_focus(id)),
+            "the field keeps focus"
+        );
+
+        // A character in the frame after Cmd+F must replace the query. The
+        // old order processed it before the selection, so it appended to
+        // the old query and only then selected the updated one. Cover a
+        // multibyte query too: the selection counts characters, not bytes.
+        for query in ["Bonobo", "Björk"] {
+            app.search.query = query.into();
+            let end = query.chars().count();
+            let mut state = egui::TextEdit::load_state(&ctx, id).expect("the field's state");
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor::new(end),
+                )));
+            state.store(&ctx, id);
+            accessible_frame(&ctx, &mut app, press_cmd_f());
+            accessible_frame(&ctx, &mut app, vec![egui::Event::Text("a".into())]);
+            assert_eq!(
+                app.search.query, "a",
+                "the first typed character replaces {query}"
+            );
+        }
+
         app.backend.shutdown();
     }
 
@@ -9469,6 +9534,25 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[cfg(feature = "demo")]
+    #[test]
+    fn soloist_drives_the_media_player_skin_visualizer() {
+        let (_ctx, mut app) = accessible_app("soloist-skin-visualizer");
+        app.backend.set_offline(true);
+        apply_flags(&mut app, None, Some("soloist-playing,devices"));
+        assert!(app.targets_own_soloist());
+        assert!(!app.now_playing().unwrap().local);
+        app.settings.vis = crate::settings::VisMode::Scope;
+        app.winamp.tap.push(&demo_sound(), 1.0);
+        // Soloist's captured sound reaches the skin like the player bar's.
+        app.soloist_audio = true;
+        assert!(crate::ui::winamp::skin_effect_moving(&mut app));
+        // Without the capture there is nothing to show.
+        app.soloist_audio = false;
+        assert!(!crate::ui::winamp::skin_effect_moving(&mut app));
+        app.backend.shutdown();
+    }
+
     #[test]
     fn soloist_keeps_spotify_feature_authorization_available() {
         use crate::backend::LocalPlayback;
@@ -13100,6 +13184,7 @@ mod tests {
                 app.update = label.map(|_| crate::updates::Release {
                     version: "9.9.9".into(),
                     url: "https://example.invalid/releases".into(),
+                    published_at: None,
                 });
                 // Keep the original 760-point coverage without a right panel,
                 // and the reported 1080-point size with one. Full-height panel

@@ -111,10 +111,107 @@ pub fn dropped_skins(ctx: &egui::Context) -> Vec<PathBuf> {
     })
 }
 
-/// Logical points per skin pixel: a whole number of screen pixels.
+/// Logical points per skin pixel: a whole number of screen pixels, unless
+/// the window straddles two displays whose scales would make it flip
+/// between them (see [`UnitGuard`]).
 fn unit(app: &App, ctx: &egui::Context) -> f32 {
     let pixels_per_point = ctx.pixels_per_point();
-    WinampState::scale(&app.settings, pixels_per_point, &app.winamp.skin) as f32 / pixels_per_point
+    let natural = WinampState::scale(&app.settings, pixels_per_point, &app.winamp.skin) as f32
+        / pixels_per_point;
+    let id = Id::new(("winamp-unit", ctx.viewport_id()));
+    let (position, now) = ctx.input(|input| {
+        let position = input.viewport().outer_rect.map(|rect| rect.min);
+        (position, input.time)
+    });
+    let mut guard: UnitGuard = ctx.data(|data| data.get_temp(id)).unwrap_or_default();
+    let unit = guard.settle(pixels_per_point, natural, position, now);
+    ctx.data_mut(|data| data.insert_temp(id, guard));
+    unit
+}
+
+/// A scale change that undoes the one before within this many seconds is
+/// the window's own resize moving it across a display seam, not the user.
+const SCALE_FLIP_SECONDS: f64 = 1.0;
+
+/// Keeps a window parked across two differently scaled displays from
+/// resizing forever (#1424).
+///
+/// Fitting the window to a new scale changes its size, and the bigger or
+/// smaller window can then lie mostly on the other display, which brings
+/// the first scale back, and so on, every frame. When a scale change undoes
+/// the previous one that quickly, the window keeps the size it has: the
+/// skin is then drawn at that size on the display that won, perhaps at an
+/// uneven number of screen pixels, until the window is moved, the scale
+/// changes again or the skin's size is changed.
+#[derive(Clone, Copy, Default)]
+struct UnitGuard {
+    /// The points per pixel the unit is for, and the unit.
+    shown: Option<(f32, f32)>,
+    /// The points per pixel before the last change that resized the window,
+    /// and when it changed.
+    before: Option<(f32, f64)>,
+    held: Option<Held>,
+}
+
+#[derive(Clone, Copy)]
+struct Held {
+    pixels_per_point: f32,
+    natural: f32,
+    position: Option<Pos2>,
+}
+
+impl UnitGuard {
+    /// The unit to draw and fit the window with, given the display's scale
+    /// and the unit that scale would have on its own.
+    fn settle(
+        &mut self,
+        pixels_per_point: f32,
+        natural: f32,
+        position: Option<Pos2>,
+        now: f64,
+    ) -> f32 {
+        let same = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        if let Some(held) = self.held {
+            // Wayland reports no positions; there only a new scale or size
+            // lets go.
+            let moved = matches!(
+                (held.position, position),
+                (Some(at), Some(now)) if (at - now).length() > 2.0
+            );
+            if let Some((_, unit)) = self.shown
+                && !moved
+                && same(pixels_per_point, held.pixels_per_point)
+                && same(natural, held.natural)
+            {
+                return unit;
+            }
+            self.held = None;
+            self.before = None;
+            if let Some(shown) = &mut self.shown {
+                shown.0 = held.pixels_per_point;
+            }
+        }
+        let Some((shown, unit)) = self.shown else {
+            self.shown = Some((pixels_per_point, natural));
+            return natural;
+        };
+        if !same(shown, pixels_per_point) && !same(unit, natural) {
+            if let Some((before, at)) = self.before
+                && same(before, pixels_per_point)
+                && now - at < SCALE_FLIP_SECONDS
+            {
+                self.held = Some(Held {
+                    pixels_per_point,
+                    natural,
+                    position,
+                });
+                return unit;
+            }
+            self.before = Some((shown, now));
+        }
+        self.shown = Some((pixels_per_point, natural));
+        natural
+    }
 }
 
 /// Fits the window to the skin after the display scale is known.
@@ -1624,9 +1721,96 @@ fn shuffle_repeat(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
     }
 }
 
+/// Whether the Windows Media Player skin's visualisation moves right now.
+#[cfg(all(test, feature = "demo"))]
+pub(crate) fn skin_effect_moving(app: &mut App) -> bool {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(216.0, 158.0));
+    wmp::effect_shapes(app, rect, 1.0, Instant::now()).1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two displays meeting at x = 0: one without scaling on the left, a
+    /// Retina one on the right. A window takes the scale of the display that
+    /// holds most of it, as macOS and Windows decide.
+    fn pixels_per_point(left: f32, width: f32) -> f32 {
+        let on_left = (-left).clamp(0.0, width);
+        if on_left > width - on_left { 1.0 } else { 2.0 }
+    }
+
+    /// Fits a window at `left` frame by frame, each frame with the scale the
+    /// previous frame's size gives it, and returns the widths it had.
+    fn fit_frames(left: f32, skin_scale: f32, frames: usize) -> Vec<f32> {
+        let mut guard = UnitGuard::default();
+        let mut width = layout::WINDOW_WIDTH as f32 * skin_scale / 2.0;
+        let mut widths = Vec::new();
+        for frame in 0..frames {
+            let ppp = pixels_per_point(left, width);
+            let unit = guard.settle(
+                ppp,
+                skin_scale / ppp,
+                Some(pos2(left, 0.0)),
+                frame as f64 / 60.0,
+            );
+            width = layout::WINDOW_WIDTH as f32 * unit;
+            widths.push(width);
+        }
+        widths
+    }
+
+    #[test]
+    fn a_window_across_two_scales_stops_resizing() {
+        // #1424: at 3x, the window is 412 points wide on the Retina display
+        // and 825 on the other, and parked at x = -356 each size puts most of
+        // it on the display that wants the other.
+        let widths = fit_frames(-356.0, 3.0, 120);
+        let last = *widths.last().unwrap();
+        let changes = widths.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert!(changes <= 2, "resized {changes} times: {widths:?}");
+        assert!(
+            widths[widths.len() - 60..]
+                .iter()
+                .all(|&width| width == last)
+        );
+    }
+
+    #[test]
+    fn a_window_on_one_display_keeps_whole_pixels() {
+        // Wholly on the Retina display, and wholly off it.
+        assert_eq!(fit_frames(100.0, 3.0, 10), vec![412.5; 10]);
+        assert_eq!(fit_frames(-2000.0, 3.0, 10), vec![825.0; 10]);
+    }
+
+    #[test]
+    fn a_held_window_refits_once_it_moves_or_changes_size() {
+        let mut guard = UnitGuard::default();
+        let at = Some(pos2(-356.0, 0.0));
+        assert_eq!(guard.settle(2.0, 1.5, at, 0.0), 1.5);
+        assert_eq!(guard.settle(1.0, 3.0, at, 0.1), 3.0);
+        // The flip back is the resize's doing: the size stays.
+        assert_eq!(guard.settle(2.0, 1.5, at, 0.2), 3.0);
+        assert_eq!(guard.settle(2.0, 1.5, at, 5.0), 3.0);
+        // A new size from the menu applies at once.
+        assert_eq!(guard.settle(2.0, 1.0, at, 5.1), 1.0);
+
+        let mut guard = UnitGuard::default();
+        guard.settle(2.0, 1.5, at, 0.0);
+        guard.settle(1.0, 3.0, at, 0.1);
+        guard.settle(2.0, 1.5, at, 0.2);
+        // Dragged off the seam onto the Retina display.
+        assert_eq!(guard.settle(2.0, 1.5, Some(pos2(400.0, 0.0)), 3.0), 1.5);
+    }
+
+    #[test]
+    fn a_window_dragged_back_slowly_refits_each_time() {
+        let mut guard = UnitGuard::default();
+        assert_eq!(guard.settle(2.0, 1.5, None, 0.0), 1.5);
+        assert_eq!(guard.settle(1.0, 3.0, None, 1.0), 3.0);
+        assert_eq!(guard.settle(2.0, 1.5, None, 3.0), 1.5);
+        assert_eq!(guard.settle(1.0, 3.0, None, 5.0), 3.0);
+    }
 
     fn now(title: &str, subtitle: &str, duration_ms: u32) -> NowPlaying {
         NowPlaying {

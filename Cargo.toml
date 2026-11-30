@@ -1,7 +1,7 @@
 [package]
 name = "spotifast"
 default-run = "spotifast"
-version = "0.17.2"
+version = "0.17.3"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -25,6 +25,9 @@ clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+# Watches the skins folder, so a rewritten skin is read again. Already in the
+# tree through fastframe-theme, which watches the themes folder the same way.
+notify = "8"
 # One protected-store API, with only each target's native provider below.
 # Durable Spotify grants must not be copied into ordinary state JSON.
 keyring-core = "1"
@@ -37,59 +40,59 @@ egui_extras = { version = "0.36.2", features = ["image", "svg"] }
 # The shared foundation of Spotifast, ZapFast, RekordFlash and TonePush
 # (crmne/fastframe). Every crate comes from the same revision; move them
 # together. Dock icons and badges share the same foundation as the tray.
-fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
-fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
-fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
-fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Colour emoji in the platform's own style (Apple Color Emoji, Segoe UI
 # Emoji, the desktop's colour emoji font), in every text through its egui
 # plugin.
-fastframe-emoji = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-emoji = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Catalogs compiled from PO files at build time (see build.rs) and the
 # system's preferred languages. No libintl or runtime catalog parsing.
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The log file for bug reports and the panic log (env_logger underneath).
-fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The tray item, so closing the window can keep the music playing:
 # StatusNotifier on Linux, the notification area on Windows, the menu bar
 # on macOS.
-fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Keeps the app running without a window around eframe::run_native.
-fastframe-shell = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-shell = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Opens the window, and says in a native dialog why when the computer has no
 # OpenGL 2. Without its wgpu feature: MilkDrop draws in the window with glow.
-fastframe-graphics = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-graphics = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The title bar the app draws itself: the header drag and double-click on
 # every platform, and on Windows and Linux the caption buttons and resizable
 # edges when the listener turns the platform's frame off.
-fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Self-update from GitHub releases, on the reqwest client below.
-fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1", features = ["reqwest"] }
+fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2", features = ["reqwest"] }
 # Settings, the session, the history, caches and the credential markers
 # are replaced whole: a temporary file beside each, synced to the disk, then
 # moved over it (written through on Windows), so a crash never leaves half.
-fastframe-file = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-file = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The device's power, session and network state: energy saver, battery,
 # display, lock, the internet's reach and cost, sleep and wake, and the App
 # Nap activity local playback holds on macOS.
-fastframe-power = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-power = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The audio device stream, and the only audio output on every platform: it
 # pauses, so a paused player costs no CPU (#636), follows the default output
 # and reopens after a failure. On Linux it plays through cpal's default host:
 # PipeWire, then PulseAudio, then ALSA. librespot's own backends (rodio,
 # PulseAudio) are left out.
-fastframe-audio = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-audio = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The wheel step, the Linux touchpad scale and glide, and the axis a scroll
 # gesture holds.
-fastframe-scroll = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-scroll = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Starting at login, with the window or in the tray (#122).
-fastframe-autostart = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-autostart = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # One running copy per user: a lock and a private channel that a second
 # launch and the command line hand their requests to.
-fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The config, state and cache folders: the per-user ones, or for a copy from
 # the portable Windows zip, spotifast-data next to the executable (#703).
-fastframe-dirs = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-dirs = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The Downloads folder an update notice names (fastframe-dirs already builds
 # it). Tests also pin that installed copies keep the folders they had before
 # fastframe-dirs.
@@ -97,7 +100,7 @@ directories = "6"
 # The desktop's media controls: MPRIS on Linux, the media overlay on
 # Windows, Now Playing on macOS. The media keys and those panels send
 # commands back, and closing the window keeps the music playing.
-fastframe-now-playing = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-now-playing = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Reading installed fonts for MilkDrop's overlays, the Winamp playlist's
 # pixel text, and the playlist face. skrifa is the parser epaint already
 # rasterizes with, and the version has to track epaint's or the binary
@@ -105,6 +108,12 @@ fastframe-now-playing = { git = "https://github.com/crmne/fastframe", tag = "v0.
 # to the few pages of each font that name it. fastframe-fonts uses both.
 skrifa = "0.44"
 memmap2 = "0.9"
+# Shaping for that pixel text (src/ui/winamp/pixel_text.rs): joining Arabic
+# letters and forming their ligatures before the line is rasterized. It is
+# the shaper epaint draws with, at the version epaint is built against, so
+# the playlist joins letters the way every other view does. Already compiled
+# for epaint and fastframe-emoji, so it adds no code to the build.
+harfrust = "0.12"
 # bmp is for Winamp skins, whose bitmaps are BMP files; gif is for Windows
 # Media Player skins, which are often drawn as GIFs. webp is for cover
 # URLs: Spotify's CDN sometimes serves the same cover as WebP, and without
@@ -214,7 +223,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The packaged Dock artwork also identifies unbundled Cargo runs.
-fastframe-dock = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-dock = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 # The application menus and Dock menu (src/mac_menu.rs). "exception" lets
 # src/mac_touchbar_crash_guard.rs catch a specific AppKit Objective-C
@@ -256,7 +265,7 @@ x11rb = { version = "0.13", default-features = false }
 cc = { version = "1", optional = true }
 # Drops unfinished PO entries and compiles catalog text and gettext plural
 # expressions to Rust. Ordinary builds do not need gettext tools.
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1", features = ["build"] }
+fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2", features = ["build"] }
 
 [dev-dependencies]
 # Checks that every catalog covers the template and keeps its placeholders.
@@ -315,19 +324,23 @@ opt-level = 0
 # (emilk/egui#8656), right-to-left runs wrapped in reading order with the
 # caret, arrows and selection kept right, winit's Ime::DeleteSurrounding
 # forwarded to egui, and no Windows drop shadow around transparent
-# undecorated windows such as the skins (emilk/egui#8834). Every egui
+# undecorated windows such as the skins (emilk/egui#8834), and Windows
+# frames paced with DwmFlush instead of a vsync swap, so NVIDIA cannot show
+# a frame of only the clear colour (emilk/egui#8900, #656), and a Wayland
+# connection the compositor closed reported as an error instead of a glutin
+# panic (emilk/egui#8969, #1067). Every egui
 # crate comes from the same revision so they share one emath and epaint.
 # Drop this once egui releases these changes.
-ecolor = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-eframe = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui-wgpu = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-emath = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-epaint = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "96c9740d53bb388f4dd7d8303d404a8148836909" }
+ecolor = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+eframe = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui-wgpu = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_extras = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+emath = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+epaint = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
 # crmne/winit apps-0.30, shared with the same apps: winit 0.30.13 plus Wayland
 # `Occluded` for the xdg-shell suspended state with commits on the app's behalf
 # while it isn't presenting (rust-windowing/winit#4709, #4710), macOS Quit
@@ -340,10 +353,15 @@ epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "96c9740d5
 # read on the existing data device, and file drag and drop on
 # Wayland through the one data device egui's
 # clipboard also uses, since Hyprland gives the clipboard and drags only to an
-# app's first data device (#614). eframe from the fork above calls the
+# app's first data device (#614), outputs and seats added while no window is
+# open bound only after a round trip, so one removed meanwhile cannot close
+# the connection (rust-windowing/winit#4867, #1067), macOS redraws held while
+# a scale factor change is queued after a display goes away (#758), and
+# Windows windows kept at their minimum size when the system moves them off
+# a removed monitor (winit#4868, #704). eframe from the fork above calls the
 # Occluded API and shares that device. Move both forks together with the
 # other apps.
-winit = { git = "https://github.com/crmne/winit", rev = "59ebfb727b8c83fcd28f8ca59c3733e32b4b4e9b" }
+winit = { git = "https://github.com/crmne/winit", rev = "e85070917e34c420b6273785820a9e29ca10dae1" }
 # crmne/cpal: cpal 0.18.2 with stream names and roles for PipeWire and
 # PulseAudio (RustAudio/cpal#1409), which fastframe-audio 0.14 uses to name
 # Spotifast in volume mixers. rodio 0.21 gets cpal from crates.io; patching
@@ -380,13 +398,15 @@ hyper-proxy2 = { git = "https://github.com/crmne/hyper-proxy2", rev = "efca48113
 # local files played at any sample rate (#1838) and in any channel
 # layout (#1840), audio keys asked for one at a time with a back-off after
 # a refusal (#1844), loads dropped once skipped past (#1845), and the key
-# prefetched for the next track only (#1846).
+# prefetched for the next track only (#1846), local files indexed once
+# with only the start of each read (#1877), and a cached file kept when its
+# audio key is refused (#1878).
 # Every librespot crate comes from the fork so one copy exists. Drop each
 # patch once upstream merges it.
-librespot-audio = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-connect = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-core = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-metadata = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-oauth = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-playback = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
-librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "8ba22cd44168155b490e56aba80875771f27b75c" }
+librespot-audio = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }
+librespot-connect = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }
+librespot-core = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }
+librespot-metadata = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }
+librespot-oauth = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }
+librespot-playback = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }
+librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "46053103d75932e3fa66250d794d4dd827e67c93" }

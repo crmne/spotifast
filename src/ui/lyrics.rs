@@ -108,6 +108,47 @@ fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     egui::Color32::from(egui::Rgba::from(from) * (1.0 - t) + egui::Rgba::from(to) * t)
 }
 
+/// What a line `grown` times its quiet size is drawn from: the size its
+/// letters are laid out at, as a multiple of the quiet size, and how far
+/// that picture is then scaled. Letters are only ever drawn at the quiet
+/// and the sung size. The font atlas keeps every letter at every size it
+/// was asked for until it is full, so a line growing through a size of its
+/// own each frame fills it with letters used once, up to a gigabyte (#954).
+fn drawn_from(grown: f32) -> (f32, f32) {
+    if grown < (1.0 + SUNG_LINE_GROWTH) / 2.0 {
+        (1.0, grown)
+    } else {
+        (SUNG_LINE_GROWTH, grown / SUNG_LINE_GROWTH)
+    }
+}
+
+/// `galley` drawn `scale` times as large, from the letters it already has
+/// in the font atlas.
+fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<egui::Galley> {
+    if scale == 1.0 {
+        return galley;
+    }
+    let mut shape = egui::epaint::TextShape::new(pos2(0.0, 0.0), galley, Color32::TRANSPARENT);
+    shape.transform(egui::emath::TSTransform::from_scaling(scale));
+    // That scales the rows and their letters, and leaves each glyph where
+    // and as large as it was laid out. The emoji plugin paints its pictures
+    // from the glyphs, so they go along.
+    for placed in &mut std::sync::Arc::make_mut(&mut shape.galley).rows {
+        for glyph in &mut std::sync::Arc::make_mut(&mut placed.row).glyphs {
+            glyph.pos *= scale;
+            glyph.advance_width *= scale;
+            glyph.line_height *= scale;
+            glyph.font_ascent *= scale;
+            glyph.font_height *= scale;
+            glyph.font_face_ascent *= scale;
+            glyph.font_face_height *= scale;
+            glyph.uv_rect.offset *= scale;
+            glyph.uv_rect.size *= scale;
+        }
+    }
+    shape.galley
+}
+
 /// How the cover is made into the backdrop under the lyrics: softer, more
 /// vivid and a little darker than the one behind the window, as in Spicy
 /// Lyrics.
@@ -1758,24 +1799,73 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         .now_playing()
         .and_then(|now| preferred_backdrop_art(now.art_small, now.art_url));
     let painter = ui.painter().with_clip_rect(rect);
-    if let Some(texture) = app
+    let image = app
         .lyrics_backdrop
         .texture(ui.ctx(), app.backend.art(), art.as_deref())
-    {
-        painter.image(
-            texture.id(),
-            rect,
-            cover_uv(rect.size(), texture.size_vec2()),
-            Color32::from_gray(180),
-        );
+        .map(|texture| (texture.id(), texture.size_vec2()));
+    // Art that fills its picture is one layer the size of the window, already
+    // as dark as it ends up. The art, a veil and a gradient were three, and
+    // every frame draws them all again, whatever small thing moved.
+    let (tint, veil) = backdrop_layers(image.map(|_| app.lyrics_backdrop.is_opaque()));
+    if let (Some((texture, size)), Some(tint)) = (image, tint) {
+        let uv = cover_uv(rect.size(), size);
+        let tint = tint.map(Color32::from_gray);
+        painter.add(shaded_image(texture, rect, uv, tint));
     }
-    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(120));
-    widgets::paint_vertical_gradient(
-        ui,
-        rect,
-        Color32::from_black_alpha(0),
-        Color32::from_black_alpha(95),
-    );
+    if let Some(veil) = veil {
+        let [top, bottom] = veil.map(Color32::from_black_alpha);
+        painter.add(widgets::vertical_gradient(rect, top, bottom));
+    }
+}
+
+/// How much of its light the backdrop keeps at the top of the view and at
+/// the bottom. It darkens downwards, so the words and the player bar read
+/// over any cover.
+const BACKDROP_LIGHT: [f32; 2] = [135.0 / 255.0, 135.0 / 255.0 * 160.0 / 255.0];
+
+/// The tint of the blurred art before anything darkens it.
+const BACKDROP_ART: u8 = 180;
+
+/// What the backdrop paints, each as its shade at the top and at the bottom
+/// of the view: the tint of the blurred art, and black over the whole view.
+///
+/// `art` is whether the art fills its whole picture, `None` while there is
+/// no art. Art that does is tinted as dark as the black would make it and
+/// needs no black: one layer the size of the window instead of two. A cover
+/// with see-through parts shows the window through them, which only the
+/// black darkens, so it keeps its own tint and the black over it. Without
+/// art the black lies over the bare window.
+fn backdrop_layers(art: Option<bool>) -> (Option<[u8; 2]>, Option<[u8; 2]>) {
+    let black = BACKDROP_LIGHT.map(|light| (255.0 * (1.0 - light)).round() as u8);
+    match art {
+        Some(true) => {
+            let tint = |light: f32| (f32::from(BACKDROP_ART) * light).round() as u8;
+            (Some(BACKDROP_LIGHT.map(tint)), None)
+        }
+        Some(false) => (Some([BACKDROP_ART; 2]), Some(black)),
+        None => (None, Some(black)),
+    }
+}
+
+/// `texture` over `rect`, cut to `uv` and tinted from `top` down to `bottom`.
+fn shaded_image(
+    texture: egui::TextureId,
+    rect: Rect,
+    uv: Rect,
+    [top, bottom]: [Color32; 2],
+) -> egui::Shape {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    for (pos, uv, color) in [
+        (rect.left_top(), uv.left_top(), top),
+        (rect.right_top(), uv.right_top(), top),
+        (rect.right_bottom(), uv.right_bottom(), bottom),
+        (rect.left_bottom(), uv.left_bottom(), bottom),
+    ] {
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    egui::Shape::mesh(mesh)
 }
 
 pub(super) fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
@@ -1999,8 +2089,11 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     1.0
                 };
-                let wrap = ui.available_width() / SUNG_LINE_GROWTH * grown;
-                let font = theme::bold(size * grown);
+                // On its way between quiet and sung, a line is the nearer
+                // size's letters scaled, never a size of its own.
+                let (drawn, scale) = drawn_from(grown);
+                let wrap = ui.available_width() / SUNG_LINE_GROWTH * drawn;
+                let font = theme::bold(size * drawn);
                 // A timed line with no words is the band playing on.
                 let text = if line.text.is_empty() && lyrics.synced {
                     "\u{266a}"
@@ -2012,6 +2105,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 let sense = Sense::click();
                 let galley =
                     crate::bidi::layout(ui.painter(), text, font, color, wrap, usize::MAX, None);
+                let galley = scaled(galley, scale);
                 let center = ui.cursor().top() + galley.size().y * 0.5;
                 let edge = ((center - viewport.top()).min(viewport.bottom() - center)
                     / (size * 2.0))
@@ -2086,6 +2180,147 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::{fullscreen_content_width, preferred_backdrop_art};
+
+    /// A line growing into the sung line is laid out at one of two sizes all
+    /// the way, and scaled to the rest, so the font atlas is asked for two
+    /// sizes however long the songs go on.
+    #[test]
+    fn a_growing_line_is_drawn_from_the_quiet_or_the_sung_letters() {
+        let sung = super::SUNG_LINE_GROWTH;
+        for step in 0..=300 {
+            let grown = 1.0 + (sung - 1.0) * step as f32 / 300.0;
+            let (drawn, scale) = super::drawn_from(grown);
+            assert!(drawn == 1.0 || drawn == sung, "step {step}");
+            assert!((drawn * scale - grown).abs() < 1e-6, "step {step}");
+        }
+        // At rest a line is its letters as they were drawn.
+        assert_eq!(super::drawn_from(1.0), (1.0, 1.0));
+        assert_eq!(super::drawn_from(sung), (sung, 1.0));
+    }
+
+    /// A lyric line laid out at `size` points.
+    fn line(ui: &egui::Ui, size: f32) -> std::sync::Arc<egui::Galley> {
+        line_of(ui, "Words of a song", size)
+    }
+
+    /// `text` as a lyric line laid out at `size` points.
+    fn line_of(ui: &egui::Ui, text: &str, size: f32) -> std::sync::Arc<egui::Galley> {
+        crate::bidi::layout(
+            ui.painter(),
+            text,
+            crate::theme::bold(size),
+            egui::Color32::WHITE,
+            f32::INFINITY,
+            usize::MAX,
+            None,
+        )
+    }
+
+    /// What the font atlas holds after a pass that draws `pass`.
+    fn atlas_after(ctx: &egui::Context, pass: impl Fn(&egui::Ui)) -> egui::ColorImage {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| pass(ui));
+        output.textures_delta.clear();
+        ctx.fonts(|fonts| fonts.image())
+    }
+
+    /// A scaled line takes the room of its size and is made of the letters
+    /// already in the font atlas, where a line laid out at a size of its own
+    /// adds its letters to it.
+    #[test]
+    fn a_scaled_line_adds_no_letters_to_the_font_atlas() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        // Fonts set on a context take effect from its next pass.
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let before = atlas_after(&ctx, |ui| {
+            let _galley = line(ui, 30.0);
+        });
+        let after = atlas_after(&ctx, |ui| {
+            let size = line(ui, 30.0).size();
+            for step in 1..=20 {
+                let scale = 1.0 + 0.15 * step as f32 / 20.0;
+                let grown = super::scaled(line(ui, 30.0), scale).size();
+                assert!((grown.x - size.x * scale).abs() < 0.01, "step {step}");
+                assert!((grown.y - size.y * scale).abs() < 0.01, "step {step}");
+            }
+        });
+        assert!(before == after, "a scaled line added letters");
+        let resized = atlas_after(&ctx, |ui| {
+            let _galley = line(ui, 31.5);
+        });
+        assert!(after != resized, "a size of its own adds its letters");
+    }
+
+    /// Whether every letter `galley` draws has its middle inside the span
+    /// its glyph says it takes.
+    fn letters_in_place(galley: &egui::Galley) -> bool {
+        galley.rows.iter().all(|placed| {
+            let row = &placed.row;
+            row.glyphs.iter().all(|glyph| {
+                if glyph.uv_rect.is_nothing() {
+                    return true;
+                }
+                let first = glyph.first_vertex as usize;
+                let quad = &row.visuals.mesh.vertices[first..first + 4];
+                let middle = quad.iter().map(|vertex| vertex.pos.x).sum::<f32>() / 4.0;
+                (glyph.pos.x..=glyph.max_x()).contains(&middle)
+            })
+        })
+    }
+
+    /// A scaled line's glyphs say where its letters now are. An emoji's
+    /// picture is painted from its glyph, so on a growing line it would
+    /// otherwise stay where the emoji was laid out, off its place by more
+    /// the further along the line it is.
+    #[test]
+    fn a_scaled_line_keeps_each_glyph_under_its_letter() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        // Fonts set on a context take effect from its next pass.
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let text = "Words of a song that goes on \u{1F600} and on";
+            let laid_out = line_of(ui, text, 30.0);
+            assert!(letters_in_place(&laid_out), "as laid out");
+            for scale in [0.935, 1.05, 1.075] {
+                let scaled = super::scaled(laid_out.clone(), scale);
+                assert!(letters_in_place(&scaled), "scaled by {scale}");
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    /// The backdrop is one layer as dark as the three it was: the art at 180
+    /// of 255, under black at 120, under a gradient to black that reached 95
+    /// at the bottom. Without art the same black lies over the bare window.
+    #[test]
+    fn the_backdrop_is_one_layer_as_dark_as_the_three_it_was() {
+        let veiled = 1.0 - 120.0 / 255.0;
+        let shaded = veiled * (1.0 - 95.0 / 255.0);
+        let (tint, veil) = super::backdrop_layers(Some(true));
+        let art = |light: f32| (180.0 * light).round() as u8;
+        assert_eq!(tint, Some([art(veiled), art(shaded)]));
+        assert_eq!(tint, Some([95, 60]));
+        assert_eq!(veil, None, "art that fills its picture needs no black");
+        assert_eq!(super::backdrop_layers(None), (None, Some([120, 170])));
+    }
+
+    /// A cover with see-through parts shows the window through them, and
+    /// only black over the whole view darkens that. So it is the art at 180
+    /// under the two blacks as one, which leaves the art as dark as before.
+    #[test]
+    fn a_see_through_cover_keeps_the_black_over_it() {
+        let (tint, veil) = super::backdrop_layers(Some(false));
+        assert_eq!(tint, Some([180, 180]));
+        assert_eq!(veil, Some([120, 170]));
+        let under = |veil: u8| (180.0 * (1.0 - f32::from(veil) / 255.0)).round() as u8;
+        let (whole, _) = super::backdrop_layers(Some(true));
+        assert_eq!(whole, Some([under(120), under(170)]));
+    }
 
     #[test]
     fn fullscreen_backdrop_prefers_small_art_with_large_art_as_fallback() {

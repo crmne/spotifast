@@ -1,0 +1,5 @@
+# Takt (takt.now) runs this repository's heavy jobs on whichever machine
+# fits, from a clean snapshot of the checkout. Linux jobs run in the
+# container the root Dockerfile describes (CI's packages, the pinned
+# toolchain and cargo-xwin), so any Linux machine can build and test;
+# macOS jobs (`--feature darwin`) run on the Mac itself.

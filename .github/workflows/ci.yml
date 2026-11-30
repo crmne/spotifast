@@ -166,9 +166,13 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      # projectm-sys's cached CMake build remembers the full path of the
+      # MSVC compiler, so a runner image with a newer MSVC fails to build
+      # from that cache. msvc-dev-cmd sets VCToolsVersion, which puts the
+      # compiler version in the key on Windows and nothing elsewhere.
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: test-v1
+          cache-generation: test-v1${{ env.VCToolsVersion && format('-msvc-{0}', env.VCToolsVersion) || '' }}
       # The demo feature carries the headless render test that lays out every
       # page, panel, and dialog without a display.
       - name: Tests (default features)
@@ -269,8 +273,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: wimpysworld/nothing-but-nix@v9
-      - uses: cachix/install-nix-action@v31
+      - uses: wimpysworld/nothing-but-nix@v12
+      - uses: cachix/install-nix-action@v32
       - uses: nix-community/cache-nix-action@v7
         with:
           primary-key: nix-${{ runner.os }}-${{ hashFiles('**/flake.lock') }}

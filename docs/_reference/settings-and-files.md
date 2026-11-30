@@ -31,7 +31,7 @@ Spotifast follows each platform's conventions. On Linux:
 | Account-scoped playlist page cache | `~/.cache/spotifast/playlists/<account-id>/` | Always |
 | Account-scoped playlist list | `~/.cache/spotifast/library/` | Always |
 | Account-scoped Home shelves | `~/.cache/spotifast/home/` | Always |
-| Last run's log | `~/.local/state/spotifast/spotifast.log` | Always |
+| Last run's log | `~/.local/state/spotifast/spotifast.log`, at most 10 MiB, with the lines before them in `spotifast.1.log` | Always |
 | Crash log | `~/.local/state/spotifast/panic.log` | Always |
 
 Starting with your computer (Settings > Playback on this computer) is kept
@@ -91,8 +91,14 @@ not protect a usable session from arbitrary code running as the same user;
 Linux protection also depends on the desktop keyring's configuration.
 
 On Linux, enable and unlock a Secret Service provider such as GNOME Keyring or
-KWallet to remember a new sign-in. Flatpak is allowed to talk to
-`org.freedesktop.secrets` for this purpose. An unavailable or locked store
+KWallet to remember a new sign-in. The Flatpak cannot reach that shared
+keyring. It asks the Secret portal for a key kept for Spotifast alone, and
+seals each grant with it in `credential-storage` in the state folder. That
+needs a Secret portal backend for the keyring, such as oo7-portal or the one
+GNOME Keyring installs; a running keyring alone is not enough. If the Flatpak forgets every
+sign-in on restart, check that `xdg-desktop-portal` has a Secret backend for
+your desktop. A Flatpak that remembered a sign-in in the keyring asks for it
+once more. An unavailable or locked store
 produces an error without blocking the interface. A new sign-in can still be
 used for this session, with no new plaintext fallback file.
 
@@ -463,8 +469,11 @@ the page and brings its window forward; otherwise the app starts on it. The
 desktop's handler for `spotify:` links runs exactly this.
 
 Attach `spotifast.log` from the state directory to bug reports. It contains
-the last run's output, including extra lines from `spotifast -v`. After a
-crash, attach `panic.log` too.
+the last run's output, including extra lines from `spotifast -v`. It is kept
+under 10 MiB: past that, it becomes `spotifast.1.log` and a new one starts,
+so attach `spotifast.1.log` too when there is one from the same run. A log
+over 100 MiB that an older version left is deleted when Spotifast starts.
+After a crash, attach `panic.log` too.
 
 ## Demo mode
 

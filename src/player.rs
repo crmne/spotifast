@@ -192,6 +192,10 @@ pub struct LocalState {
     /// track's `playback` still reads `Playing` so its controls stay visible
     /// through the swap.
     pub loading: bool,
+    /// The song the engine is loading, which `track` names only once it
+    /// starts. A song chosen here stays shown while it loads, however long
+    /// Spotify keeps it waiting (#1438).
+    pub loading_uri: Option<String>,
     /// A newly loaded track, including another play of the same URI.
     pub track_sequence: u64,
     /// Another play of the same track started, and its start position has
@@ -319,6 +323,10 @@ pub enum PlayerCommand {
 pub enum EngineEvent {
     State(LocalState),
     SessionEnded,
+    /// The song stopped arriving: the player went quiet while it played or
+    /// loaded (#999, #763). The session's connection is taken for dead and
+    /// replaced, and the song is loaded again where it got to.
+    Stalled,
     /// The output opened on the device an older build saved by `name`;
     /// the setting holds its `id` from now on.
     AudioDevice {
@@ -326,7 +334,7 @@ pub enum EngineEvent {
         id: String,
     },
     /// Spotify pushed a change to playback on another device: a switch,
-    /// play or pause, another song or collection, shuffle or repeat.
+    /// play or pause, a seek, another song or collection, shuffle or repeat.
     RemoteChanged,
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
@@ -339,7 +347,8 @@ pub enum EngineEvent {
 /// The parts of a Connect cluster push that the interface shows for
 /// another device. Spotify pushes the whole cluster on every change
 /// anywhere, including position heartbeats and this device's own updates,
-/// so only a difference here is worth asking the Web API about.
+/// so only a difference here, or a seek ([`ClusterPosition`]), is worth
+/// asking the Web API about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ClusterView {
     active_device: String,
@@ -389,12 +398,58 @@ impl ClusterView {
     }
 }
 
+/// How far another device's song may be from where the push before put it
+/// before that counts as a seek. A seek lands further off than this; a
+/// device that reports whole seconds, or a short stall, does not.
+const SEEK_TOLERANCE_MS: f64 = 2_000.0;
+
+/// Where the song in a Connect cluster push is, and how fast it moves.
+/// Spotify pushes a new position as a song plays on, so a position alone
+/// says nothing: a seek shows only as a position away from where the push
+/// before put the song by then.
+#[derive(Clone, Copy, Debug)]
+struct ClusterPosition {
+    /// Spotify's clock when the position was read, in milliseconds.
+    at_ms: f64,
+    position_ms: f64,
+    /// Song milliseconds per clock millisecond: none while paused.
+    rate: f64,
+}
+
+impl ClusterPosition {
+    /// Reads where a push has the song and how fast it moves: at its
+    /// playback speed while it plays, not at all while it is paused.
+    fn of(cluster: &Cluster) -> Self {
+        let state = &cluster.player_state;
+        let rate = if !state.is_playing || state.is_paused {
+            0.0
+        } else if state.playback_speed > 0.0 {
+            state.playback_speed
+        } else {
+            // A device that names no speed plays at the usual one.
+            1.0
+        };
+        Self {
+            at_ms: state.timestamp as f64,
+            position_ms: state.position_as_of_timestamp as f64,
+            rate,
+        }
+    }
+
+    /// Whether `next` has the song somewhere other than where it would have
+    /// played on to, or stayed, since `self`.
+    fn jumped_to(&self, next: &Self) -> bool {
+        let expected = self.position_ms + (next.at_ms - self.at_ms) * self.rate;
+        (next.position_ms - expected).abs() > SEEK_TOLERANCE_MS
+    }
+}
+
 /// Forwards cluster pushes that change another device's playback, so the
 /// interface shows them at once instead of on its next poll: a new volume
-/// as it is, anything else as a reason to poll. Spotify pushes no cluster
-/// back for this device's own announcement, so the first push often is the
-/// next change on another device, and it counts as one: at most one extra
-/// poll per connect.
+/// as it is, a seek or anything else as a reason to poll. Spotify pushes no
+/// cluster back for this device's own announcement, so the first push often
+/// is the next change on another device, and it counts as one: at most one
+/// extra poll per connect.
 async fn watch_cluster(
     mut updates: BoxedStreamResult<ClusterUpdate>,
     own_device: String,
@@ -402,21 +457,28 @@ async fn watch_cluster(
 ) {
     use futures_util::StreamExt as _;
     let mut shown = ClusterView::default();
+    // Nothing to measure a seek from until a push has said where the song is.
+    let mut position: Option<ClusterPosition> = None;
     while let Some(update) = updates.next().await {
         let Some(cluster) = update.ok().and_then(|update| update.cluster.into_option()) else {
             continue;
         };
         let view = ClusterView::of(&cluster);
-        if shown.changed_elsewhere(&view, &own_device) {
+        let now = ClusterPosition::of(&cluster);
+        // This device's own seek comes with the engine's events.
+        let sought = view.active_device != own_device
+            && position.is_some_and(|before| before.jumped_to(&now));
+        if shown.changed_elsewhere(&view, &own_device) || sought {
             notify(match shown.volume_only(&view) {
-                Some(volume) => EngineEvent::RemoteVolume {
+                Some(volume) if !sought => EngineEvent::RemoteVolume {
                     device_id: view.active_device.clone(),
                     volume,
                 },
-                None => EngineEvent::RemoteChanged,
+                _ => EngineEvent::RemoteChanged,
             });
         }
         shown = view;
+        position = Some(now);
     }
 }
 
@@ -432,6 +494,7 @@ pub struct KeptPlayer {
     mixer: Arc<dyn Mixer>,
     state: Arc<Mutex<LocalState>>,
     audio: Arc<AudioControl>,
+    watch: Arc<Mutex<Watch>>,
 }
 
 impl KeptPlayer {
@@ -457,7 +520,8 @@ impl KeptPlayer {
                 self.player.pause();
             }
             Playback::Paused => {
-                state.position_at = Some(Instant::now());
+                // A song held for the next session stays where it is.
+                state.position_at = (!lock(&self.watch).stalled).then(Instant::now);
                 state.playback = Playback::Playing;
                 self.player.play();
             }
@@ -474,10 +538,8 @@ impl KeptPlayer {
     /// Where the song is now and whether it plays, or `None` once the
     /// player has nothing left.
     fn now(&self) -> Option<Interrupted> {
-        self.state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .interrupted()
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        lock(&self.watch).pickup(&state)
     }
 }
 
@@ -497,6 +559,8 @@ pub struct Engine {
     /// The player came from a dropped session and still plays what that
     /// session left it, until something is loaded through this one.
     carrying: std::sync::atomic::AtomicBool,
+    watch: Arc<Mutex<Watch>>,
+    notify: Notify,
 }
 
 impl Engine {
@@ -522,8 +586,14 @@ impl Engine {
         };
         let session = Session::new(session_config, Some(cache));
         let carrying = kept.is_some();
-        let (player, mixer, state, audio) = match kept {
-            Some(kept) => (kept.player, kept.mixer, kept.state, kept.audio),
+        let KeptPlayer {
+            player,
+            mixer,
+            state,
+            audio,
+            watch,
+        } = match kept {
+            Some(kept) => kept,
             None => Self::start_player(config, &session, &notify)?,
         };
 
@@ -575,27 +645,39 @@ impl Engine {
             notify(EngineEvent::State(current.clone()));
         }
 
+        // The back-off of this session's audio keys is a wait, not a stall.
+        lock(&watch).session = Some(session.clone());
+
         let shutting_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let interrupted: Arc<Mutex<Option<Interrupted>>> = Arc::default();
         let ended_flag = Arc::clone(&shutting_down);
         let ended_closing = Arc::clone(&closing);
         let ended_notify = Arc::clone(&notify);
+        let held_notify = Arc::clone(&notify);
         let ended_state = Arc::clone(&state);
         let ended_interrupted = Arc::clone(&interrupted);
+        let ended_watch = Arc::clone(&watch);
         tokio::spawn(async move {
             spirc_task.await;
             let shut_down = ended_flag.load(std::sync::atomic::Ordering::SeqCst);
+            if ended_closing.load(std::sync::atomic::Ordering::SeqCst) {
+                // The player and its state went on to another engine, which
+                // owns them now: this session's end is no news to them.
+                return;
+            }
             {
                 let mut current = ended_state.lock().unwrap_or_else(|p| p.into_inner());
                 // Kept before the state is marked stopped, so a reconnect
                 // knows what to pick up.
+                let watch = lock(&ended_watch);
                 *ended_interrupted.lock().unwrap_or_else(|p| p.into_inner()) =
-                    current.interrupted();
-                session_ended(&mut current, shut_down);
+                    watch.pickup(&current);
+                session_ended(&mut current, shut_down, watch.loading.is_some());
+                drop(watch);
                 ended_notify(EngineEvent::State(current.clone()));
             }
-            if !shut_down && !ended_closing.load(std::sync::atomic::Ordering::SeqCst) {
+            if !shut_down {
                 ended_notify(EngineEvent::SessionEnded);
             }
         });
@@ -613,21 +695,17 @@ impl Engine {
             closing,
             audio,
             carrying: std::sync::atomic::AtomicBool::new(carrying),
+            watch,
+            notify: held_notify,
         })
     }
 
     /// A new player, with the mixer, output and state it plays through.
-    #[allow(clippy::type_complexity)]
     fn start_player(
         config: &EngineConfig,
         session: &Session,
         notify: &Notify,
-    ) -> Result<(
-        Arc<Player>,
-        Arc<dyn Mixer>,
-        Arc<Mutex<LocalState>>,
-        Arc<AudioControl>,
-    )> {
+    ) -> Result<KeptPlayer> {
         let normalisation_factor = Arc::new(std::sync::atomic::AtomicU64::new(1.0f64.to_bits()));
         let player_config = PlayerConfig {
             bitrate: config.bitrate(),
@@ -672,13 +750,21 @@ impl Engine {
         );
         let player = Player::new(player_config, session.clone(), volume, sink_builder);
         let events = player.get_player_event_channel();
+        let watch = Arc::default();
         tokio::spawn(run_events(
             events,
             Arc::clone(&state),
             Arc::clone(notify),
             Arc::clone(&audio),
+            Arc::clone(&watch),
         ));
-        Ok((player, mixer, state, audio))
+        Ok(KeptPlayer {
+            player,
+            mixer,
+            state,
+            audio,
+            watch,
+        })
     }
 
     /// The player and what it plays through, for the engine that replaces
@@ -690,7 +776,55 @@ impl Engine {
             mixer: Arc::clone(&self.mixer),
             state: Arc::clone(&self.state),
             audio: Arc::clone(&self.audio),
+            watch: Arc::clone(&self.watch),
         }
+    }
+
+    /// Whether the song stopped arriving and waits to be loaded again
+    /// through a new session.
+    pub fn stalled(&self) -> bool {
+        lock(&self.watch).stalled
+    }
+
+    /// Whether a stalled song is being loaded again and has not started.
+    pub fn reloading(&self) -> bool {
+        lock(&self.watch).reloading.is_some()
+    }
+
+    /// Whether audio has played since the last stalled song was loaded
+    /// again, asked once.
+    pub fn take_recovered(&self) -> bool {
+        std::mem::take(&mut lock(&self.watch).recovered)
+    }
+
+    /// The stalled song could not be picked up again: it is stopped, and
+    /// shown so, and the player's events count as news again.
+    pub fn abandon_reload(&self) {
+        let snapshot = {
+            let mut state = lock(&self.state);
+            let mut watch = lock(&self.watch);
+            if watch.reloading.take().is_none() {
+                return;
+            }
+            watch.stalled = false;
+            watch.loading = None;
+            state.playback = Playback::Stopped;
+            state.loading = false;
+            state.loading_uri = None;
+            state.position_at = None;
+            state.clone()
+        };
+        (self.notify)(EngineEvent::State(snapshot));
+    }
+
+    /// Ends the session as a dropped connection would, so the reconnect
+    /// that follows keeps the queue and the player (#999). Spirc notices an
+    /// ended session only when something wakes it, and a stalled player
+    /// sends nothing: an activation, ignored while this device is active,
+    /// wakes it.
+    pub fn end_stalled_session(&self) {
+        self.session.shutdown();
+        let _ = self.spirc.activate();
     }
 
     /// Whether the player still plays only what a dropped session left it:
@@ -712,10 +846,8 @@ impl Engine {
             .unwrap_or_else(|p| p.into_inner())
             .take();
         ended.or_else(|| {
-            self.state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .interrupted()
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            lock(&self.watch).pickup(&state)
         })
     }
 
@@ -866,6 +998,13 @@ impl Engine {
         // already has it, so the restore only lines its decoder up.
         let now = self.carrying().then(|| self.keep_player().now()).flatten();
         self.stop_carrying();
+        if lock(&self.watch).begin_reload(std::time::Instant::now()) {
+            // The song stopped arriving through the old session's
+            // connection, and what it fetched stays tied to it: stopped,
+            // the pickup loads it again through this session, from where it
+            // got to (#999).
+            self.player.stop();
+        }
         match resume_from(resume, now.as_ref()) {
             PlaybackResume::Session(snapshot) => {
                 self.spirc.restore_playback(snapshot).map_err(Into::into)
@@ -878,6 +1017,19 @@ impl Engine {
         if matches!(command, PlayerCommand::Load(_) | PlayerCommand::Transfer) {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
+        }
+        if command == PlayerCommand::Toggle {
+            let held = {
+                let mut state = lock(&self.state);
+                let watch = lock(&self.watch);
+                (watch.stalled || watch.reloading.is_some()).then(|| {
+                    toggle_held(&mut state);
+                    state.clone()
+                })
+            };
+            if let Some(snapshot) = held {
+                (self.notify)(EngineEvent::State(snapshot));
+            }
         }
         let interrupts_audio = command_interrupts_audio(
             &self.state.lock().unwrap_or_else(|p| p.into_inner()),
@@ -976,12 +1128,20 @@ fn resume_from(resume: PlaybackResume, now: Option<&Interrupted>) -> PlaybackRes
 
 /// The session is gone. librespot's player does not stop with it, so a
 /// song playing or paused stays as it is until the next session takes it
-/// over or the player is stopped (#268); a shutdown asked for stops it.
-fn session_ended(state: &mut LocalState, shut_down: bool) {
+/// over or the player is stopped (#268); a shutdown asked for stops it. A
+/// song loading whose track is `load_known` stays loading too: the next
+/// session loads it, and showing it stopped in between would flicker.
+fn session_ended(state: &mut LocalState, shut_down: bool, load_known: bool) {
     state.connected = false;
-    if shut_down || !matches!(state.playback, Playback::Playing | Playback::Paused) {
+    let kept = match state.playback {
+        Playback::Playing | Playback::Paused => true,
+        Playback::Loading => load_known,
+        Playback::Stopped => false,
+    };
+    if shut_down || !kept {
         state.playback = Playback::Stopped;
         state.loading = false;
+        state.loading_uri = None;
         state.position_at = None;
     }
 }
@@ -1086,14 +1246,50 @@ async fn run_events(
     state: Arc<Mutex<LocalState>>,
     notify: Notify,
     audio: Arc<AudioControl>,
+    watch: Arc<Mutex<Watch>>,
 ) {
     let mut play_request_id = None;
-    while let Some(event) = events.recv().await {
+    loop {
+        // Only a player that plays or loads is watched: an idle one costs
+        // no timer.
+        let armed = watched(&lock(&state));
+        let event = tokio::select! {
+            event = events.recv() => match event {
+                Some(event) => event,
+                None => break,
+            },
+            _ = tokio::time::sleep(WATCH_EVERY), if armed => {
+                let excused = {
+                    let watch = lock(&watch);
+                    audio.output_busy()
+                        || watch
+                            .session
+                            .as_ref()
+                            .is_some_and(|session| session.audio_key().is_backing_off())
+                };
+                let stalled = {
+                    let mut current = lock(&state);
+                    lock(&watch)
+                        .check(&mut current, tokio::time::Instant::now().into_std(), excused)
+                        .then(|| current.clone())
+                };
+                if let Some(snapshot) = stalled {
+                    log::warn!(
+                        "local playback stalled: nothing from the player for {} s",
+                        STALL_AFTER.as_secs()
+                    );
+                    notify(EngineEvent::State(snapshot));
+                    notify(EngineEvent::Stalled);
+                }
+                continue;
+            }
+        };
         if let PlayerEvent::PlayRequestIdChanged {
             play_request_id: next,
         } = &event
         {
             play_request_id = Some(*next);
+            lock(&watch).request = Some(*next);
             continue;
         }
         if let (Some(current), Some(incoming)) = (play_request_id, event.get_play_request_id())
@@ -1102,18 +1298,246 @@ async fn run_events(
             continue;
         }
         audio.handle_player_event(&event);
-        let snapshot = {
-            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
-            if apply_event(&mut current, event) {
-                Some(current.clone())
-            } else {
-                None
+        let (snapshot, stalled) = {
+            let mut current = lock(&state);
+            let seen =
+                lock(&watch).observe(&event, &mut current, tokio::time::Instant::now().into_std());
+            match seen {
+                Seen::Apply => (
+                    apply_event(&mut current, event).then(|| current.clone()),
+                    false,
+                ),
+                Seen::Ignore => (None, false),
+                Seen::Stalled => (Some(current.clone()), true),
             }
         };
         if let Some(snapshot) = snapshot {
             notify(EngineEvent::State(snapshot));
         }
+        if stalled {
+            log::warn!(
+                "local playback stalled: the song failed to load while the session was down"
+            );
+            notify(EngineEvent::Stalled);
+        }
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// How often a playing or loading player is looked at for silence.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
+
+/// How long a playing song or a load may go without a word from the player
+/// before its connection is taken for stalled (#999, #763). A playing song
+/// reports where it is every second. When its audio stops arriving, the
+/// player plays out what it has, then waits for more, and librespot gives
+/// up after 8 seconds without any data and skips the song, marking it
+/// unavailable. This comes just before, while the song is still the one
+/// Spotify's playback state names, so the reconnect picks that song up. A
+/// rebuffer, a seek or a first load on a slow network that is quiet for
+/// less is left alone. librespot does not say when data arrives, so that
+/// cannot be asked directly.
+const STALL_AFTER: Duration = Duration::from_secs(7);
+
+/// Whether the player plays or loads, so that its silence means something.
+fn watched(state: &LocalState) -> bool {
+    matches!(state.playback, Playback::Playing | Playback::Loading) || state.loading
+}
+
+/// Follows the player's events for signs that its audio stopped arriving,
+/// and for a stalled song being loaded again through a new session.
+#[derive(Default)]
+struct Watch {
+    /// When the player last said anything while it played or loaded.
+    heard_at: Option<Instant>,
+    /// The play request the player's events belong to now.
+    request: Option<u64>,
+    /// The track being loaded and where it starts, until it plays. The
+    /// interface still shows the song before it.
+    loading: Option<(String, u32)>,
+    /// The audio stopped arriving: the next session loads the song again.
+    stalled: bool,
+    /// The stalled song was stopped to be loaded again. What its own play
+    /// request says on the way out (unavailable, ended, and the one stop
+    /// asked for) is not news; anything from another request is.
+    reloading: Option<Reload>,
+    /// The play request the last reload replaced, until audio has played
+    /// through a later one.
+    reloaded_from: Option<u64>,
+    /// Audio played after the last reload: that recovery worked.
+    recovered: bool,
+    /// The session the player loads through, whose audio-key back-off is
+    /// a wait of its own, not a stall.
+    session: Option<Session>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Reload {
+    request: Option<u64>,
+    stop_pending: bool,
+}
+
+/// What to do with a player event.
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    Apply,
+    Ignore,
+    /// The song failed to load because the session was gone: shown as
+    /// waiting for it, not as unavailable.
+    Stalled,
+}
+
+impl Watch {
+    fn observe(&mut self, event: &PlayerEvent, state: &mut LocalState, now: Instant) -> Seen {
+        self.heard_at = Some(now);
+        if let Some(reload) = &mut self.reloading
+            && event.get_play_request_id() == reload.request
+        {
+            match event {
+                PlayerEvent::Stopped { .. } if std::mem::take(&mut reload.stop_pending) => {
+                    return Seen::Ignore;
+                }
+                PlayerEvent::Unavailable { .. } | PlayerEvent::EndOfTrack { .. } => {
+                    return Seen::Ignore;
+                }
+                _ => {}
+            }
+        }
+        match event {
+            PlayerEvent::Loading {
+                track_id,
+                position_ms,
+                ..
+            } => {
+                self.loading = Some((track_id.to_uri(), *position_ms));
+                self.stalled = false;
+                self.reloading = None;
+            }
+            PlayerEvent::Playing { .. } | PlayerEvent::Paused { .. } => {
+                self.loading = None;
+                self.stalled = false;
+                self.reloading = None;
+            }
+            PlayerEvent::PositionChanged {
+                play_request_id, ..
+            } if self.reloaded_from.is_some() && self.reloaded_from != Some(*play_request_id) => {
+                // Sound came through the reload, not just its start.
+                self.reloaded_from = None;
+                self.recovered = true;
+                self.stalled = false;
+            }
+            PlayerEvent::PositionChanged { .. }
+            | PlayerEvent::PositionCorrection { .. }
+            | PlayerEvent::Seeked { .. } => {
+                // The audio came after all.
+                if std::mem::take(&mut self.stalled) && self.loading.is_none() {
+                    state.loading = false;
+                }
+            }
+            PlayerEvent::Stopped { .. } => {
+                self.loading = None;
+                self.stalled = false;
+                self.reloading = None;
+            }
+            // Already held for the next session: what the load says now is
+            // the dead connection talking.
+            PlayerEvent::Unavailable { .. } if self.stalled => return Seen::Ignore,
+            PlayerEvent::Unavailable { track_id, .. } if !state.connected => {
+                // The session dropped under the load: what failed is the
+                // connection, and the next session loads the song again.
+                // A song after it, prepared ahead, is prepared again.
+                let uri = track_id.to_uri();
+                if self
+                    .loading
+                    .as_ref()
+                    .is_some_and(|(loading, _)| *loading == uri)
+                {
+                    self.stalled = true;
+                    freeze(state);
+                    return Seen::Stalled;
+                }
+                return Seen::Ignore;
+            }
+            _ => {}
+        }
+        Seen::Apply
+    }
+
+    /// Whether the player has been quiet for so long while it played or
+    /// loaded that its audio has stopped arriving. Then the song holds
+    /// where it got to, shown loading, until the next session picks it up.
+    /// A quiet player is `excused` while it waits on something other than
+    /// the network: the audio output opening or full, or an audio key
+    /// held back after Spotify refused one.
+    fn check(&mut self, state: &mut LocalState, now: Instant, excused: bool) -> bool {
+        if !watched(state) {
+            self.heard_at = None;
+            return false;
+        }
+        if excused {
+            self.heard_at = Some(now);
+            return false;
+        }
+        let heard_at = *self.heard_at.get_or_insert(now);
+        if self.stalled || now.duration_since(heard_at) < STALL_AFTER {
+            return false;
+        }
+        self.stalled = true;
+        freeze(state);
+        true
+    }
+
+    /// The pickup of a stalled song is about to load it again: true when
+    /// the player must stop it first. Its timer starts over.
+    fn begin_reload(&mut self, now: Instant) -> bool {
+        if !std::mem::take(&mut self.stalled) {
+            return false;
+        }
+        self.reloading = Some(Reload {
+            request: self.request,
+            stop_pending: true,
+        });
+        self.reloaded_from = self.request;
+        self.recovered = false;
+        self.heard_at = Some(now);
+        true
+    }
+
+    /// The song to pick up after a reconnect: the one being loaded, even
+    /// though the interface still shows the one before it, or the one
+    /// playing or paused.
+    fn pickup(&self, state: &LocalState) -> Option<Interrupted> {
+        match &self.loading {
+            Some((uri, position_ms)) if state.playback != Playback::Stopped => Some(Interrupted {
+                uri: uri.clone(),
+                position_ms: *position_ms,
+                playing: matches!(state.playback, Playback::Playing | Playback::Loading),
+            }),
+            _ => state.interrupted(),
+        }
+    }
+}
+
+/// Holds a stalled song where its audio got to: the position stops at the
+/// last one the player reported, and the song shows as loading.
+fn freeze(state: &mut LocalState) {
+    state.position_at = None;
+    state.loading = true;
+}
+
+/// Pause or play pressed while the song is held for the next session: shown
+/// at once, as the pause Spirc takes is, since the player is stuck and says
+/// nothing. The pickup then keeps it (#999).
+fn toggle_held(state: &mut LocalState) {
+    state.playback = match state.playback {
+        Playback::Playing | Playback::Loading => Playback::Paused,
+        Playback::Paused => Playback::Playing,
+        Playback::Stopped => return,
+    };
+    state.position_at = None;
 }
 
 fn set<T: PartialEq>(target: &mut T, value: T) -> bool {
@@ -1140,17 +1564,23 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         PlayerEvent::Stopped { .. } => {
             let mut changed = set(&mut state.playback, Playback::Stopped);
             changed |= set(&mut state.loading, false);
+            changed |= set(&mut state.loading_uri, None);
             changed |= set(&mut state.position_ms, 0);
             changed |= set(&mut state.position_at, None);
             changed
         }
-        PlayerEvent::Loading { position_ms, .. } => {
+        PlayerEvent::Loading {
+            track_id,
+            position_ms,
+            ..
+        } => {
             let mut changed = if state.playback == Playback::Stopped {
                 set(&mut state.playback, Playback::Loading)
             } else {
                 false
             };
             changed |= set(&mut state.loading, true);
+            changed |= set(&mut state.loading_uri, Some(track_id.to_uri()));
             changed |= set(&mut state.position_ms, position_ms);
             changed |= set(&mut state.position_at, None);
             changed |= set(&mut state.error, None);
@@ -1161,12 +1591,14 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
             set(&mut state.position_ms, position_ms);
             state.position_at = Some(Instant::now());
             state.loading = false;
+            state.loading_uri = None;
             start_replay(state);
             true
         }
         PlayerEvent::Paused { position_ms, .. } => {
             let mut changed = set(&mut state.playback, Playback::Paused);
             changed |= set(&mut state.loading, false);
+            changed |= set(&mut state.loading_uri, None);
             changed |= set(&mut state.position_ms, position_ms);
             changed |= set(&mut state.position_at, None);
             changed | start_replay(state)
@@ -1211,11 +1643,13 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
                 )),
             );
             changed |= set(&mut state.loading, false);
+            changed |= set(&mut state.loading_uri, None);
             changed
         }
         PlayerEvent::AudioKeyUnavailable { .. } => {
             let mut changed = set(&mut state.error, Some(AUDIO_KEY_REFUSED.into()));
             changed |= set(&mut state.loading, false);
+            changed |= set(&mut state.loading_uri, None);
             changed
         }
         PlayerEvent::VolumeChanged { volume } => set(&mut state.volume, volume),
@@ -1666,14 +2100,14 @@ mod tests {
                 playback,
                 ..playing.clone()
             };
-            session_ended(&mut dropped, false);
+            session_ended(&mut dropped, false, false);
             assert!(!dropped.connected);
             assert_eq!(dropped.playback, playback);
             assert!(dropped.interrupted().is_some());
         }
 
         let mut shut = playing.clone();
-        session_ended(&mut shut, true);
+        session_ended(&mut shut, true, true);
         assert_eq!(shut.playback, Playback::Stopped);
         assert_eq!(shut.position_at, None);
 
@@ -1682,9 +2116,16 @@ mod tests {
             loading: true,
             ..playing
         };
-        session_ended(&mut loading, false);
+        let mut known = loading.clone();
+        session_ended(&mut loading, false, false);
         assert_eq!(loading.playback, Playback::Stopped);
         assert!(!loading.loading);
+
+        // #999: a load the engine knows the track of stays loading for the
+        // next session instead of flickering through stopped.
+        session_ended(&mut known, false, true);
+        assert_eq!(known.playback, Playback::Loading);
+        assert!(known.loading);
     }
 
     /// #268: the pickup of a song the player carried through the reconnect
@@ -2022,6 +2463,48 @@ mod tests {
         assert!(!state.loading);
     }
 
+    /// #1438: the song a load is for is known from its start, while the
+    /// state still names the song before it, and only until it ends one
+    /// way or the other.
+    #[test]
+    fn a_load_names_its_song_until_it_plays_or_fails() {
+        let mut state = playing_at(120_000);
+        let loading = PlayerEvent::Loading {
+            play_request_id: 2,
+            track_id: other(),
+            position_ms: 0,
+        };
+
+        assert!(apply_event(&mut state, loading.clone()));
+        assert_eq!(state.loading_uri, Some(other().to_uri()));
+        assert_eq!(
+            state.track.as_ref().map(|track| track.uri.clone()),
+            Some(uri().to_uri()),
+            "the song before it is still the one that played"
+        );
+
+        apply_event(
+            &mut state,
+            PlayerEvent::Playing {
+                play_request_id: 2,
+                track_id: other(),
+                position_ms: 0,
+            },
+        );
+        assert_eq!(state.loading_uri, None);
+
+        apply_event(&mut state, loading);
+        apply_event(
+            &mut state,
+            PlayerEvent::AudioKeyUnavailable {
+                play_request_id: 2,
+                track_id: other(),
+            },
+        );
+        assert_eq!(state.loading_uri, None);
+        assert!(!state.loading);
+    }
+
     #[test]
     fn repeat_cycles_and_maps() {
         assert_eq!(RepeatMode::Off.next(), RepeatMode::Context);
@@ -2052,6 +2535,456 @@ mod tests {
         let id = config.device_id();
         assert_eq!(id.len(), 40);
         assert_eq!(id, config.device_id());
+    }
+
+    fn other() -> SpotifyUri {
+        SpotifyUri::from_uri("spotify:track:2L9M3x9RTHoJ313ajYr0dg").unwrap()
+    }
+
+    fn playing_at(position_ms: u32) -> LocalState {
+        LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(local_track(&interlude())),
+            position_ms,
+            position_at: Some(Instant::now()),
+            ..LocalState::default()
+        }
+    }
+
+    /// #999: a playing song whose audio stops arriving goes quiet. After
+    /// seven seconds, before librespot gives up at eight, it holds where
+    /// the player last said it was, shown loading, once; a pause is not a
+    /// stall, and audio that comes after all lets it play on.
+    #[test]
+    fn a_quiet_player_is_taken_for_stalled_after_seven_seconds() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        let mut state = playing_at(0);
+        let position = PlayerEvent::PositionChanged {
+            play_request_id: 1,
+            track_id: uri(),
+            position_ms: 12_000,
+        };
+        assert_eq!(watch.observe(&position, &mut state, start), Seen::Apply);
+        apply_event(&mut state, position);
+
+        assert!(!watch.check(&mut state, start + Duration::from_millis(6_900), false));
+        assert!(watch.check(&mut state, start + Duration::from_secs(7), false));
+        assert!(watch.stalled);
+        assert_eq!(state.playback, Playback::Playing, "the song stays on");
+        assert!(state.loading);
+        assert_eq!((state.position_ms, state.position_at), (12_000, None));
+        assert!(
+            !watch.check(&mut state, start + Duration::from_secs(9), false),
+            "reported once"
+        );
+
+        let late = PlayerEvent::PositionChanged {
+            play_request_id: 1,
+            track_id: uri(),
+            position_ms: 13_000,
+        };
+        assert_eq!(
+            watch.observe(&late, &mut state, start + Duration::from_secs(10)),
+            Seen::Apply
+        );
+        assert!(!watch.stalled);
+        assert!(!state.loading, "the audio came after all");
+
+        let mut paused = LocalState {
+            playback: Playback::Paused,
+            position_at: None,
+            ..playing_at(3_000)
+        };
+        let mut idle = Watch::default();
+        assert!(!idle.check(&mut paused, start, false));
+        assert!(!idle.check(&mut paused, start + Duration::from_secs(60), false));
+        paused.playback = Playback::Playing;
+        assert!(
+            !idle.check(&mut paused, start + Duration::from_secs(61), false),
+            "time paused does not count"
+        );
+        assert!(idle.check(&mut paused, start + Duration::from_secs(68), false));
+    }
+
+    /// A rebuffer, a seek or a first load on a slow but working network
+    /// leaves the player quiet for a while: six or seven seconds of it is
+    /// not a stall. Neither is any wait while the audio output opens or
+    /// takes no more sound (a slow Bluetooth device), nor while Spotify's
+    /// refusal of an audio key holds the next request back for 3, 5 or 10
+    /// seconds: reconnecting would only ask again at once.
+    #[test]
+    fn a_slow_network_an_output_or_a_key_back_off_is_not_a_stall() {
+        let start = Instant::now();
+        let mut slow = Watch::default();
+        let mut state = playing_at(40_000);
+        assert!(!slow.check(&mut state, start, false));
+        for quiet_ms in [6_000, 6_500, 6_999] {
+            assert!(!slow.check(&mut state, start + Duration::from_millis(quiet_ms), false));
+        }
+        let rebuffered = PlayerEvent::PositionChanged {
+            play_request_id: 1,
+            track_id: uri(),
+            position_ms: 41_000,
+        };
+        slow.observe(
+            &rebuffered,
+            &mut state,
+            start + Duration::from_millis(6_999),
+        );
+        assert!(!slow.check(&mut state, start + Duration::from_secs(13), false));
+
+        let mut waiting = Watch::default();
+        let mut held_back = playing_at(0);
+        held_back.loading = true;
+        assert!(!waiting.check(&mut held_back, start, false));
+        for second in 1..=20 {
+            assert!(
+                !waiting.check(&mut held_back, start + Duration::from_secs(second), true),
+                "excused at {second} s"
+            );
+        }
+        assert!(
+            !waiting.check(&mut held_back, start + Duration::from_secs(26), false),
+            "the wait starts over once it ends"
+        );
+        assert!(waiting.check(&mut held_back, start + Duration::from_secs(27), false));
+    }
+
+    /// #999: pause pressed while the song is held goes to Spirc, which
+    /// takes it, but the stuck player says nothing. It shows at once, and
+    /// the pickup keeps it paused instead of playing the reload.
+    #[test]
+    fn a_pause_during_a_stall_is_kept_by_the_pickup() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        let mut state = playing_at(90_000);
+        assert!(!watch.check(&mut state, start, false));
+        assert!(watch.check(&mut state, start + STALL_AFTER, false));
+        toggle_held(&mut state);
+        assert_eq!(state.playback, Playback::Paused);
+        assert_eq!(state.position_at, None);
+        let pickup = watch.pickup(&state).unwrap();
+        assert!(!pickup.playing);
+        assert_eq!(pickup.position_ms, 90_000);
+        toggle_held(&mut state);
+        assert_eq!(state.playback, Playback::Playing);
+        assert_eq!(state.position_at, None, "a held song does not count on");
+        assert!(watch.pickup(&state).unwrap().playing);
+    }
+
+    /// #999: Next on a connection the VPN left dead loads and never
+    /// starts. The stall names the song being loaded, not the one still
+    /// shown, so the reconnect picks the chosen song up.
+    #[test]
+    fn a_load_that_never_starts_stalls_and_is_picked_up_as_the_chosen_song() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        let mut state = playing_at(200_000);
+        let loading = PlayerEvent::Loading {
+            play_request_id: 2,
+            track_id: other(),
+            position_ms: 0,
+        };
+        watch.observe(&loading, &mut state, start);
+        apply_event(&mut state, loading);
+        assert!(watch.check(&mut state, start + STALL_AFTER, false));
+        assert_eq!(
+            watch.pickup(&state),
+            Some(Interrupted {
+                uri: other().to_uri(),
+                position_ms: 0,
+                playing: true,
+            })
+        );
+    }
+
+    /// #763: the session drops while the next song asks for its key; the
+    /// load fails for want of the connection. That is not an unavailable
+    /// song: no error shows, and the song waits for the next session. A
+    /// song failing on a live session still says it is unavailable.
+    #[test]
+    fn a_load_failing_while_the_session_is_down_waits_instead_of_erroring() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        let mut state = playing_at(0);
+        let loading = PlayerEvent::Loading {
+            play_request_id: 3,
+            track_id: other(),
+            position_ms: 0,
+        };
+        watch.observe(&loading, &mut state, start);
+        apply_event(&mut state, loading);
+        session_ended(&mut state, false, true);
+        let failed = PlayerEvent::Unavailable {
+            play_request_id: 3,
+            track_id: other(),
+        };
+        assert_eq!(watch.observe(&failed, &mut state, start), Seen::Stalled);
+        assert_eq!(state.error, None);
+        assert!(watch.stalled);
+        assert_eq!(watch.pickup(&state).unwrap().uri, other().to_uri());
+
+        let prepared = PlayerEvent::Unavailable {
+            play_request_id: 3,
+            track_id: uri(),
+        };
+        assert_eq!(
+            watch.observe(&prepared, &mut state, start),
+            Seen::Ignore,
+            "a song prepared ahead is prepared again"
+        );
+
+        let mut live = Watch::default();
+        let mut connected = playing_at(0);
+        assert_eq!(live.observe(&failed, &mut connected, start), Seen::Apply);
+    }
+
+    /// #999: the pickup of a stalled song stops it once, so it loads
+    /// again through the new session. What the stalled play request says
+    /// on its way out never reaches the interface, but only that request's
+    /// words and only the one stop asked for: a later stop, from another
+    /// device say, still stops the song, and ends the reload.
+    #[test]
+    fn a_reload_hides_only_the_stalled_requests_last_words() {
+        let start = Instant::now();
+        let mut watch = Watch {
+            stalled: true,
+            request: Some(1),
+            ..Watch::default()
+        };
+        assert!(watch.begin_reload(start));
+        assert!(!watch.begin_reload(start), "stopped once");
+        let mut state = playing_at(61_000);
+        freeze(&mut state);
+        for last_words in [
+            PlayerEvent::EndOfTrack {
+                play_request_id: 1,
+                track_id: uri(),
+            },
+            PlayerEvent::Unavailable {
+                play_request_id: 1,
+                track_id: uri(),
+            },
+            PlayerEvent::Stopped {
+                play_request_id: 1,
+                track_id: uri(),
+            },
+        ] {
+            assert_eq!(watch.observe(&last_words, &mut state, start), Seen::Ignore);
+        }
+        assert!(watch.reloading.is_some());
+        let stopped_elsewhere = PlayerEvent::Stopped {
+            play_request_id: 1,
+            track_id: uri(),
+        };
+        assert_eq!(
+            watch.observe(&stopped_elsewhere, &mut state, start),
+            Seen::Apply
+        );
+        assert_eq!(watch.reloading, None, "the reload is over");
+        assert_eq!(
+            watch.observe(
+                &PlayerEvent::EndOfTrack {
+                    play_request_id: 1,
+                    track_id: uri(),
+                },
+                &mut state,
+                start
+            ),
+            Seen::Apply
+        );
+
+        let mut again = Watch {
+            stalled: true,
+            request: Some(1),
+            ..Watch::default()
+        };
+        assert!(again.begin_reload(start));
+        let reload = PlayerEvent::Loading {
+            play_request_id: 7,
+            track_id: uri(),
+            position_ms: 61_000,
+        };
+        assert_eq!(again.observe(&reload, &mut state, start), Seen::Apply);
+        assert_eq!(again.reloading, None);
+        let stopped = PlayerEvent::Stopped {
+            play_request_id: 7,
+            track_id: uri(),
+        };
+        assert_eq!(again.observe(&stopped, &mut state, start), Seen::Apply);
+    }
+
+    /// A reload that starts but never plays sound (the audio servers still
+    /// unreachable after the reconnect) is not a recovery that worked:
+    /// only a position from the reloaded request is.
+    #[test]
+    fn only_sound_from_the_reload_counts_as_recovered() {
+        let start = Instant::now();
+        let mut watch = Watch {
+            stalled: true,
+            request: Some(1),
+            ..Watch::default()
+        };
+        let mut state = playing_at(30_000);
+        assert!(watch.begin_reload(start));
+        for event in [
+            PlayerEvent::PositionChanged {
+                play_request_id: 1,
+                track_id: uri(),
+                position_ms: 30_000,
+            },
+            PlayerEvent::Loading {
+                play_request_id: 8,
+                track_id: uri(),
+                position_ms: 30_000,
+            },
+        ] {
+            watch.observe(&event, &mut state, start);
+            assert!(!watch.recovered);
+        }
+        assert!(watch.check(&mut state, start + STALL_AFTER, false));
+        assert!(!watch.recovered, "it stalled again");
+
+        assert!(watch.begin_reload(start + STALL_AFTER));
+        watch.request = Some(9);
+        watch.observe(
+            &PlayerEvent::PositionChanged {
+                play_request_id: 9,
+                track_id: uri(),
+                position_ms: 31_000,
+            },
+            &mut state,
+            start + STALL_AFTER,
+        );
+        assert!(watch.recovered);
+    }
+
+    /// #999: a load that librespot gives up on while the song is already
+    /// held is the dead connection talking, connected or not: it never
+    /// shows as unavailable.
+    #[test]
+    fn an_unavailable_load_while_held_does_not_flash_an_error() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        let mut state = playing_at(0);
+        let loading = PlayerEvent::Loading {
+            play_request_id: 4,
+            track_id: other(),
+            position_ms: 0,
+        };
+        watch.observe(&loading, &mut state, start);
+        apply_event(&mut state, loading);
+        assert!(watch.check(&mut state, start + STALL_AFTER, false));
+        assert!(state.connected);
+        let failed = PlayerEvent::Unavailable {
+            play_request_id: 4,
+            track_id: other(),
+        };
+        assert_eq!(watch.observe(&failed, &mut state, start), Seen::Ignore);
+        assert_eq!(state.error, None);
+    }
+
+    /// #999, end to end through the engine's event loop: a song plays,
+    /// its audio stops arriving, the engine says it stalled, holding the
+    /// song where it got to. The pickup then stops the player, which comes
+    /// back stopped and then with the song loading again, and the
+    /// interface never sees it stop.
+    #[tokio::test(start_paused = true)]
+    async fn a_simulated_network_drop_stalls_and_reloads_without_a_flicker() {
+        let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+        let state = Arc::new(Mutex::new(LocalState {
+            connected: true,
+            ..LocalState::default()
+        }));
+        let watch: Arc<Mutex<Watch>> = Arc::default();
+        let seen: Arc<Mutex<Vec<Option<LocalState>>>> = Arc::default();
+        let record = Arc::clone(&seen);
+        let notify: Notify = Arc::new(move |event| match event {
+            EngineEvent::State(state) => lock(&record).push(Some(state)),
+            EngineEvent::Stalled => lock(&record).push(None),
+            _ => {}
+        });
+        tokio::spawn(run_events(
+            events,
+            Arc::clone(&state),
+            notify,
+            AudioControl::new(200),
+            Arc::clone(&watch),
+        ));
+        let send = |event| sender.send(event).unwrap();
+        send(PlayerEvent::PlayRequestIdChanged { play_request_id: 1 });
+        send(PlayerEvent::Loading {
+            play_request_id: 1,
+            track_id: uri(),
+            position_ms: 0,
+        });
+        send(PlayerEvent::TrackChanged {
+            audio_item: Box::new(interlude()),
+        });
+        send(PlayerEvent::Playing {
+            play_request_id: 1,
+            track_id: uri(),
+            position_ms: 0,
+        });
+        for second in 1..=3 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            send(PlayerEvent::PositionChanged {
+                play_request_id: 1,
+                track_id: uri(),
+                position_ms: second * 1_000,
+            });
+        }
+        // The network goes: nothing more from the player.
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert!(
+            lock(&seen).iter().all(Option::is_some),
+            "six quiet seconds are not a stall"
+        );
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let stalls = lock(&seen).iter().filter(|event| event.is_none()).count();
+        assert_eq!(stalls, 1, "the engine says once that it stalled");
+        {
+            let held = lock(&state);
+            assert_eq!(held.playback, Playback::Playing);
+            assert_eq!(held.position_ms, 3_000);
+            assert!(held.loading);
+        }
+
+        // The new session's pickup stops the old load and loads it again.
+        assert!(lock(&watch).begin_reload(Instant::now()));
+        send(PlayerEvent::EndOfTrack {
+            play_request_id: 1,
+            track_id: uri(),
+        });
+        send(PlayerEvent::Stopped {
+            play_request_id: 1,
+            track_id: uri(),
+        });
+        send(PlayerEvent::PlayRequestIdChanged { play_request_id: 2 });
+        send(PlayerEvent::Loading {
+            play_request_id: 2,
+            track_id: uri(),
+            position_ms: 3_000,
+        });
+        send(PlayerEvent::Playing {
+            play_request_id: 2,
+            track_id: uri(),
+            position_ms: 3_000,
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let shown: Vec<LocalState> = lock(&seen).iter().flatten().cloned().collect();
+        assert!(
+            shown
+                .iter()
+                .skip_while(|state| state.playback != Playback::Playing)
+                .all(|state| state.playback == Playback::Playing && state.error.is_none()),
+            "the song never shows stopped or failed: {shown:?}"
+        );
+        let last = shown.last().unwrap();
+        assert_eq!((last.position_ms, last.loading), (3_000, false));
+        assert_eq!(lock(&watch).reloading, None);
     }
 
     /// A track that was playing or paused is remembered with its position;
@@ -2179,6 +3112,129 @@ mod tests {
         let elsewhere = ClusterView::of(&cluster("sonos", "spotify:track:b", true, 20_000));
         assert!(ours.changed_elsewhere(&elsewhere, "this"));
         assert!(elsewhere.changed_elsewhere(&ours, "this"));
+    }
+
+    /// `cluster` with its song at `position_ms` when Spotify's clock read
+    /// `at_ms`.
+    fn at(mut cluster: Cluster, at_ms: i64, position_ms: i64) -> Cluster {
+        let state = cluster.player_state.mut_or_insert_default();
+        state.timestamp = at_ms;
+        state.position_as_of_timestamp = position_ms;
+        cluster
+    }
+
+    /// What the interface is told for `next`, pushed after `before`: nothing,
+    /// to poll (`changed`), or a `volume`.
+    fn told_after(before: Cluster, next: Cluster) -> Option<&'static str> {
+        use futures_util::FutureExt as _;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let notify: Notify = {
+            let told = told.clone();
+            Arc::new(move |event| {
+                told.lock().unwrap().push(match event {
+                    EngineEvent::RemoteChanged => "changed",
+                    EngineEvent::RemoteVolume { .. } => "volume",
+                    _ => "something else",
+                });
+            })
+        };
+        let updates = [before, next].into_iter().map(|cluster| {
+            let mut update = ClusterUpdate::new();
+            update.cluster = Some(cluster).into();
+            Ok::<_, librespot_core::Error>(update)
+        });
+        watch_cluster(
+            Box::pin(futures_util::stream::iter(updates)),
+            "this".into(),
+            notify,
+        )
+        .now_or_never()
+        .expect("both pushes are there to read");
+        let told = told.lock().unwrap();
+        assert_eq!(told.first(), Some(&"changed"), "the first push is news");
+        assert!(told.len() <= 2, "one push tells one thing: {told:?}");
+        told.get(1).copied()
+    }
+
+    /// #1288: a seek on the phone is news. The song playing on, a stall
+    /// too short to be a seek, and a paused song staying put are not.
+    #[test]
+    fn a_seek_on_another_device_is_news_and_playing_on_is_not() {
+        let playing = |at_ms, position_ms| {
+            at(
+                cluster("phone", "spotify:track:a", true, 30_000),
+                at_ms,
+                position_ms,
+            )
+        };
+        let before = playing(0, 30_000);
+        assert_eq!(told_after(before.clone(), playing(60_000, 90_000)), None);
+        assert_eq!(told_after(before.clone(), playing(60_000, 88_500)), None);
+        for sought in [playing(5_000, 95_000), playing(5_000, 0)] {
+            assert_eq!(told_after(before.clone(), sought), Some("changed"));
+        }
+
+        let paused = |at_ms, position_ms| {
+            at(
+                cluster("phone", "spotify:track:a", false, 30_000),
+                at_ms,
+                position_ms,
+            )
+        };
+        let before = paused(0, 30_000);
+        assert_eq!(told_after(before.clone(), paused(60_000, 30_000)), None);
+        assert_eq!(told_after(before, paused(60_000, 90_000)), Some("changed"));
+    }
+
+    /// A podcast at one and a half times its speed plays on at that speed.
+    #[test]
+    fn a_song_plays_on_at_the_speed_its_device_names() {
+        let fast = |at_ms, position_ms| {
+            let mut cluster = at(
+                cluster("phone", "spotify:episode:a", true, 30_000),
+                at_ms,
+                position_ms,
+            );
+            cluster.player_state.mut_or_insert_default().playback_speed = 1.5;
+            cluster
+        };
+        assert_eq!(told_after(fast(0, 30_000), fast(10_000, 45_000)), None);
+        assert_eq!(
+            told_after(fast(0, 30_000), fast(10_000, 40_000)),
+            Some("changed")
+        );
+    }
+
+    /// A seek waits for the poll even when a new volume comes with it, and
+    /// the volume alone is still carried.
+    #[test]
+    fn a_seek_with_a_new_volume_is_polled() {
+        let before = at(cluster("sonos", "spotify:track:a", true, 30_000), 0, 30_000);
+        let louder = |at_ms, position_ms| {
+            at(
+                cluster("sonos", "spotify:track:a", true, 32_000),
+                at_ms,
+                position_ms,
+            )
+        };
+        assert_eq!(
+            told_after(before.clone(), louder(5_000, 35_000)),
+            Some("volume")
+        );
+        assert_eq!(told_after(before, louder(5_000, 95_000)), Some("changed"));
+    }
+
+    /// This device's own seek comes with the engine's events, not a poll.
+    #[test]
+    fn this_devices_own_seek_is_not_news() {
+        let ours = |at_ms, position_ms| {
+            at(
+                cluster("this", "spotify:track:a", true, 30_000),
+                at_ms,
+                position_ms,
+            )
+        };
+        assert_eq!(told_after(ours(0, 30_000), ours(5_000, 95_000)), None);
     }
 
     /// The log says which of the ways to no lyrics it was, without the words.

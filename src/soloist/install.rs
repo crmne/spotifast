@@ -75,6 +75,10 @@ impl Build {
 pub const TRIAL: Duration = Duration::from_secs(5 * 60);
 /// Early crashes in a row that make an unproven build bad here.
 pub const CRASH_LIMIT: u32 = 2;
+/// Early crashes in a row that make a build bad here after it once worked:
+/// one more than for an unproven build, as it has earned some trust, but
+/// one that now crashes at every start is no better than a new one (#1412).
+pub const PROVEN_CRASH_LIMIT: u32 = 3;
 /// Bad builds remembered: Spotify serves one build at a time, so a few cover
 /// any build it could still be serving.
 const BAD_LIMIT: usize = 8;
@@ -82,12 +86,14 @@ const BAD_LIMIT: usize = 8;
 /// What Spotifast has learned about builds on this computer, in `trial.json`.
 /// A build is on trial until it plays or keeps running for `TRIAL`; one that
 /// crashes early `CRASH_LIMIT` times in a row is bad, and never used again.
+/// A proven build that later crashes early `PROVEN_CRASH_LIMIT` times in a
+/// row is bad too.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Trial {
     /// The last build that played, or ran for `TRIAL`, here.
     #[serde(default)]
     pub proven: Option<String>,
-    /// The unproven build that crashed early, and how often in a row.
+    /// The build that crashed early, and how often in a row.
     #[serde(default)]
     pub crashed: Option<String>,
     #[serde(default)]
@@ -124,20 +130,24 @@ impl Trial {
         self.proven = Some(build.digest.clone());
         ended
     }
-    /// Records an early crash of `build`. Returns whether that made it bad:
-    /// it was on trial and crashed early `CRASH_LIMIT` times in a row. A
-    /// proven build's crash is not held against it.
-    pub fn crashed(&mut self, build: &Build) -> bool {
-        if !self.on_trial(&build.digest) {
-            return false;
+    /// How many early crashes in a row make `digest` bad here.
+    pub fn limit(&self, digest: &str) -> u32 {
+        if self.on_trial(digest) {
+            CRASH_LIMIT
+        } else {
+            PROVEN_CRASH_LIMIT
         }
+    }
+    /// Records an early crash of `build`. Returns whether that made it bad:
+    /// it crashed early `limit` times in a row, without a good run between.
+    pub fn crashed(&mut self, build: &Build) -> bool {
         if self.crashed.as_deref() == Some(build.digest.as_str()) {
             self.crashes += 1;
         } else {
             self.crashed = Some(build.digest.clone());
             self.crashes = 1;
         }
-        if self.crashes < CRASH_LIMIT {
+        if self.crashes < self.limit(&build.digest) {
             return false;
         }
         self.crashed = None;
@@ -408,6 +418,11 @@ fn extract(bytes: &[u8], zipped: bool, destination: &Path, exe: &str) -> Result<
     Ok(())
 }
 
+/// Downloads Spotify's Soloist archive for this platform, extracts the player
+/// into a staging folder, checks that it runs and that its build has not
+/// expired, then moves it into `root` under its SHA-256 digest unless that
+/// build is already there. Recording the returned build as current or pending
+/// is left to the caller.
 pub async fn download(
     root: &Path,
     http: &crate::http::Http,
@@ -458,7 +473,7 @@ pub async fn download(
     })
     .await?;
     if let Err(error) = result {
-        let _ = tokio::fs::remove_dir_all(&stage).await;
+        let _ = patiently(|| tokio::fs::remove_dir_all(&stage)).await;
         return Err(error);
     }
     let result = async {
@@ -471,13 +486,53 @@ pub async fn download(
         let digest = format!("{:x}", Sha256::digest(tokio::fs::read(stage.join(executable())).await?));
         let build = Build { version, built, checked: now(), digest };
         let destination = root.join(&build.digest);
-        if !destination.exists() { tokio::fs::rename(&stage, &destination).await?; }
+        if !destination.exists() { patiently(|| tokio::fs::rename(&stage, &destination)).await?; }
         else if saved_build_matches(&build, root).await { /* The same official build is already present. */ }
         else { bail!("The installed Soloist build failed its integrity check. Remove it and try again."); }
         Ok(build)
     }.await;
-    let _ = tokio::fs::remove_dir_all(&stage).await;
+    let _ = patiently(|| tokio::fs::remove_dir_all(&stage)).await;
     result
+}
+
+/// How long to wait between attempts while another program holds a file in
+/// the staging folder: a little over five seconds in all.
+const BUSY_WAITS: [Duration; 8] = [
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_millis(1200),
+    Duration::from_millis(1200),
+    Duration::from_millis(1200),
+];
+
+/// Windows refuses to rename or delete a folder while another program still
+/// holds a file inside it open, and antivirus commonly opens a freshly
+/// written or freshly run executable for a moment. That refusal is brief, so
+/// try again for a few seconds before giving up with the original error.
+async fn patiently<T, F, Fut>(mut attempt: F) -> std::io::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
+    let mut waits = BUSY_WAITS.iter();
+    loop {
+        match attempt().await {
+            Err(error) if busy(&error) => match waits.next() {
+                Some(wait) => tokio::time::sleep(*wait).await,
+                _ => return Err(error),
+            },
+            result => return result,
+        }
+    }
+}
+
+/// Access denied, sharing violation and lock violation: what Windows answers
+/// while another handle is open on a file in the folder.
+fn busy(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 async fn saved_build_matches(build: &Build, root: &Path) -> bool {
     tokio::fs::read(build.path(root))
@@ -685,17 +740,20 @@ mod tests {
         );
     }
     #[test]
-    fn crashes_count_in_a_row_and_never_against_a_proven_build() {
+    fn crashes_count_in_a_row_and_a_proven_build_gets_one_more() {
         let (first, second) = (build("first", 1), build("second", 2));
         let mut trial = Trial::default();
         assert!(!trial.crashed(&first));
         trial.proved(&first);
         assert_eq!(trial.crashed, None, "a good run clears the count");
         assert!(!trial.crashed(&first) && !trial.crashed(&first));
-        assert!(
-            !trial.is_bad(&first.digest),
-            "a proven build's crashes are its own business"
-        );
+        trial.proved(&first);
+        assert_eq!(trial.crashed, None, "a good run of a proven build too");
+        assert!(!trial.crashed(&first) && !trial.crashed(&first));
+        assert!(!trial.is_bad(&first.digest));
+        // #1412: a build that once worked, then crashes at every start.
+        assert!(trial.crashed(&first), "the third in a row is a pattern");
+        assert!(trial.is_bad(&first.digest));
         assert!(!trial.crashed(&second));
         let mut other = Trial::default();
         assert!(!other.crashed(&first));
@@ -807,5 +865,66 @@ mod tests {
         std::fs::write(build.path(&root), b"modified").unwrap();
         assert!(saved(&root, "current.json").await.is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+    /// Antivirus holding the freshly run player for a moment made the install
+    /// fail with "Access is denied" and left its staging folder behind.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_briefly_held_player_still_moves_into_place() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = scratch();
+        let stage = root.join("staging-held");
+        let destination = root.join("build");
+        private_dir(&stage).unwrap();
+        std::fs::write(stage.join(executable()), b"executable").unwrap();
+        // Shares reading only, like a scanner: the folder can be neither
+        // renamed nor removed while it is open.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(stage.join(executable()))
+            .unwrap();
+        assert_eq!(
+            std::fs::rename(&stage, &destination)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(5)
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        patiently(|| tokio::fs::rename(&stage, &destination))
+            .await
+            .unwrap();
+        release.join().unwrap();
+        assert_eq!(
+            std::fs::read(destination.join(executable())).unwrap(),
+            b"executable"
+        );
+        assert!(!stage.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn a_lasting_refusal_or_another_error_is_reported() {
+        let attempts = std::cell::Cell::new(0);
+        let error = patiently(|| async {
+            attempts.set(attempts.get() + 1);
+            Err::<(), _>(std::io::Error::from_raw_os_error(5))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert_eq!(attempts.get(), BUSY_WAITS.len() + 1);
+        attempts.set(0);
+        let error = patiently(|| async {
+            attempts.set(attempts.get() + 1);
+            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(attempts.get(), 1, "only a busy file is worth waiting for");
     }
 }

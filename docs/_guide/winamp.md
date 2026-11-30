@@ -23,6 +23,10 @@ Click a card to wear that skin. The first time you scroll to them, the pictures
 are drawn in the background, one skin at a time, and kept for next time. A skin
 that cannot be drawn shows its name instead. It can still be worn.
 
+When the file of the skin you are wearing changes directly in the skins folder
+(not in a folder inside it), the mini player reads it again, so a skin made from your desktop's colours follows them
+without a restart.
+
 Choose **Random**, first in that list, to get a different skin each time you
 switch to the mini player, never the same one twice in a row. Settings says
 which skin it picked, and choosing a skin yourself turns Random off.
@@ -166,7 +170,9 @@ drag the lower-right corner to resize the window. Use X or **PL** to close it.
 
 Notices from the main window scroll through the mini player's text display.
 The skin's capital-letter font folds accented Latin letters, including Turkish
-letters, to its available shapes. Other scripts use a fallback font.
+letters, to its available shapes. Other scripts use a fallback font; Arabic
+letters join, and a title that reads right to left is drawn in that order and
+hugs the right edge of its row.
 
 ## Equalizer
 

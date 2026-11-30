@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// the single-instance files a running installed copy holds locked and the
 /// logs of its runs.
 const FOLDERS: fastframe_dirs::App = fastframe_dirs::App {
-    not_copied: &["instance", "spotifast.log", "panic.log"],
+    not_copied: &["instance", "spotifast.log", "spotifast.1.log", "panic.log"],
     ..fastframe_dirs::App::new("spotifast", "me", "paolino", "spotifast")
 };
 
@@ -218,7 +218,13 @@ impl AppDirs {
     }
 
     pub fn account_playlist_cache_dir(&self, account_id: &str) -> PathBuf {
-        self.playlist_cache_dir().join(account_id)
+        self.playlist_cache_dir().join(path_component(account_id))
+    }
+
+    /// Where one playlist's pages are kept for an account.
+    pub fn playlist_cache_file(&self, account_id: &str, playlist_id: &str) -> PathBuf {
+        self.account_playlist_cache_dir(account_id)
+            .join(format!("{}.json", path_component(playlist_id)))
     }
 
     pub fn liked_songs_cache_file(&self, account_id: &str) -> PathBuf {
@@ -262,6 +268,24 @@ impl AppDirs {
         }
         Ok(())
     }
+}
+
+/// A Spotify id as one file or folder name. Playlist ids and most account
+/// ids are plain letters and digits and keep their name, so caches written
+/// before stay found; anything else, such as the `|-|shadow|-|` username
+/// Windows refuses as a folder (#1233), is hex encoded behind a `~`, which
+/// no plain id contains.
+fn path_component(id: &str) -> String {
+    let plain = !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    if plain {
+        return id.to_string();
+    }
+    let hex: String = id.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("~{hex}")
 }
 
 /// One account's JSON file name. Hex encoding also keeps unusual account
@@ -338,6 +362,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// #1233: a username Windows refuses as a folder name gets a name it
+    /// accepts, and ordinary ids keep the names their caches already have.
+    #[test]
+    fn playlist_cache_files_have_names_every_system_accepts() {
+        let dirs = AppDirs::from(fastframe_dirs::Dirs::inside(Path::new("/data")));
+        let playlists = dirs.playlist_cache_dir();
+        assert_eq!(
+            dirs.playlist_cache_file("alice", "37i9dQZF1E8LT4nAANitx8"),
+            playlists.join("alice").join("37i9dQZF1E8LT4nAANitx8.json")
+        );
+        assert_eq!(
+            dirs.playlist_cache_file("|-|shadow|-|", "37i9dQZF1E8LT4nAANitx8"),
+            playlists
+                .join("~7c2d7c736861646f777c2d7c")
+                .join("37i9dQZF1E8LT4nAANitx8.json")
+        );
+        for id in ["..", ".", "", "a/b", "a\\b", "con:"] {
+            let name = path_component(id);
+            assert!(name.starts_with('~'), "{id:?} kept as {name:?}");
+        }
     }
 
     /// #1144: a portable copy remembers its window in its own folder.
