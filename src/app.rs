@@ -725,9 +725,11 @@ pub struct App {
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
-    /// Friend activity takes the right panel's place, so at most one of the
-    /// Queue, Lyrics and Friend activity is open.
+    /// The player panel selects exactly one of Queue, Lyrics, Listening
+    /// activity and Now playing above its shared playback controls.
     pub show_friends_panel: bool,
+    /// The playing song, large, with its artist and what plays next.
+    pub show_now_playing_panel: bool,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -738,8 +740,11 @@ pub struct App {
     pub lyrics_fullscreen: Option<bool>,
     pub lyrics_fullscreen_seen: bool,
     lyrics_fullscreen_restoring: Option<bool>,
+    /// The section suspended by full-screen lyrics, and its initial queue column.
+    player_panel_before_fullscreen: Option<(Option<PlayerPanelTab>, bool)>,
     lyrics_restore_maximized: bool,
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
+    pub lyrics_artist_backdrop: crate::images::LyricsBackdrop,
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
@@ -907,6 +912,8 @@ pub struct App {
     artist_metadata_reads: HashMap<String, ArtistMetadataRead>,
     /// Upcoming releases read with artist play counts, kept only for this account.
     pub artist_prereleases: HashMap<String, crate::prerelease::UpcomingRelease>,
+    /// Artists' portraits and biographies from their overviews, by URI.
+    pub artist_profiles: HashMap<String, crate::session_reads::ArtistProfile>,
     play_count_generation: u64,
     /// User ids resolved to avatar picture urls, asked for alongside the
     /// names; `None` while unknown or when Spotify gives no picture.
@@ -1281,6 +1288,7 @@ impl App {
             .as_deref()
             .and_then(Page::decode)
             .filter(|page| !matches!(page, Page::Settings | Page::Queue))
+            .filter(|page| settings.show_podcasts || !page.is_podcast_library())
             .unwrap_or(Page::Home);
 
         let palette = settings.fixed_palette().unwrap_or_else(Palette::dark);
@@ -1471,6 +1479,8 @@ impl App {
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             show_friends_panel: false,
+            show_now_playing_panel: !session.queue_open.unwrap_or(false)
+                && session.now_playing_open.unwrap_or(false),
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -1478,8 +1488,10 @@ impl App {
             lyrics_fullscreen: None,
             lyrics_fullscreen_seen: false,
             lyrics_fullscreen_restoring: None,
+            player_panel_before_fullscreen: None,
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
+            lyrics_artist_backdrop: Default::default(),
             softened_covers: Default::default(),
             lyrics_uri: None,
             lyrics_retries: 0,
@@ -1563,6 +1575,7 @@ impl App {
             play_counts: HashMap::new(),
             play_count_reads: HashMap::new(),
             artist_prereleases: HashMap::new(),
+            artist_profiles: HashMap::new(),
             artist_metadata_reads: HashMap::new(),
             play_count_generation: 0,
             user_names_revision: 0,
@@ -3184,6 +3197,11 @@ impl App {
                 },
                 Event::Lyrics { uri, result } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        // Timed words replacing untimed ones start over at
+                        // the line being sung.
+                        if matches!(self.lyrics, Loadable::Loaded(Some(_))) {
+                            self.lyrics_line_shown = None;
+                        }
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
@@ -3929,6 +3947,7 @@ impl App {
         self.prerelease_request = None;
         self.artist_pages.clear();
         self.artist_prereleases.clear();
+        self.artist_profiles.clear();
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
         self.play_count_reads.clear();
@@ -4567,9 +4586,13 @@ impl App {
         }
         if matches!(self.page(), Page::Queue)
             || self.show_queue_panel
+            || self.show_now_playing_panel
             || (self.settings.winamp_window && self.settings.playlist_open)
         {
             self.refresh_queue(true);
+        }
+        if self.show_now_playing_panel {
+            self.request_now_playing_artist();
         }
         if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
             // Fullscreen shows lyrics without the panel flag when the
@@ -4691,6 +4714,7 @@ impl App {
 
     fn tick(&mut self, ctx: &egui::Context) {
         self.poll_custom_themes(ctx);
+        self.request_lyrics_artist();
         self.retry_soloist_when_due(ctx);
         if self.queued_play.is_some() && self.soloist_waiting() && !self.soloist_recovering() {
             self.soloist_give_up();
@@ -4849,7 +4873,10 @@ impl App {
                 self.refresh_devices();
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if (self.show_queue_panel
+                || self.show_now_playing_panel
+                || matches!(self.page(), Page::Queue)
+                || playlist_open)
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -6867,8 +6894,16 @@ impl App {
         });
         self.load_made_for_you(force);
         self.load_new_releases();
-        // The podcast shelf reads from the saved shows. The first page of
-        // them is the one the Podcasts shelf of the library asks for.
+        self.load_home_podcasts();
+    }
+
+    /// The podcast shelf reads from the saved shows. The first page of them
+    /// is the one the Podcasts shelf of the library asks for. Nothing is
+    /// asked for while podcasts are left out.
+    fn load_home_podcasts(&mut self) {
+        if !self.settings.show_podcasts {
+            return;
+        }
         if self.library.shows.loaded_once {
             self.request_home_episodes();
         } else if !self.library.shows.loading && self.library.shows.error.is_none() {
@@ -6998,7 +7033,8 @@ impl App {
     /// once per Home refresh. Known audiobooks are skipped: librespot cannot
     /// play them.
     fn request_home_episodes(&mut self) {
-        if self.home.podcasts_generation == self.home.generation {
+        // Left out, the shelf is asked for once podcasts show again.
+        if !self.settings.show_podcasts || self.home.podcasts_generation == self.home.generation {
             return;
         }
         self.home.podcasts_generation = self.home.generation;
@@ -8176,6 +8212,63 @@ impl App {
         }
     }
 
+    /// Asks about the playing song's first artist for the Now playing panel:
+    /// their portrait, biography and monthly listeners, and whether the
+    /// account follows them. Each is read once and kept, so skipping through
+    /// songs by the same artist asks nothing more.
+    fn request_now_playing_artist(&mut self) {
+        let Some(now) = self.now_playing() else {
+            return;
+        };
+        // A local file's artist is only a name in its tags.
+        if now.is_episode || now.uri.starts_with("spotify:local:") {
+            return;
+        }
+        let Some(uri) = now.artists.first().and_then(crate::ui::artist_uri) else {
+            return;
+        };
+        self.request_play_counts(&uri);
+        if self.is_saved(&uri).is_none() {
+            self.request_contains(vec![uri]);
+        }
+    }
+
+    /// Only the artist overview is needed for a lyrics background. The read's
+    /// existing identity, cooldown and TTL also cover reconnects and late replies.
+    fn request_lyrics_artist(&mut self) {
+        if self.lyrics_fullscreen.is_some()
+            && self.settings.lyrics_presentation.background
+                == crate::settings::LyricsBackground::Artist
+            && let Some(uri) = self.lyrics_artist_uri()
+        {
+            self.request_play_counts(&uri);
+        }
+    }
+
+    pub fn lyrics_artist_uri(&self) -> Option<String> {
+        let now = self.now_playing()?;
+        if now.is_episode || now.uri.starts_with("spotify:local:") {
+            return None;
+        }
+        now.artists.first().and_then(crate::ui::artist_uri)
+    }
+
+    /// Uses the same portraits as Now playing, without requesting unrelated
+    /// follow status or resolving artist names to possibly different people.
+    pub fn lyrics_artist_image(&self) -> Option<(String, String)> {
+        let uri = self.lyrics_artist_uri()?;
+        let avatar = self
+            .artist_profiles
+            .get(&uri)
+            .and_then(|profile| profile.avatar.clone())
+            .or_else(|| {
+                self.known_artist(uri.strip_prefix("spotify:artist:")?)
+                    .and_then(|artist| crate::api::models::pick_image(&artist.images, 640))
+                    .map(str::to_owned)
+            })?;
+        Some((uri, avatar))
+    }
+
     /// Whether Spotify's play counts for the album or artist `uri` arrived,
     /// so its list shows them.
     pub fn has_play_counts(&self, uri: &str) -> bool {
@@ -8218,6 +8311,14 @@ impl App {
                     .insert(uri.clone(), upcoming.clone());
             } else {
                 self.artist_prereleases.remove(&uri);
+            }
+            match &data.profile {
+                Some(profile) => {
+                    self.artist_profiles.insert(uri.clone(), profile.clone());
+                }
+                None => {
+                    self.artist_profiles.remove(&uri);
+                }
             }
         }
         let read = match result {
@@ -10708,7 +10809,11 @@ impl App {
 
     /// Merges local and Spotify history for the Recent tab.
     fn rebuild_recents(&mut self) {
-        self.recents_view = crate::history::merged(self.plays.plays(), &self.recents.items).into();
+        let mut merged = crate::history::merged(self.plays.plays(), &self.recents.items);
+        if !self.settings.show_podcasts {
+            merged.retain(|play| !play.track.uri.starts_with("spotify:episode:"));
+        }
+        self.recents_view = merged.into();
     }
 
     /// Adds a page of play history to the Recents tab.
@@ -12835,9 +12940,82 @@ impl App {
         }
     }
 
+    /// The single section currently occupying the player panel.
+    pub(crate) fn player_panel_tab(&self) -> Option<PlayerPanelTab> {
+        if self.show_queue_panel {
+            Some(PlayerPanelTab::Queue)
+        } else if self.show_lyrics_panel {
+            Some(PlayerPanelTab::Lyrics)
+        } else if self.show_friends_panel {
+            Some(PlayerPanelTab::Friends)
+        } else if self.show_now_playing_panel {
+            Some(PlayerPanelTab::NowPlaying)
+        } else {
+            None
+        }
+    }
+
+    fn set_player_panel_tab(&mut self, tab: Option<PlayerPanelTab>) {
+        self.show_now_playing_panel = tab == Some(PlayerPanelTab::NowPlaying);
+        self.show_queue_panel = tab == Some(PlayerPanelTab::Queue);
+        self.show_lyrics_panel = tab == Some(PlayerPanelTab::Lyrics);
+        self.show_friends_panel = tab == Some(PlayerPanelTab::Friends);
+    }
+
+    fn select_player_panel_tab(&mut self, tab: PlayerPanelTab, ctx: &egui::Context) {
+        crate::ui::player_bar::close_saved_popups(ctx);
+        self.set_player_panel_tab(Some(tab));
+        match tab {
+            PlayerPanelTab::NowPlaying => {
+                self.refresh_queue(true);
+                self.request_now_playing_artist();
+            }
+            PlayerPanelTab::Queue => self.refresh_queue(true),
+            PlayerPanelTab::Lyrics => {
+                self.lyrics_following = true;
+                self.lyrics_line_shown = None;
+                self.request_lyrics();
+            }
+            PlayerPanelTab::Friends => self.refresh_friends(),
+        }
+    }
+
+    /// Stop a gesture before its widget moves to a different player surface.
+    fn finish_player_gesture(&mut self, ctx: &egui::Context) {
+        self.seek_preview = None;
+        if let Some(value) = self.volume_preview.take() {
+            self.set_volume((value * 100.0).round() as u8, true);
+        }
+        crate::ui::player_bar::cancel_gestures(ctx);
+    }
+
+    /// A deliberate change to the full-screen queue takes precedence over
+    /// its section of origin. Otherwise the suspended section comes back.
+    fn player_panel_after_fullscreen(&self) -> Option<PlayerPanelTab> {
+        let Some((origin, queue)) = self.player_panel_before_fullscreen else {
+            return self.player_panel_tab();
+        };
+        if self.show_queue_panel != queue {
+            if self.show_queue_panel {
+                Some(PlayerPanelTab::Queue)
+            } else {
+                origin.filter(|tab| *tab != PlayerPanelTab::Queue)
+            }
+        } else {
+            origin
+        }
+    }
+
     fn leave_lyrics_fullscreen(&mut self, ctx: &egui::Context) {
         self.end_immersive();
+        let restore = self.player_panel_after_fullscreen();
         if let Some(was_fullscreen) = self.lyrics_fullscreen.take() {
+            self.finish_player_gesture(ctx);
+            self.player_panel_before_fullscreen = None;
+            self.set_player_panel_tab(restore);
+            if self.show_now_playing_panel {
+                self.request_now_playing_artist();
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(was_fullscreen));
             if self.lyrics_restore_maximized {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
@@ -12915,7 +13093,6 @@ impl App {
                 | Action::Forward
                 | Action::SignOut
                 | Action::ToggleWinampWindow
-                | Action::ToggleFriendsPanel
         ) {
             // ToggleQueuePanel is deliberately absent: in lyrics fullscreen
             // it flips the queue column instead of leaving the view.
@@ -13781,34 +13958,72 @@ impl App {
                 self.settings.sidebar_visible = !self.settings.sidebar_visible;
                 self.settings_dirty = true;
             }
-            Action::ToggleQueuePanel => {
+            Action::SelectPlayerPanelTab(tab) => {
+                let fullscreen = self.lyrics_fullscreen.is_some();
+                let was_closed = !fullscreen && self.player_panel_tab().is_none();
+                if fullscreen {
+                    if std::mem::take(&mut self.skin_return) {
+                        self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
+                        self.keep_skin = false;
+                    }
+                    self.leave_lyrics_fullscreen(ctx);
+                }
+                if fullscreen || self.player_panel_tab() != Some(tab) {
+                    if was_closed {
+                        self.finish_player_gesture(ctx);
+                    }
+                    self.select_player_panel_tab(tab, ctx);
+                }
+            }
+            Action::ClosePlayerPanel => {
+                self.leave_lyrics_fullscreen(ctx);
+                self.finish_player_gesture(ctx);
+                self.set_player_panel_tab(None);
+            }
+            Action::ToggleQueuePanel if self.lyrics_fullscreen.is_some() => {
                 self.show_queue_panel = !self.show_queue_panel;
+                self.show_lyrics_panel = !self.show_queue_panel;
                 if self.show_queue_panel {
-                    self.show_lyrics_panel = false;
-                    self.show_friends_panel = false;
                     self.refresh_queue(true);
                 }
             }
-            Action::ToggleLyricsPanel => {
-                self.leave_lyrics_fullscreen(ctx);
-                self.show_lyrics_panel = !self.show_lyrics_panel;
-                if self.show_lyrics_panel {
-                    self.show_queue_panel = false;
-                    self.show_friends_panel = false;
-                    self.lyrics_following = true;
-                    self.request_lyrics();
+            Action::ToggleQueuePanel
+            | Action::ToggleLyricsPanel
+            | Action::ToggleFriendsPanel
+            | Action::ToggleNowPlayingPanel => {
+                let tab = match action {
+                    Action::ToggleQueuePanel => PlayerPanelTab::Queue,
+                    Action::ToggleLyricsPanel => PlayerPanelTab::Lyrics,
+                    Action::ToggleFriendsPanel => PlayerPanelTab::Friends,
+                    _ => PlayerPanelTab::NowPlaying,
+                };
+                let fullscreen = self.lyrics_fullscreen.is_some();
+                if fullscreen {
+                    // Activity asks for the main window, as it did before the
+                    // player sections shared a shell. Do not return to a skin.
+                    if matches!(action, Action::ToggleFriendsPanel)
+                        && std::mem::take(&mut self.skin_return)
+                    {
+                        self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
+                        self.keep_skin = false;
+                    }
+                    self.leave_lyrics_fullscreen(ctx);
                 }
-            }
-            Action::ToggleFriendsPanel => {
-                self.show_friends_panel = !self.show_friends_panel;
-                if self.show_friends_panel {
-                    self.show_queue_panel = false;
-                    self.show_lyrics_panel = false;
-                    self.refresh_friends();
+                if !fullscreen && self.player_panel_tab() == Some(tab) {
+                    self.finish_player_gesture(ctx);
+                    self.set_player_panel_tab(None);
+                } else {
+                    if self.player_panel_tab().is_none() {
+                        self.finish_player_gesture(ctx);
+                    }
+                    self.select_player_panel_tab(tab, ctx);
                 }
             }
             Action::SetLyricsFullscreen(fullscreen) => {
                 if fullscreen && self.lyrics_fullscreen.is_none() {
+                    self.finish_player_gesture(ctx);
+                    self.player_panel_before_fullscreen =
+                        Some((self.player_panel_tab(), self.show_queue_panel));
                     self.lyrics_fullscreen =
                         Some(self.lyrics_fullscreen_restoring.take().unwrap_or_else(|| {
                             ctx.input(|input| input.viewport().fullscreen.unwrap_or(false))
@@ -13833,6 +14048,7 @@ impl App {
                         self.show_lyrics_panel = true;
                     }
                     self.show_friends_panel = false;
+                    self.show_now_playing_panel = false;
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
                     self.request_lyrics();
@@ -13908,6 +14124,21 @@ impl App {
             Action::SetLibraryByYou(by_you) => {
                 self.settings.library_by_you = by_you;
                 self.mark_settings_dirty();
+            }
+            Action::SetShowPodcasts(show) => {
+                if self.settings.show_podcasts != show {
+                    self.settings.show_podcasts = show;
+                    self.mark_settings_dirty();
+                    self.rebuild_recents();
+                    if !show && self.page().is_podcast_library() {
+                        self.open(Page::Home);
+                    }
+                    // Home left its podcasts out; ask for them once it has
+                    // loaded at all.
+                    if show && self.home.generation != 0 {
+                        self.load_home_podcasts();
+                    }
+                }
             }
             Action::SetLibrarySort { shelf, sort } => {
                 if sort.supports(shelf) {
@@ -14007,6 +14238,18 @@ impl App {
             }
             Action::OpenThemesFolder => {
                 self.backend.send(Command::OpenThemesFolder);
+            }
+            Action::SetPlayerBarAutoHide(hide) => {
+                self.settings.player_bar_auto_hide = hide;
+                self.mark_settings_dirty();
+            }
+            Action::SetLyricsPresentation(mut presentation) => {
+                presentation.previous = presentation.previous.min(3);
+                presentation.next = presentation.next.min(5);
+                self.settings.lyrics_presentation = presentation;
+                self.lyrics_line_shown = None;
+                self.mark_settings_dirty();
+                self.request_lyrics_artist();
             }
             Action::SettingsChanged => {
                 self.settings_dirty = true;
@@ -15522,7 +15765,16 @@ impl App {
                 window_size: self.window_geometry.size,
                 window_pos: self.window_geometry.position,
                 window_maximized: self.window_geometry.maximized,
-                queue_open: Some(self.show_queue_panel),
+                queue_open: Some(if self.lyrics_fullscreen.is_some() {
+                    self.player_panel_after_fullscreen() == Some(PlayerPanelTab::Queue)
+                } else {
+                    self.show_queue_panel
+                }),
+                now_playing_open: Some(if self.lyrics_fullscreen.is_some() {
+                    self.player_panel_after_fullscreen() == Some(PlayerPanelTab::NowPlaying)
+                } else {
+                    self.show_now_playing_panel
+                }),
                 queue_tab: Some(self.queue_tab.encode().to_string()),
                 winamp_pos: self.winamp.geometry.position,
                 milkdrop_pos: self.milkdrop_pos,
@@ -16358,7 +16610,7 @@ mod tests {
         }
         let least = crate::ui::topbar::least_width(&ctx);
         let sidebar = panel(&ctx, "sidebar");
-        let queue = panel(&ctx, "queue-panel");
+        let queue = panel(&ctx, crate::ui::player_panel::PANEL_ID);
         assert!(
             sidebar + queue + least <= 1000.5,
             "the page keeps {} of the {least} points its bar needs",
@@ -16380,7 +16632,7 @@ mod tests {
             draw(&ctx, &mut app, 1800.0);
         }
         assert_eq!(panel(&ctx, "sidebar"), 400.0);
-        assert_eq!(panel(&ctx, "queue-panel"), 500.0);
+        assert_eq!(panel(&ctx, crate::ui::player_panel::PANEL_ID), 500.0);
 
         // Closing the Queue gives the window its usual minimum back.
         app.show_queue_panel = false;
@@ -16677,7 +16929,7 @@ mod tests {
                     })
                     .collect(),
                 synced: true,
-                instrumental: false,
+                ..Default::default()
             }));
             if let Some(remote) = &mut app.remote {
                 remote.state.is_playing = false;
@@ -17634,14 +17886,19 @@ mod tests {
                     )),
                     ..Default::default()
                 },
-                |ui| crate::ui::queue::side_panel(app, ui),
+                |ui| {
+                    crate::ui::player_panel::show(app, ui);
+                },
             );
             output.textures_delta.clear();
         };
         let stored_width = |ctx: &egui::Context| {
-            egui::containers::panel::PanelState::load(ctx, egui::Id::new("queue-panel"))
-                .map(|state| state.outer_rect.width())
-                .unwrap_or(0.0)
+            egui::containers::panel::PanelState::load(
+                ctx,
+                egui::Id::new(crate::ui::player_panel::PANEL_ID),
+            )
+            .map(|state| state.outer_rect.width())
+            .unwrap_or(0.0)
         };
         panel(&mut app, &ctx);
         assert!(
@@ -24749,6 +25006,165 @@ mod tests {
     /// Friend activity takes the right panel's place: opening it closes the
     /// Queue and Lyrics, and opening either of them closes it.
     #[test]
+    fn now_playing_takes_the_side_panels_place_and_asks_about_its_artist() {
+        use crate::api::models::ArtistRef;
+        let ctx = egui::Context::default();
+        let mut app = test_app("now-playing-panel");
+        app.local_ready = true;
+        app.network_reachable = true;
+        let artist = "spotify:artist:bonobo";
+        app.frame_now = Some(NowPlaying {
+            local: true,
+            device_name: None,
+            device_kind: None,
+            uri: "spotify:track:rosewood".into(),
+            id: Some("rosewood".into()),
+            title: "Rosewood".into(),
+            artists: vec![ArtistRef {
+                id: Some("bonobo".into()),
+                name: "Bonobo".into(),
+                uri: None,
+            }],
+            subtitle: "Bonobo".into(),
+            album_name: "Fragments".into(),
+            album_id: Some("fragments".into()),
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 180_000,
+            position_ms: 0,
+            playing: true,
+            loading: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            volume_percent: 50,
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: false,
+        });
+        app.show_queue_panel = true;
+        app.apply(Action::ToggleNowPlayingPanel, &ctx);
+        assert!(app.show_now_playing_panel && !app.show_queue_panel);
+        assert_eq!(
+            app.play_count_reads.get(artist),
+            Some(&PlayCountRead::Asked),
+            "the artist's overview is asked for, from its id"
+        );
+        for (toggle, open) in [
+            (Action::ToggleQueuePanel, "queue"),
+            (Action::ToggleLyricsPanel, "lyrics"),
+            (Action::ToggleFriendsPanel, "friends"),
+        ] {
+            app.apply(toggle, &ctx);
+            assert!(!app.show_now_playing_panel, "{open} takes its place");
+            app.apply(Action::ToggleNowPlayingPanel, &ctx);
+            assert!(
+                app.show_now_playing_panel
+                    && !app.show_queue_panel
+                    && !app.show_lyrics_panel
+                    && !app.show_friends_panel,
+                "and gives it back over {open}"
+            );
+        }
+        app.apply(Action::ToggleNowPlayingPanel, &ctx);
+        assert!(!app.show_now_playing_panel);
+
+        // An answer brings the portrait and biography, and a later one
+        // without them takes them away again.
+        let profile = crate::session_reads::ArtistProfile {
+            avatar: Some("https://i.scdn.co/bonobo".into()),
+            biography: Some("Simon Green".into()),
+        };
+        app.receive_play_counts(
+            artist.into(),
+            app.play_count_generation,
+            Ok(crate::session_reads::PageMetadata {
+                profile: Some(profile.clone()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(app.artist_profiles.get(artist), Some(&profile));
+        app.receive_play_counts(
+            artist.into(),
+            app.play_count_generation,
+            Ok(Default::default()),
+        );
+        assert!(!app.artist_profiles.contains_key(artist));
+        app.backend.shutdown();
+    }
+
+    /// Untimed words show at once; timed ones for the same song replace
+    /// them and start at the line being sung. A late answer for another
+    /// song changes nothing.
+    #[test]
+    fn timed_lyrics_replace_untimed_ones_for_the_same_song() {
+        use crate::lyrics::{Line, Lyrics, Source};
+        let mut app = test_app("lyrics-upgrade");
+        let uri = "spotify:track:rosewood";
+        app.lyrics_uri = Some(uri.into());
+        app.lyrics = Loadable::Loading;
+        let plain = Lyrics {
+            lines: vec![Line {
+                at_ms: None,
+                text: "Words".into(),
+            }],
+            source: Some(Source::Spotify { provider: None }),
+            ..Lyrics::default()
+        };
+        let timed = Lyrics {
+            lines: vec![Line {
+                at_ms: Some(1_000),
+                text: "Words".into(),
+            }],
+            synced: true,
+            source: Some(Source::Lrclib),
+            ..Lyrics::default()
+        };
+        let answer = |uri: &str, lyrics: &Lyrics| crate::backend::Event::Lyrics {
+            uri: uri.into(),
+            result: Ok(Some(lyrics.clone())),
+        };
+        app.handle_backend_events(vec![answer(uri, &plain)]);
+        assert_eq!(app.lyrics.get(), Some(&Some(plain.clone())));
+        app.lyrics_line_shown = Some(None);
+        app.handle_backend_events(vec![answer(uri, &timed)]);
+        assert_eq!(app.lyrics.get(), Some(&Some(timed.clone())));
+        assert_eq!(app.lyrics_line_shown, None, "the sung line is found again");
+        app.handle_backend_events(vec![answer("spotify:track:other", &plain)]);
+        assert_eq!(app.lyrics.get(), Some(&Some(timed)));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn now_playing_comes_back_after_a_restart_unless_the_queue_was_open() {
+        for (queue, expected) in [(false, true), (true, false)] {
+            let mut app = test_app(&format!("now-playing-session-{queue}"));
+            app.show_now_playing_panel = true;
+            app.show_queue_panel = queue;
+            app.save_session();
+            app.flush_files();
+            let dirs = app.dirs.clone();
+            app.backend.shutdown();
+            let mut again = App::new(
+                &Waker::default(),
+                dirs.clone(),
+                Settings::default(),
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            assert_eq!(again.show_now_playing_panel, expected, "queue open {queue}");
+            assert_eq!(again.show_queue_panel, queue);
+            again.backend.shutdown();
+            let _ = std::fs::remove_dir_all(dirs.config.parent().unwrap());
+        }
+    }
+
+    #[test]
     fn friend_activity_swaps_places_with_the_queue_and_lyrics() {
         let ctx = egui::Context::default();
         let mut app = test_app("friends-panel-swap");
@@ -24779,6 +25195,7 @@ mod tests {
         crate::demo::populate(&mut app);
         let mut shown_at = None;
         let mut button_at = None;
+        let mut now_playing_at = None;
         for width in (760..=1600).step_by(8) {
             let width = width as f32;
             let mut tree = None;
@@ -24816,17 +25233,44 @@ mod tests {
             } else {
                 assert!(button_at.is_none(), "it stays once shown, gone at {width}");
             }
+            // Now playing sits between Lyrics and Listening activity, and
+            // goes second.
+            let now_playing = button("Now playing");
+            if let Some(now_playing) = now_playing {
+                now_playing_at.get_or_insert(width);
+                assert!(now_playing.y0 > 700.0, "in the player bar at {width}");
+                assert!(now_playing.x1 <= lyrics.x0, "before Lyrics at {width}");
+                assert!(
+                    now_playing.x0 - repeat.x1 >= 10.0,
+                    "clear of Repeat at {width}"
+                );
+            } else {
+                assert!(
+                    now_playing_at.is_none(),
+                    "it stays once shown, gone at {width}"
+                );
+            }
             if let Some(friends) = button("Listening activity") {
                 shown_at.get_or_insert(width);
                 assert!(friends.y0 > 700.0, "in the player bar at {width}");
                 assert!(friends.x1 <= lyrics.x0, "before Lyrics at {width}");
+                if let Some(now_playing) = now_playing {
+                    assert!(
+                        friends.x1 <= now_playing.x0,
+                        "before Now playing at {width}"
+                    );
+                }
                 assert!(friends.x0 - repeat.x1 >= 10.0, "clear of Repeat at {width}");
             } else {
                 assert!(shown_at.is_none(), "it stays once shown, gone at {width}");
             }
         }
-        assert!(button_at.is_some_and(|width| width > 760.0 && width <= 840.0));
-        assert!(shown_at.is_some_and(|width| Some(width) > button_at && width <= 920.0));
+        assert!(button_at.is_some_and(|width| width > 840.0 && width <= 960.0));
+        assert!(now_playing_at == Some(760.0), "{now_playing_at:?}");
+        assert!(
+            shown_at.is_some_and(|width| Some(width) > button_at && width <= 1040.0),
+            "{shown_at:?}"
+        );
         app.backend.shutdown();
     }
 
@@ -24870,10 +25314,13 @@ mod tests {
             );
             output.textures_delta.clear();
         }
-        let width = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("friends-panel"))
-            .unwrap()
-            .size()
-            .x;
+        let width = egui::containers::panel::PanelState::load(
+            &ctx,
+            egui::Id::new(crate::ui::player_panel::PANEL_ID),
+        )
+        .unwrap()
+        .size()
+        .x;
         assert!(
             width <= crate::theme::SIDE_PANEL_MIN_WIDTH + 1.0,
             "the panel grew to {width}"
@@ -26720,6 +27167,63 @@ mod tests {
     /// Home refresh, skips known audiobooks, and keeps what it shows until
     /// the current refresh answers.
     #[test]
+    fn podcasts_left_out_are_not_asked_for_until_they_show_again() {
+        use crate::api::models::{Page as ApiPage, PlayHistory, SavedShow, Track};
+        let mut app = test_app("home-podcasts-left-out");
+        let ctx = egui::Context::default();
+        app.settings.show_podcasts = false;
+        app.load_home(false);
+        assert!(!app.library.shows.loading, "Home skips the saved shows");
+        assert!(app.backend.take_home_episode_requests().is_empty());
+
+        let play = |uri: &str| PlayHistory {
+            track: Track {
+                uri: uri.into(),
+                ..Track::default()
+            },
+            played_at: Some("2026-11-04T10:00:00Z".into()),
+            context: None,
+        };
+        app.recents.items = vec![play("spotify:track:song"), play("spotify:episode:talk")];
+        app.rebuild_recents();
+        let uris = |app: &App| -> Vec<String> {
+            app.recents_view
+                .iter()
+                .map(|play| play.track.uri.clone())
+                .collect()
+        };
+        assert_eq!(uris(&app), ["spotify:track:song"]);
+
+        app.apply(Action::SetShowPodcasts(true), &ctx);
+        assert!(app.settings.show_podcasts);
+        assert!(app.library.shows.loading, "Home asks for them again");
+        assert_eq!(uris(&app).len(), 2, "Recents has its episode back");
+        app.handle_api(ApiResponse::SavedShows {
+            offset: 0,
+            result: Ok(ApiPage {
+                items: vec![SavedShow {
+                    show: Show {
+                        id: "s0".into(),
+                        uri: "spotify:show:s0".into(),
+                        ..Show::default()
+                    },
+                    ..SavedShow::default()
+                }],
+                total: 1,
+                limit: 50,
+                offset: 0,
+                next: None,
+            }),
+        });
+        assert_eq!(app.backend.take_home_episode_requests().len(), 1);
+
+        app.open(Page::Podcasts);
+        app.apply(Action::SetShowPodcasts(false), &ctx);
+        assert_eq!(*app.page(), Page::Home, "the emptied page gives way");
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn home_reads_a_few_saved_podcasts_once_per_refresh() {
         use crate::api::models::{Episode, Page as ApiPage, SavedShow};
         let mut app = test_app("home-podcasts");
@@ -28370,7 +28874,10 @@ mod tests {
                 app.apply(Action::SetLyricsFullscreen(true), ui.ctx());
                 assert_eq!(app.lyrics_fullscreen, Some(was_fullscreen));
                 app.apply(Action::SetLyricsFullscreen(false), ui.ctx());
-                assert!(app.show_lyrics_panel);
+                assert!(
+                    app.player_panel_tab().is_none(),
+                    "a collapsed origin returns to the bar"
+                );
                 assert_eq!(app.lyrics_fullscreen, None);
             });
             output.textures_delta.clear();
@@ -28637,7 +29144,7 @@ mod tests {
     }
 
     #[test]
-    fn closing_lyrics_leaves_fullscreen() {
+    fn selecting_lyrics_leaves_fullscreen() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| {
@@ -28645,7 +29152,10 @@ mod tests {
             app.apply(Action::ToggleLyricsPanel, ui.ctx());
         });
         output.textures_delta.clear();
-        assert!(!app.show_lyrics_panel);
+        assert!(
+            app.show_lyrics_panel,
+            "L explicitly selects the lyrics section"
+        );
         assert_eq!(app.lyrics_fullscreen, None);
         assert!(
             output.viewport_output[&egui::ViewportId::ROOT]
@@ -33286,7 +33796,9 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| crate::ui::queue::side_panel(&mut app, ui),
+                |ui| {
+                    crate::ui::player_panel::show(&mut app, ui);
+                },
             );
             output.textures_delta.clear();
             app.apply_actions(&ctx);
@@ -38082,5 +38594,188 @@ mod tests {
         let server_err =
             widgets::sanitize_error_message("500 Internal Server Error", Locale::English);
         assert_eq!(server_err.as_ref(), "500 Internal Server Error");
+    }
+    #[test]
+    fn side_player_sections_are_idempotent_and_fullscreen_restores_the_origin() {
+        for origin in [
+            None,
+            Some(PlayerPanelTab::NowPlaying),
+            Some(PlayerPanelTab::Queue),
+            Some(PlayerPanelTab::Lyrics),
+            Some(PlayerPanelTab::Friends),
+        ] {
+            let mut app = test_app(&format!("side-player-origin-{origin:?}"));
+            let ctx = egui::Context::default();
+            app.set_player_panel_tab(origin);
+            if let Some(tab) = origin {
+                app.apply(Action::SelectPlayerPanelTab(tab), &ctx);
+                assert_eq!(
+                    app.player_panel_tab(),
+                    origin,
+                    "selection never closes the active section"
+                );
+            }
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.save_session();
+            app.flush_files();
+            let session = SessionState::load(&app.dirs.session_file());
+            assert_eq!(
+                session.now_playing_open,
+                Some(origin == Some(PlayerPanelTab::NowPlaying))
+            );
+            assert_eq!(
+                session.queue_open,
+                Some(origin == Some(PlayerPanelTab::Queue))
+            );
+            app.apply(Action::SetLyricsFullscreen(false), &ctx);
+            assert_eq!(app.player_panel_tab(), origin, "restore {origin:?}");
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.apply(Action::ToggleLyricsPanel, &ctx);
+            assert!(app.lyrics_fullscreen.is_none());
+            assert_eq!(
+                app.player_panel_tab(),
+                Some(PlayerPanelTab::Lyrics),
+                "L selects, never toggles a restored tab off"
+            );
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.apply(Action::ToggleFriendsPanel, &ctx);
+            assert!(app.lyrics_fullscreen.is_none());
+            assert_eq!(app.player_panel_tab(), Some(PlayerPanelTab::Friends));
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn side_player_restores_the_current_artist_after_a_fullscreen_track_change() {
+        use crate::api::models::ArtistRef;
+        use crate::player::LocalTrack;
+
+        for (origin, toggle_queue, restores_now_playing) in [
+            (Some(PlayerPanelTab::NowPlaying), false, true),
+            (Some(PlayerPanelTab::NowPlaying), true, false),
+            (Some(PlayerPanelTab::Friends), false, false),
+            (None, false, false),
+        ] {
+            let mut app = test_app(&format!("side-player-artist-{origin:?}-{toggle_queue}"));
+            app.backend.set_offline(true);
+            app.local_ready = true;
+            app.network_reachable = true;
+            app.local.playback = Playback::Playing;
+            let track = |id: &str| LocalTrack {
+                uri: format!("spotify:track:{id}"),
+                artists: vec![ArtistRef {
+                    id: Some(id.into()),
+                    name: id.into(),
+                    uri: None,
+                }],
+                ..Default::default()
+            };
+            app.local.track = Some(track("first"));
+            app.set_player_panel_tab(origin);
+            let ctx = egui::Context::default();
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.local.track = Some(track("second"));
+            app.on_now_playing_changed();
+            let artist = "spotify:artist:second";
+            assert!(
+                !app.play_count_reads.contains_key(artist),
+                "the artwork background does not request artist data while hidden"
+            );
+            if toggle_queue {
+                app.apply(Action::ToggleQueuePanel, &ctx);
+            }
+            app.apply(Action::SetLyricsFullscreen(false), &ctx);
+            assert_eq!(
+                app.show_now_playing_panel, restores_now_playing,
+                "the fullscreen queue still takes precedence"
+            );
+            assert_eq!(
+                app.play_count_reads.get(artist),
+                restores_now_playing.then_some(&PlayCountRead::Asked),
+                "only the restored Now playing section requests the current artist"
+            );
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn side_player_fullscreen_queue_changes_take_precedence() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("side-player-fullscreen-queue");
+        for (origin, expected) in [
+            (None, Some(PlayerPanelTab::Queue)),
+            (
+                Some(PlayerPanelTab::NowPlaying),
+                Some(PlayerPanelTab::Queue),
+            ),
+            (Some(PlayerPanelTab::Queue), None),
+        ] {
+            app.set_player_panel_tab(origin);
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.apply(Action::ToggleQueuePanel, &ctx);
+            assert!(app.lyrics_fullscreen.is_some());
+            app.apply(Action::SetLyricsFullscreen(false), &ctx);
+            assert_eq!(app.player_panel_tab(), expected);
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn side_player_surface_changes_finish_volume_and_cancel_seek_gestures() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("side-player-gesture-interruption");
+        for action in [
+            Action::SelectPlayerPanelTab(PlayerPanelTab::NowPlaying),
+            Action::ClosePlayerPanel,
+            Action::SetLyricsFullscreen(true),
+            Action::SetLyricsFullscreen(false),
+        ] {
+            app.seek_preview = Some(0.8);
+            app.volume_preview = Some(0.37);
+            let id = egui::Id::new("seek-slider");
+            ctx.data_mut(|data| data.insert_temp(id, 0.8_f32));
+            ctx.set_dragged_id(id);
+            app.apply(action, &ctx);
+            assert!(app.seek_preview.is_none());
+            assert!(app.volume_preview.is_none());
+            assert!(!ctx.is_being_dragged(id));
+            assert!(ctx.data(|data| data.get_temp::<f32>(id)).is_none());
+        }
+        app.backend.shutdown();
+    }
+    #[test]
+    fn side_player_selection_keeps_the_main_window_after_a_skin_trip() {
+        for action in [
+            Action::ToggleFriendsPanel,
+            Action::SelectPlayerPanelTab(PlayerPanelTab::Lyrics),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = test_app("side-player-skin-navigation");
+            app.apply(Action::SetLyricsFullscreen(true), &ctx);
+            app.skin_return = true;
+            app.actions.push(action);
+            app.apply_actions(&ctx);
+            assert!(!app.settings.winamp_window);
+            assert!(!app.skin_return);
+            assert!(app.player_panel_tab().is_some());
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn side_player_section_changes_close_song_menus_without_interrupting_transport() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("side-player-popup-navigation");
+        app.set_player_panel_tab(Some(PlayerPanelTab::NowPlaying));
+        let popup = egui::Id::new(("side-player", "player-bar-liked-playlists"));
+        egui::Popup::open_id(&ctx, popup);
+        let slider = egui::Id::new(("side-player", "seek-slider"));
+        ctx.set_dragged_id(slider);
+        app.seek_preview = Some(0.3);
+        app.apply(Action::SelectPlayerPanelTab(PlayerPanelTab::Queue), &ctx);
+        assert!(!egui::Popup::is_id_open(&ctx, popup));
+        assert!(ctx.is_being_dragged(slider));
+        assert_eq!(app.seek_preview, Some(0.3));
+        app.backend.shutdown();
     }
 }

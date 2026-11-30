@@ -105,6 +105,15 @@ fn episode_retained_bytes(episode: &Episode) -> usize {
         + image_retained_bytes(&episode.images)
 }
 
+/// The content above the persistent controls in the side player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerPanelTab {
+    NowPlaying,
+    Queue,
+    Lyrics,
+    Friends,
+}
+
 /// Every screen the central panel can show.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -130,6 +139,12 @@ pub enum Page {
 }
 
 impl Page {
+    /// The library's own podcast and episode lists, which have nothing to
+    /// show while podcasts are left out.
+    pub fn is_podcast_library(&self) -> bool {
+        matches!(self, Page::Podcasts | Page::Episodes)
+    }
+
     pub fn encode(&self) -> String {
         match self {
             Page::Home => "home".into(),
@@ -797,6 +812,11 @@ impl SearchFilter {
         Self::Episodes,
     ];
 
+    /// The tabs that only list podcasts and their episodes.
+    pub fn is_podcasts(self) -> bool {
+        matches!(self, Self::Podcasts | Self::Episodes)
+    }
+
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         use crate::i18n::{gettext, pgettext};
         match self {
@@ -1385,6 +1405,8 @@ pub enum Action {
     DownloadUpdate,
     InstallUpdate,
     SettingsChanged,
+    SetPlayerBarAutoHide(bool),
+    SetLyricsPresentation(crate::settings::LyricsPresentation),
     SetTheme(crate::settings::ThemeChoice),
     /// Draw the interface in this language from the next frame on.
     SetLanguage(crate::settings::LanguageChoice),
@@ -1395,6 +1417,14 @@ pub enum Action {
     SetPairTheme(fastframe_theme::Base, Option<String>),
     ReloadThemes,
     SetLibraryByYou(bool),
+    /// The playing song, large, beside the page.
+    ToggleNowPlayingPanel,
+    /// Select a section without toggling an already selected section closed.
+    SelectPlayerPanelTab(PlayerPanelTab),
+    /// Collapse the whole player panel to the bottom bar.
+    ClosePlayerPanel,
+    /// Show or leave out podcasts and audiobooks wherever one browses.
+    SetShowPodcasts(bool),
     SetLibrarySort {
         shelf: crate::settings::LibraryShelf,
         sort: crate::settings::LibrarySort,
