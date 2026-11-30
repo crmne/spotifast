@@ -678,11 +678,22 @@ async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, 
         }
         let page = rows(&list, from, PAGE);
         uris.extend(page.iter().map(|row| row.id.to_uri()));
-        if page.is_empty() || uris.len() as u32 >= total(&list) {
+        if scan_done(page.len(), uris.len(), total(&list))? {
             break;
         }
     }
     Ok((revision.unwrap_or_default(), uris))
+}
+
+/// Whether a scan holding `read` rows has the whole list. A window Spotify
+/// answers empty short of the end fails the scan: a duplicate check would
+/// otherwise call a song in the unread rows absent.
+fn scan_done(answered: usize, read: usize, total: u32) -> anyhow::Result<bool> {
+    if read as u32 >= total {
+        return Ok(true);
+    }
+    anyhow::ensure!(answered > 0, "window at {read} answered no rows of {total}");
+    Ok(false)
 }
 
 /// Where each picked row sits in `uris`, the list as Spotify holds it: at
@@ -2092,6 +2103,17 @@ mod tests {
 
     /// A duplicate check names the asked songs the list holds, once each and
     /// in the order asked; a song the list lacks is not one.
+    /// A scan ends with the last row, goes on after a short window, and
+    /// fails on an empty window short of the end rather than miss rows.
+    #[test]
+    fn a_scan_reads_to_the_end_or_fails() {
+        assert!(scan_done(500, 1500, 1500).unwrap());
+        assert!(scan_done(0, 0, 0).unwrap());
+        assert!(!scan_done(1000, 1000, 1500).unwrap());
+        assert!(!scan_done(400, 1400, 1500).unwrap());
+        assert!(scan_done(0, 1000, 1500).is_err());
+    }
+
     #[test]
     fn duplicates_are_the_asked_songs_the_list_holds() {
         let present: Vec<String> = ["spotify:track:a", "spotify:track:b", "spotify:track:a"]
