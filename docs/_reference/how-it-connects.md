@@ -389,9 +389,9 @@ account's catalogue allow it. This is the judgement librespot's player makes
 before playing. A withheld song that Spotify links to another release of the
 same recording stays unknown, since librespot refuses it and Spotify's own
 players may not. Session rows carry the song's ISRC, so a song liked on
-another release still shows as liked. A sorted playlist whose bulk page timed
-out on the session asks the Web API next rather than wait on the session
-twice.
+another release still shows as liked. When a bulk page times out on the
+session, that page and the bulk pages of the next five minutes go to the
+usual route at once instead of waiting on the session again.
 
 While a shared grant is signed in, the playlist list and fallback Made for you
 searches go through it even when a personal app is set up, because a personal

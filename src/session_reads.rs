@@ -992,7 +992,8 @@ pub async fn station(session: &Session, station: &str) -> anyhow::Result<Vec<Tra
         .map(|seed| seed.to_uri())
         .into_iter()
         .collect();
-    let found = metadata_tolerating(session, uris.iter(), &tolerated)
+    let market = Market::of(session);
+    let found = metadata_tolerating(session, market.as_ref(), uris.iter(), &tolerated)
         .await
         .map_err(|failure| match failure {
             Failure::Definitive(error) => anyhow::anyhow!("{error}"),
@@ -1705,14 +1706,17 @@ async fn metadata(
     session: &Session,
     uris: impl Iterator<Item = &SpotifyUri>,
 ) -> Result<HashMap<String, PlayableItem>, Failure> {
-    metadata_tolerating(session, uris, &BTreeSet::new()).await
+    let market = Market::of(session);
+    metadata_tolerating(session, market.as_ref(), uris, &BTreeSet::new()).await
 }
 
 /// As `metadata`, but a URI in `tolerated` may be left unanswered, refused,
 /// or carry unreadable details without failing the whole batch. A provider
-/// error over the batch still fails it.
+/// error over the batch still fails it. Playability is judged for `market`,
+/// the one the caller read before asking.
 async fn metadata_tolerating(
     session: &Session,
+    market: Option<&Market>,
     uris: impl Iterator<Item = &SpotifyUri>,
     tolerated: &BTreeSet<String>,
 ) -> Result<HashMap<String, PlayableItem>, Failure> {
@@ -1721,7 +1725,7 @@ async fn metadata_tolerating(
         return Ok(HashMap::new());
     }
     let response = session.spclient().get_extended_metadata(request).await?;
-    answers_tolerating(Market::of(session).as_ref(), &asked, tolerated, response)
+    answers_tolerating(market, &asked, tolerated, response)
 }
 
 /// Where the account listens and on which catalogue: what decides, as the
@@ -1815,6 +1819,12 @@ fn details_for(
 }
 const DETAILS_LIMIT: usize = 2000;
 
+/// Whether details can be reused for the rest of the session. A song that
+/// cannot play now may be released or allowed later, so it is read again.
+fn lasting(details: &PlayableItem) -> bool {
+    !matches!(details, PlayableItem::Track(track) if track.is_playable == Some(false))
+}
+
 /// Whether an item is only a URI: Soloist sends its later queue entries
 /// without names or lengths.
 fn bare(item: &PlayableItem) -> bool {
@@ -1849,7 +1859,7 @@ pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Que
     }
     if !missing.is_empty() {
         let tolerated = missing.iter().map(SpotifyUri::to_uri).collect();
-        match metadata_tolerating(session, missing.iter(), &tolerated).await {
+        match metadata_tolerating(session, market.as_ref(), missing.iter(), &tolerated).await {
             Ok(read) => {
                 let mut cache = DETAILS
                     .lock()
@@ -1859,7 +1869,9 @@ pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Que
                     cache.clear();
                 }
                 for (uri, details) in read {
-                    cache.insert(uri.clone(), details.clone());
+                    if lasting(&details) {
+                        cache.insert(uri.clone(), details.clone());
+                    }
                     found.insert(uri, details);
                 }
             }
@@ -2877,6 +2889,19 @@ mod tests {
     /// Cached queue details belong to the market they were read for: a
     /// sign-in elsewhere starts over instead of reusing what another
     /// account may play.
+    #[test]
+    fn songs_that_cannot_play_yet_are_not_kept() {
+        let song = |is_playable| {
+            PlayableItem::Track(Track {
+                is_playable,
+                ..Default::default()
+            })
+        };
+        assert!(lasting(&song(Some(true))));
+        assert!(lasting(&song(None)));
+        assert!(!lasting(&song(Some(false))), "read again once released");
+    }
+
     #[test]
     fn queue_details_start_over_in_another_market() {
         let mut cache = None;

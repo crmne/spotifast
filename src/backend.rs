@@ -5786,6 +5786,7 @@ async fn handle(
         bulk: true,
     } = &request
         && let Some(engine) = session_engine
+        && !engine.bulk_reads_paused()
     {
         let read = session_reads::items(engine.session(), id, *offset, PLAYLIST_BULK_PAGE_SIZE);
         match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
@@ -5803,6 +5804,7 @@ async fn handle(
             Ok(Err(_)) => log::debug!("session bulk page failed; using the usual route"),
             Err(_) => {
                 log::debug!("session bulk page timed out; using the Web API");
+                engine.pause_bulk_reads();
                 session_stalled = true;
             }
         }
