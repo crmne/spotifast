@@ -5774,6 +5774,8 @@ async fn handle(
             Vec::new(),
         );
     }
+    // A session that let a bulk page time out is not asked again for it.
+    let mut session_stalled = false;
     // A sorted or filtered table waits on every row. The session reads ten times as
     // many to a page as the Web API, without an app's rate limit; the usual
     // route still answers a page the session cannot.
@@ -5799,14 +5801,18 @@ async fn handle(
                 return (response, Vec::new());
             }
             Ok(Err(_)) => log::debug!("session bulk page failed; using the usual route"),
-            Err(_) => log::debug!("session bulk page timed out; using the usual route"),
+            Err(_) => {
+                log::debug!("session bulk page timed out; using the Web API");
+                session_stalled = true;
+            }
         }
     }
     let operation = operation_for(api, &request);
     // A session whose long-lived connection has dropped still answers over
     // its HTTP client, so the engine's presence is the only liveness test;
     // a read the session truly cannot make falls back to the Web API below.
-    if (api.session_serves(operation) || library_over_session(api, operation).await)
+    if !session_stalled
+        && (api.session_serves(operation) || library_over_session(api, operation).await)
         && let Some(engine) = engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
     {

@@ -24,8 +24,8 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, Episode, Image, Owner, Page, PlayableItem, Playlist, PlaylistItem,
-    Show, Track, TrackCount, UserRef,
+    Album, Artist, ArtistRef, Episode, ExternalIds, Image, Owner, Page, PlayableItem, Playlist,
+    PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
@@ -1750,14 +1750,21 @@ impl Market {
 
     /// Whether the account may play `track` here, judged as librespot's
     /// player judges it before playing: released, and not withheld from this
-    /// country on this catalogue. A song Spotify relinks to another
-    /// recording plays as that one, as the Web API reports it playable.
-    fn plays(&self, track: &SessionTrack) -> bool {
+    /// country on this catalogue. A withheld song with other releases of the
+    /// same recording is left unknown: librespot refuses it, while players
+    /// that follow Spotify's relinking may play one of those releases.
+    fn plays(&self, track: &SessionTrack) -> Option<bool> {
         let now = librespot_core::date::Date::now_utc();
         let released = now >= track.earliest_live_timestamp
             && (track.availability.is_empty()
                 || track.availability.iter().any(|window| now >= window.start));
-        (released && self.allows(&track.restrictions)) || !track.alternatives.is_empty()
+        if released && self.allows(&track.restrictions) {
+            Some(true)
+        } else if track.alternatives.is_empty() {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     /// The first restriction on this catalogue decides: an allow list must
@@ -1778,10 +1785,34 @@ impl Market {
     }
 }
 
-/// Song details looked up for queues, by URI. Bounded: a long session
-/// starts over rather than grow without end.
-static DETAILS: std::sync::Mutex<Option<HashMap<String, PlayableItem>>> =
-    std::sync::Mutex::new(None);
+/// Song details looked up for queues, by URI, for one market: whether a
+/// song plays depends on it, so another account's market starts over.
+/// Bounded: a long session starts over rather than grow without end.
+struct Details {
+    market: Option<Market>,
+    items: HashMap<String, PlayableItem>,
+}
+
+static DETAILS: std::sync::Mutex<Option<Details>> = std::sync::Mutex::new(None);
+
+/// The cached details for `market`, emptied when they were read for another.
+fn details_for(
+    cache: &mut Option<Details>,
+    market: Option<Market>,
+) -> &mut HashMap<String, PlayableItem> {
+    if cache
+        .as_ref()
+        .is_some_and(|details| details.market != market)
+    {
+        *cache = None;
+    }
+    &mut cache
+        .get_or_insert_with(|| Details {
+            market,
+            items: HashMap::new(),
+        })
+        .items
+}
 const DETAILS_LIMIT: usize = 2000;
 
 /// Whether an item is only a URI: Soloist sends its later queue entries
@@ -1798,15 +1829,17 @@ fn bare(item: &PlayableItem) -> bool {
 pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Queue) {
     let mut found: HashMap<String, PlayableItem> = HashMap::new();
     let mut missing = Vec::new();
+    let market = Market::of(session);
     {
-        let cache = DETAILS
+        let mut cache = DETAILS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = details_for(&mut cache, market.clone());
         for item in queue.currently_playing.iter().chain(&queue.queue) {
             if !bare(item) || found.contains_key(item.uri()) {
                 continue;
             }
-            match cache.as_ref().and_then(|cache| cache.get(item.uri())) {
+            match cache.get(item.uri()) {
                 Some(details) => {
                     found.insert(item.uri().to_string(), details.clone());
                 }
@@ -1821,7 +1854,7 @@ pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Que
                 let mut cache = DETAILS
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let cache = cache.get_or_insert_with(HashMap::new);
+                let cache = details_for(&mut cache, market);
                 if cache.len() + read.len() > DETAILS_LIMIT {
                     cache.clear();
                 }
@@ -2044,7 +2077,14 @@ fn playable(kind: ExtensionKind, bytes: &[u8], market: Option<&Market>) -> Optio
 /// song says whether the account may play it, as the Web API's does.
 fn track(track: SessionTrack, market: Option<&Market>) -> Track {
     Track {
-        is_playable: market.map(|market| market.plays(&track)),
+        is_playable: market.and_then(|market| market.plays(&track)),
+        external_ids: ExternalIds {
+            isrc: track
+                .external_ids
+                .iter()
+                .find(|id| id.external_type.eq_ignore_ascii_case("isrc") && !id.id.is_empty())
+                .map(|id| id.id.clone()),
+        },
         id: Some(track.id.to_id()),
         uri: track.id.to_uri(),
         name: track.name,
@@ -2808,26 +2848,63 @@ mod tests {
     #[test]
     fn a_song_plays_only_where_its_restrictions_allow() {
         let market = india();
-        assert!(market.plays(&restricted(|_| {})));
-        assert!(market.plays(&restricted(|r| r.set_countries_forbidden("USGB".into()))));
-        assert!(!market.plays(&restricted(|r| r.set_countries_forbidden("USIN".into()))));
-        assert!(market.plays(&restricted(|r| r.set_countries_allowed("GBIN".into()))));
-        assert!(!market.plays(&restricted(|r| r.set_countries_allowed("USGB".into()))));
-        assert!(market.plays(&restricted(|r| {
-            r.catalogue_str = vec!["free".into()];
-            r.set_countries_allowed("US".into());
-        })));
+        assert_eq!(Some(true), market.plays(&restricted(|_| {})));
+        assert_eq!(
+            Some(true),
+            market.plays(&restricted(|r| r.set_countries_forbidden("USGB".into())))
+        );
+        assert_eq!(
+            Some(false),
+            market.plays(&restricted(|r| r.set_countries_forbidden("USIN".into())))
+        );
+        assert_eq!(
+            Some(true),
+            market.plays(&restricted(|r| r.set_countries_allowed("GBIN".into())))
+        );
+        assert_eq!(
+            Some(false),
+            market.plays(&restricted(|r| r.set_countries_allowed("USGB".into())))
+        );
+        assert_eq!(
+            Some(true),
+            market.plays(&restricted(|r| {
+                r.catalogue_str = vec!["free".into()];
+                r.set_countries_allowed("US".into());
+            }))
+        );
     }
 
-    /// A song withheld here that Spotify relinks to another recording plays
-    /// as that one, as the Web API reports it playable.
+    /// Cached queue details belong to the market they were read for: a
+    /// sign-in elsewhere starts over instead of reusing what another
+    /// account may play.
     #[test]
-    fn a_relinked_song_plays() {
+    fn queue_details_start_over_in_another_market() {
+        let mut cache = None;
+        details_for(&mut cache, Some(india())).insert(
+            "spotify:track:a".into(),
+            PlayableItem::Track(Track::default()),
+        );
+        assert!(details_for(&mut cache, Some(india())).contains_key("spotify:track:a"));
+        let elsewhere = Market {
+            country: "US".into(),
+            catalogue: "premium".into(),
+        };
+        assert!(details_for(&mut cache, Some(elsewhere)).is_empty());
+    }
+
+    /// A song withheld here that Spotify relinks to another recording is
+    /// neither greyed out nor promised: librespot refuses the original, while
+    /// Spotify's own players may play the other release.
+    #[test]
+    fn a_withheld_song_with_other_releases_is_unknown() {
         let mut message = restricted_message(|r| r.set_countries_forbidden("IN".into()));
         let mut alternative = librespot_protocol::metadata::Track::new();
         alternative.set_gid(vec![0x09; 16]);
         message.alternative.push(alternative);
-        assert!(india().plays(&SessionTrack::try_from(&message).unwrap()));
+        assert_eq!(
+            india().plays(&SessionTrack::try_from(&message).unwrap()),
+            None
+        );
     }
 
     /// Rows say whether the account may play the song once the session
@@ -2856,6 +2933,10 @@ mod tests {
         message.set_disc_number(1);
         message.set_popularity(150);
         message.set_explicit(true);
+        let mut isrc = librespot_protocol::metadata::ExternalId::new();
+        isrc.set_type("isrc".into());
+        isrc.set_id("GBARL9300135".into());
+        message.external_id.push(isrc);
         let mut artist = librespot_protocol::metadata::Artist::new();
         artist.set_gid(vec![0x02; 16]);
         artist.set_name("Rick Astley".into());
@@ -2882,6 +2963,11 @@ mod tests {
             "the session says nothing of the market"
         );
         assert_eq!(track.artist_names(), "Rick Astley");
+        assert_eq!(
+            track.recording_key().as_deref(),
+            Some("isrc:GBARL9300135"),
+            "the recording other releases of the song share"
+        );
         assert_eq!(
             track.artists[0].uri.as_deref(),
             Some(format!("spotify:artist:{}", id_of(&[0x02; 16])).as_str())

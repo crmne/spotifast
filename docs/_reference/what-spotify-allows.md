@@ -73,8 +73,11 @@ clients. Spotifast uses its session for:
   library list. Once Spotify has named the account's country, these rows say
   whether the account may play each song, judged from the song's release date
   and its country restrictions on the account's catalogue, as librespot's
-  player judges a track before playing it; a song Spotify relinks to another
-  recording counts as playable. A song the Web API had already greyed out, on
+  player judges a track before playing it. A song withheld here that Spotify
+  links to another release of the same recording stays unknown: librespot
+  refuses it, while Spotify's own players may play the other release. Rows
+  also carry the recording's ISRC, so a song liked on another release shows
+  as liked. A song the Web API had already greyed out, on
   an earlier page or in the cache of an earlier visit, stays greyed out when
   the session reads the rows. This knowledge belongs to the signed-in
   account, and a newer Web API answer takes precedence over an older disk

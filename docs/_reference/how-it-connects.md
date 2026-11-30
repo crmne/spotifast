@@ -385,8 +385,13 @@ withholds for legal reasons, is an empty row, as the Web API shows it.
 Once Spotify has named the account's country, a song read over the session
 says whether the account may play it, as the Web API's `is_playable` does: it
 plays when it is released, and the song's country restrictions on the
-account's catalogue allow it, or when Spotify relinks it to another
-recording. This is the judgement librespot's player makes before playing.
+account's catalogue allow it. This is the judgement librespot's player makes
+before playing. A withheld song that Spotify links to another release of the
+same recording stays unknown, since librespot refuses it and Spotify's own
+players may not. Session rows carry the song's ISRC, so a song liked on
+another release still shows as liked. A sorted playlist whose bulk page timed
+out on the session asks the Web API next rather than wait on the session
+twice.
 
 While a shared grant is signed in, the playlist list and fallback Made for you
 searches go through it even when a personal app is set up, because a personal
