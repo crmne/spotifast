@@ -30,18 +30,19 @@ use fastframe_now_playing::{
     Repeat as MediaRepeat, State as MediaState, Track as MediaTrack,
 };
 
-const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(4);
-const REMOTE_POLL_IDLE: Duration = Duration::from_secs(20);
+const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(60);
+const REMOTE_POLL_IDLE: Duration = Duration::from_secs(60);
 /// The shortest regular gap between playback polls, which spend the Web API
 /// quota.
-const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
+const REMOTE_POLL_MIN: Duration = Duration::from_secs(60);
 /// How long after a command to another device, or a switch to one, polls are
 /// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
 /// optimistic holds run out.
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
 /// With nobody able to see the window and nothing playing anywhere.
-const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(30);
-const REMOTE_FRESH: Duration = Duration::from_secs(60);
+const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(180);
+/// Longer than a few regular polls, so a state does not go stale between them.
+const REMOTE_FRESH: Duration = Duration::from_secs(240);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
@@ -396,7 +397,7 @@ const USER_NAME_RETRY: Duration = Duration::from_secs(60);
 const USER_NAME_TRIES: u32 = 5;
 
 /// Successful artist overviews are revalidated while viewed, at most every ten minutes.
-const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(10 * 60);
+const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// Last successful artist overview, retained while a refresh is pending or fails.
 struct ArtistMetadataRead {
@@ -440,6 +441,8 @@ pub struct App {
     /// from. Finding the file touches the disk and the controls are synced
     /// every frame, so the answer is kept until the artwork changes.
     media_art: Option<(String, PathBuf)>,
+    /// Where the media controls last learned the song was.
+    media_position: Option<ToldPosition>,
     tray: Option<fastframe_tray::Tray>,
     /// A hidden start's deadline for a panel to show the tray item: a start
     /// at login can beat the desktop's tray host, and without one by then
@@ -740,6 +743,11 @@ pub struct App {
     lyrics_fullscreen_restoring: Option<bool>,
     lyrics_restore_maximized: bool,
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
+    /// The blurred cover behind the whole window, made with its own look.
+    pub window_backdrop: crate::images::LyricsBackdrop,
+    /// Spotify's request limit for the person's app is used up, and the sign-in
+    /// is waiting for it to reset.
+    pub quota_exhausted: bool,
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
@@ -750,8 +758,11 @@ pub struct App {
     /// `Loaded(None)` when no lyrics are available.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
     /// Whether the panel follows the current line. Manual scrolling disables
-    /// it until Follow is used or the track changes.
+    /// it until Follow is used, the track changes, or the lyrics are left
+    /// alone with the current line in view.
     pub lyrics_following: bool,
+    /// When the lyrics were last scrolled by hand, in egui's time.
+    pub lyrics_scrolled_at: Option<f64>,
     /// The line the panel last positioned itself for (`Some(None)` before
     /// the first line), so it moves once per change; `None` until it has
     /// positioned itself at all for this track.
@@ -1002,6 +1013,32 @@ const HOME_PODCAST_SHOWS: usize = 8;
 /// How many plays the Recents tab asks for at a time. Spotify's own
 /// endpoint limit is fifty. A shorter page marks the end.
 const RECENTS_PAGE: u32 = 50;
+
+/// A position this far from where the media controls count to is a jump.
+const MEDIA_POSITION_SLACK_MS: u64 = 500;
+
+/// A position the media controls were told. They hear of a new one only with
+/// another song, a play or a pause, or a seek, and count on from the last.
+struct ToldPosition {
+    uri: String,
+    playing: bool,
+    position_ms: u32,
+    at: Instant,
+}
+
+impl ToldPosition {
+    /// Whether `next`, the same song still playing or still paused, is
+    /// somewhere the controls cannot have counted to.
+    fn jumped_to(&self, next: &Self) -> bool {
+        let counted = if self.playing {
+            next.at.saturating_duration_since(self.at).as_millis() as u64
+        } else {
+            0
+        };
+        (u64::from(self.position_ms) + counted).abs_diff(u64::from(next.position_ms))
+            > MEDIA_POSITION_SLACK_MS
+    }
+}
 
 /// Who the desktop's media controls belong to. Links to Spotify, as
 /// `spotify:` URIs or web addresses, are what they may ask Spotifast to open.
@@ -1303,6 +1340,7 @@ impl App {
             #[cfg(target_os = "linux")]
             system_appearance,
             media_art: None,
+            media_position: None,
             tray,
             tray_wait: None,
             autostart: None,
@@ -1480,12 +1518,15 @@ impl App {
             lyrics_fullscreen_restoring: None,
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
+            window_backdrop: Default::default(),
+            quota_exhausted: false,
             softened_covers: Default::default(),
             lyrics_uri: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
+            lyrics_scrolled_at: None,
             lyrics_line_shown: None,
             show_devices: false,
             toasts: Vec::new(),
@@ -1637,6 +1678,9 @@ impl App {
     /// window is (re)created around this long-lived application state.
     pub fn attach(&mut self, ctx: &egui::Context) {
         theme::install(ctx);
+        if !self.settings.font_file.trim().is_empty() {
+            let _ = theme::apply_fonts(ctx, &self.settings.font_file);
+        }
         ctx.add_bytes_loader(std::sync::Arc::new(self.backend.art().clone()));
         ctx.add_image_loader(std::sync::Arc::new(self.backend.art().scaler()));
         // The covers the last window's egui held are gone with it.
@@ -3142,6 +3186,7 @@ impl App {
                     self.handle_proxy_restored(config, password)
                 }
                 Event::ProxyPasswordStored => self.handle_proxy_password_stored(),
+                Event::QuotaExhausted(exhausted) => self.quota_exhausted = exhausted,
                 Event::ProxyStorageFailed(error) => {
                     let message = if self.settings.proxy_password_legacy {
                         gettext(
@@ -3422,6 +3467,12 @@ impl App {
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
                     self.poll_remote_soon();
+                    // The first read may catch Soloist in the middle of a
+                    // change: one more look, only where it is answered
+                    // locally and spends no Web API quota.
+                    if self.own_soloist_active() {
+                        self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
+                    }
                     if queue { self.queue_fetched_at = None; }
                 }
             }
@@ -3868,6 +3919,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => {}
         }
     }
@@ -6137,6 +6189,7 @@ impl App {
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
+        self.sync_media_position();
         let playing = self.now_playing().is_some_and(|now| now.playing);
         if let Some(tray) = &mut self.tray
             && self.tray_playing != playing
@@ -6161,6 +6214,34 @@ impl App {
             *slot.lock().unwrap_or_else(|p| p.into_inner()) = snapshot;
             self.control_devices_stale = false;
         }
+    }
+
+    /// Tells the media controls of a position that jumped while the same song
+    /// went on: a seek made on another device or in another app, or Soloist
+    /// catching up after it buffered. Widgets reading the controls would
+    /// otherwise keep counting from the old place.
+    fn sync_media_position(&mut self) {
+        let Some(next) = self.now_playing().map(|now| ToldPosition {
+            uri: now.uri,
+            playing: now.playing,
+            position_ms: now.position_ms,
+            at: Instant::now(),
+        }) else {
+            self.media_position = None;
+            return;
+        };
+        if let Some(told) = &self.media_position
+            && told.uri == next.uri
+            && told.playing == next.playing
+        {
+            if !told.jumped_to(&next) {
+                return;
+            }
+            if let Some(controls) = &self.media_controls {
+                controls.seeked(Duration::from_millis(u64::from(next.position_ms)));
+            }
+        }
+        self.media_position = Some(next);
     }
 
     /// One line for the control channel's `nowplaying` verb: tab-separated
@@ -6760,6 +6841,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
         }
     }
@@ -13837,7 +13919,17 @@ impl App {
                 self.lyrics_following = true;
                 self.lyrics_line_shown = None;
             }
-            Action::PauseLyricsFollow => self.lyrics_following = false,
+            Action::PauseLyricsFollow => {
+                self.lyrics_following = false;
+                self.lyrics_scrolled_at = Some(ctx.input(|input| input.time));
+            }
+            Action::ResumeLyricsFollow => {
+                // A middle-click scroll still going on keeps the view.
+                if !self.autoscroll.active() {
+                    self.lyrics_following = true;
+                    self.lyrics_scrolled_at = None;
+                }
+            }
             Action::RetryLyrics => {
                 self.lyrics_retries = 0;
                 self.request_lyrics();
@@ -15053,6 +15145,14 @@ impl App {
             self.budget = budget;
             self.power
                 .set_background(budget == crate::power::Budget::Background);
+            if budget == crate::power::Budget::Background {
+                // Nobody can see the window: the backdrops are let go, and
+                // the system takes back the memory the program is not using.
+                self.window_backdrop = Default::default();
+                self.lyrics_backdrop = Default::default();
+                crate::ui::release_backdrops(ctx);
+                crate::memory::trim();
+            }
         }
         if self.follows_reachability && conditions.online != self.reachable {
             self.reachable = conditions.online;
@@ -15353,6 +15453,12 @@ impl App {
         if autoscroll.stop_following_lyrics {
             self.lyrics_following = false;
         }
+        // A middle-click scroll is a scroll by hand for as long as it lasts.
+        if autoscroll.stop_following_lyrics
+            || (self.autoscroll.active() && self.lyrics_scrolled_at.is_some())
+        {
+            self.lyrics_scrolled_at = Some(ctx.input(|input| input.time));
+        }
         if let Some(offset) = autoscroll.playlist_scroll {
             self.winamp.playlist_scroll = offset;
         }
@@ -15389,6 +15495,19 @@ impl App {
             _ if unseen => REMOTE_POLL_UNSEEN,
             _ => REMOTE_POLL_ACTIVE,
         }
+    }
+
+    /// Whether playback is on this computer's own Soloist, so a poll is
+    /// answered locally.
+    fn own_soloist_active(&self) -> bool {
+        self.targets_own_soloist()
+            && self.remote_fresh().is_some_and(|remote| {
+                remote
+                    .state
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.is_active && device.id == self.soloist_device_id)
+            })
     }
 
     /// The regular gap between playback polls: never shorter than
@@ -16659,10 +16778,11 @@ mod tests {
                     .map(|i| crate::lyrics::Line {
                         at_ms: Some(i * 5000),
                         text: format!("Autoscroll lyric line {i}"),
+                        ..Default::default()
                     })
                     .collect(),
                 synced: true,
-                instrumental: false,
+                ..Default::default()
             }));
             if let Some(remote) = &mut app.remote {
                 remote.state.is_playing = false;
@@ -28600,6 +28720,23 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_follow_again_after_a_hand_scroll_from_the_line_they_left() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.lyrics_line_shown = Some(Some(3));
+        app.actions.push(Action::PauseLyricsFollow);
+        app.apply_actions(&ctx);
+        assert!(!app.lyrics_following);
+        assert!(app.lyrics_scrolled_at.is_some());
+        app.actions.push(Action::ResumeLyricsFollow);
+        app.apply_actions(&ctx);
+        assert!(app.lyrics_following);
+        assert_eq!(app.lyrics_scrolled_at, None);
+        assert_eq!(app.lyrics_line_shown, Some(Some(3)));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn closing_lyrics_leaves_fullscreen() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
@@ -29400,16 +29537,16 @@ mod tests {
             result: Ok(()),
         });
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_ACTIVE, false));
-        app.remote_polled_at = Instant::now() - Duration::from_millis(4_100);
+        app.remote_polled_at = Instant::now() - REMOTE_POLL_ACTIVE - Duration::from_millis(100);
         app.poll_remote_if_due();
         assert!(app.remote_poll_pending, "polled at the usual pace");
 
         app.remote_poll_pending = false;
-        app.remote_polled_at = Instant::now() - Duration::from_millis(4_100);
+        app.remote_polled_at = Instant::now() - Duration::from_secs(5);
         app.remote_command_at = Some(Instant::now() - REMOTE_COMMAND_WINDOW);
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
         app.poll_remote_if_due();
-        assert!(!app.remote_poll_pending, "back to 15s once the window ends");
+        assert!(!app.remote_poll_pending, "back to the slow pace once the window ends");
 
         app.handle_api(ApiResponse::Transferred {
             device_id: "phone".into(),
@@ -29448,7 +29585,7 @@ mod tests {
         app.remote = Some(song(175_000, now));
         assert_eq!(app.remote_poll_interval(), (Duration::from_secs(6), true));
 
-        let late = Instant::now() - Duration::from_secs(16);
+        let late = Instant::now() - REMOTE_POLL_MIN - Duration::from_secs(1);
         app.remote_polled_at = late;
         app.remote = Some(song(175_000, late));
         app.poll_remote_if_due();
@@ -29750,6 +29887,26 @@ mod tests {
             assert_eq!(app.remote_pushed_at, None);
             app.backend.shutdown();
         }
+    }
+
+    #[test]
+    fn the_media_controls_hear_of_a_position_that_jumped() {
+        let start = Instant::now();
+        let told = |playing, position_ms, after_ms| super::ToldPosition {
+            uri: "spotify:track:a".into(),
+            playing,
+            position_ms,
+            at: start + Duration::from_millis(after_ms),
+        };
+        let playing = told(true, 10_000, 0);
+        assert!(!playing.jumped_to(&told(true, 13_000, 3_000)));
+        assert!(!playing.jumped_to(&told(true, 12_700, 3_000)));
+        assert!(playing.jumped_to(&told(true, 60_000, 3_000)), "ahead");
+        assert!(playing.jumped_to(&told(true, 2_000, 3_000)), "back");
+        assert!(playing.jumped_to(&told(true, 11_000, 3_000)), "stalled");
+        let paused = told(false, 10_000, 0);
+        assert!(!paused.jumped_to(&told(false, 10_000, 3_000)));
+        assert!(paused.jumped_to(&told(false, 40_000, 3_000)));
     }
 
     /// A push left over from before signing out or going offline asks for

@@ -563,12 +563,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
-            right: 8,
-            top,
-            bottom: if expanded_art { 0 } else { 8 },
-        }));
+        .frame(
+            Frame::new()
+                .fill(super::glass(app, palette.panel))
+                .outer_margin(super::gap(app))
+                .corner_radius(super::rounding(app))
+                .inner_margin(Margin {
+                    left: 12,
+                    right: 8,
+                    top,
+                    bottom: if expanded_art { 0 } else { 8 },
+                }),
+        );
     let response = panel.show(ui, |ui| {
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
         if let Some(rect) = art_rect.filter(|_| !floating_art) {

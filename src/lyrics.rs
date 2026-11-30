@@ -16,6 +16,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
+mod timeline;
+
+pub use timeline::{Interlude, Spot, voice_span};
+
 const API: &str = "https://lrclib.net/api";
 /// Lyrics do not change; a cached answer is good for this long.
 const CACHE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -44,11 +48,33 @@ pub struct Query {
     pub duration_ms: u32,
 }
 
+/// One timed syllable of a line, from a source that times the words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Word {
+    pub text: String,
+    pub from_ms: u32,
+    pub to_ms: u32,
+    /// Written straight onto the next syllable, with no space between.
+    pub joined: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     /// When the line starts; `None` in lyrics that carry no timing.
     pub at_ms: Option<u32>,
+    /// When the line stops being sung, if the source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u32>,
     pub text: String,
+    /// The line's syllables with their own times, when the source has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
+    /// Background voices sung around the line, each with its own syllables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<Vec<Word>>,
+    /// Sung by the other voice of a duet, so shown on the other side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opposite: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +84,9 @@ pub struct Lyrics {
     pub synced: bool,
     /// The database knows there are no words.
     pub instrumental: bool,
+    /// Who the lyrics came from, as text with a link where one is owed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credit: Vec<(String, Option<String>)>,
 }
 
 impl Lyrics {
@@ -99,6 +128,7 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
             Some(Line {
                 at_ms,
                 text: text.to_string(),
+                ..Default::default()
             })
         })
         .collect();
@@ -109,7 +139,7 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
     Some(Lyrics {
         lines,
         synced,
-        instrumental: false,
+        ..Default::default()
     })
 }
 
@@ -358,7 +388,7 @@ impl Record {
                 return Some(Lyrics {
                     lines,
                     synced: true,
-                    instrumental: false,
+                    ..Default::default()
                 });
             }
         }
@@ -369,10 +399,10 @@ impl Record {
                 .map(|line| Line {
                     at_ms: None,
                     text: line.trim_end().to_string(),
+                    ..Default::default()
                 })
                 .collect(),
-            synced: false,
-            instrumental: false,
+            ..Default::default()
         })
     }
 }
@@ -656,7 +686,7 @@ pub fn from_text(text: &str) -> Option<Lyrics> {
         return Some(Lyrics {
             lines: timed,
             synced: true,
-            instrumental: false,
+            ..Default::default()
         });
     }
     Some(Lyrics {
@@ -666,10 +696,10 @@ pub fn from_text(text: &str) -> Option<Lyrics> {
             .map(|line| Line {
                 at_ms: None,
                 text: line.trim_end().to_string(),
+                ..Default::default()
             })
             .collect(),
-        synced: false,
-        instrumental: false,
+        ..Default::default()
     })
 }
 
@@ -695,6 +725,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
             lines.push(Line {
                 at_ms: Some(at_ms),
                 text: body.to_string(),
+                ..Default::default()
             });
         }
     }
@@ -723,6 +754,249 @@ fn leading_stamp(text: &str) -> Option<(u32, usize)> {
         None => 0,
     };
     Some((minutes * 60_000 + seconds * 1_000 + fraction_ms, close + 2))
+}
+
+// ---- Spicy Lyrics -------------------------------------------------------------
+
+const SPICY_API: &str = "https://api.spicylyrics.org/v1/lyrics";
+/// The key lives only in this variable of the person's own machine: never in
+/// the settings, the cache or the log, and never in a build handed to others.
+const SPICY_KEY_VARIABLE: &str = "SPICY_LYRICS_SECRET_KEY";
+/// Spicy Lyrics lets answers be kept for a limited time. An answer stored
+/// longer than this is fetched again, and one nobody asks for is deleted.
+const SPICY_KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// How a stored answer's file name starts. The number goes up when more of
+/// the answer is kept, so older files are fetched again.
+const SPICY_PREFIX: &str = "spicy3-";
+
+/// Spicy Lyrics' answer for a Spotify track, with each word's own time when
+/// the sync has them. `None` without a key, for a local file, when nobody has
+/// synced the track, and for any failure, so the next source takes over.
+pub async fn fetch_spicy(http: &reqwest::Client, cache_dir: &Path, uri: &str) -> Option<Lyrics> {
+    let key = std::env::var(SPICY_KEY_VARIABLE).ok()?;
+    let key = key.trim();
+    let id = uri
+        .strip_prefix("spotify:track:")
+        .filter(|_| !key.is_empty())?;
+    sweep_spicy(cache_dir);
+    let path = cache_dir.join(format!("{SPICY_PREFIX}{id}.json"));
+    if older_than(&path, SPICY_KEEP) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Some(cached) = cached(&path) {
+        return cached;
+    }
+    let response = http
+        .get(format!("{SPICY_API}/{id}"))
+        .bearer_auth(key)
+        .header("Accept", "application/json")
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| log::debug!("spicy lyrics unreachable: {}", error.without_url()))
+        .ok()?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        store(&path, &None);
+        return None;
+    }
+    if !status.is_success() {
+        // A busy service, a refused key or a limit: not a fact about the song.
+        log::debug!("spicy lyrics answered {status}");
+        return None;
+    }
+    let json: serde_json::Value = response.json().await.ok()?;
+    let found = from_spicy(&json);
+    store(&path, &found);
+    found
+}
+
+/// Deletes the stored Spicy Lyrics answers that outlived [`SPICY_KEEP`] or
+/// were stored in an older format, once per run.
+fn sweep_spicy(cache_dir: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Ok(entries) = std::fs::read_dir(cache_dir) else {
+            return;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let current = name.starts_with(SPICY_PREFIX);
+            let outdated = !current && name.starts_with("spicy") && name.ends_with(".json");
+            if outdated || (current && older_than(&path, SPICY_KEEP)) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    });
+}
+
+/// Parses a Spicy Lyrics answer: syllable-timed lyrics keep their syllables
+/// and background voices, line-timed ones become timed lines, and plain ones
+/// plain lines. Timed lines keep their end and their side of a duet.
+pub fn from_spicy(json: &serde_json::Value) -> Option<Lyrics> {
+    let body = json.get("Body").unwrap_or(json);
+    let field = |name: &str| body.get(name).or_else(|| json.get(name));
+    let ms = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(serde_json::Value::as_f64)
+            .map(|seconds| (seconds * 1000.0).round().max(0.0) as u32)
+    };
+    let text_of = |value: &serde_json::Value| {
+        value
+            .get("Text")
+            .and_then(serde_json::Value::as_str)
+            .map(|text| text.trim().to_string())
+    };
+    let opposite = |vocal: &serde_json::Value| {
+        vocal
+            .get("OppositeAligned")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let syllables = |voice: &serde_json::Value| -> Vec<Word> {
+        voice
+            .get("Syllables")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|syllable| {
+                let raw = syllable.get("Text")?.as_str()?;
+                let text = raw.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                let part = syllable
+                    .get("IsPartOfWord")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                Some(Word {
+                    text: text.to_string(),
+                    from_ms: ms(syllable.get("StartTime"))?,
+                    to_ms: ms(syllable.get("EndTime"))?,
+                    joined: part && !raw.ends_with(char::is_whitespace),
+                })
+            })
+            .collect()
+    };
+    let kind = field("Type")?.as_str()?;
+    let mut lines: Vec<Line> = match kind {
+        "Syllable" => field("Content")?
+            .as_array()?
+            .iter()
+            .filter_map(|vocal| {
+                let lead = vocal.get("Lead")?;
+                let words = syllables(lead);
+                let at_ms = words.first()?.from_ms;
+                let end_ms = words
+                    .iter()
+                    .map(|word| word.to_ms)
+                    .chain(ms(lead.get("EndTime")))
+                    .max()
+                    .filter(|end| *end > at_ms);
+                let mut text = String::new();
+                for word in &words {
+                    text.push_str(&word.text);
+                    if !word.joined {
+                        text.push(' ');
+                    }
+                }
+                let background = vocal
+                    .get("Background")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(&syllables)
+                    .filter(|voice| !voice.is_empty())
+                    .collect();
+                Some(Line {
+                    at_ms: Some(at_ms),
+                    end_ms,
+                    text: text.trim_end().to_string(),
+                    words,
+                    background,
+                    opposite: opposite(vocal),
+                })
+            })
+            .collect(),
+        "Line" => field("Content")?
+            .as_array()?
+            .iter()
+            .filter_map(|vocal| {
+                let text = text_of(vocal).filter(|text| !text.is_empty())?;
+                let at_ms = ms(vocal.get("StartTime"))?;
+                Some(Line {
+                    at_ms: Some(at_ms),
+                    end_ms: ms(vocal.get("EndTime")).filter(|end| *end > at_ms),
+                    text,
+                    opposite: opposite(vocal),
+                    ..Default::default()
+                })
+            })
+            .collect(),
+        "Static" => field("Lines")?
+            .as_array()?
+            .iter()
+            .filter_map(|line| text_of(line))
+            .map(|text| Line {
+                at_ms: None,
+                text,
+                ..Default::default()
+            })
+            .collect(),
+        _ => return None,
+    };
+    if lines.is_empty() {
+        return None;
+    }
+    let synced = kind != "Static";
+    if synced {
+        // The panel follows the song by binary search: lines must be in order.
+        lines.sort_by_key(|line| line.at_ms);
+    }
+    Some(Lyrics {
+        lines,
+        synced,
+        credit: spicy_credit(&field),
+        ..Default::default()
+    })
+}
+
+/// The provider that answered, named as its terms require, with the uploader
+/// and maker linked when the sync is the community's. Only `https` links are
+/// kept, since the person can click them.
+fn spicy_credit<'a>(
+    field: &impl Fn(&str) -> Option<&'a serde_json::Value>,
+) -> Vec<(String, Option<String>)> {
+    let name = |value: &serde_json::Value| {
+        value
+            .get("username")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("?")
+            .to_string()
+    };
+    match field("source").and_then(serde_json::Value::as_str) {
+        Some("spicy_lyrics") => {
+            let mut credit = vec![("Lyrics: Spicy Lyrics".to_string(), None)];
+            for (label, role) in [("uploaded by", "Uploader"), ("made by", "Maker")] {
+                if let Some(person) = field("UploadAttribution").and_then(|a| a.get(role)) {
+                    let url = person
+                        .get("url")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|url| url.starts_with("https://"))
+                        .map(str::to_string);
+                    credit.push((format!(" · {label} "), None));
+                    credit.push((name(person), url));
+                }
+            }
+            credit
+        }
+        Some("apple_music") => vec![("Lyrics: Apple Music".to_string(), None)],
+        Some("spotify") => vec![("Lyrics: Spotify".to_string(), None)],
+        _ => vec![("Lyrics: source unknown".to_string(), None)],
+    }
 }
 
 // ---- cache ------------------------------------------------------------------
@@ -1062,7 +1336,7 @@ mod tests {
         let lyrics = Lyrics {
             lines: parse_lrc("[00:05]a\n[00:10]b\n[00:15]c"),
             synced: true,
-            instrumental: false,
+            ..Default::default()
         };
         assert_eq!(lyrics.active_line(0), None);
         assert_eq!(lyrics.active_line(5_000), Some(0));
@@ -1070,10 +1344,69 @@ mod tests {
         assert_eq!(lyrics.active_line(99_000), Some(2));
         let plain = Lyrics {
             lines: vec![Line::default()],
-            synced: false,
-            instrumental: false,
+            ..Default::default()
         };
         assert_eq!(plain.active_line(5_000), None);
+    }
+
+    #[test]
+    fn spicy_syllables_keep_their_times_and_credit() {
+        let json = serde_json::json!({
+            "Status": 200,
+            "Type": "Syllable",
+            "Body": {
+                "Type": "Syllable",
+                "source": "spicy_lyrics",
+                "UploadAttribution": {
+                    "Uploader": {"username": "up", "url": "https://example.com/u"},
+                    "Maker": {"username": "mk", "url": "javascript:alert(1)"}
+                },
+                "Content": [
+                    {"Type": "Vocal", "Lead": {"Syllables": [
+                        {"Text": "be", "StartTime": 1.0, "EndTime": 1.25, "IsPartOfWord": true},
+                        {"Text": "yond", "StartTime": 1.25, "EndTime": 1.5, "IsPartOfWord": false}
+                    ]}}
+                ]
+            }
+        });
+        let lyrics = from_spicy(&json).unwrap();
+        assert!(lyrics.synced);
+        assert_eq!(lyrics.lines[0].text, "beyond");
+        assert_eq!(lyrics.lines[0].at_ms, Some(1_000));
+        assert_eq!(lyrics.lines[0].words[1].to_ms, 1_500);
+        assert!(lyrics.lines[0].words[0].joined);
+        let links: Vec<_> = lyrics
+            .credit
+            .iter()
+            .filter_map(|(_, url)| url.as_deref())
+            .collect();
+        assert_eq!(links, ["https://example.com/u"]);
+        assert!(
+            from_spicy(&serde_json::json!({"Body": {"Type": "Static", "Lines": []}})).is_none()
+        );
+    }
+
+    #[test]
+    fn spicy_keeps_ends_background_voices_and_duet_sides() {
+        let json = serde_json::json!({"Body": {"Type": "Syllable", "Content": [
+            {"Type": "Vocal", "OppositeAligned": true,
+             "Lead": {"StartTime": 1.0, "EndTime": 2.5, "Syllables": [
+                 {"Text": "hey", "StartTime": 1.0, "EndTime": 2.0}
+             ]},
+             "Background": [{"StartTime": 2.0, "EndTime": 3.0, "Syllables": [
+                 {"Text": "(hey)", "StartTime": 2.0, "EndTime": 3.0}
+             ]}]}
+        ]}});
+        let line = &from_spicy(&json).unwrap().lines[0];
+        assert_eq!(line.end_ms, Some(2_500));
+        assert!(line.opposite);
+        assert_eq!(line.background[0][0].text, "(hey)");
+        let json = serde_json::json!({"Body": {"Type": "Line", "Content": [
+            {"Type": "Vocal", "Text": "hi", "StartTime": 4.0, "EndTime": 6.0}
+        ]}});
+        let line = &from_spicy(&json).unwrap().lines[0];
+        assert_eq!(line.end_ms, Some(6_000));
+        assert!(!line.opposite);
     }
 
     #[test]

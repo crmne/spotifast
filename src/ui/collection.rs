@@ -2643,7 +2643,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// `1,234 songs` in a playlist, album or Liked Songs byline.
-fn song_count(locale: Locale, count: u32) -> String {
+pub(super) fn song_count(locale: Locale, count: u32) -> String {
     ngettext(
         locale,
         // Translators: {count} is a number of songs.

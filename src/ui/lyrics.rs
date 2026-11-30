@@ -4,32 +4,104 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, 
 
 use crate::app::App;
 use crate::i18n::{gettext, pgettext};
+use crate::lyrics::Spot;
 use crate::model::{Action, Loadable};
 use crate::theme::{self, Icon};
 
+use super::lyric_dots;
+use super::lyric_glow;
+use super::lyric_motion::{self, Motion, Placement};
 use super::widgets;
 
-const LINE_SIZE: f32 = 19.0;
-const LINE_GAP: f32 = 10.0;
+const LINE_SIZE: f32 = 27.0;
+const LINE_GAP: f32 = 16.0;
 /// Where the line being sung sits, as a fraction of the visible lyrics from
 /// the top: high up, so the lines to come fill most of the view.
 const SUNG_LINE_AT: f32 = 0.2;
+/// Where the line being sung sits in the side panel, as a share of the way
+/// down it: the middle, as in Spicy Lyrics.
+const PANEL_SUNG_AT: f32 = 0.5;
 
 /// How much bigger the line being sung is in full screen.
 const SUNG_LINE_GROWTH: f32 = 1.15;
 
-/// Scrolls so the middle of `line` sits `SUNG_LINE_AT` of the way down the
-/// visible lyrics.
-fn show_sung_line(ui: &egui::Ui, line: Rect, animation: Option<egui::style::ScrollAnimation>) {
-    let above = (ui.clip_rect().height() * SUNG_LINE_AT - line.height() / 2.0).max(0.0);
+/// Scrolls so the middle of `line` sits `at` of the way down the visible
+/// lyrics.
+fn show_sung_line(
+    ui: &egui::Ui,
+    line: Rect,
+    at: f32,
+    animation: Option<egui::style::ScrollAnimation>,
+) {
+    let above = (ui.clip_rect().height() * at - line.height() / 2.0).max(0.0);
     let target = Rect::from_min_max(pos2(line.left(), line.top() - above), line.max);
     match animation {
         Some(animation) => ui.scroll_to_rect_animation(target, Some(Align::Min), animation),
         None => ui.scroll_to_rect(target, Some(Align::Min)),
     }
 }
-/// How long a line takes to light up or fade.
+/// How long the lyrics are left alone after a scroll by hand before they may
+/// follow the song again, as in Spicy Lyrics.
+const FOLLOW_AGAIN_SECONDS: f64 = 0.75;
+/// How much of the line being sung has to show for that, in points.
+const FOLLOW_AGAIN_SHOWING: f32 = 5.0;
+
+/// Takes up following again after a scroll by hand, once the lyrics have been
+/// left alone for a moment and some of `line`, the one being sung, is in view.
+/// A reader who is further off keeps their place until the song gets there.
+fn follow_again(app: &mut App, ui: &egui::Ui, line: Rect) {
+    if app.lyrics_following {
+        return;
+    }
+    let Some(scrolled_at) = app.lyrics_scrolled_at else {
+        return;
+    };
+    let (now, holding) = ui.input(|input| (input.time, input.pointer.primary_down()));
+    let wait = scrolled_at + FOLLOW_AGAIN_SECONDS - now;
+    if wait > 0.0 {
+        // A paused song draws nothing new by itself, so ask for the frame.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        return;
+    }
+    let view = ui.clip_rect();
+    let showing = line.bottom().min(view.bottom()) - line.top().max(view.top());
+    if !holding && showing >= FOLLOW_AGAIN_SHOWING {
+        app.actions.push(Action::ResumeLyricsFollow);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// How long a line takes to light up when it starts being sung.
 const LIGHT_UP_SECONDS: f32 = 0.22;
+/// How long a line that has been sung takes to let its light go: slowly, so
+/// it lingers while the next one starts instead of snapping dim.
+const LIGHT_DOWN_SECONDS: f32 = 0.8;
+/// How long the panel takes to move to the next line.
+const LINE_SCROLL_SECONDS: f32 = 0.6;
+/// A timed syllable lights up over at least this long, so a short one does
+/// not flick on; longer is softer.
+const MIN_LIGHT_MS: f32 = 320.0;
+/// It starts this much before the syllable is sung, so the light arrives
+/// with the voice rather than after it.
+const LIGHT_LEAD_MS: f32 = 60.0;
+
+/// How long a line takes to settle to its place in the fall-off.
+const FADE_SECONDS: f32 = 0.6;
+
+/// How long a unit of weight (about one syllable) takes to sing at an
+/// ordinary pace, to tell a line sung to its end from one followed by a
+/// pause.
+const NATURAL_MS_PER_WEIGHT: f32 = 330.0;
+
+/// A line whose gap to the next is longer than this many times its natural
+/// time is taken as followed by a pause, and its words light up at the
+/// natural pace.
+const PAUSE_FACTOR: f32 = 1.5;
+
+/// How much of a gap the words of a line that fills it light up in, so the
+/// last one is lit a little before the next line starts.
+const FILLED_GAP: f32 = 0.92;
 
 fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -77,6 +149,833 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
     shape.galley
 }
 
+/// How the cover is made into the backdrop under the lyrics: softer, more
+/// vivid and a little darker than the one behind the window, as in Spicy
+/// Lyrics.
+const PANEL_LOOK: crate::images::BackdropLook = crate::images::BackdropLook {
+    blur: 16.0,
+    saturation: 1.7,
+    contrast: 1.15,
+    brightness: 0.75,
+};
+/// How much of the plate that backdrop covers, from 0 to 1; 0 turns it off.
+const PANEL_BACKGROUND_ALPHA: f32 = 0.92;
+/// The layers of the backdrop, each the cover turning and drifting at its
+/// own pace, the upper ones fainter: how fast it turns (radians a second,
+/// negative the other way), how much larger than the panel it is drawn so it
+/// has room to move, how far it drifts, where its drift starts, and how much
+/// of the backdrop's opacity it has.
+const PANEL_BACKGROUND_LAYERS: [(f32, f32, f32, f32, f32); 2] = [
+    (0.16, 1.5, 0.07, 0.0, 1.0),
+    (-0.11, 2.0, 0.08, 2.0, 0.55),
+];
+/// How much of the panel's height is left empty above the first line, so
+/// the song starts without a wide blank.
+const PANEL_TOP_ROOM: f32 = 0.26;
+
+/// The backdrop under the lyrics: the playing song's cover, blurred and
+/// vivid, slowly turning, filling the plate `plate` with corners `radius`
+/// wide. A new cover comes up over the old one.
+fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
+    if PANEL_BACKGROUND_ALPHA <= 0.0 || !app.palette.dark {
+        return;
+    }
+    let art = app
+        .now_playing()
+        .and_then(|now| now.art_small.or(now.art_url));
+    let art = super::steady_art(ui, "lyrics", art);
+    let Some(texture) = app
+        .lyrics_backdrop
+        .texture_with(ui.ctx(), app.backend.art(), art.as_deref(), PANEL_LOOK)
+        .cloned()
+    else {
+        return;
+    };
+    let (from, to, progress) = super::fade_between(ui, "lyrics", texture);
+    let time = ui.input(|input| input.time) as f32;
+    let painter = ui.painter().with_clip_rect(plate.expand(1.0));
+    let alpha = PANEL_BACKGROUND_ALPHA.clamp(0.0, 1.0);
+    let covers = from.into_iter().map(|from| (from, 1.0)).chain([(to, progress)]);
+    for (cover, opacity) in covers {
+        for (turn, zoom, drift, phase, share) in PANEL_BACKGROUND_LAYERS {
+            paint_background(
+                &painter,
+                plate,
+                radius,
+                cover.id(),
+                (time, turn, zoom, drift, phase),
+                Color32::WHITE.gamma_multiply(alpha * opacity * share),
+            );
+        }
+    }
+    // It keeps moving, so the panel redraws while it is open.
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+/// A rounded rectangle filled with a square picture that covers it, turned
+/// by an angle that follows `time`. The shape is a fan of triangles from its
+/// middle, and each point takes its colour from where it falls on the turned
+/// picture.
+fn paint_background(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    texture: egui::TextureId,
+    (time, turn, zoom, drift, phase): (f32, f32, f32, f32, f32),
+    tint: Color32,
+) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let radius = radius.clamp(0.0, rect.width().min(rect.height()) / 2.0);
+    let mut outline = Vec::new();
+    for (corner, start) in [
+        (pos2(rect.right() - radius, rect.top() + radius), -FRAC_PI_2),
+        (pos2(rect.right() - radius, rect.bottom() - radius), 0.0),
+        (pos2(rect.left() + radius, rect.bottom() - radius), FRAC_PI_2),
+        (pos2(rect.left() + radius, rect.top() + radius), PI),
+    ] {
+        for step in 0..=6 {
+            let angle = start + FRAC_PI_2 * step as f32 / 6.0;
+            outline.push(corner + vec2(angle.cos(), angle.sin()) * radius);
+        }
+    }
+    let centre = rect.center();
+    let side = rect.width().max(rect.height()) * zoom;
+    let (sin, cos) = (time * turn).sin_cos();
+    // The picture also wanders a little, in a loop that does not repeat.
+    let shift = vec2((time * 0.21 + phase).sin(), (time * 0.17 + phase).cos()) * drift;
+    let uv = |point: egui::Pos2| {
+        let away = (point - centre) / side;
+        pos2(
+            0.5 + away.x * cos - away.y * sin + shift.x,
+            0.5 + away.x * sin + away.y * cos + shift.y,
+        )
+    };
+    let vertex = |pos: egui::Pos2| egui::epaint::Vertex {
+        pos,
+        uv: uv(pos),
+        color: tint,
+    };
+    let mut mesh = egui::epaint::Mesh::with_texture(texture);
+    mesh.vertices.push(vertex(centre));
+    mesh.vertices.extend(outline.iter().map(|point| vertex(*point)));
+    let count = outline.len() as u32;
+    for index in 0..count {
+        mesh.indices
+            .extend([0, 1 + index, 1 + (index + 1) % count]);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// How tall the row of an interlude's dots is.
+const DOTS_HEIGHT: f32 = 34.0;
+/// A full dot's radius, and the space from one dot's centre to the next, as
+/// shares of the lyrics' font size.
+const DOT_RADIUS: f32 = 0.22;
+const DOT_SPACING: f32 = 0.72;
+
+/// The row of dots of an interlude, as laid out this frame.
+struct DotsRow {
+    /// Where the row is once open, for the view to scroll to.
+    place: Rect,
+    /// The height it has yet to lose after its wait, which the lines below
+    /// will move up by.
+    closing: f32,
+}
+
+/// The three dots shown while nobody sings, as in Spicy Lyrics, in a row
+/// that opens for the wait and closes after it, at the `right` edge when the
+/// other voice of a duet comes next. `id` keeps the dots' springs from one
+/// frame to the next. `None` outside the wait.
+fn interlude_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    id: egui::Id,
+    wait: crate::lyrics::Interlude,
+    position_ms: u32,
+    right: bool,
+) -> Option<DotsRow> {
+    let Some(open) = wait.openness(position_ms) else {
+        ui.data_mut(|data| data.remove::<lyric_dots::Dots>(id));
+        return None;
+    };
+    let waiting = wait.contains(position_ms);
+    // With less motion asked for, the row opens and closes at once and the
+    // dots only fill.
+    let still = crate::motion::reduced(ui.ctx());
+    let open = match still {
+        true if waiting => 1.0,
+        true => 0.0,
+        false => open,
+    };
+    let full = DOTS_HEIGHT + LINE_GAP;
+    // The row's height is all the room it takes, so none of it is left to
+    // jump away when it goes.
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), full * open), Sense::hover());
+    ui.spacing_mut().item_spacing.y = gap;
+    let place = Rect::from_min_size(rect.min, vec2(rect.width(), DOTS_HEIGHT));
+    let row = DotsRow {
+        place,
+        closing: if waiting { 0.0 } else { full * open },
+    };
+    if !waiting {
+        return Some(row);
+    }
+    let (from, to) = (wait.from_ms, wait.to_ms);
+    let targets = lyric_dots::targets(position_ms, from, to);
+    let (poses, (size, fade)) = if still {
+        (targets, (1.0, 1.0))
+    } else {
+        // The time since the last frame, however long ago that was.
+        let dt = ui.input(|input| input.unstable_dt);
+        let mut dots = ui
+            .data(|data| data.get_temp::<lyric_dots::Dots>(id))
+            .unwrap_or_else(lyric_dots::Dots::waiting);
+        let poses = dots.follow(targets, dt);
+        ui.data_mut(|data| data.insert_temp(id, dots));
+        (poses, lyric_dots::group(position_ms, from, to))
+    };
+    if size > 0.01 {
+        paint_dots(ui.painter(), palette, place, right, poses, size, fade);
+    }
+    Some(row)
+}
+
+/// Draws the three dots at one side of `place`, the group `size` times its
+/// full size about its middle.
+fn paint_dots(
+    painter: &egui::Painter,
+    palette: &theme::Palette,
+    place: Rect,
+    right: bool,
+    poses: [lyric_dots::Pose; 3],
+    size: f32,
+    fade: f32,
+) {
+    let radius = LINE_SIZE * DOT_RADIUS;
+    let spacing = LINE_SIZE * DOT_SPACING;
+    let from_edge = 4.0 + spacing + radius;
+    let x = if right {
+        place.right() - from_edge
+    } else {
+        place.left() + from_edge
+    };
+    let middle = pos2(x, place.center().y);
+    for (index, pose) in poses.into_iter().enumerate() {
+        let away = vec2((index as f32 - 1.0) * spacing, pose.lift * LINE_SIZE);
+        painter.circle_filled(
+            middle + away * size,
+            radius * pose.scale * size,
+            palette.text.gamma_multiply(0.85 * pose.opacity * fade),
+        );
+    }
+}
+
+/// How visible a line is by where it sits from what is being sung: the lines
+/// to come, from `started` on, stay readable and fall away with distance; the
+/// ones sung fall away faster, counted back from `reference`. A line being
+/// sung returns the part of it still to be sung, which its words light up
+/// from.
+fn line_opacity(index: usize, sung: bool, started: usize, reference: usize, synced: bool) -> f32 {
+    if !synced {
+        return 0.75;
+    }
+    // The lines to come stay readable but well below the white of what is
+    // sung, and so does the part of the line still to be sung.
+    if sung {
+        UNSUNG_PART
+    } else if index >= started {
+        (UPCOMING_NEXT - 0.08 * (index - started) as f32).max(UPCOMING_LEAST)
+    } else {
+        (SUNG_NEXT - 0.07 * reference.saturating_sub(index + 1) as f32).max(0.08)
+    }
+}
+
+/// How bright, from 0 to 1, the line after the one being sung is, and how
+/// low the lines further on fall.
+const UPCOMING_NEXT: f32 = 0.46;
+const UPCOMING_LEAST: f32 = 0.14;
+/// The part of the line being sung that has not been sung yet.
+const UNSUNG_PART: f32 = 0.30;
+/// The line just before the one being sung, once it has faded.
+const SUNG_NEXT: f32 = 0.30;
+
+/// A background voice's size next to the line's, how bright its sung words
+/// get, and how much dimmer its other words are than the line's.
+const BACKGROUND_SIZE: f32 = 0.75;
+const BACKGROUND_LIT: f32 = 0.72;
+const BACKGROUND_DIM: f32 = 0.85;
+/// How much of the width the two voices of a duet leave free on the far side.
+const DUET_INSET: f32 = 0.15;
+
+/// Where across the panel a line goes: the width it leaves free, and whether
+/// it hugs the right edge, as the other voice of a duet does.
+#[derive(Clone, Copy, Default)]
+struct Side {
+    inset: f32,
+    right: bool,
+}
+
+/// How long after its end a syllable is still moving: by then its springs have
+/// come to rest.
+const SETTLE_MS: f32 = 1_800.0;
+/// How strong the light around the words being sung is: 1 as in Spicy Lyrics,
+/// 0 turns it off.
+const GLOW_STRENGTH: f32 = 1.0;
+/// How opaque a syllable's light is when its glow is 1, and how far it
+/// spreads, as a share of the font size.
+const WORD_GLOW: f32 = 0.35;
+const WORD_GLOW_SPREAD: f32 = 0.075;
+/// The same for each letter of a held syllable, which shines far more.
+const LETTER_GLOW: f32 = 1.85;
+const LETTER_GLOW_SPREAD: f32 = 0.2;
+/// A light fainter than this is not drawn.
+const FAINTEST_GLOW: f32 = 0.02;
+/// The soft edge of the fill inside a letter of a held syllable, as a share of
+/// the font size.
+const LETTER_FEATHER: f32 = 0.15;
+
+/// How far through its words the line being sung is, by the clock: the
+/// lyrics carry a time for each line, not for each word. Not used while the
+/// lines are lit whole.
+#[allow(dead_code)]
+fn line_progress(lyrics: &crate::lyrics::Lyrics, index: usize, position_ms: u32) -> f32 {
+    let Some(at) = lyrics.lines[index].at_ms else {
+        return 0.0;
+    };
+    let until = lyrics
+        .lines
+        .get(index + 1)
+        .and_then(|next| next.at_ms)
+        .unwrap_or(at + 4_000);
+    let gap = until.saturating_sub(at).max(1) as f32;
+    // A line that fills its gap is sung across all of it; one followed by a
+    // pause is sung at an ordinary pace and then waits.
+    let natural = lyric_units(&lyrics.lines[index].text)
+        .iter()
+        .map(|unit| unit.weight)
+        .sum::<f32>()
+        .max(1.0)
+        * NATURAL_MS_PER_WEIGHT;
+    let sung = if gap <= natural * PAUSE_FACTOR {
+        gap * FILLED_GAP
+    } else {
+        natural * 1.25
+    };
+    (position_ms.saturating_sub(at) as f32 / sung).clamp(0.0, 1.0)
+}
+
+/// The position the lyrics follow: the song's, moved by the setting.
+fn lyric_position(app: &App, position_ms: u32) -> u32 {
+    (i64::from(position_ms) + i64::from(app.settings.lyrics_offset_ms)).clamp(0, i64::from(u32::MAX))
+        as u32
+}
+
+/// A piece of a line that lights up as one: a word, or one character of a
+/// script written without spaces.
+struct Unit {
+    text: String,
+    space_after: bool,
+    /// How long it takes to sing next to the others: about one for a
+    /// syllable.
+    weight: f32,
+    /// When it is sung, in the song's milliseconds, if the source times it.
+    span: Option<(u32, u32)>,
+    /// Stuck to the next unit: a line does not break between them.
+    glue: bool,
+}
+
+/// The weight of one character of a script written without spaces: a small
+/// kana or a mark is sung with the one before it, and punctuation barely
+/// takes time.
+fn wide_weight(c: char) -> f32 {
+    match c {
+        'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゎ' | 'ャ' | 'ュ' | 'ョ' | 'ァ'
+        | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ヮ' => 0.4,
+        'っ' | 'ッ' => 0.6,
+        '、' | '。' | '，' | '．' | '！' | '？' | '・' | '「' | '」' | '『' | '』' | '（' | '）' => 0.2,
+        _ => 1.0,
+    }
+}
+
+/// The weight of a word: its syllables, counted as groups of vowels.
+fn word_weight(word: &str) -> f32 {
+    let mut groups = 0;
+    let mut in_group = false;
+    for c in word.chars() {
+        let vowel = matches!(
+            c.to_lowercase().next().unwrap_or(c),
+            'a' | 'e' | 'i' | 'o' | 'u' | 'y'
+                | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'è' | 'é' | 'ê' | 'ë' | 'ì' | 'í' | 'î'
+                | 'ï' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ù' | 'ú' | 'û' | 'ü' | 'ý' | 'ÿ'
+                | 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я'
+        );
+        if vowel && !in_group {
+            groups += 1;
+        }
+        in_group = vowel;
+    }
+    if groups == 0 {
+        // No vowels: a word of consonants, a number or a mark.
+        if word.chars().any(char::is_alphanumeric) { 1.0 } else { 0.2 }
+    } else {
+        groups as f32
+    }
+}
+
+/// Whether `c` is written without spaces between words, so each character
+/// is its own unit.
+fn is_wide(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xFF00..=0xFFEF
+    )
+}
+
+fn lyric_units(text: &str) -> Vec<Unit> {
+    fn push(units: &mut Vec<Unit>, word: &mut String, space_after: bool) {
+        if !word.is_empty() {
+            let weight = if word.chars().count() == 1 && word.chars().all(is_wide) {
+                word.chars().next().map_or(1.0, wide_weight)
+            } else {
+                word_weight(word)
+            };
+            units.push(Unit {
+                text: std::mem::take(word),
+                space_after,
+                weight,
+                span: None,
+                glue: false,
+            });
+        } else if space_after && let Some(last) = units.last_mut() {
+            last.space_after = true;
+        }
+    }
+    let mut units = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_whitespace() {
+            push(&mut units, &mut word, true);
+        } else if is_wide(c) {
+            push(&mut units, &mut word, false);
+            word.push(c);
+            push(&mut units, &mut word, false);
+        } else if matches!(c, '-' | '\u{2010}' | '\u{2013}' | '\u{2014}') {
+            // A line may break after a hyphen or a dash, and each part of
+            // "oh-oh-oh" lights up on its own.
+            word.push(c);
+            push(&mut units, &mut word, false);
+        } else {
+            word.push(c);
+        }
+    }
+    push(&mut units, &mut word, false);
+    units
+}
+
+/// One line of words laid out by hand, so each word can take its own colour:
+/// `base` for the words still to come, `lit` for the ones sung, and the one
+/// being sung between. `progress` is how much of the line is sung and `glow`
+/// how much the line is the one being sung at all. With `timed`, the
+/// syllables and the song's position, each syllable lights up at its own time
+/// instead of by the line's `progress`.
+#[allow(clippy::too_many_arguments)]
+fn flow_line(
+    ui: &mut egui::Ui,
+    text: &str,
+    font: egui::FontId,
+    base: Color32,
+    lit: Color32,
+    glow: f32,
+    progress: f32,
+    timed: Option<(&[crate::lyrics::Word], u32)>,
+    side: Side,
+    salt: egui::Id,
+    sense: Sense,
+) -> egui::Response {
+    let full = ui.available_width();
+    let width = (full - side.inset).max(0.0);
+    let source: Vec<Unit> = match timed {
+        Some((words, _)) if !words.is_empty() => words
+            .iter()
+            .map(|word| Unit {
+                text: word.text.clone(),
+                space_after: !word.joined,
+                weight: 1.0,
+                span: Some((word.from_ms, word.to_ms)),
+                glue: word.joined,
+            })
+            .collect(),
+        _ => lyric_units(text),
+    };
+    let units = {
+        let measure = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
+                .size()
+                .x
+        };
+        let mut fitted = Vec::new();
+        for unit in source {
+            let wide = measure(&unit.text);
+            // A panel too narrow to say anything about (not laid out yet)
+            // cuts nothing: the words stay whole.
+            if wide <= width || width < 60.0 {
+                fitted.push(unit);
+                continue;
+            }
+            // A word wider than the line, like a long "wooooah", is cut
+            // into pieces that fit rather than running off the panel.
+            let chars: Vec<char> = unit.text.chars().collect();
+            let pieces = (wide / (width * 0.92)).ceil().max(2.0) as usize;
+            let each = chars.len().div_ceil(pieces).max(1);
+            let count = chars.chunks(each).count();
+            for (index, chunk) in chars.chunks(each).enumerate() {
+                fitted.push(Unit {
+                    text: chunk.iter().collect(),
+                    space_after: unit.space_after && index + 1 == count,
+                    weight: unit.weight / count as f32,
+                    span: unit.span,
+                    glue: false,
+                });
+            }
+        }
+        fitted
+    };
+    let galleys: Vec<_> = units
+        .iter()
+        .map(|unit| {
+            ui.painter()
+                .layout_no_wrap(unit.text.clone(), font.clone(), Color32::PLACEHOLDER)
+        })
+        .collect();
+    let space = ui
+        .painter()
+        .layout_no_wrap(" ".to_owned(), font.clone(), Color32::PLACEHOLDER)
+        .size()
+        .x;
+    let line_height = galleys
+        .iter()
+        .map(|galley| galley.size().y)
+        .fold(font.size * 1.2, f32::max);
+    // A word cut into syllables moves to the next row whole.
+    let widths: Vec<f32> = galleys.iter().map(|galley| galley.size().x).collect();
+    let mut run = widths.clone();
+    for index in (0..units.len().saturating_sub(1)).rev() {
+        if units[index].glue {
+            run[index] += run[index + 1];
+        }
+    }
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    let mut places = Vec::with_capacity(units.len());
+    for (index, unit) in units.iter().enumerate() {
+        let starts_word = index == 0 || !units[index - 1].glue;
+        if starts_word && x > 0.0 && x + run[index] > width {
+            x = 0.0;
+            y += line_height * 1.1;
+        }
+        places.push(vec2(x, y));
+        x += widths[index] + if unit.space_after { space } else { 0.0 };
+    }
+    if side.right {
+        // Each row ends at the right edge.
+        let mut start = 0;
+        while start < places.len() {
+            let row = places[start].y;
+            let end = places[start..]
+                .iter()
+                .position(|place| place.y != row)
+                .map_or(places.len(), |count| start + count);
+            let spare = (width - places[end - 1].x - widths[end - 1]).max(0.0);
+            for place in &mut places[start..end] {
+                place.x += spare;
+            }
+            start = end;
+        }
+    }
+    let offset = vec2(if side.right { side.inset } else { 0.0 }, 0.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(full, y + line_height), sense);
+    if ui.is_rect_visible(rect) {
+        let total = units.iter().map(|unit| unit.weight).sum::<f32>().max(0.01);
+        let mut done = 0.0;
+        let dt = ui.input(|input| input.stable_dt);
+        for (unit_index, ((unit, galley), place)) in
+            units.iter().zip(galleys).zip(places).enumerate()
+        {
+            let from = done / total;
+            done += unit.weight;
+            let to = done / total;
+            let at = rect.min + offset + place;
+            // A timed syllable fills from left to right as it is sung, with a
+            // soft edge; the others light up all at once, one after another.
+            if let (Some((begin, end)), Some((_, position))) = (unit.span, timed) {
+                let length = (end.saturating_sub(begin) as f32 + LIGHT_LEAD_MS).max(MIN_LIGHT_MS);
+                let elapsed = position as f32 - (begin as f32 - LIGHT_LEAD_MS);
+                let wipe = (elapsed / length).clamp(0.0, 1.0);
+                let lit = blend(base, lit, glow);
+                let held = end.saturating_sub(begin) >= lyric_motion::HELD_MS;
+                let id = salt.with(unit_index);
+                // A syllable that is being sung, and a moment either side of
+                // it, is carried by springs; the rest stay put, waiting small
+                // or sung at full size.
+                let settled = elapsed >= length + SETTLE_MS;
+                let moving = elapsed > -150.0 && !settled;
+                let target = lyric_motion::word_target(wipe);
+                let pose = if moving {
+                    let mut motion: Motion = ui
+                        .data(|data| data.get_temp(id))
+                        .unwrap_or_else(|| Motion::resting(lyric_motion::word_target(0.0)));
+                    let pose = motion.follow(target, dt);
+                    ui.data_mut(|data| data.insert_temp(id, motion));
+                    pose
+                } else {
+                    // Seeking back starts from rest again.
+                    ui.data_mut(|data| data.remove::<Motion>(id));
+                    target
+                };
+                // Only the line being sung shines.
+                let shine = glow * GLOW_STRENGTH;
+                let size = galley.size();
+                let joined_before = unit_index > 0 && units[unit_index - 1].glue;
+                let anchor = lyric_motion::anchor(joined_before, unit.glue);
+                let word = Placement::around((size.x * anchor, size.y * 0.5), pose, font.size);
+                if held && !settled {
+                    // A held note: each letter swells and rises in its turn,
+                    // on its own springs, inside the movement of the whole.
+                    let letters = id.with("letters");
+                    let mut springs: Vec<Motion> = ui
+                        .data(|data| data.get_temp(letters))
+                        .filter(|_| moving)
+                        .unwrap_or_default();
+                    paint_letters(
+                        ui.painter(),
+                        at,
+                        (&unit.text, &galley),
+                        &font,
+                        (base, lit),
+                        (wipe, word, shine),
+                        (&mut springs, if moving { dt } else { 0.0 }),
+                    );
+                    ui.data_mut(|data| data.insert_temp(letters, springs));
+                    continue;
+                }
+                let opacity = (pose.glow * WORD_GLOW * shine).min(1.0);
+                if opacity > FAINTEST_GLOW {
+                    let piece = [(unit.text.as_str(), &*galley)];
+                    let halos = lyric_glow::halos(ui.ctx(), &piece, font.size, WORD_GLOW_SPREAD);
+                    for halo in halos.iter().flatten() {
+                        let colour = lit.gamma_multiply(opacity);
+                        lyric_glow::paint(ui.painter(), at, halo, word, colour);
+                    }
+                }
+                let left = word.shift.0;
+                let wide = size.x * word.scale;
+                let galley = placed(&galley, word);
+                if wipe <= 0.0 {
+                    ui.painter().galley(at, galley, base);
+                } else if wipe >= 1.0 {
+                    ui.painter().galley(at, galley, lit);
+                } else {
+                    let span = (left, wide);
+                    let feather = font.size * 0.6;
+                    paint_wipe(ui.painter(), at, &galley, (base, lit), wipe, span, feather);
+                }
+                continue;
+            }
+            let reached = ((progress - from) / (to - from).max(0.001)).clamp(0.0, 1.0);
+            let sung = reached * reached * (3.0 - 2.0 * reached) * glow;
+            ui.painter().galley(at, galley, blend(base, lit, sung));
+        }
+    }
+    response
+}
+
+/// A copy of `galley` drawn where `placement` puts it. egui cannot scale one
+/// text, so its glyphs are moved. The text itself stays at its resting place,
+/// which egui snaps to whole pixels, so that a slow movement stays smooth.
+fn placed(
+    galley: &std::sync::Arc<egui::Galley>,
+    placement: Placement,
+) -> std::sync::Arc<egui::Galley> {
+    let mut moved = galley.clone();
+    if placement == Placement::STILL {
+        return moved;
+    }
+    let whole = std::sync::Arc::make_mut(&mut moved);
+    let mut bounds = Rect::NOTHING;
+    for line in &mut whole.rows {
+        let origin = line.pos.to_vec2();
+        let to = |point: egui::Pos2| {
+            let (x, y) = placement.apply((point.x + origin.x, point.y + origin.y));
+            pos2(x, y) - origin
+        };
+        let row = std::sync::Arc::make_mut(&mut line.row);
+        for vertex in &mut row.visuals.mesh.vertices {
+            vertex.pos = to(vertex.pos);
+        }
+        // The emoji plugin paints its pictures from the glyphs, so they go
+        // along, as in `scaled`.
+        for glyph in &mut row.glyphs {
+            glyph.pos = to(glyph.pos);
+            glyph.advance_width *= placement.scale;
+            glyph.line_height *= placement.scale;
+            glyph.font_ascent *= placement.scale;
+            glyph.font_height *= placement.scale;
+            glyph.font_face_ascent *= placement.scale;
+            glyph.font_face_height *= placement.scale;
+            glyph.uv_rect.offset *= placement.scale;
+            glyph.uv_rect.size *= placement.scale;
+        }
+        // A row of spaces has nothing to draw, and no bounds to move.
+        if row.visuals.mesh.is_empty() {
+            continue;
+        }
+        let old = row.visuals.mesh_bounds;
+        row.visuals.mesh_bounds = Rect::from_min_max(to(old.min), to(old.max));
+        bounds = bounds.union(row.visuals.mesh_bounds.translate(origin));
+    }
+    whole.mesh_bounds = bounds;
+    moved
+}
+
+/// A galley with its left part in `lit` and the rest in `base`, `progress` of
+/// the way across (0 is all `base`, 1 all `lit`), and a soft edge `feather`
+/// wide between them: the karaoke fill of a syllable being sung. The text
+/// starts `left` of `at` and is `width` wide. The edge is a few clipped copies
+/// of the text, each a step of the way between colours.
+fn paint_wipe(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    galley: &std::sync::Arc<egui::Galley>,
+    (base, lit): (Color32, Color32),
+    progress: f32,
+    (left, width): (f32, f32),
+    feather: f32,
+) {
+    const STEPS: usize = 4;
+    let height = galley.size().y;
+    let edge = left + (width + 2.0 * feather) * progress - feather;
+    let step = feather / STEPS as f32;
+    let mut bands = vec![(f32::MIN, edge - feather, lit)];
+    for i in 0..STEPS {
+        let from = edge - feather + step * i as f32;
+        let colour = blend(lit, base, (i as f32 + 0.5) / STEPS as f32);
+        bands.push((from, from + step, colour));
+    }
+    bands.push((edge, f32::MAX, base));
+    for (from, to, colour) in bands {
+        let clip = Rect::from_min_max(
+            pos2(at.x + from, at.y - height),
+            pos2(at.x + to, at.y + 2.0 * height),
+        )
+        .intersect(painter.clip_rect());
+        if clip.is_positive() {
+            painter
+                .with_clip_rect(clip)
+                .galley(at, galley.clone(), colour);
+        }
+    }
+}
+
+/// A held syllable letter by letter: `sung` of the way through, each letter is
+/// filled in its turn and moved by its own springs, within the placement of
+/// the whole syllable, and lit as strongly as `shine` lets it.
+fn paint_letters(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    (text, whole): (&str, &egui::Galley),
+    font: &egui::FontId,
+    (base, lit): (Color32, Color32),
+    (sung, word, shine): (f32, Placement, f32),
+    (springs, dt): (&mut Vec<Motion>, f32),
+) {
+    let count = text.chars().count();
+    // Each letter sits where the whole syllable has it, kerning included.
+    let places: Vec<f32> = whole
+        .rows
+        .iter()
+        .flat_map(|line| line.row.glyphs.iter().map(|glyph| line.pos.x + glyph.pos.x))
+        .collect();
+    let waiting = Motion::resting(lyric_motion::letter_target(0.0, 0, count));
+    springs.resize(count, waiting);
+    let mut after = 0.0;
+    let letters: Vec<_> = text
+        .chars()
+        .zip(springs)
+        .enumerate()
+        .map(|(index, (letter, spring))| {
+            let letter = letter.to_string();
+            let galley = painter.layout_no_wrap(letter.clone(), font.clone(), Color32::PLACEHOLDER);
+            let size = galley.size();
+            let x = places.get(index).copied().unwrap_or(after);
+            after = x + size.x;
+            let pose = spring.follow(lyric_motion::letter_target(sung, index, count), dt);
+            let own = Placement::around((x + size.x * 0.5, size.y * 0.5), pose, font.size);
+            let placement = own.then(word).of_part_at(x);
+            let opacity = (pose.glow * LETTER_GLOW * shine).min(1.0);
+            (letter, galley, placement, opacity)
+        })
+        .collect();
+    // All the light goes down first, under every letter.
+    if letters.iter().any(|letter| letter.3 > FAINTEST_GLOW) {
+        let pieces: Vec<_> = letters
+            .iter()
+            .map(|(letter, galley, ..)| (letter.as_str(), &**galley))
+            .collect();
+        let halos = lyric_glow::halos(painter.ctx(), &pieces, font.size, LETTER_GLOW_SPREAD);
+        for (halo, (_, _, placement, opacity)) in halos.iter().zip(&letters) {
+            if let Some(halo) = halo
+                && *opacity > FAINTEST_GLOW
+            {
+                let colour = lit.gamma_multiply(*opacity);
+                lyric_glow::paint(painter, at, halo, *placement, colour);
+            }
+        }
+    }
+    for (index, (_, galley, placement, _)) in letters.into_iter().enumerate() {
+        let wide = galley.size().x * placement.scale;
+        let galley = placed(&galley, placement);
+        let filled = (sung * count as f32 - index as f32).clamp(0.0, 1.0);
+        if filled <= 0.0 {
+            painter.galley(at, galley, base);
+        } else if filled >= 1.0 {
+            painter.galley(at, galley, lit);
+        } else {
+            let eased = (filled * std::f32::consts::FRAC_PI_2).sin();
+            let span = (placement.shift.0, wide);
+            let feather = font.size * LETTER_FEATHER;
+            paint_wipe(painter, at, &galley, (base, lit), eased, span, feather);
+        }
+    }
+}
+
+/// Who the lyrics came from, at the end of the lyrics: the provider's terms
+/// ask for it there, with its links.
+fn credit_row(app: &mut App, ui: &mut egui::Ui, lyrics: &crate::lyrics::Lyrics) {
+    if lyrics.credit.is_empty() {
+        return;
+    }
+    let palette = app.palette;
+    ui.add_space(LINE_GAP);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (text, url) in &lyrics.credit {
+            match url {
+                Some(url) => {
+                    let link = theme::link(ui, text.as_str(), theme::regular(13.0), palette.text);
+                    if link.clicked() {
+                        app.actions.push(Action::OpenUrl(url.clone()));
+                    }
+                }
+                None => {
+                    theme::subtle(ui, &palette, text);
+                }
+            }
+        }
+    });
+}
+
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let fit = super::yielding_panel(
@@ -93,10 +992,16 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(palette.panel)
+                .fill(super::glass(app, palette.panel))
+                .outer_margin(super::gap(app))
+                .corner_radius(super::rounding(app))
                 .inner_margin(Margin::symmetric(12, 12)),
         );
     let response = panel.show(ui, |ui| {
+        // The lyrics have a backdrop of their own under them.
+        let plate = ui.max_rect().expand(12.0);
+        let radius = super::rounding_points(app);
+        panel_background(app, ui, plate, radius);
         let window_controls = super::window_controls_reservation(
             ui.ctx(),
             app.show_queue_panel,
@@ -247,12 +1152,30 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
-    let active = lyrics.active_line(now.position_ms);
-    let follow = app.lyrics_following && app.lyrics_line_shown != Some(active);
-    // The line being sung is bold and in the accent colour; every other
-    // line is quiet, regular text, the same before and after it has been
-    // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
-    let quiet = palette.text.gamma_multiply(0.45);
+    let position = lyric_position(app, now.position_ms);
+    // The waits shown as dots, and what the view follows.
+    let waits = lyrics.interludes();
+    let spot = lyrics.synced.then(|| lyrics.spot(&waits, position));
+    let started = lyrics.started_lines(position);
+    let reference = (0..lyrics.lines.len())
+        .find(|index| lyrics.is_sung(*index, position))
+        .unwrap_or(started);
+    // Interludes and lines counted in one run: even for the wait before a
+    // line, odd for the line itself.
+    let followed = spot.and_then(|spot| match spot {
+        Spot::Start => None,
+        Spot::Interlude(index) => waits.get(index).map(|wait| wait.before * 2),
+        Spot::Line(index) => Some(index * 2 + 1),
+    });
+    let following = app.lyrics_following;
+    let follow = following && app.lyrics_line_shown != Some(followed);
+    // At the opening of the song the view sits at the top.
+    let opening = match spot {
+        Some(Spot::Start) => true,
+        Some(Spot::Interlude(index)) => waits.get(index).is_some_and(|wait| wait.from_ms == 0),
+        _ => false,
+    };
+    let duet = lyrics.lines.iter().any(|line| line.opposite);
     let scroll = crate::autoscroll::show(
         ui,
         egui::ScrollArea::vertical()
@@ -262,27 +1185,74 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             // Before the first line there is nothing to highlight, so the
             // panel sits at the top rather than wherever it was left.
-            if follow && lyrics.synced && active.is_none() {
+            if follow && opening {
                 let top = ui.cursor().min;
                 ui.scroll_to_rect(
                     egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)),
                     Some(Align::Min),
                 );
             }
-            ui.add_space(12.0);
+            // Room above the first line to sit where a sung line sits.
+            ui.add_space((ui.clip_rect().height() * PANEL_TOP_ROOM).max(12.0));
+            let inset = if duet {
+                ui.available_width() * DUET_INSET
+            } else {
+                0.0
+            };
+            // Height still to be lost above the line the view moves to.
+            let mut closing = 0.0;
             for (index, line) in lyrics.lines.iter().enumerate() {
-                let is_active = active == Some(index);
-                let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::new("lyric-line").with(index),
-                    is_active,
-                    crate::motion::seconds(ui.ctx(), LIGHT_UP_SECONDS),
+                for (number, wait) in waits.iter().enumerate() {
+                    if wait.before != index {
+                        continue;
+                    }
+                    let id = egui::Id::new("lyric-dots").with((&now.uri, number));
+                    let Some(row) = interlude_row(ui, &palette, id, *wait, position, line.opposite)
+                    else {
+                        continue;
+                    };
+                    if follow && !opening && spot == Some(Spot::Interlude(number)) {
+                        let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
+                        let place = row.place.translate(vec2(0.0, -closing));
+                        show_sung_line(ui, place, PANEL_SUNG_AT, Some(animation));
+                    }
+                    if spot == Some(Spot::Interlude(number)) {
+                        follow_again(app, ui, row.place);
+                    }
+                    closing += row.closing;
+                }
+                // The dots stand for a wordless line they cover.
+                if lyrics.is_covered_rest(index, &waits) {
+                    continue;
+                }
+                let sung = lyrics.lead_is_sung(index, position);
+                let id = egui::Id::new("lyric-line").with(index);
+                // Every line settles to a place in the fall-off from what is
+                // being sung, and the line being sung lights up word by word.
+                let base = ui.ctx().animate_value_with_time(
+                    id.with("base"),
+                    line_opacity(index, sung, started, reference, lyrics.synced),
+                    crate::motion::seconds(ui.ctx(), FADE_SECONDS),
                 );
-                let color = blend(quiet, palette.accent, lit);
-                let font = if lit > 0.5 {
-                    theme::bold(LINE_SIZE)
-                } else {
-                    theme::regular(LINE_SIZE)
-                };
+                let glow = ui.ctx().animate_bool_with_time(
+                    id.with("glow"),
+                    sung,
+                    crate::motion::seconds(
+                        ui.ctx(),
+                        if sung {
+                            LIGHT_UP_SECONDS
+                        } else {
+                            LIGHT_DOWN_SECONDS
+                        },
+                    ),
+                );
+                // Spotify gives a time for each line, not for each word, so
+                // a line with no word times lights up whole, as in Spicy
+                // Lyrics. A line with word times lights up word by word from
+                // those times. `line_progress` would only guess at the words.
+                let progress = if index < started { 1.0 } else { 0.0 };
+                let base_colour = palette.text.gamma_multiply(base);
+                let font = theme::bold(LINE_SIZE);
                 // A timed line with no words is the band playing on.
                 let text = if line.text.is_empty() && lyrics.synced {
                     "\u{266a}"
@@ -294,7 +1264,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     Sense::hover()
                 };
+                let side = Side {
+                    inset,
+                    right: line.opposite,
+                };
                 let response = if crate::bidi::is_rtl(text) {
+                    // Right-to-left words are not told apart here: the whole
+                    // line takes the colour its words would have on average.
+                    let color = blend(base_colour, palette.text, glow);
                     let galley = crate::bidi::layout(
                         ui.painter(),
                         text,
@@ -306,22 +1283,103 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     );
                     ui.add(egui::Label::new(galley).sense(sense))
                 } else {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(text).font(font).color(color))
-                            .sense(sense),
+                    flow_line(
+                        ui,
+                        text,
+                        font,
+                        base_colour,
+                        palette.text,
+                        glow,
+                        progress,
+                        (!line.words.is_empty()).then_some((line.words.as_slice(), position)),
+                        side,
+                        egui::Id::new("lyric-word").with(index),
+                        sense,
                     )
                 };
                 crate::autoscroll::row(ui, &response);
                 let rect = response.rect;
+                let mut clicked = response.clicked();
+                // The background voices, smaller, under their line, each
+                // lit by its own times.
+                for (number, voice) in line.background.iter().enumerate() {
+                    let Some((from, to)) = crate::lyrics::voice_span(voice) else {
+                        continue;
+                    };
+                    let sung = (from..to).contains(&position);
+                    let id = id.with(("background", number));
+                    let base = ui.ctx().animate_value_with_time(
+                        id.with("base"),
+                        line_opacity(index, sung, started, reference, lyrics.synced),
+                        crate::motion::seconds(ui.ctx(), FADE_SECONDS),
+                    );
+                    let glow = ui.ctx().animate_bool_with_time(
+                        id.with("glow"),
+                        sung,
+                        crate::motion::seconds(
+                            ui.ctx(),
+                            if sung {
+                                LIGHT_UP_SECONDS
+                            } else {
+                                LIGHT_DOWN_SECONDS
+                            },
+                        ),
+                    );
+                    let base_colour = palette.text.gamma_multiply(base * BACKGROUND_DIM);
+                    let lit = palette.text.gamma_multiply(BACKGROUND_LIT);
+                    let font = theme::bold(LINE_SIZE * BACKGROUND_SIZE);
+                    let mut text = String::new();
+                    for word in voice {
+                        text.push_str(&word.text);
+                        if !word.joined {
+                            text.push(' ');
+                        }
+                    }
+                    let text = text.trim_end();
+                    let response = if crate::bidi::is_rtl(text) {
+                        let galley = crate::bidi::layout(
+                            ui.painter(),
+                            text,
+                            font,
+                            blend(base_colour, lit, glow),
+                            ui.available_width(),
+                            usize::MAX,
+                            None,
+                        );
+                        ui.add(egui::Label::new(galley).sense(sense))
+                    } else {
+                        flow_line(
+                            ui,
+                            text,
+                            font,
+                            base_colour,
+                            lit,
+                            glow,
+                            0.0,
+                            Some((voice.as_slice(), position)),
+                            side,
+                            egui::Id::new("lyric-background").with((index, number)),
+                            sense,
+                        )
+                    };
+                    crate::autoscroll::row(ui, &response);
+                    clicked |= response.clicked();
+                }
                 if lyrics.synced
-                    && response.clicked()
+                    && clicked
                     && let Some(at_ms) = line.at_ms
                 {
                     app.actions.push(Action::Seek(at_ms));
                     app.lyrics_following = true;
+                    app.lyrics_line_shown = None;
                 }
-                if is_active && follow {
-                    show_sung_line(ui, rect, None);
+                if spot == Some(Spot::Line(index)) {
+                    follow_again(app, ui, rect);
+                }
+                if follow && !opening && spot == Some(Spot::Line(index)) {
+                    let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
+                    let place = rect.translate(vec2(0.0, -closing));
+                    show_sung_line(ui, place, PANEL_SUNG_AT, Some(animation));
                 }
                 ui.add_space(LINE_GAP);
             }
@@ -340,19 +1398,41 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     Some(Align::Center),
                 );
             }
+            credit_row(app, ui, &lyrics);
             // Room for the last line to rise to where a sung line sits.
-            ui.add_space((ui.clip_rect().height() * (1.0 - SUNG_LINE_AT)).max(60.0));
+            ui.add_space((ui.clip_rect().height() * (1.0 - PANEL_SUNG_AT)).max(60.0));
         },
     );
     crate::autoscroll::lyrics(ui, scroll.id);
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
+    // Scrolling by hand means the reader wants to look elsewhere. The song is
+    // picked back up once they stop with its line in view, or by the Follow
+    // button in the header.
     if ui.rect_contains_pointer(scroll.inner_rect)
         && ui.input(|input| input.smooth_scroll_delta.y != 0.0)
     {
-        app.lyrics_following = false;
+        app.actions.push(Action::PauseLyricsFollow);
     }
-    app.lyrics_line_shown = Some(active);
+    // While the reader looks elsewhere, remember where the view was left, so
+    // following again moves only once the song is somewhere else.
+    if following {
+        app.lyrics_line_shown = Some(followed);
+    }
+    // The dots and the words of the line being sung move with the clock, so
+    // the panel redraws every frame during an interlude or a line with word
+    // times, and about thirty times a second otherwise while it plays.
+    if now.playing && lyrics.synced {
+        let moving = matches!(spot, Some(Spot::Interlude(_)))
+            || lyrics
+                .active_line(position)
+                .and_then(|index| lyrics.lines.get(index))
+                .is_some_and(|line| !line.words.is_empty());
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(if moving {
+                16
+            } else {
+                33
+            }));
+    }
 }
 
 pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
@@ -801,7 +1881,7 @@ fn shaded_image(
     egui::Shape::mesh(mesh)
 }
 
-fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
+pub(super) fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
     let ratio = (view.x / view.y.max(1.0)) / (image.x / image.y.max(1.0));
     let size = if ratio > 1.0 {
         vec2(1.0, 1.0 / ratio)
@@ -944,13 +2024,16 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Loaded(Some(lyrics)) => lyrics.clone(),
     };
 
-    let active = lyrics.active_line(now.position_ms);
+    let position = lyric_position(app, now.position_ms);
+    let active = lyrics.active_line(position);
     // A Follow click resets the remembered line after drawing. Other frames
-    // record the shown line before any line-click action restores following.
-    if !app
-        .actions
-        .iter()
-        .any(|action| matches!(action, Action::FollowLyrics))
+    // that follow the song record the shown line before any line-click action
+    // restores following.
+    if app.lyrics_following
+        && !app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::FollowLyrics))
     {
         app.actions.push(Action::LyricsLineShown(active));
     }
@@ -1055,7 +2138,10 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::FollowLyrics);
                 }
                 if is_active && follow {
-                    show_sung_line(ui, rect, Some(animation));
+                    show_sung_line(ui, rect, SUNG_LINE_AT, Some(animation));
+                }
+                if is_active {
+                    follow_again(app, ui, rect);
                 }
                 ui.add_space(27.0);
             }
@@ -1075,11 +2161,18 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     animation,
                 );
             }
+            credit_row(app, ui, &lyrics);
             ui.add_space(below.max(60.0));
         });
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
-    if manual_scroll && app.lyrics_following {
+    // Scrolling by hand means the reader wants to look elsewhere. The song is
+    // picked back up once they stop with its line in view, or by the Follow
+    // button. A click that lands during the glide still follows.
+    if manual_scroll
+        && !app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::FollowLyrics))
+    {
         app.actions.push(Action::PauseLyricsFollow);
     }
     if now.playing
@@ -1088,11 +2181,11 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             .lines
             .iter()
             .filter_map(|line| line.at_ms)
-            .find(|at| *at > now.position_ms)
+            .find(|at| *at > position)
     {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(u64::from(
-                next - now.position_ms,
+                next - position,
             )));
     }
 }

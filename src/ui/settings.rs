@@ -1197,6 +1197,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let theme_guide = gettext(locale, "How to make a theme");
     let themes_folder = gettext(locale, "Open themes folder");
     let accent_from_art = gettext(locale, "Colour from album art");
+    let glass_backdrop = gettext(locale, "Blurred cover background");
+    let glass_opacity = gettext(locale, "Panel opacity");
+    let glass_brightness = gettext(locale, "Backdrop brightness");
+    let glass_blur = gettext(locale, "Backdrop blur");
+    let glass_contrast = gettext(locale, "Backdrop contrast");
+    let glass_saturation = gettext(locale, "Backdrop saturation");
+    let font_file = gettext(locale, "Interface font file");
+    let lyrics_offset = gettext(locale, "Lyrics timing");
     let sidebar_compact = gettext(locale, "Compact library sidebar");
     let tracklist_compact = gettext(locale, "Compact track list");
     let middle_click = gettext(locale, "Middle-click autoscroll");
@@ -1319,6 +1327,50 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            glass_backdrop.clone(),
+            gettext(
+                locale,
+                "Show the playing song's blurred cover behind the window, with see-through panels. Dark themes only.",
+            ),
+        ),
+        RowText::new(
+            glass_opacity.clone(),
+            gettext(
+                locale,
+                "How solid the panels are over the cover. Lower shows more of it through them.",
+            ),
+        ),
+        RowText::new(
+            glass_brightness.clone(),
+            gettext(locale, "How bright the blurred cover behind the window is."),
+        ),
+        RowText::new(
+            glass_blur.clone(),
+            gettext(locale, "How soft the cover behind the window is. Higher is blurrier."),
+        ),
+        RowText::new(
+            glass_contrast.clone(),
+            gettext(locale, "How strongly the cover behind the window separates light from dark."),
+        ),
+        RowText::new(
+            glass_saturation.clone(),
+            gettext(locale, "How vivid the colours of the cover behind the window are."),
+        ),
+        RowText::new(
+            font_file.clone(),
+            gettext(
+                locale,
+                "A .ttf or .otf file that draws the interface instead of Inter. Leave empty for Inter. Press Enter to apply.",
+            ),
+        ),
+        RowText::new(
+            lyrics_offset.clone(),
+            gettext(
+                locale,
+                "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late.",
+            ),
+        ),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
@@ -1452,6 +1504,195 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         &palette,
                         &accent_from_art,
                         &mut app.settings.accent_from_art,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[13],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &glass_backdrop,
+                        &mut app.settings.glass_backdrop,
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[14],
+                |ui| {
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut app.settings.glass_opacity,
+                        10..=100,
+                        |slider| slider,
+                        |value| value.suffix(" %"),
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[15],
+                |ui| {
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut app.settings.glass_brightness,
+                        10..=200,
+                        |slider| slider,
+                        |value| value.suffix(" %"),
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[16],
+                |ui| {
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut app.settings.glass_blur,
+                        1..=40,
+                        |slider| slider,
+                        |value| value.suffix(" px"),
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[17],
+                |ui| {
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut app.settings.glass_contrast,
+                        10..=200,
+                        |slider| slider,
+                        |value| value.suffix(" %"),
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[18],
+                |ui| {
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut app.settings.glass_saturation,
+                        0..=200,
+                        |slider| slider,
+                        |value| value.suffix(" %"),
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[19],
+                |ui| {
+                    let error_id = egui::Id::new("font-file-error");
+                    ui.vertical(|ui| {
+                        let response = Frame::new()
+                            .fill(palette.surface)
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                widgets::text_edit(
+                                    ui,
+                                    locale,
+                                    egui::TextEdit::singleline(&mut app.settings.font_file)
+                                        .font(theme::regular(14.0))
+                                        .frame(egui::Frame::NONE)
+                                        .desired_width(260.0),
+                                )
+                            })
+                            .inner;
+                        if response.changed() {
+                            changed = true;
+                        }
+                        if response.lost_focus() {
+                            let outcome = theme::apply_fonts(ui.ctx(), &app.settings.font_file);
+                            ui.data_mut(|data| match outcome {
+                                Ok(()) => {
+                                    data.remove::<String>(error_id);
+                                }
+                                Err(message) => {
+                                    data.insert_temp(error_id, message);
+                                }
+                            });
+                        }
+                        if let Some(message) = ui.data(|data| data.get_temp::<String>(error_id)) {
+                            theme::subtle(ui, &palette, &message);
+                        }
+                    });
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[20],
+                |ui| {
+                    if setting_slider(
+                        ui,
+                        &palette,
+                        &mut app.settings.lyrics_offset_ms,
+                        -1000..=1000,
+                        |slider| slider.step_by(50.0),
+                        |value| value.suffix(" ms"),
                     )
                     .changed()
                     {
