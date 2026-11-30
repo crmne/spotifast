@@ -5774,8 +5774,12 @@ async fn handle(
             Vec::new(),
         );
     }
-    // A session that let a bulk page time out is not asked again for it.
-    let mut session_stalled = false;
+    // A session that let a bulk page time out lately is not asked for bulk
+    // pages on either session route; the Web API answers them.
+    let mut session_stalled = stalled_bulk_page(
+        &request,
+        session_engine.is_some_and(|engine| engine.bulk_reads_paused()),
+    );
     // A sorted or filtered table waits on every row. The session reads ten times as
     // many to a page as the Web API, without an app's rate limit; the usual
     // route still answers a page the session cannot.
@@ -5786,7 +5790,7 @@ async fn handle(
         bulk: true,
     } = &request
         && let Some(engine) = session_engine
-        && !engine.bulk_reads_paused()
+        && !session_stalled
     {
         let read = session_reads::items(engine.session(), id, *offset, PLAYLIST_BULK_PAGE_SIZE);
         match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
@@ -6464,6 +6468,12 @@ where
 /// Whether a session signed in as `username` answers for the Web API's
 /// account. Local playback is approved separately, and another account's
 /// view of a playlist is not this one's.
+/// Whether a request is a bulk playlist page while bulk reads are paused
+/// after a session timeout, so it skips every session route.
+fn stalled_bulk_page(request: &ApiRequest, paused: bool) -> bool {
+    paused && matches!(request, ApiRequest::PlaylistItems { bulk: true, .. })
+}
+
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
 }
@@ -10191,6 +10201,20 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_bulk_pages_skip_every_session_route() {
+        let page = |bulk| ApiRequest::PlaylistItems {
+            id: "playlist".to_string(),
+            offset: 0,
+            generation: 1,
+            bulk,
+        };
+        assert!(stalled_bulk_page(&page(true), true));
+        assert!(!stalled_bulk_page(&page(true), false));
+        assert!(!stalled_bulk_page(&page(false), true));
+        assert!(!stalled_bulk_page(&ApiRequest::Me, true));
+    }
 
     #[tokio::test]
     async fn soloist_without_a_playback_login_can_still_use_old_spotify_lyrics() {
