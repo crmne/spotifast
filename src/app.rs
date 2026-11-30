@@ -4999,6 +4999,11 @@ impl App {
                     {
                         host.close();
                     }
+                    // A pane that found none starts now.
+                    #[cfg(feature = "milkdrop")]
+                    if let Some(stream) = &mut self.milkdrop_pane {
+                        stream.presets_arrived();
+                    }
                 }
                 Err(error) => self.toast_error(
                     // Translators: {error} is an error message.
@@ -5183,9 +5188,19 @@ impl App {
             .map_or(0.0, crate::milkdrop::pane::Stream::glow)
     }
 
-    /// Starts and stops the pane's child, and hands it the settings.
+    /// Starts and stops the pane's child, and hands it the settings. A pane
+    /// just opened, in a skin or behind the lyrics, fetches the preset packs
+    /// when there are none, as MilkDrop's own window does: without them the
+    /// pane would keep its bars until MilkDrop had been opened elsewhere.
     #[cfg(feature = "milkdrop")]
-    fn sync_milkdrop_pane(&mut self) {
+    fn sync_milkdrop_pane(&mut self, ctx: &egui::Context) {
+        if self
+            .milkdrop_pane
+            .as_mut()
+            .is_some_and(crate::milkdrop::pane::Stream::take_opened)
+        {
+            self.fetch_presets_if_none(ctx);
+        }
         let fps = self.milkdrop_pane_fps();
         let seconds = self.settings.milkdrop_seconds;
         let presets = self.dirs.milkdrop_dir();
@@ -14879,7 +14894,7 @@ impl App {
         #[cfg(feature = "milkdrop")]
         {
             self.sync_milkdrop(ctx);
-            self.sync_milkdrop_pane();
+            self.sync_milkdrop_pane(ctx);
         }
         self.apply_actions(ctx);
         self.sync_media_controls(ctx);
@@ -27671,6 +27686,28 @@ mod tests {
         assert!(!app.settings.winamp_window);
         app.shutdown();
         assert!(app.settings.winamp_window);
+    }
+
+    /// A skin's pane, opened first, fetches the preset packs as MilkDrop's
+    /// window does, so the first click on the art needs no visit elsewhere.
+    #[cfg(feature = "milkdrop")]
+    #[test]
+    fn a_milkdrop_pane_opened_with_no_presets_fetches_them() {
+        use crate::milkdrop::pane::Picture;
+        let ctx = egui::Context::default();
+        let mut app = test_app("pane-fetches-presets");
+        // Refused before it leaves the machine: no network in a test.
+        app.applied_proxy = crate::settings::ProxyConfig::Invalid("a test".into());
+        app.answer_milkdrop(Picture::Waiting);
+        app.sync_milkdrop_pane(&ctx);
+        assert!(
+            app.winamp.presets.downloading().is_none(),
+            "nothing fetched for a pane nobody has seen"
+        );
+        let _ = app.milkdrop_picture(&ctx, [424.0, 140.0]);
+        app.sync_milkdrop_pane(&ctx);
+        assert!(app.winamp.presets.downloading().is_some());
+        assert!(!app.settings.milkdrop_open, "and no window of its own");
     }
 
     /// One child at a time: the plain window waits out the backdrop, and its

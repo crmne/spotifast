@@ -266,9 +266,10 @@ song whose audio does not arrive is skipped as before.
   See [migration, sign-out, and storage protection](/settings-and-files/).
 - Downloaded audio and artwork, in the cache directory, within the budget
   you set.
-- The first time MilkDrop opens with an empty preset folder, the two projectM
-  preset packs are downloaded from GitHub (about 26 MB) and stored in the
-  config directory.
+- The first time MilkDrop opens with an empty preset folder, in its own
+  window, in a mini player skin's visualizer, or behind full screen lyrics,
+  the two projectM preset packs are downloaded from GitHub (about 26 MB) and
+  stored in the config directory.
 - On Windows and macOS, desktop media controls load the cover themselves and
   are given a file, so the full-size artwork is downloaded into that cache
   when a song starts, even when no view on screen is showing it. Linux MPRIS
