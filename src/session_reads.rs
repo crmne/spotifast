@@ -631,6 +631,31 @@ pub async fn remove_playlist_rows(
         .map(|revision| snapshot(&revision)))
 }
 
+/// The requested songs a playlist already holds, in the order asked. The
+/// session reads the list's URIs a thousand rows at a time with no song
+/// details, where the Web API pages fifty rows with every field.
+pub async fn playlist_duplicates(
+    session: &Session,
+    id: &str,
+    uris: &[String],
+) -> anyhow::Result<Vec<String>> {
+    if uris.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, present) = playlist_uris(session, id).await?;
+    Ok(duplicates_among(&present, uris))
+}
+
+/// The entries of `wanted` found in `present`, in `wanted`'s order.
+fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
+    let present: std::collections::HashSet<&str> = present.iter().map(String::as_str).collect();
+    wanted
+        .iter()
+        .filter(|uri| present.contains(uri.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// The list's revision and every row's URI, read page by page from the
 /// same revision.
 async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
@@ -2064,6 +2089,24 @@ fn iso8601(timestamp_ms: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A duplicate check names the asked songs the list holds, once each and
+    /// in the order asked; a song the list lacks is not one.
+    #[test]
+    fn duplicates_are_the_asked_songs_the_list_holds() {
+        let present: Vec<String> = ["spotify:track:a", "spotify:track:b", "spotify:track:a"]
+            .map(String::from)
+            .to_vec();
+        let wanted: Vec<String> = ["spotify:track:c", "spotify:track:b", "spotify:track:a"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            duplicates_among(&present, &wanted),
+            vec!["spotify:track:b".to_string(), "spotify:track:a".to_string()]
+        );
+        assert!(duplicates_among(&present, &["spotify:track:z".into()]).is_empty());
+        assert!(duplicates_among(&[], &wanted).is_empty());
+    }
 
     #[test]
     fn only_queue_entries_without_a_name_are_looked_up() {
