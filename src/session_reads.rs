@@ -2798,7 +2798,10 @@ mod tests {
         }
         let empty: [&[u8]; 2] = [b"{}", br#"{"public_playlists":[],"show_follows":false}"#];
         for profile in empty {
-            assert!(profile_json(profile).is_ok(), "nothing to show is a profile");
+            assert!(
+                profile_json(profile).is_ok(),
+                "nothing to show is a profile"
+            );
         }
     }
 
