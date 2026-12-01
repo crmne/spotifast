@@ -37,7 +37,10 @@ use librespot_playback::{
     mixer::{self, Mixer, MixerConfig, NoOpVolume, VolumeGetter},
     player::{Player, PlayerEvent},
 };
-use librespot_protocol::connect::{Cluster, ClusterUpdate};
+use librespot_protocol::{
+    connect::{Cluster, ClusterUpdate},
+    player::PlayerState,
+};
 use sha1::{Digest, Sha1};
 
 use crate::api::models::ArtistRef;
@@ -174,6 +177,9 @@ pub const AUDIO_KEY_REFUSED: &str = "Spotify refused the audio key. Try again la
 pub struct LocalState {
     pub playback: Playback,
     pub track: Option<LocalTrack>,
+    /// The Connect track playing as a recommendation after a collection.
+    /// The audio player and Connect state can report a track in either order.
+    pub autoplay_track: Option<String>,
     pub position_ms: u32,
     /// When `position_ms` was observed; `None` while not advancing.
     pub position_at: Option<Instant>,
@@ -246,6 +252,14 @@ impl LocalState {
 
     pub fn is_active(&self) -> bool {
         self.track.is_some() && self.playback != Playback::Stopped
+    }
+
+    pub fn is_autoplaying(&self) -> bool {
+        self.is_active()
+            && self
+                .track
+                .as_ref()
+                .is_some_and(|track| self.autoplay_track.as_deref() == Some(track.uri.as_str()))
     }
 }
 
@@ -638,6 +652,14 @@ impl Engine {
             Err(error) => log::warn!("cluster updates unavailable: {error}"),
         }
 
+        let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        tokio::spawn(watch_autoplay(
+            spirc.watch_player_state(),
+            Arc::clone(&state),
+            Arc::clone(&notify),
+            Arc::clone(&closing),
+        ));
+
         {
             let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
             current.connected = true;
@@ -649,7 +671,6 @@ impl Engine {
         lock(&watch).session = Some(session.clone());
 
         let shutting_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let interrupted: Arc<Mutex<Option<Interrupted>>> = Arc::default();
         let ended_flag = Arc::clone(&shutting_down);
         let ended_closing = Arc::clone(&closing);
@@ -661,7 +682,7 @@ impl Engine {
         tokio::spawn(async move {
             spirc_task.await;
             let shut_down = ended_flag.load(std::sync::atomic::Ordering::SeqCst);
-            if ended_closing.load(std::sync::atomic::Ordering::SeqCst) {
+            if ended_closing.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 // The player and its state went on to another engine, which
                 // owns them now: this session's end is no news to them.
                 return;
@@ -800,21 +821,20 @@ impl Engine {
     /// The stalled song could not be picked up again: it is stopped, and
     /// shown so, and the player's events count as news again.
     pub fn abandon_reload(&self) {
-        let snapshot = {
-            let mut state = lock(&self.state);
+        let mut state = lock(&self.state);
+        {
             let mut watch = lock(&self.watch);
             if watch.reloading.take().is_none() {
                 return;
             }
             watch.stalled = false;
             watch.loading = None;
-            state.playback = Playback::Stopped;
-            state.loading = false;
-            state.loading_uri = None;
-            state.position_at = None;
-            state.clone()
-        };
-        (self.notify)(EngineEvent::State(snapshot));
+        }
+        state.playback = Playback::Stopped;
+        state.loading = false;
+        state.loading_uri = None;
+        state.position_at = None;
+        (self.notify)(EngineEvent::State(state.clone()));
     }
 
     /// Ends the session as a dropped connection would, so the reconnect
@@ -1019,16 +1039,14 @@ impl Engine {
             self.stop_carrying();
         }
         if command == PlayerCommand::Toggle {
+            let mut state = lock(&self.state);
             let held = {
-                let mut state = lock(&self.state);
                 let watch = lock(&self.watch);
-                (watch.stalled || watch.reloading.is_some()).then(|| {
-                    toggle_held(&mut state);
-                    state.clone()
-                })
+                watch.stalled || watch.reloading.is_some()
             };
-            if let Some(snapshot) = held {
-                (self.notify)(EngineEvent::State(snapshot));
+            if held {
+                toggle_held(&mut state);
+                (self.notify)(EngineEvent::State(state.clone()));
             }
         }
         let interrupts_audio = command_interrupts_audio(
@@ -1178,12 +1196,9 @@ fn sink_builder(
     let eq = Arc::clone(&config.eq);
     let notify_device = Arc::clone(&notify);
     let report: ErrorHook = Arc::new(move |message: String| {
-        let snapshot = {
-            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
-            current.error = Some(message);
-            current.clone()
-        };
-        notify(EngineEvent::State(snapshot));
+        let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
+        current.error = Some(message);
+        notify(EngineEvent::State(current.clone()));
     });
     let saved: DeviceHook = Arc::new(move |name, id| {
         notify_device(EngineEvent::AudioDevice {
@@ -1241,6 +1256,33 @@ impl Heard {
     }
 }
 
+/// Connect retains the collection URI when playback reaches recommendations.
+/// Its current track's provider identifies that transition.
+async fn watch_autoplay(
+    mut playback: tokio::sync::watch::Receiver<Option<PlayerState>>,
+    state: Arc<Mutex<LocalState>>,
+    notify: Notify,
+    closing: Arc<std::sync::atomic::AtomicBool>,
+) {
+    while playback.changed().await.is_ok() {
+        let autoplay = playback.borrow_and_update().as_ref().and_then(|playback| {
+            playback
+                .track
+                .as_ref()
+                .filter(|track| track.provider == "autoplay")
+                .map(|track| track.uri.clone())
+        });
+        let mut current = lock(&state);
+        // A replacement session may already be using the same player.
+        if closing.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        if set(&mut current.autoplay_track, autoplay) {
+            notify(EngineEvent::State(current.clone()));
+        }
+    }
+}
+
 async fn run_events(
     mut events: tokio::sync::mpsc::UnboundedReceiver<PlayerEvent>,
     state: Arc<Mutex<LocalState>>,
@@ -1269,16 +1311,18 @@ async fn run_events(
                 };
                 let stalled = {
                     let mut current = lock(&state);
-                    lock(&watch)
-                        .check(&mut current, tokio::time::Instant::now().into_std(), excused)
-                        .then(|| current.clone())
+                    let stalled =
+                        lock(&watch).check(&mut current, tokio::time::Instant::now().into_std(), excused);
+                    if stalled {
+                        notify(EngineEvent::State(current.clone()));
+                    }
+                    stalled
                 };
-                if let Some(snapshot) = stalled {
+                if stalled {
                     log::warn!(
                         "local playback stalled: nothing from the player for {} s",
                         STALL_AFTER.as_secs()
                     );
-                    notify(EngineEvent::State(snapshot));
                     notify(EngineEvent::Stalled);
                 }
                 continue;
@@ -1298,22 +1342,19 @@ async fn run_events(
             continue;
         }
         audio.handle_player_event(&event);
-        let (snapshot, stalled) = {
+        // Publish under the state lock so the Connect watcher and player
+        // cannot deliver snapshots in the opposite order to their updates.
+        let stalled = {
             let mut current = lock(&state);
             let seen =
                 lock(&watch).observe(&event, &mut current, tokio::time::Instant::now().into_std());
             match seen {
-                Seen::Apply => (
-                    apply_event(&mut current, event).then(|| current.clone()),
-                    false,
-                ),
-                Seen::Ignore => (None, false),
-                Seen::Stalled => (Some(current.clone()), true),
+                Seen::Ignore => continue,
+                Seen::Apply if !apply_event(&mut current, event) => continue,
+                Seen::Apply | Seen::Stalled => notify(EngineEvent::State(current.clone())),
             }
+            seen == Seen::Stalled
         };
-        if let Some(snapshot) = snapshot {
-            notify(EngineEvent::State(snapshot));
-        }
         if stalled {
             log::warn!(
                 "local playback stalled: the song failed to load while the session was down"
@@ -2884,6 +2925,26 @@ mod tests {
         };
         assert_eq!(watch.observe(&failed, &mut state, start), Seen::Ignore);
         assert_eq!(state.error, None);
+    }
+
+    #[tokio::test]
+    async fn an_old_connect_session_cannot_clear_the_replacement_players_autoplay_track() {
+        let song = "spotify:track:recommendation";
+        let state = Arc::new(Mutex::new(LocalState {
+            autoplay_track: Some(song.into()),
+            ..LocalState::default()
+        }));
+        let (sender, playback) = tokio::sync::watch::channel(None);
+        sender.send(Some(PlayerState::default())).unwrap();
+        drop(sender);
+        watch_autoplay(
+            playback,
+            Arc::clone(&state),
+            Arc::new(|_| panic!("the closed session published a playback update")),
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        )
+        .await;
+        assert_eq!(lock(&state).autoplay_track.as_deref(), Some(song));
     }
 
     /// #999, end to end through the engine's event loop: a song plays,
