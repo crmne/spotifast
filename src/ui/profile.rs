@@ -667,7 +667,8 @@ mod tests {
     fn a_profile_takes_a_name_found_elsewhere_under_any_account_id() {
         let mut app = test_app();
         app.local_ready = true;
-        app.user_names.insert("zoé".into(), Some("Zoé Martin".into()));
+        app.user_names
+            .insert("zoé".into(), Some("Zoé Martin".into()));
         app.profile = ProfilePage {
             id: "zo%C3%A9".into(),
             view: Loadable::Loading,
