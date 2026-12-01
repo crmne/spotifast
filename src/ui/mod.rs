@@ -275,7 +275,11 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|page| page.playlist.get())
             .or_else(|| app.known_playlist(id))
             .and_then(|playlist| pick_image(&playlist.images, 64))
-            .map(str::to_string),
+            .map(str::to_string)
+            .or_else(|| {
+                let playlist = app.profile_playlist(id)?;
+                pick_image(&playlist.images, 64).map(str::to_string)
+            }),
         Page::Album(id) => app
             .album_pages
             .get(id)

@@ -503,7 +503,7 @@ fn people(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::models::{Owner, Playlist, User};
+    use crate::api::models::{Image, Owner, Playlist, User};
 
     fn test_app() -> App {
         let root = std::env::temp_dir().join(format!(
@@ -533,6 +533,11 @@ mod tests {
 
     /// The text `route` draws.
     fn drawn(app: &mut App, id: &str, route: &Page) -> Vec<String> {
+        drawn_by(app, |app, ui| show(app, ui, id, route))
+    }
+
+    /// The text `draw` puts on screen.
+    fn drawn_by(app: &mut App, mut draw: impl FnMut(&mut App, &mut egui::Ui)) -> Vec<String> {
         fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
             match shape {
                 egui::epaint::Shape::Text(text) => found.push(text.galley.text().to_owned()),
@@ -552,7 +557,7 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| show(app, ui, id, route),
+            |ui| draw(app, ui),
         );
         output.textures_delta.clear();
         let mut found = Vec::new();
@@ -561,6 +566,66 @@ mod tests {
             .iter()
             .for_each(|clipped| texts(&clipped.shape, &mut found));
         found
+    }
+
+    /// A playlist opened from a profile shows its card's cover and name at
+    /// once, keeps that cover until the page's larger one is ready, and
+    /// names no owner the card did not give.
+    #[test]
+    fn a_playlist_opened_from_a_profile_opens_on_its_card() {
+        use super::super::collection::{HeroArt, hero_images};
+        let card = "https://mosaic.scdn.co/300/aa";
+        let mut app = test_app();
+        app.profile = ProfilePage {
+            id: "ana".into(),
+            view: Loadable::Loaded(ProfileView {
+                playlists: Some(vec![ProfileEntry {
+                    page: Page::Playlist("trip".into()),
+                    name: "Road trip".into(),
+                    image: Some(card.into()),
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let preview = app.profile_playlist("trip").expect("on the profile");
+        assert_eq!(preview.name, "Road trip");
+        assert_eq!(preview.uri, "spotify:playlist:trip");
+        assert_eq!(preview.owner, Owner::default());
+        let art = HeroArt::of(&app);
+        let opened = hero_images(&preview.images, None, false, art);
+        assert_eq!(opened.image, Some(card));
+        assert!(app.profile_playlist("elsewhere").is_none());
+
+        app.playlist_pages.insert(
+            "trip".into(),
+            crate::model::PlaylistPage {
+                playlist: Loadable::Loading,
+                ..Default::default()
+            },
+        );
+        let shown = drawn_by(&mut app, |app, ui| {
+            super::super::collection::playlist(app, ui, "trip");
+        });
+        assert!(shown.iter().any(|text| text == "Road trip"), "{shown:?}");
+        assert!(!shown.iter().any(|text| text == "Spotify"), "{shown:?}");
+
+        let read = vec![
+            Image {
+                url: "https://i.scdn.co/image/large".into(),
+                width: Some(640),
+                height: Some(640),
+            },
+            Image {
+                url: "https://i.scdn.co/image/small".into(),
+                width: Some(60),
+                height: Some(60),
+            },
+        ];
+        let images = hero_images(&read, Some(preview.images.as_slice()), false, art);
+        assert_eq!(images.previous, Some(card));
+        assert_eq!(images.thumbnail, Some(card));
+        app.backend.shutdown();
     }
 
     /// Spotify names a playlist's owner by the raw account id, which the
