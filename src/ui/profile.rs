@@ -26,8 +26,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
         .or_else(|| account.map(|u| u.name()))
         .or_else(|| app.user_names.get(id).and_then(Option::as_deref))
         .or_else(|| friend.map(|f| f.user_name.as_str()))
-        .unwrap_or(id)
-        .to_owned();
+        .map_or_else(
+            || crate::link::shown_user_id(id).into_owned(),
+            str::to_owned,
+        );
     let image = view
         .and_then(|v| v.user.image_url.as_deref())
         .or_else(|| account.and_then(|u| pick_image(&u.images, 320)))
@@ -204,20 +206,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                     None,
                 );
             } else if own {
-                let entries = app
-                    .library
-                    .playlists
-                    .get()
-                    .into_iter()
-                    .flatten()
-                    .filter(|p| p.public == Some(true) && p.owner.id.as_deref() == Some(id))
-                    .take(50)
-                    .map(|p| ProfileEntry {
-                        page: Page::Playlist(p.id.clone()),
-                        name: p.name.clone(),
-                        image: pick_image(&p.images, 200).map(str::to_owned),
-                    })
-                    .collect::<Vec<_>>();
+                let entries = own_public_playlists(app);
                 shelf(
                     app,
                     ui,
@@ -228,23 +217,37 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
                 );
             }
             if let Some(view) = view {
-                // Each title opens the whole list, as its count does.
-                shelf(
-                    app,
-                    ui,
-                    "profile-followers",
-                    &gettext(locale, "Followers"),
-                    &view.followers[..view.followers.len().min(20)],
-                    Some(Page::Followers(id.into())),
-                );
-                shelf(
-                    app,
-                    ui,
-                    "profile-following",
-                    &gettext(locale, "Following"),
-                    &view.following[..view.following.len().min(20)],
-                    Some(Page::Following(id.into())),
-                );
+                let lists = [
+                    (
+                        "profile-followers",
+                        gettext(locale, "Followers"),
+                        &view.followers,
+                        view.followers_failed,
+                        Page::Followers(id.into()),
+                    ),
+                    (
+                        "profile-following",
+                        gettext(locale, "Following"),
+                        &view.following,
+                        view.following_failed,
+                        Page::Following(id.into()),
+                    ),
+                ];
+                for (key, title, entries, failed, open) in lists {
+                    if failed && page.rereading {
+                        ui.add_space(8.0);
+                        theme::section_title(ui, &palette, &title);
+                        widgets::loading_row(ui, &palette, locale);
+                    } else if failed {
+                        // A list that was not read is no empty list.
+                        let error = gettext(locale, "Spotify could not show this list.");
+                        failed_shelf(app, ui, id, &title, &error);
+                    } else {
+                        // Each title opens the whole list, as its count does.
+                        let shown = &entries[..entries.len().min(20)];
+                        shelf(app, ui, key, &title, shown, Some(open));
+                    }
+                }
             }
         }
         Page::Followers(_) | Page::Following(_) => {
@@ -271,7 +274,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
     app.profile = page;
 }
 
-/// A shelf of profile cards; `open`, when given, is the page its title opens.
+/// The listener's own public playlists, for want of a read of their profile.
+/// Owners are kept as Spotify gives them, where the page's id is encoded.
+fn own_public_playlists(app: &App) -> Vec<ProfileEntry> {
+    let Some(me) = app.user_id() else {
+        return Vec::new();
+    };
+    app.library
+        .playlists
+        .get()
+        .into_iter()
+        .flatten()
+        .filter(|p| p.public == Some(true) && p.owner.id.as_deref() == Some(me))
+        .take(50)
+        .map(|p| ProfileEntry {
+            page: Page::Playlist(p.id.clone()),
+            name: p.name.clone(),
+            image: pick_image(&p.images, 200).map(str::to_owned),
+        })
+        .collect()
+}
+
 fn shelf(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -367,7 +390,7 @@ fn top_shelves(app: &mut App, ui: &mut egui::Ui, page: &ProfilePage) {
     }
     if let Loadable::Failed(error) = &page.top_artists {
         let title = gettext(locale, "Top artists this month");
-        failed_ranking(app, ui, &page.id, &title, error);
+        failed_shelf(app, ui, &page.id, &title, error);
     }
     if let Some(tracks) = page.top_tracks.get().filter(|items| !items.is_empty()) {
         let title = gettext(locale, "Top tracks this month");
@@ -392,13 +415,13 @@ fn top_shelves(app: &mut App, ui: &mut egui::Ui, page: &ProfilePage) {
     }
     if let Loadable::Failed(error) = &page.top_tracks {
         let title = gettext(locale, "Top tracks this month");
-        failed_ranking(app, ui, &page.id, &title, error);
+        failed_shelf(app, ui, &page.id, &title, error);
     }
 }
 
-/// A ranking that could not be read keeps its heading, says so and offers
-/// it again.
-fn failed_ranking(app: &mut App, ui: &mut egui::Ui, id: &str, title: &str, error: &str) {
+/// A ranking or list that could not be read keeps its heading, says so and
+/// offers it again.
+fn failed_shelf(app: &mut App, ui: &mut egui::Ui, id: &str, title: &str, error: &str) {
     let palette = app.palette;
     ui.add_space(8.0);
     theme::section_title(ui, &palette, title);
@@ -474,4 +497,134 @@ fn people(
             entry_card(app, ui, entry);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::models::{Owner, Playlist, User};
+
+    fn test_app() -> App {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-profile-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        App::new(
+            &crate::backend::Waker::default(),
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        )
+    }
+
+    /// The text `route` draws.
+    fn drawn(app: &mut App, id: &str, route: &Page) -> Vec<String> {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push(text.galley.text().to_owned()),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 2000.0),
+                )),
+                ..Default::default()
+            },
+            |ui| show(app, ui, id, route),
+        );
+        output.textures_delta.clear();
+        let mut found = Vec::new();
+        output
+            .shapes
+            .iter()
+            .for_each(|clipped| texts(&clipped.shape, &mut found));
+        found
+    }
+
+    /// Spotify names a playlist's owner by the raw account id, which the
+    /// listener's own page keeps encoded.
+    #[test]
+    fn the_listeners_own_public_playlists_show_under_any_account_id() {
+        let mut app = test_app();
+        app.user = Some(User {
+            id: "zoé".into(),
+            ..Default::default()
+        });
+        let playlist = |id: &str, owner: &str, public: bool| Playlist {
+            id: id.into(),
+            name: id.into(),
+            public: Some(public),
+            owner: Owner {
+                id: Some(owner.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![
+            playlist("mine", "zoé", true),
+            playlist("private", "zoé", false),
+            playlist("theirs", "ana", true),
+        ]);
+        assert!(app.is_me("zo%C3%A9"));
+        let shown: Vec<Page> = own_public_playlists(&app)
+            .into_iter()
+            .map(|entry| entry.page)
+            .collect();
+        assert_eq!(shown, vec![Page::Playlist("mine".into())]);
+        app.backend.shutdown();
+    }
+
+    /// A list that was not read is no empty list: the profile keeps its
+    /// heading, says so and offers it again, and while it is read again
+    /// says only that.
+    #[test]
+    fn a_list_that_was_not_read_says_so_on_the_profile() {
+        let mut app = test_app();
+        app.local_ready = true;
+        app.profile = ProfilePage {
+            id: "ana".into(),
+            view: Loadable::Loaded(ProfileView {
+                followers_failed: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let route = Page::User("ana".into());
+        let error = "Spotify could not show this list.";
+        let shown = drawn(&mut app, "ana", &route);
+        assert!(shown.iter().any(|text| text == "Followers"), "{shown:?}");
+        assert_eq!(
+            shown.iter().filter(|text| *text == error).count(),
+            1,
+            "only the list that was not read: {shown:?}"
+        );
+        assert!(!shown.iter().any(|text| text == "Following"), "{shown:?}");
+
+        app.profile.rereading = true;
+        let shown = drawn(&mut app, "ana", &route);
+        assert!(shown.iter().any(|text| text == "Followers"), "{shown:?}");
+        assert!(!shown.iter().any(|text| text == error), "{shown:?}");
+        app.backend.shutdown();
+    }
 }

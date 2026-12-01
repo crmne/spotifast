@@ -1189,15 +1189,18 @@ fn profile_entries(json: &serde_json::Value, key: &str, people: bool) -> Option<
                     (Page::Artist(_) | Page::User(_), true) | (Page::Playlist(_), false) => {}
                     _ => return None,
                 }
-                let name = item
+                let name = match item
                     .get("name")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| match &page {
-                        Page::User(id) => id.as_str(),
-                        _ => uri.rsplit(':').next().unwrap_or_default(),
-                    })
-                    .to_owned();
+                {
+                    Some(name) => name.to_owned(),
+                    // The account id as people read it, for want of a name.
+                    None => match &page {
+                        Page::User(id) => crate::link::shown_user_id(id).into_owned(),
+                        _ => uri.rsplit(':').next().unwrap_or_default().to_owned(),
+                    },
+                };
                 let image = item
                     .get("image_url")
                     .and_then(|v| v.as_str())
@@ -1249,8 +1252,7 @@ pub async fn profile_view(session: &Session, id: &str) -> Result<ProfileView, Pr
         }
         Err(_) => return Err(ProfileError::passing("Spotify took too long to answer.")),
     };
-    let json: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|_| ProfileError::passing("Spotify's answer was not a profile."))?;
+    let json = profile_json(&bytes)?;
     let mut view = ProfileView {
         user: profile_from_json(&json),
         playlist_count: json["total_public_playlists_count"].as_u64(),
@@ -1321,6 +1323,15 @@ pub async fn profile_view(session: &Session, id: &str) -> Result<ProfileView, Pr
         }
     }
     Ok(view)
+}
+
+/// A profile answer, which is an object. Anything else, `null` included,
+/// is a failed read to be asked again, never a profile with nothing on it.
+fn profile_json(bytes: &[u8]) -> Result<serde_json::Value, ProfileError> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .ok_or_else(|| ProfileError::passing("Spotify's answer was not a profile."))
 }
 
 /// The people in a followers or following answer. An answer without the
@@ -2779,11 +2790,28 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_answer_that_is_no_object_is_a_failed_read() {
+        let broken: [&[u8]; 5] = [b"null", b"[]", b"3", b"\"profile\"", b"not json"];
+        for broken in broken {
+            let error = profile_json(broken).unwrap_err();
+            assert!(!error.definitive, "asked again");
+        }
+        let empty: [&[u8]; 2] = [b"{}", br#"{"public_playlists":[],"show_follows":false}"#];
+        for profile in empty {
+            assert!(profile_json(profile).is_ok(), "nothing to show is a profile");
+        }
+    }
+
+    #[test]
     fn a_people_answer_that_is_no_list_is_a_failed_read() {
         let answer = br#"{"profiles":[{"uri":"spotify:user:juniper"}]}"#;
         let people = profile_people(answer).unwrap();
         assert_eq!(people[0].page, crate::model::Page::User("juniper".into()));
         assert_eq!(people[0].name, "juniper", "the id, for want of a name");
+        let answer = br#"{"profiles":[{"uri":"spotify:user:zo%C3%A9"}]}"#;
+        let people = profile_people(answer).unwrap();
+        assert_eq!(people[0].page, crate::model::Page::User("zo%C3%A9".into()));
+        assert_eq!(people[0].name, "zoé", "as people read it");
         let nobody: [&[u8]; 2] = [b"{}", br#"{"profiles":null}"#];
         for answer in nobody {
             assert_eq!(profile_people(answer).map(|p| p.len()), Some(0));

@@ -2873,7 +2873,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let made_together = playlist.collaborative || !others.is_empty();
             let mut byline = vec![(
                 owner_name(app, playlist).to_string(),
-                playlist.owner.id.clone().map(Page::User),
+                owner_page(playlist),
             )];
             if let Some(saves) = playlist.followers.as_ref().map(|followers| followers.total) {
                 byline.push((saves_text(app.locale, saves), None));
@@ -3246,11 +3246,17 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
     app.album_pages.insert(id.to_string(), page);
 }
 
+/// The owner's profile, under the encoded id pages keep.
+fn owner_page(playlist: &Playlist) -> Option<Page> {
+    let id = playlist.owner.id.as_deref()?;
+    crate::link::user_id(id).map(Page::User)
+}
+
 fn playlist_loading_hero(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let images = hero_images(&playlist.images, None, false, HeroArt::of(app));
     let mut byline = vec![(
         owner_name(app, playlist).to_string(),
-        playlist.owner.id.clone().map(Page::User),
+        owner_page(playlist),
     )];
     let count = playlist.track_total();
     if count > 0 {
@@ -3797,6 +3803,26 @@ mod tests {
         assert_eq!(owner_name(&app, &playlist), "Alice");
         playlist.owner.display_name = Some("Alice Smith".into());
         assert_eq!(owner_name(&app, &playlist), "Alice Smith");
+    }
+
+    /// Spotify names a playlist's owner by the raw account id; the owner's
+    /// profile opens under the encoded id pages keep.
+    #[test]
+    fn a_playlist_owner_opens_under_the_encoded_id() {
+        use crate::api::models::Owner;
+        let owned = |id: Option<&str>| Playlist {
+            owner: Owner {
+                id: id.map(str::to_owned),
+                ..Default::default()
+            },
+            ..Playlist::default()
+        };
+        let zoe = Some(Page::User("zo%C3%A9".into()));
+        assert_eq!(owner_page(&owned(Some("zoé"))), zoe);
+        assert_eq!(owner_page(&owned(Some("zo%C3%A9"))), zoe, "once only");
+        let alice = Some(Page::User("alice".into()));
+        assert_eq!(owner_page(&owned(Some("alice"))), alice);
+        assert_eq!(owner_page(&owned(None)), None);
     }
 
     /// Hovering an album's year, shows the whole date it

@@ -2068,6 +2068,8 @@ impl App {
         let before = self.profile.followed_by(self.user_id(), saved);
         if before != now {
             self.profile.follow_change += if now { 1 } else { -1 };
+            // Spotify has yet to take this press.
+            self.profile.follow_counted_from = None;
         }
     }
 
@@ -3340,8 +3342,7 @@ impl App {
                                 self.set_user_name(id.clone(), view.user.name.clone());
                                 self.set_user_image(id, view.user.image_url.clone());
                                 self.profile.view = Loadable::Loaded(view);
-                                let me = self.user.as_ref().map(|user| user.id.as_str());
-                                self.profile.settle_follow_change(me);
+                                self.profile.settle_follow_change();
                             }
                             // The page says the read failed and offers it
                             // again. An empty profile in its place would
@@ -6908,7 +6909,10 @@ impl App {
             return;
         }
         let page = &self.profile;
-        let same = page.id == id && page.own == own && page.has_session == has_session;
+        // The session coming or going is no other profile: what is on show
+        // stays and is read again through it.
+        let same = page.id == id && page.own == own;
+        let session_changed = page.has_session != has_session;
         // What is on show stays on show while it is read again.
         let view_shown = page
             .view
@@ -6924,7 +6928,7 @@ impl App {
             && (matches!(page.top_artists, Loadable::Failed(_))
                 || matches!(page.top_tracks, Loadable::Failed(_)));
         let view_current = view_shown && !page.rereading;
-        if same && !force && !view_failed && !ranking_failed {
+        if same && !force && !session_changed && !view_failed && !ranking_failed {
             return;
         }
         let fresh = force || !same;
@@ -6934,6 +6938,7 @@ impl App {
             // Answers to the earlier asks are dropped from here, so whatever
             // is not on show yet is asked again below.
             self.profile.generation = generation;
+            self.profile.has_session = has_session;
         } else {
             // A name and thumbnail on the previous profile already identify
             // the selected person while the destination's own read is
@@ -6950,7 +6955,7 @@ impl App {
                 })
                 .cloned()
             {
-                if entry.name != id {
+                if entry.name != crate::link::shown_user_id(&id) {
                     self.set_user_name(id.clone(), Some(entry.name));
                 }
                 self.set_user_image(id.clone(), entry.image);
@@ -6989,7 +6994,7 @@ impl App {
                 self.backend.api(ApiRequest::Contains { uris: vec![uri] });
             }
         }
-        if has_session && (fresh || !view_current) {
+        if has_session && (fresh || session_changed || !view_current) {
             if self.profile.view.get().is_some() {
                 self.profile.rereading = true;
             } else {
@@ -10146,6 +10151,16 @@ impl App {
                     if self.saved_writes.get(uri) == Some(&saved) {
                         self.saved_writes.remove(uri);
                     }
+                }
+                // Spotify took the listener's last press on the open
+                // profile, so a read asked from now on counts it.
+                let profile_uri = self.profile.user_uri();
+                if result.is_ok()
+                    && self.profile.follow_change != 0
+                    && uris.contains(&profile_uri)
+                    && !self.saved_writes.contains_key(&profile_uri)
+                {
+                    self.profile.follow_counted_from = Some(self.load_generation + 1);
                 }
                 match result {
                     Ok(()) => {
@@ -19424,51 +19439,113 @@ mod tests {
         assert_eq!(app.profile.follow_change, -1, "the press still counts");
     }
 
+    /// The listener's press stays on the count until a read asked after
+    /// Spotify took it answers. An earlier read may predate the press, and
+    /// its lists, read apart from the count, cannot tell: a hidden list
+    /// holds nobody, and a list that holds the listener may still come with
+    /// a count from before.
     #[test]
     fn a_read_that_counts_a_follow_press_takes_it_off_the_count() {
         use crate::session_reads::{ProfileEntry, ProfileView};
+        let mut app = listener_app();
+        crate::demo::populate(&mut app);
+        app.offline = false;
+        app.demo_profiles = false;
+        let uri = "spotify:user:ana";
+        let read = |count: u64, followers: Vec<ProfileEntry>| -> Result<_, String> {
+            Ok(Box::new(ProfileView {
+                followers_count: Some(count),
+                followers,
+                ..Default::default()
+            }))
+        };
+        app.open(Page::User("ana".into()));
+        let first = app.profile.generation;
+        app.handle_backend_events(vec![Event::Profile(first, read(10, Vec::new()))]);
+        app.handle_api(ApiResponse::Contains {
+            uris: vec![uri.into()],
+            result: Ok(vec![false]),
+        });
+        app.apply(
+            Action::SetSavedMany {
+                uris: vec![uri.into()],
+                saved: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.profile.follow_change, 1);
+
+        // Asked before Spotify took the press.
+        app.load_profile("ana".into(), true);
+        let before = app.profile.generation;
+        app.handle_api(ApiResponse::SavedChanged {
+            uris: vec![uri.into()],
+            saved: true,
+            result: Ok(()),
+        });
         let alice = ProfileEntry {
             page: Page::User("alice".into()),
             name: "Alice".into(),
             image: None,
         };
-        let page =
-            |followers: Vec<ProfileEntry>, count: u64, change: i64| crate::model::ProfilePage {
-                id: "ana".into(),
-                follow_change: change,
-                view: Loadable::Loaded(ProfileView {
-                    followers_count: Some(count),
-                    followers,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-        let settled = |mut page: crate::model::ProfilePage| {
-            page.settle_follow_change(Some("alice"));
-            page.follow_change
-        };
-        // Followers, their count, the presses, and what is left of them.
-        for (followers, count, change, left) in [
-            // The list holds the follow.
-            (vec![alice.clone()], 1, 1, 0),
-            // Not counted yet.
-            (Vec::new(), 0, 1, 1),
-            // The whole list lost the listener.
-            (Vec::new(), 0, -1, 0),
-            // Part of a list cannot tell.
-            (Vec::new(), 5, -1, -1),
-            // Not counted yet.
-            (vec![alice], 1, -1, -1),
-        ] {
-            assert_eq!(settled(page(followers, count, change)), left);
-        }
-        let mut unread = page(Vec::new(), 0, -1);
-        if let Loadable::Loaded(view) = &mut unread.view {
-            view.followers_failed = true;
-        }
-        assert_eq!(settled(unread), -1, "a list that was not read cannot tell");
+        app.handle_backend_events(vec![Event::Profile(before, read(10, vec![alice]))]);
+        assert_eq!(app.profile.follow_change, 1, "the count may predate it");
+
+        // Asked after, with the list hidden.
+        app.load_profile("ana".into(), true);
+        let after = app.profile.generation;
+        app.handle_backend_events(vec![Event::Profile(after, read(11, Vec::new()))]);
+        assert_eq!(app.profile.follow_change, 0, "the count holds it");
+
+        // A press Spotify has yet to take is not settled by a later read.
+        app.apply(
+            Action::SetSavedMany {
+                uris: vec![uri.into()],
+                saved: false,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.profile.follow_change, -1);
+        app.load_profile("ana".into(), true);
+        let pending = app.profile.generation;
+        app.handle_backend_events(vec![Event::Profile(pending, read(11, Vec::new()))]);
+        assert_eq!(app.profile.follow_change, -1);
     }
 
+    /// The playback session coming or going is no other profile: what is
+    /// on show stays, and is read again through the session once it is back.
+    #[test]
+    fn a_profile_stays_on_show_while_the_session_comes_and_goes() {
+        let mut app = listener_app();
+        crate::demo::populate(&mut app);
+        app.offline = false;
+        app.demo_profiles = false;
+        app.open(Page::User("ana".into()));
+        let first = app.profile.generation;
+        app.handle_backend_events(vec![Event::Profile(
+            first,
+            Ok(Box::new(crate::session_reads::ProfileView {
+                followers_count: Some(3),
+                ..Default::default()
+            })),
+        )]);
+        let shown = |app: &App| app.profile.view.get().and_then(|v| v.followers_count);
+
+        app.local_ready = false;
+        app.ensure_loaded(Page::User("ana".into()));
+        assert!(!app.profile.has_session);
+        assert_eq!(shown(&app), Some(3), "kept while the session is away");
+
+        app.local_ready = true;
+        app.ensure_loaded(Page::User("ana".into()));
+        assert!(app.profile.has_session);
+        assert!(app.profile.rereading, "read again through the session");
+        assert_eq!(shown(&app), Some(3), "with the profile still on show");
+        let second = app.profile.generation;
+        assert_ne!(second, first);
+        app.ensure_loaded(Page::User("ana".into()));
+        assert_eq!(app.profile.generation, second, "once");
+    }
     /// A list Spotify did not give is no empty list: its page offers it
     /// again, and coming back asks for it with the profile still on show.
     #[test]
@@ -19583,6 +19660,33 @@ mod tests {
         );
     }
 
+    /// A card without a name shows the id as people read it, which is no
+    /// name either.
+    #[test]
+    fn a_card_named_by_its_encoded_id_does_not_name_its_profile() {
+        use crate::session_reads::{ProfileEntry, ProfileView};
+        let mut app = listener_app();
+        crate::demo::populate(&mut app);
+        app.offline = false;
+        app.demo_profiles = false;
+        app.open(Page::User("ana".into()));
+        let first = app.profile.generation;
+        let zoe = ProfileEntry {
+            page: Page::User("zo%C3%A9".into()),
+            name: "zoé".into(),
+            image: None,
+        };
+        app.handle_backend_events(vec![Event::Profile(
+            first,
+            Ok(Box::new(ProfileView {
+                followers: vec![zoe],
+                ..Default::default()
+            })),
+        )]);
+        app.open(Page::User("zo%C3%A9".into()));
+        let named = app.user_names.get("zo%C3%A9").and_then(Option::as_deref);
+        assert_eq!(named, None);
+    }
     #[test]
     fn an_account_id_with_any_letter_is_the_listener() {
         let mut app = listener_app();

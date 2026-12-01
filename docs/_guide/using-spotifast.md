@@ -242,8 +242,8 @@ Select a name in Listening activity, a playlist's owner or an **Added by**
 name to open that person's profile. Spotify profile links open here too.
 With Spotify playback access connected, select **Followers** or **Following**
 to open the public list. A list containing both kinds of entry offers
-**All**, **Artists** and **Profiles** filters. When Spotify does not send a
-list, its page says so and offers **Retry**.
+**All**, **Artists** and **Profiles** filters. When a list cannot be read,
+the profile and the list's page say so and offer **Retry**.
 
 On someone else's profile, press **Follow** to follow them, or **Following**
 to stop. **More → Open in Spotify** opens their profile in Spotify.
