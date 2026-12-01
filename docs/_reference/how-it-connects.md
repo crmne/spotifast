@@ -408,7 +408,12 @@ explains it for listeners. The banner reads the engine's own event and adds no r
 Before adding songs to an existing playlist, Spotifast checks the rows it
 already holds. A known duplicate produces an immediate confirmation naming the
 song. Only a playlist that has not been fully loaded needs a background scan to
-rule out duplicates. Once confirmed, the new rows appear locally at once.
+rule out duplicates. While local playback is signed in as the same account,
+the scan reads the playlist's song links over the playback session
+(`/playlist/v2/playlist/{id}`), 1,000 rows per request without song details,
+and uses no Web API quota. Without that session, or when its read fails or
+takes longer than 30 seconds, the scan pages through the Web API instead.
+Once confirmed, the new rows appear locally at once.
 Since 0.8.0,
 a drop into an open editable playlist sends its chosen insertion position
 through the same Web API grant. Duplicate checks and confirmation retain that
