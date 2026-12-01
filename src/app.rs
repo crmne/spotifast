@@ -3330,7 +3330,20 @@ impl App {
                         self.profile.rereading = false;
                         match result {
                             Ok(view) => {
-                                let view = *view;
+                                let mut view = *view;
+                                // A list on show stays when this read missed
+                                // it, as a profile on show does when a read
+                                // fails: there is nothing better to put there.
+                                if let Some(shown) = self.profile.view.get() {
+                                    if view.followers_failed && !shown.followers_failed {
+                                        view.followers = shown.followers.clone();
+                                        view.followers_failed = false;
+                                    }
+                                    if view.following_failed && !shown.following_failed {
+                                        view.following = shown.following.clone();
+                                        view.following_failed = false;
+                                    }
+                                }
                                 // Names go under the raw id, as the other
                                 // lookups file them.
                                 let id = crate::link::shown_user_id(&self.profile.id).into_owned();
@@ -19108,6 +19121,48 @@ mod tests {
                 .is_some_and(|view| view.followers_failed),
             "the page offers the list again"
         );
+    }
+
+    /// A list on show stays when a later read of the profile misses it,
+    /// rather than give way to an error the earlier read had not.
+    #[test]
+    fn a_list_on_show_stays_when_a_later_read_misses_it() {
+        let mut app = listener_app();
+        crate::demo::populate(&mut app);
+        app.offline = false;
+        app.demo_profiles = false;
+        let alice = crate::session_reads::ProfileEntry {
+            page: Page::User("alice".into()),
+            name: "Alice".into(),
+            image: None,
+        };
+        app.open(Page::User("ana".into()));
+        let first = app.profile.generation;
+        app.handle_backend_events(vec![Event::Profile(
+            first,
+            Ok(Box::new(crate::session_reads::ProfileView {
+                followers_count: Some(1),
+                followers: vec![alice.clone()],
+                following: vec![alice.clone()],
+                ..Default::default()
+            })),
+        )]);
+        app.load_profile("ana".into(), true);
+        let second = app.profile.generation;
+        assert_ne!(second, first);
+        app.handle_backend_events(vec![Event::Profile(
+            second,
+            Ok(Box::new(crate::session_reads::ProfileView {
+                followers_count: Some(2),
+                followers_failed: true,
+                ..Default::default()
+            })),
+        )]);
+        let view = app.profile.view.get().unwrap();
+        assert_eq!(view.followers, vec![alice], "the list stays");
+        assert!(!view.followers_failed);
+        assert_eq!(view.followers_count, Some(2), "the rest is the new read");
+        assert!(view.following.is_empty(), "a list read empty is empty");
     }
 
     #[test]
