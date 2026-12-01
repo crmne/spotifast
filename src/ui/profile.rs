@@ -12,10 +12,11 @@ use super::widgets::{self, CardCover};
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
     let page = std::mem::take(&mut app.profile);
     let own = app.is_me(id);
-    let view = (page.id == id && app.local_ready)
-        .then(|| page.view.get())
-        .flatten();
+    // What was read stays on show while the playback session is away.
+    let view = (page.id == id).then(|| page.view.get()).flatten();
     let account = app.user.as_ref().filter(|_| own);
+    // Names and pictures found elsewhere are kept under the raw id.
+    let raw_id = crate::link::shown_user_id(id);
     let friend = app.friends.get().and_then(|friends| {
         friends
             .iter()
@@ -24,7 +25,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
     let name = view
         .and_then(|v| v.user.name.as_deref())
         .or_else(|| account.map(|u| u.name()))
-        .or_else(|| app.user_names.get(id).and_then(Option::as_deref))
+        .or_else(|| app.user_names.get(&*raw_id).and_then(Option::as_deref))
         .or_else(|| friend.map(|f| f.user_name.as_str()))
         .map_or_else(
             || crate::link::shown_user_id(id).into_owned(),
@@ -33,7 +34,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
     let image = view
         .and_then(|v| v.user.image_url.as_deref())
         .or_else(|| account.and_then(|u| pick_image(&u.images, 320)))
-        .or_else(|| app.user_images.get(id).and_then(Option::as_deref))
+        .or_else(|| app.user_images.get(&*raw_id).and_then(Option::as_deref))
         .or_else(|| friend.and_then(|f| f.image_url.as_deref()))
         .map(str::to_owned);
     let palette = app.palette;
@@ -255,7 +256,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, id: &str, route: &Page) {
         }
         _ => {}
     }
-    if !app.local_ready && (!own || !matches!(route, Page::User(_))) {
+    if !app.local_ready && view.is_none() && (!own || !matches!(route, Page::User(_))) {
         theme::subtle(
             ui,
             &palette,
@@ -625,6 +626,58 @@ mod tests {
         let shown = drawn(&mut app, "ana", &route);
         assert!(shown.iter().any(|text| text == "Followers"), "{shown:?}");
         assert!(!shown.iter().any(|text| text == error), "{shown:?}");
+        app.backend.shutdown();
+    }
+
+    /// A profile that was read stays on show while the playback session
+    /// is away, without asking to connect.
+    #[test]
+    fn a_profile_that_was_read_stays_on_show_without_the_session() {
+        let mut app = test_app();
+        app.local_ready = false;
+        app.profile = ProfilePage {
+            id: "ana".into(),
+            view: Loadable::Loaded(ProfileView {
+                user: crate::session_reads::UserProfile {
+                    name: Some("Ana Lima".into()),
+                    image_url: None,
+                },
+                followers_count: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let shown = drawn(&mut app, "ana", &Page::User("ana".into()));
+        assert!(
+            shown.iter().any(|text| text.contains("Ana Lima")),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().any(|text| text.contains("3 followers")),
+            "{shown:?}"
+        );
+        let connect = "Connect Spotify to see this profile.";
+        assert!(!shown.iter().any(|text| text == connect), "{shown:?}");
+        app.backend.shutdown();
+    }
+
+    /// Names found elsewhere are kept under the raw account id; the page
+    /// keeps it encoded.
+    #[test]
+    fn a_profile_takes_a_name_found_elsewhere_under_any_account_id() {
+        let mut app = test_app();
+        app.local_ready = true;
+        app.user_names.insert("zoé".into(), Some("Zoé Martin".into()));
+        app.profile = ProfilePage {
+            id: "zo%C3%A9".into(),
+            view: Loadable::Loading,
+            ..Default::default()
+        };
+        let shown = drawn(&mut app, "zo%C3%A9", &Page::User("zo%C3%A9".into()));
+        assert!(
+            shown.iter().any(|text| text.contains("Zoé Martin")),
+            "{shown:?}"
+        );
         app.backend.shutdown();
     }
 }
