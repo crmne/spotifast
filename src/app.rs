@@ -714,6 +714,10 @@ pub struct App {
     saved_recordings: HashSet<String>,
     /// Optimistic library writes that a stale contains response must not undo.
     saved_writes: HashMap<String, bool>,
+    /// Library writes on their way to Spotify, by URI, with the state each
+    /// asked for. A press meanwhile waits for that answer: two writes at
+    /// once could be taken, or answered, in either order.
+    saved_sent: HashMap<String, bool>,
     /// What the presses on a profile left behind added to its count while
     /// Spotify has yet to take them, by user URI.
     follow_changes: HashMap<String, i64>,
@@ -1481,6 +1485,7 @@ impl App {
             playlist_availability: HashMap::new(),
             saved_recordings: HashSet::new(),
             saved_writes: HashMap::new(),
+            saved_sent: HashMap::new(),
             follow_changes: HashMap::new(),
             accents: HashMap::new(),
             art_palettes: HashMap::new(),
@@ -4115,6 +4120,7 @@ impl App {
         self.playlist_availability.clear();
         self.saved_recordings.clear();
         self.saved_writes.clear();
+        self.saved_sent.clear();
         self.queue = Loadable::NotLoaded;
         self.queue_shuffle_pending = None;
         self.queue_reorder_pending = None;
@@ -9999,6 +10005,16 @@ impl App {
                     })
                     .cloned()
                     .collect();
+                // Presses made meanwhile waited for this answer: send the
+                // listener's last choice where it differs from this one.
+                let mut again = Vec::new();
+                for uri in &uris {
+                    self.saved_sent.remove(uri);
+                    if self.saved_writes.get(uri) == Some(&!saved) {
+                        again.push(uri.clone());
+                    }
+                }
+                self.write_saved(again, !saved);
                 for uri in &uris {
                     if self.saved_writes.get(uri) == Some(&saved) {
                         self.saved_writes.remove(uri);
@@ -13145,10 +13161,24 @@ impl App {
             self.sync_liked_songs();
             self.ensure_liked_songs();
         }
-        self.backend.api(ApiRequest::SetSaved {
-            uris: vec![uri],
-            saved,
-        });
+        self.write_saved(vec![uri], saved);
+    }
+
+    /// Asks Spotify to save or remove `uris`, one write per item at a time.
+    /// An item with a write still out waits for its answer, which then
+    /// sends the listener's last choice if it differs, so a late answer or
+    /// a write taken out of order cannot leave an earlier press standing.
+    fn write_saved(&mut self, uris: Vec<String>, saved: bool) {
+        let uris: Vec<String> = uris
+            .into_iter()
+            .filter(|uri| !self.saved_sent.contains_key(uri))
+            .collect();
+        for uri in &uris {
+            self.saved_sent.insert(uri.clone(), saved);
+        }
+        if !uris.is_empty() {
+            self.backend.api(ApiRequest::SetSaved { uris, saved });
+        }
     }
 
     // ---- actions -----------------------------------------------------------------
@@ -13651,9 +13681,7 @@ impl App {
                     self.sync_liked_songs();
                     self.ensure_liked_songs();
                 }
-                if !uris.is_empty() {
-                    self.backend.api(ApiRequest::SetSaved { uris, saved });
-                }
+                self.write_saved(uris, saved);
             }
             Action::ToggleSaved(uri) => {
                 let saved = self.is_saved(&uri).unwrap_or(false);
@@ -18777,6 +18805,50 @@ mod tests {
         });
         assert_eq!(app.is_saved(uri), Some(false));
         assert_eq!(app.profile.follow_change, 0);
+    }
+
+    /// Follow, then Following, before Spotify answers: the second press
+    /// waits for the first, so Spotify ends on the listener's last choice
+    /// whichever order it would have taken two writes in.
+    #[test]
+    fn quick_follow_presses_reach_spotify_in_order() {
+        let mut app = followed_profile_app();
+        let uri = "spotify:user:ana";
+        app.handle_api(ApiResponse::Contains {
+            uris: vec![uri.into()],
+            result: Ok(vec![false]),
+        });
+        let press = |app: &mut App, saved: bool| {
+            app.apply(
+                Action::SetSavedMany {
+                    uris: vec![uri.into()],
+                    saved,
+                },
+                &egui::Context::default(),
+            );
+        };
+        press(&mut app, true);
+        press(&mut app, false);
+        assert_eq!(app.is_saved(uri), Some(false), "the last press shows");
+        assert_eq!(app.saved_sent.get(uri), Some(&true), "the unfollow waits");
+
+        app.handle_api(ApiResponse::SavedChanged {
+            uris: vec![uri.into()],
+            saved: true,
+            result: Ok(()),
+        });
+        assert_eq!(app.is_saved(uri), Some(false), "nor the first answer");
+        assert_eq!(app.saved_sent.get(uri), Some(&false), "then it goes");
+        assert_eq!(app.profile.follow_change, 0);
+
+        app.handle_api(ApiResponse::SavedChanged {
+            uris: vec![uri.into()],
+            saved: false,
+            result: Ok(()),
+        });
+        assert_eq!(app.is_saved(uri), Some(false));
+        assert!(app.saved_sent.is_empty());
+        assert!(!app.saved_writes.contains_key(uri));
     }
 
     #[test]
