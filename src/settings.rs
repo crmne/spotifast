@@ -263,7 +263,10 @@ impl SlowAppBanner {
 pub struct Settings {
     /// Run the optional, separately downloaded Spotify Soloist player.
     pub soloist_enabled: bool,
+    /// Soloist's audio quality: `None` leaves Spotify's default, or 2 to 5
+    /// for Normal, High, Very high or Lossless.
     pub soloist_quality: Option<u8>,
+    /// Let Soloist normalize the volume of each song.
     pub soloist_normalize: bool,
     /// The Spotify Connect name other devices see.
     pub device_name: String,

@@ -4245,7 +4245,7 @@ msgstr "출력"
 
 #: src/ui/player_bar.rs:1211
 msgid "On"
-msgstr "켜기"
+msgstr "켜짐"
 
 #: src/ui/player_bar.rs:1216
 msgid "Normalization"

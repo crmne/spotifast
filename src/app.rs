@@ -3518,10 +3518,14 @@ impl App {
         self.soloist_prefs_changed = None;
         self.save_settings();
         if self.settings.soloist_enabled {
+            // New preferences are no request to play here: Soloist takes
+            // playback back only if it had it, never from another device.
+            let selected = self.targets_own_soloist();
             self.on_soloist(crate::soloist::Update::Status(
                 crate::soloist::Status::Starting,
             ));
             self.apply(Action::RetrySoloist, ctx);
+            self.soloist_select = selected;
         }
     }
 
@@ -14138,6 +14142,8 @@ impl App {
                 self.supersede_play_search();
                 self.settings.soloist_enabled = enabled;
                 self.soloist_audio = false;
+                // The old process's formats must not outlive it.
+                self.soloist_streams.clear();
                 self.mark_settings_dirty();
                 self.soloist_select = enabled;
                 self.soloist_update = None;
@@ -14164,6 +14170,7 @@ impl App {
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
                 // still runs, and starting it again would change nothing.
+                self.soloist_streams.clear();
                 self.backend.send(Command::Soloist {
                     enabled: false,
                     key: None,
@@ -24722,6 +24729,84 @@ mod tests {
             assert_eq!(app.selected_device.is_some(), id == "speaker");
             assert_eq!(app.remote_poll_seq, seq + u64::from(id == "soloist"));
         }
+    }
+
+    /// A new Soloist preference restarts it, and the restart must not pull
+    /// a phone's playback here; Soloist only takes back what it had.
+    #[test]
+    fn a_soloist_preference_restart_leaves_another_device_playing() {
+        use crate::soloist::{Status, Update};
+        for soloist_had_it in [false, true] {
+            let (ctx, mut app) = listening_on_soloist("soloist-prefs-restart");
+            let target = if soloist_had_it { "own" } else { "phone" };
+            app.selected_device = Some(target.into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some(target.into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.backend.take_transfer_requests();
+            app.settings.soloist_quality = Some(5);
+            app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
+            app.apply_soloist_prefs_when_due(&ctx);
+            assert!(matches!(app.soloist_status, Status::Starting));
+            app.on_soloist(Update::Status(Status::Ready {
+                name: "owned".into(),
+                version: "test".into(),
+                expires: u64::MAX,
+            }));
+            app.devices = vec![
+                Device {
+                    id: Some("own".into()),
+                    name: "owned".into(),
+                    ..Default::default()
+                },
+                Device {
+                    id: Some("phone".into()),
+                    name: "Phone".into(),
+                    ..Default::default()
+                },
+            ];
+            app.bind_soloist_device();
+            assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
+            let transfers = app.backend.take_transfer_requests();
+            if soloist_had_it {
+                assert!(
+                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, .. }] if device_id == "own"),
+                    "{transfers:?}"
+                );
+            } else {
+                assert!(transfers.is_empty(), "{transfers:?}");
+                assert_eq!(app.selected_device.as_deref(), Some("phone"));
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    /// The formats a stopped Soloist reported must not label the next one's
+    /// songs.
+    #[test]
+    fn turning_soloist_off_or_restarting_it_forgets_its_formats() {
+        let (ctx, mut app) = listening_on_soloist("soloist-forgets-formats");
+        let stream = || crate::soloist::quality::Stream {
+            uri: "spotify:track:a".into(),
+            codec: "flac".into(),
+            ..Default::default()
+        };
+        app.on_soloist(crate::soloist::Update::Stream(Some(stream())));
+        assert_eq!(app.soloist_streams.len(), 1);
+        app.apply(Action::RetrySoloist, &ctx);
+        assert!(app.soloist_streams.is_empty(), "a restart forgets them");
+        app.on_soloist(crate::soloist::Update::Stream(Some(stream())));
+        app.apply(Action::SetSoloist(false), &ctx);
+        assert!(app.soloist_streams.is_empty(), "turning off forgets them");
+        app.backend.shutdown();
     }
 
     fn test_app(name: &str) -> App {
