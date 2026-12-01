@@ -9965,7 +9965,12 @@ impl App {
                     }
                     page.top_tracks = match result {
                         Ok(tracks) => Loadable::Loaded(tracks),
-                        Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
+                        Err(error) => Loadable::Failed(artist_top_tracks_error(
+                            self.locale,
+                            self.settings.soloist_enabled,
+                            self.local_ready,
+                            &error,
+                        )),
                     };
                 }
             }
@@ -16015,6 +16020,35 @@ fn friendly_api_error(locale: Locale, error: &crate::api::ApiError) -> String {
     }
 }
 
+/// A failed Popular read that the separate playback session would have
+/// served. The Web API fallback's quota error names the quota, not the
+/// setting that avoids it, so point at that setting when no session is
+/// connected.
+fn artist_top_tracks_error(
+    locale: Locale,
+    soloist: bool,
+    local_ready: bool,
+    error: &crate::api::ApiError,
+) -> String {
+    if !local_ready && matches!(error, crate::api::ApiError::QuotaExhausted) {
+        if soloist {
+            gettext(
+                locale,
+                "Popular songs need Spotify's playback session. Authorize Spotify access in Settings under Spotify Soloist.",
+            )
+            .into_owned()
+        } else {
+            gettext(
+                locale,
+                "Popular songs need playback on this computer. Turn it on in Settings.",
+            )
+            .into_owned()
+        }
+    } else {
+        friendly_api_error(locale, error)
+    }
+}
+
 /// What the engine is told to play. A single song goes as a context of
 /// its own rather than a list of one: Spotify resolves a track's URI as a
 /// context, and a context with a URI is what librespot's autoplay carries
@@ -16228,6 +16262,31 @@ mod tests {
                 );
                 app.backend.shutdown();
             }
+        }
+    }
+
+    #[test]
+    fn popular_tracks_name_the_setting_that_avoids_the_spent_web_api_quota() {
+        for (soloist, expected) in [
+            (true, "Spotify access in Settings under Spotify Soloist"),
+            (false, "playback on this computer"),
+        ] {
+            let mut app = headless_app();
+            app.settings.soloist_enabled = soloist;
+            app.local_ready = false;
+            app.artist_pages
+                .insert("artist".into(), ArtistPage::default());
+            app.request_artist_top_tracks("artist");
+            app.handle_api(ApiResponse::ArtistTopTracks {
+                id: "artist".into(),
+                generation: app.artist_pages["artist"].top_tracks_generation,
+                result: Err(crate::api::ApiError::QuotaExhausted),
+            });
+            let Loadable::Failed(error) = &app.artist_pages["artist"].top_tracks else {
+                panic!("the read failed");
+            };
+            assert!(error.contains(expected), "{error}");
+            app.backend.shutdown();
         }
     }
 
