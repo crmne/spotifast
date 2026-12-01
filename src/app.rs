@@ -2886,6 +2886,36 @@ impl App {
             })
     }
 
+    /// A playlist as the open profile shows it: its name and the card's
+    /// cover, so its page opens on the picture already on screen instead
+    /// of an empty header. The owner stays unknown, as the card does not
+    /// say it.
+    pub fn profile_playlist(&self, id: &str) -> Option<Playlist> {
+        let page = Page::Playlist(id.to_owned());
+        let entry = self
+            .profile
+            .view
+            .get()?
+            .playlists
+            .as_ref()?
+            .iter()
+            .find(|entry| entry.page == page)?;
+        Some(Playlist {
+            id: id.to_owned(),
+            uri: format!("spotify:playlist:{id}"),
+            name: entry.name.clone(),
+            images: entry
+                .image
+                .iter()
+                .map(|url| crate::api::models::Image {
+                    url: url.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
+
     pub fn known_album(&self, id: &str) -> Option<&Album> {
         self.library
             .albums

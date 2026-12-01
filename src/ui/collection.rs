@@ -1872,7 +1872,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
         return;
     };
     let preview = super::loading_preview(ui.ctx(), id, &page.playlist, || {
-        app.known_playlist(id).cloned()
+        app.known_playlist(id)
+            .cloned()
+            .or_else(|| app.profile_playlist(id))
     });
     let user_id = app.user_id().unwrap_or("").to_string();
     match &page.playlist {
@@ -2293,7 +2295,12 @@ fn owner_page(playlist: &Playlist) -> Option<Page> {
 
 fn playlist_loading_hero(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let images = hero_images(&playlist.images, None, false, HeroArt::of(app));
-    let mut byline = vec![(owner_name(app, playlist).to_string(), owner_page(playlist))];
+    let mut byline = Vec::new();
+    // A playlist known only from a profile card has no owner yet; naming
+    // Spotify for it would be wrong until the page is read.
+    if playlist.owner.id.is_some() || playlist.owner.display_name.is_some() {
+        byline.push((owner_name(app, playlist).to_string(), owner_page(playlist)));
+    }
     let count = playlist.track_total();
     if count > 0 {
         byline.push((song_count(app.locale, count), None));
