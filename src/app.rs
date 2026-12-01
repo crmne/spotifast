@@ -740,6 +740,9 @@ pub struct App {
     /// asked for. A press meanwhile waits for that answer: two writes at
     /// once could be taken, or answered, in either order.
     saved_sent: HashMap<String, bool>,
+    /// What Spotify last held for each item with presses on their way,
+    /// so a failure goes back to it rather than to the press before.
+    saved_accepted: HashMap<String, Option<bool>>,
     /// What the presses on a profile left behind added to its count while
     /// Spotify has yet to take them, by user URI.
     follow_changes: HashMap<String, i64>,
@@ -1521,6 +1524,7 @@ impl App {
             saved_recordings: HashSet::new(),
             saved_writes: HashMap::new(),
             saved_sent: HashMap::new(),
+            saved_accepted: HashMap::new(),
             follow_changes: HashMap::new(),
             accents: HashMap::new(),
             art_palettes: HashMap::new(),
@@ -4188,6 +4192,7 @@ impl App {
         self.saved_recordings.clear();
         self.saved_writes.clear();
         self.saved_sent.clear();
+        self.saved_accepted.clear();
         self.queue = Loadable::NotLoaded;
         self.queue_shuffle_pending = None;
         self.queue_reorder_pending = None;
@@ -10223,22 +10228,21 @@ impl App {
                     }
                 }
                 self.write_saved(again, !saved);
+                let mut accepted = HashMap::new();
                 for uri in &uris {
                     if self.saved_writes.get(uri) == Some(&saved) {
                         self.saved_writes.remove(uri);
                         self.follow_changes.remove(uri);
+                        if let Some(held) = self.saved_accepted.remove(uri) {
+                            accepted.insert(uri.clone(), held);
+                        }
+                    } else if result.is_ok() && self.saved_writes.contains_key(uri) {
+                        self.saved_accepted.insert(uri.clone(), Some(saved));
                     }
                 }
-                // Spotify took the listener's last press on the open
-                // profile, so a read asked from now on counts it.
                 let profile_uri = self.profile.user_uri();
-                if result.is_ok()
-                    && self.profile.follow_change != 0
-                    && uris.contains(&profile_uri)
-                    && !self.saved_writes.contains_key(&profile_uri)
-                {
-                    self.profile.follow_counted_from = Some(self.load_generation + 1);
-                }
+                let profile_settled =
+                    uris.contains(&profile_uri) && !self.saved_writes.contains_key(&profile_uri);
                 match result {
                     Ok(()) => {
                         for uri in &current_uris {
@@ -10285,8 +10289,11 @@ impl App {
                     }
                     Err(error) => {
                         for uri in &current_uris {
-                            self.move_profile_follow(uri, !saved);
-                            self.set_saved_state(uri.clone(), !saved);
+                            // Back to what Spotify last took: a press before
+                            // this one may have been taken, or failed too.
+                            let back = accepted.get(uri).copied().flatten().unwrap_or(!saved);
+                            self.move_profile_follow(uri, back);
+                            self.set_saved_state(uri.clone(), back);
                             self.liked_songs.confirm(uri, saved, false);
                         }
                         if !current_uris.is_empty() {
@@ -10297,6 +10304,11 @@ impl App {
                             );
                         }
                     }
+                }
+                // Spotify now holds what the open profile shows of the
+                // listener's presses, so a read asked from now on counts it.
+                if profile_settled && self.profile.follow_change != 0 {
+                    self.profile.follow_counted_from = Some(self.load_generation + 1);
                 }
                 if self.liked_songs.cache_checked && self.liked_songs.has_confirmed_changes() {
                     self.sync_liked_songs();
@@ -13470,13 +13482,23 @@ impl App {
                 .api(ApiRequest::FollowPlaylist { id, follow: saved });
             return;
         }
-        self.set_saved_state(uri.clone(), saved);
-        self.saved_writes.insert(uri.clone(), saved);
+        self.press_saved(&uri, saved);
         if self.change_liked_song(&uri, saved) {
             self.sync_liked_songs();
             self.ensure_liked_songs();
         }
         self.write_saved(vec![uri], saved);
+    }
+
+    /// Shows a press on `uri` at once and notes it as a write Spotify has
+    /// yet to take, keeping what Spotify held before the first such press.
+    fn press_saved(&mut self, uri: &str, saved: bool) {
+        if !self.saved_writes.contains_key(uri) {
+            let before = self.is_saved(uri);
+            self.saved_accepted.insert(uri.to_owned(), before);
+        }
+        self.set_saved_state(uri.to_owned(), saved);
+        self.saved_writes.insert(uri.to_owned(), saved);
     }
 
     /// Asks Spotify to save or remove `uris`, one write per item at a time.
@@ -14002,8 +14024,7 @@ impl App {
                     if util::uri_kind(uri) == Some("user") && self.saved_pending.contains(uri) {
                         self.stale_asks.insert(uri.clone());
                     }
-                    self.set_saved_state(uri.clone(), saved);
-                    self.saved_writes.insert(uri.clone(), saved);
+                    self.press_saved(uri, saved);
                     changed_tracks |= self.change_liked_song(uri, saved);
                 }
                 if changed_tracks {
@@ -19503,6 +19524,50 @@ mod tests {
         assert_eq!(app.is_saved(uri), Some(false));
         assert!(app.saved_sent.is_empty());
         assert!(!app.saved_writes.contains_key(uri));
+    }
+
+    /// Presses that fail go back to what Spotify last took: to no follow
+    /// when a Follow and the Unfollow after it both fail, to the Follow
+    /// when only the Unfollow does.
+    #[test]
+    fn failed_quick_follow_presses_go_back_to_what_spotify_took() {
+        let ctx = egui::Context::default();
+        let uri = "spotify:user:ana";
+        let press = |app: &mut App, saved: bool| {
+            app.apply(
+                Action::SetSavedMany {
+                    uris: vec![uri.into()],
+                    saved,
+                },
+                &ctx,
+            );
+        };
+        let answer = |app: &mut App, saved: bool, taken: bool| {
+            app.handle_api(ApiResponse::SavedChanged {
+                uris: vec![uri.into()],
+                saved,
+                result: if taken {
+                    Ok(())
+                } else {
+                    Err(crate::api::ApiError::Network("offline".into()))
+                },
+            });
+        };
+        for taken in [false, true] {
+            let mut app = followed_profile_app();
+            app.handle_api(ApiResponse::Contains {
+                uris: vec![uri.into()],
+                result: Ok(vec![false]),
+            });
+            press(&mut app, true);
+            press(&mut app, false);
+            answer(&mut app, true, taken);
+            answer(&mut app, false, false);
+            assert_eq!(app.is_saved(uri), Some(taken));
+            assert_eq!(app.profile.follow_change, i64::from(taken));
+            assert_eq!(app.profile.follow_counted_from.is_some(), taken);
+            assert!(app.saved_sent.is_empty());
+        }
     }
 
     #[test]
