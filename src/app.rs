@@ -736,6 +736,9 @@ pub struct App {
     saved_recordings: HashSet<String>,
     /// Optimistic library writes that a stale contains response must not undo.
     saved_writes: HashMap<String, bool>,
+    /// What the presses on a profile left behind added to its count while
+    /// Spotify has yet to take them, by user URI.
+    follow_changes: HashMap<String, i64>,
     pub accents: HashMap<String, Color32>,
     /// Each cover's colours, as read from the art, by the same URL.
     art_palettes: HashMap<String, Vec<[u8; 3]>>,
@@ -1513,6 +1516,7 @@ impl App {
             playlist_availability: HashMap::new(),
             saved_recordings: HashSet::new(),
             saved_writes: HashMap::new(),
+            follow_changes: HashMap::new(),
             accents: HashMap::new(),
             art_palettes: HashMap::new(),
             accent_pending: HashSet::new(),
@@ -3333,7 +3337,9 @@ impl App {
                         match result {
                             Ok(view) => {
                                 let view = *view;
-                                let id = self.profile.id.clone();
+                                // Names go under the raw id, as the other
+                                // lookups file them.
+                                let id = crate::link::shown_user_id(&self.profile.id).into_owned();
                                 if view.user.name.is_some() {
                                     // The name is known, so an earlier failed
                                     // read of it no longer holds the next back.
@@ -6955,17 +6961,28 @@ impl App {
                 })
                 .cloned()
             {
-                if entry.name != crate::link::shown_user_id(&id) {
-                    self.set_user_name(id.clone(), Some(entry.name));
+                // Names and pictures go under the raw id, as Spotify's
+                // other answers give it.
+                let raw = crate::link::shown_user_id(&id).into_owned();
+                if entry.name != raw {
+                    self.set_user_name(raw.clone(), Some(entry.name));
                 }
-                self.set_user_image(id.clone(), entry.image);
+                self.set_user_image(raw, entry.image);
             }
-            // A press still on its way to Spotify moves the count until a
-            // read counts it.
-            let follow_change = match self.saved_writes.get(&format!("spotify:user:{id}")) {
-                Some(true) => 1,
-                Some(false) => -1,
-                None => 0,
+            // Presses still on their way to Spotify move the count until a
+            // read counts them: by what they added up to on the profile, or
+            // by the one press made elsewhere.
+            let left = self.profile.user_uri();
+            if self.saved_writes.contains_key(&left) {
+                self.follow_changes.insert(left, self.profile.follow_change);
+            }
+            let uri = format!("spotify:user:{id}");
+            let kept = self.follow_changes.remove(&uri);
+            let follow_change = match (self.saved_writes.get(&uri), kept) {
+                (None, _) => 0,
+                (Some(_), Some(change)) => change,
+                (Some(true), None) => 1,
+                (Some(false), None) => -1,
             };
             self.profile = crate::model::ProfilePage {
                 id: id.clone(),
@@ -10150,6 +10167,7 @@ impl App {
                 for uri in &uris {
                     if self.saved_writes.get(uri) == Some(&saved) {
                         self.saved_writes.remove(uri);
+                        self.follow_changes.remove(uri);
                     }
                 }
                 // Spotify took the listener's last press on the open
@@ -19512,6 +19530,51 @@ mod tests {
         assert_eq!(app.profile.follow_change, -1);
     }
 
+    /// Presses Spotify has yet to take move the count by what they add up
+    /// to, also when their profile opens again in the meantime.
+    #[test]
+    fn presses_on_their_way_count_the_same_when_the_profile_opens_again() {
+        let mut app = listener_app();
+        crate::demo::populate(&mut app);
+        app.offline = false;
+        app.demo_profiles = false;
+        let uri = "spotify:user:ana";
+        let press = |app: &mut App, saved: bool| {
+            app.apply(
+                Action::SetSavedMany {
+                    uris: vec![uri.into()],
+                    saved,
+                },
+                &egui::Context::default(),
+            );
+        };
+        let reopen = |app: &mut App| {
+            app.open(Page::User("sam".into()));
+            app.open(Page::User("ana".into()));
+        };
+        app.open(Page::User("ana".into()));
+        app.handle_api(ApiResponse::Contains {
+            uris: vec![uri.into()],
+            result: Ok(vec![true]),
+        });
+        press(&mut app, false);
+        press(&mut app, true);
+        assert_eq!(app.profile.follow_change, 0);
+        reopen(&mut app);
+        assert_eq!(app.profile.follow_change, 0, "they still cancel out");
+
+        press(&mut app, false);
+        reopen(&mut app);
+        assert_eq!(app.profile.follow_change, -1, "the press still counts");
+        app.handle_api(ApiResponse::SavedChanged {
+            uris: vec![uri.into()],
+            saved: false,
+            result: Ok(()),
+        });
+        reopen(&mut app);
+        assert_eq!(app.profile.follow_change, 0, "a read asked now counts it");
+    }
+
     /// The playback session coming or going is no other profile: what is
     /// on show stays, and is read again through the session once it is back.
     #[test]
@@ -19684,7 +19747,7 @@ mod tests {
             })),
         )]);
         app.open(Page::User("zo%C3%A9".into()));
-        let named = app.user_names.get("zo%C3%A9").and_then(Option::as_deref);
+        let named = app.user_names.get("zoé").and_then(Option::as_deref);
         assert_eq!(named, None);
     }
     #[test]
