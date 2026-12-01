@@ -3879,6 +3879,8 @@ impl App {
 
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
+        // A held Liked Songs play belongs to the signed-out account.
+        self.liked_play_wait = None;
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.local_transfer_sequence = None;
@@ -11112,6 +11114,23 @@ impl App {
                 } else {
                     request
                 };
+                if self.targets_own_soloist() && plays_liked_songs(&request) {
+                    // No Liked Songs could be loaded to list: sending the
+                    // context would only fail in Soloist. Say why instead.
+                    self.queue_start_pending = None;
+                    self.clear_play_pending();
+                    self.assumed_context = None;
+                    let message = match self.library.liked.error.clone() {
+                        Some(error) => error,
+                        None if !self.network_reachable => {
+                            gettext(self.locale, "You're offline. Reconnect to load more songs.")
+                                .into_owned()
+                        }
+                        None => gettext(self.locale, "Nothing here yet.").into_owned(),
+                    };
+                    self.toast(message);
+                    return;
+                }
                 if shuffle {
                     self.backend.api(ApiRequest::ShufflePlay {
                         device_id,
@@ -12996,6 +13015,20 @@ impl App {
             Action::TogglePlay | Action::Next | Action::Previous
         ) {
             self.supersede_play_search();
+        }
+        // Pausing, skipping or choosing a device is a newer choice than a
+        // Liked Songs play still waiting for its songs: it must not start
+        // later and undo it.
+        if matches!(
+            &action,
+            Action::TogglePlay
+                | Action::Next
+                | Action::Previous
+                | Action::Transfer(_)
+                | Action::SetSoloist(_)
+        ) && self.liked_play_wait.take().is_some()
+        {
+            self.clear_play_pending();
         }
         match action {
             Action::Open(page) => self.open(page),
@@ -24817,6 +24850,79 @@ mod tests {
             &ctx,
         );
         assert!(app.liked_play_wait.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A Liked Songs play still waiting for its songs gives way to a newer
+    /// choice and to signing out, so it never starts later to undo it.
+    #[test]
+    fn a_waiting_liked_songs_play_gives_way_to_newer_choices() {
+        let (ctx, mut app) = listening_on_soloist("soloist-liked-superseded");
+        app.network_reachable = true;
+        let liked = crate::link::liked_songs_uri("listener");
+        let play_liked = || Action::PlayContext {
+            uri: liked.clone(),
+            offset_uri: None,
+            offset_index: None,
+        };
+        for newer in [
+            Action::TogglePlay,
+            Action::Next,
+            Action::Transfer("phone".into()),
+        ] {
+            app.apply(play_liked(), &ctx);
+            assert!(app.liked_play_wait.is_some(), "held before {newer:?}");
+            app.apply(newer, &ctx);
+            assert!(app.liked_play_wait.is_none());
+        }
+        app.backend.take_remote_play_requests();
+        // The songs arriving now start nothing.
+        app.receive_liked_cache("listener", app.liked_songs.generation, None);
+        app.handle_api(ApiResponse::SavedTracks {
+            offset: 0,
+            generation: app.liked_songs.generation,
+            account_id: Some("listener".into()),
+            result: Ok(ApiPage {
+                items: liked_rows(&["spotify:track:a"]),
+                total: 1,
+                limit: 50,
+                offset: 0,
+                next: None,
+            }),
+        });
+        assert!(app.backend.take_remote_play_requests().is_empty());
+
+        app.liked_play_wait = Some((PlayRequest::context(liked.clone()), false));
+        app.reset_data();
+        assert!(app.liked_play_wait.is_none());
+        app.backend.shutdown();
+    }
+
+    /// With no Liked Songs to list, Soloist is not sent the context it
+    /// cannot load; the listener is told why.
+    #[test]
+    fn soloist_is_not_sent_liked_songs_it_cannot_load() {
+        let (ctx, mut app) = listening_on_soloist("soloist-liked-none");
+        // Checked, nothing cached, and offline: nothing is coming.
+        app.liked_songs.cache_checked = true;
+        app.network_reachable = false;
+        app.apply(
+            Action::PlayContext {
+                uri: crate::link::liked_songs_uri("listener"),
+                offset_uri: None,
+                offset_index: None,
+            },
+            &ctx,
+        );
+        assert!(app.liked_play_wait.is_none());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("offline")),
+            "toasts: {:?}",
+            app.toasts.iter().map(|t| &t.message).collect::<Vec<_>>()
+        );
         app.backend.shutdown();
     }
 
