@@ -437,9 +437,8 @@ const FAINTEST_GLOW: f32 = 0.02;
 const LETTER_FEATHER: f32 = 0.15;
 
 /// How far through its words the line being sung is, by the clock: the
-/// lyrics carry a time for each line, not for each word. Not used while the
-/// lines are lit whole.
-#[allow(dead_code)]
+/// lyrics carry a time for each line, not for each word. Used for lines that
+/// have no end time of their own.
 fn line_progress(lyrics: &crate::lyrics::Lyrics, index: usize, position_ms: u32) -> f32 {
     let Some(at) = lyrics.lines[index].at_ms else {
         return 0.0;
@@ -694,18 +693,27 @@ fn flow_line(
             start = end;
         }
     }
+    // Where each unit starts along the line read row after row, and how wide
+    // it is: a line with no word times fills along this, in its own time.
+    let mut reading = Vec::with_capacity(places.len());
+    let (mut before, mut row_y, mut row_x, mut row_end) = (0.0f32, f32::NAN, 0.0f32, 0.0f32);
+    for (index, place) in places.iter().enumerate() {
+        if place.y != row_y {
+            before += row_end - row_x;
+            row_y = place.y;
+            row_x = place.x;
+        }
+        row_end = place.x + widths[index];
+        reading.push((before + place.x - row_x, widths[index]));
+    }
+    let reading_length = before + row_end - row_x;
     let offset = vec2(if side.right { side.inset } else { 0.0 }, 0.0);
     let (rect, response) = ui.allocate_exact_size(vec2(full, y + line_height), sense);
     if ui.is_rect_visible(rect) {
-        let total = units.iter().map(|unit| unit.weight).sum::<f32>().max(0.01);
-        let mut done = 0.0;
         let dt = ui.input(|input| input.stable_dt);
         for (unit_index, ((unit, galley), place)) in
             units.iter().zip(galleys).zip(places).enumerate()
         {
-            let from = done / total;
-            done += unit.weight;
-            let to = done / total;
             let at = rect.min + offset + place;
             // A timed syllable fills from left to right as it is sung, with a
             // soft edge; the others light up all at once, one after another.
@@ -783,9 +791,25 @@ fn flow_line(
                 }
                 continue;
             }
-            let reached = ((progress - from) / (to - from).max(0.001)).clamp(0.0, 1.0);
-            let sung = reached * reached * (3.0 - 2.0 * reached) * glow;
-            ui.painter().galley(at, galley, blend(base, lit, sung));
+            let (start, wide) = reading[unit_index];
+            let wipe = ((progress * reading_length - start) / wide.max(0.01)).clamp(0.0, 1.0);
+            let lit = blend(base, lit, glow);
+            if wipe <= 0.0 {
+                ui.painter().galley(at, galley, base);
+            } else if wipe >= 1.0 {
+                ui.painter().galley(at, galley, lit);
+            } else {
+                let feather = font.size * 0.6;
+                paint_wipe(
+                    ui.painter(),
+                    at,
+                    &galley,
+                    (base, lit),
+                    wipe,
+                    (0.0, wide),
+                    feather,
+                );
+            }
         }
     }
     response
@@ -1246,11 +1270,24 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         },
                     ),
                 );
-                // Spotify gives a time for each line, not for each word, so
-                // a line with no word times lights up whole, as in Spicy
-                // Lyrics. A line with word times lights up word by word from
-                // those times. `line_progress` would only guess at the words.
-                let progress = if index < started { 1.0 } else { 0.0 };
+                // Lyrics with a time for each line, not for each word, fill
+                // along the line in the time it is sung. A line with word
+                // times lights up word by word from those times.
+                let progress = if index >= started {
+                    0.0
+                } else if lyrics.synced && sung && line.at_ms.is_some() {
+                    // The line being sung fills in its own time: to its end
+                    // when it has one, otherwise at a guessed pace.
+                    match (line.at_ms, line.end_ms) {
+                        (Some(at), Some(end)) if end > at => {
+                            (position.saturating_sub(at) as f32 / (end - at) as f32)
+                                .clamp(0.0, 1.0)
+                        }
+                        _ => line_progress(lyrics, index, position),
+                    }
+                } else {
+                    1.0
+                };
                 let base_colour = palette.text.gamma_multiply(base);
                 let font = theme::bold(LINE_SIZE);
                 // A timed line with no words is the band playing on.
