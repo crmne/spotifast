@@ -44,9 +44,13 @@ same advice as this section, and it opens by itself after a while. Try the
 Spotify desktop app first, with a song playing: the device often appears only
 then, and some people find that the phone and web apps do not list it until it
 has been chosen once. A firewall, VPN or guest Wi-Fi can also hide it, because
-Spotify's apps find Soloist over the local network. On Linux with UFW, allow
-Soloist's TCP port (`sudo ss -tlnp | grep soloist` shows it) from your local
-network. On a network that keeps devices apart, join this computer to your
+Spotify's apps find Soloist over the local network. On Linux with UFW, which
+Omarchy turns on, your phone can see Soloist but not reach it until it is
+paired: pair from the Spotify desktop app on this computer, which the firewall
+does not stop. Or allow, from your local network, the port listed for
+`0.0.0.0` by `ss -tlnp | grep soloist` (Soloist's other port does not matter);
+it changes each time Soloist starts. Once paired, every device lists Soloist
+through your account. On a network that keeps devices apart, join this computer to your
 phone's hotspot and pair once there: only the first pairing needs local
 discovery. Restarting the computer has also helped some people.
 
