@@ -2714,7 +2714,9 @@ impl App {
     fn pending_fresh(&self) -> bool {
         // A request queued behind a connecting engine stays pending for as
         // long as the engine may take; an ordinary request times out fast.
+        // So does a Liked Songs play waiting for its songs.
         self.queued_play.is_some()
+            || self.liked_play_wait.is_some()
             || self
                 .pending_play_at
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(8))
@@ -11773,6 +11775,12 @@ impl App {
     }
 
     fn set_shuffle(&mut self, shuffle: bool) {
+        // A Shuffle Play still waiting for Liked Songs follows this newer
+        // choice, which `shuffle_wanted` now holds, rather than turning
+        // shuffle back on when it starts.
+        if let Some((_, shuffle_first)) = &mut self.liked_play_wait {
+            *shuffle_first = false;
+        }
         self.shuffle_wanted = shuffle;
         self.shuffle_set_at = Some(Instant::now());
         self.session_dirty = true;
@@ -24894,6 +24902,43 @@ mod tests {
 
         app.liked_play_wait = Some((PlayRequest::context(liked.clone()), false));
         app.reset_data();
+        assert!(app.liked_play_wait.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A held Liked Songs play keeps showing as pending past the usual
+    /// timeout, and a Shuffle Play follows a shuffle choice made meanwhile.
+    #[test]
+    fn a_waiting_liked_songs_play_stays_pending_and_follows_shuffle() {
+        let (ctx, mut app) = listening_on_soloist("soloist-liked-shuffle");
+        app.network_reachable = true;
+        let liked = crate::link::liked_songs_uri("listener");
+        app.apply(Action::ShufflePlay(liked.clone()), &ctx);
+        assert!(matches!(app.liked_play_wait, Some((_, true))));
+        app.pending_play_at = Some(Instant::now() - Duration::from_secs(30));
+        assert!(app.play_pending(&liked));
+
+        app.apply(Action::SetShuffle(false), &ctx);
+        assert!(matches!(app.liked_play_wait, Some((_, false))));
+        app.backend.take_remote_play_requests();
+        app.receive_liked_cache("listener", app.liked_songs.generation, None);
+        app.handle_api(ApiResponse::SavedTracks {
+            offset: 0,
+            generation: app.liked_songs.generation,
+            account_id: Some("listener".into()),
+            result: Ok(ApiPage {
+                items: liked_rows(&["spotify:track:a", "spotify:track:b"]),
+                total: 2,
+                limit: 50,
+                offset: 0,
+                next: None,
+            }),
+        });
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1);
+        // Shuffle stays off: a plain play, not a Shuffle Play.
+        assert!(matches!(sent[0], ApiRequest::Remote { .. }));
+        assert!(!app.shuffle_wanted);
         assert!(app.liked_play_wait.is_none());
         app.backend.shutdown();
     }
