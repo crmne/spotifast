@@ -65,6 +65,12 @@ pub fn encode_user_id(user_id: &str) -> String {
     id.to_string()
 }
 
+/// An account id kept encoded, as people read it: `zo%C3%A9` reads `zoé`.
+/// An id of unreserved characters is unchanged.
+pub fn shown_user_id(id: &str) -> std::borrow::Cow<'_, str> {
+    percent_encoding::percent_decode_str(id).decode_utf8_lossy()
+}
+
 /// The account id a URI or link segment names, in the encoded form the app
 /// keeps it in, or `None` when it is not one. The segment is decoded once,
 /// so `a%2Elistener` is `a.listener` and `zo%C3%A9` stays as it is.

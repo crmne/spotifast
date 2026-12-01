@@ -985,6 +985,9 @@ pub struct ProfilePage {
     /// Followers the listener's own presses added (or took away) since the
     /// read, so the count moves with the Follow button.
     pub follow_change: i64,
+    /// The first read generation asked after Spotify took the last press,
+    /// whose count therefore holds it.
+    pub follow_counted_from: Option<u64>,
     /// A newer read of the profile on show is on its way.
     pub rereading: bool,
 }
@@ -1005,18 +1008,17 @@ impl ProfilePage {
         Self::lists(self.view.get().map(|v| &v.following), me)
     }
 
-    /// Takes back the listener's presses from the count once a newer read
-    /// already counts them: its followers list holds them after a follow,
-    /// or, read whole, no longer does after an unfollow.
-    pub fn settle_follow_change(&mut self, me: Option<&str>) {
-        let Some(view) = self.view.get() else { return };
-        let listed = Self::lists(Some(&view.followers), me);
-        let whole = !view.followers_failed
-            && view
-                .followers_count
-                .is_none_or(|count| count == view.followers.len() as u64);
-        if (self.follow_change > 0 && listed) || (self.follow_change < 0 && !listed && whole) {
+    /// Takes back the listener's presses from the count once the read on
+    /// show was asked after Spotify took them, so its count holds them. An
+    /// earlier read may predate them, and its lists, read apart from the
+    /// count, say nothing of the count: a hidden list never holds anyone.
+    pub fn settle_follow_change(&mut self) {
+        if self
+            .follow_counted_from
+            .is_some_and(|from| self.generation >= from)
+        {
             self.follow_change = 0;
+            self.follow_counted_from = None;
         }
     }
 

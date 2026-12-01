@@ -3648,8 +3648,8 @@ msgstr[1] "{count} offentliga spellistor"
 #, rust-format
 msgid "{count} following"
 msgid_plural "{count} following"
-msgstr[0] "{count} följer"
-msgstr[1] "{count} följer"
+msgstr[0] "Följer {count}"
+msgstr[1] "Följer {count}"
 
 #: src/ui/profile.rs:92
 msgid "Follows you"
