@@ -15,6 +15,7 @@ mod lyrics;
 pub mod new_releases;
 pub mod player_bar;
 mod prerelease;
+mod profile;
 pub mod queue;
 pub mod radio;
 pub mod search;
@@ -373,6 +374,9 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             }
                             Page::Playlist(id) => collection::playlist(app, ui, &id),
                             Page::Album(id) => collection::album(app, ui, &id),
+                            Page::User(ref id)
+                            | Page::Followers(ref id)
+                            | Page::Following(ref id) => profile::show(app, ui, id, &page),
                             Page::Artist(id) => artist::show(app, ui, &id),
                             Page::Show(id) => show::show(app, ui, &id),
                             Page::Radio(seed) => radio::radio(app, ui, &seed),

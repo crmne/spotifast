@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::api::models::*;
 
 /// One table row: the playable, when it was added, who added it.
-pub type TableItem = (PlayableItem, Option<String>, Option<String>);
+pub type TableItem = (PlayableItem, Option<String>, Option<(String, String)>);
 
 /// Cached track-table rows for one page.
 ///
@@ -46,7 +46,7 @@ impl TableRowsCache {
                 .map(|(item, added, by)| {
                     playable_retained_bytes(item)
                         + added.as_ref().map(String::len).unwrap_or(0)
-                        + by.as_ref().map(String::len).unwrap_or(0)
+                        + by.as_ref().map_or(0, |(id, name)| id.len() + name.len())
                 })
                 .sum::<usize>()
     }
@@ -121,6 +121,9 @@ pub enum Page {
     Playlist(String),
     Album(String),
     Artist(String),
+    User(String),
+    Followers(String),
+    Following(String),
     Show(String),
     /// Spotify's radio seeded by a song, playlist, album, or artist, by the
     /// seed's URI.
@@ -144,6 +147,9 @@ impl Page {
             Page::Playlist(id) => format!("playlist:{id}"),
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
+            Page::User(id) => format!("user:{id}"),
+            Page::Followers(id) => format!("followers:{id}"),
+            Page::Following(id) => format!("following:{id}"),
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
@@ -170,6 +176,9 @@ impl Page {
                     "playlist" => Page::Playlist(id.into()),
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
+                    "user" => Page::User(crate::link::user_id(id)?),
+                    "followers" => Page::Followers(crate::link::user_id(id)?),
+                    "following" => Page::Following(crate::link::user_id(id)?),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
@@ -188,6 +197,7 @@ impl Page {
             "playlist" => Page::Playlist(id),
             "album" => Page::Album(id),
             "artist" => Page::Artist(id),
+            "user" if parts.next().is_none() => Page::User(crate::link::user_id(&id)?),
             "show" => Page::Show(id),
             _ => return None,
         })
@@ -959,6 +969,70 @@ impl DiscographyFilter {
     }
 }
 
+/// Only the most recently opened person's data is kept. All three screens
+/// share it, and late responses carry the generation of the original read.
+#[derive(Default)]
+pub struct ProfilePage {
+    /// The account id as in its URI, percent-encoded.
+    pub id: String,
+    pub generation: u64,
+    pub has_session: bool,
+    pub own: bool,
+    pub view: Loadable<crate::session_reads::ProfileView>,
+    pub top_artists: Loadable<Vec<Artist>>,
+    pub top_tracks: Loadable<Vec<Track>>,
+    pub filter: Option<bool>, // Some(true) selects artists, Some(false) profiles.
+    /// Followers the listener's own presses added (or took away) since the
+    /// read, so the count moves with the Follow button.
+    pub follow_change: i64,
+    /// A newer read of the profile on show is on its way.
+    pub rereading: bool,
+}
+
+impl ProfilePage {
+    pub fn user_uri(&self) -> String {
+        format!("spotify:user:{}", self.id)
+    }
+
+    /// Whether `me` follows this person: `saved`, Spotify's answer, once
+    /// it has come; until then whether the followers list holds them.
+    pub fn followed_by(&self, me: Option<&str>, saved: Option<bool>) -> bool {
+        saved.unwrap_or_else(|| Self::lists(self.view.get().map(|v| &v.followers), me))
+    }
+
+    /// Whether this person follows `me`; false when the list is hidden.
+    pub fn follows(&self, me: Option<&str>) -> bool {
+        Self::lists(self.view.get().map(|v| &v.following), me)
+    }
+
+    /// Takes back the listener's presses from the count once a newer read
+    /// already counts them: its followers list holds them after a follow,
+    /// or, read whole, no longer does after an unfollow.
+    pub fn settle_follow_change(&mut self, me: Option<&str>) {
+        let Some(view) = self.view.get() else { return };
+        let listed = Self::lists(Some(&view.followers), me);
+        let whole = !view.followers_failed
+            && view
+                .followers_count
+                .is_none_or(|count| count == view.followers.len() as u64);
+        if (self.follow_change > 0 && listed) || (self.follow_change < 0 && !listed && whole) {
+            self.follow_change = 0;
+        }
+    }
+
+    fn lists(entries: Option<&Vec<crate::session_reads::ProfileEntry>>, me: Option<&str>) -> bool {
+        // Ids on a page are kept encoded, as in their URIs.
+        let Some(me) = me.map(crate::link::encode_user_id) else {
+            return false;
+        };
+        entries.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|e| matches!(&e.page, Page::User(id) if *id == me))
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct ArtistPage {
     pub artist: Loadable<Artist>,
@@ -1335,6 +1409,7 @@ pub enum Action {
     /// next query starts a new run of typing.
     EndSearchRun,
     ForgetSearch(String),
+    FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
     FocusSearch,
