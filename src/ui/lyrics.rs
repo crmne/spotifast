@@ -1306,6 +1306,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         _ => false,
     };
     let duet = lyrics.lines.iter().any(|line| line.opposite);
+    // egui fades the lines at the top and bottom of a scrolled area into the
+    // panel's colour. The lyrics run to the edges, as in Spicy Lyrics.
+    ui.spacing_mut().scroll.fade.strength = 0.0;
     let scroll = crate::autoscroll::show(
         ui,
         egui::ScrollArea::vertical()
