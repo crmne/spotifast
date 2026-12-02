@@ -1307,7 +1307,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         });
     // The blur stays off while the lyrics are read by hand, and comes back
     // when following the song does.
-    let reading = reading || !following;
+    // With the line being sung out of view, nothing would be sharp.
+    let sung_seen = ui
+        .data(|data| data.get_temp(egui::Id::new("lyrics-sung-seen")))
+        .unwrap_or(true);
+    let reading = reading || !following || !sung_seen;
     let follow = following && app.lyrics_line_shown != Some(followed);
     // At the opening of the song the view sits at the top.
     let opening = match spot {
@@ -1473,6 +1477,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 };
                 crate::autoscroll::row(ui, &response);
                 let rect = response.rect;
+                if sung {
+                    let seen = rect.intersects(ui.clip_rect());
+                    ui.data_mut(|data| data.insert_temp(egui::Id::new("lyrics-sung-seen"), seen));
+                }
                 let mut clicked = response.clicked();
                 // The background voices, smaller, under their line, each
                 // lit by its own times.
