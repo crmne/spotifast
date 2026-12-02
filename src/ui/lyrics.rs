@@ -1300,7 +1300,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     let following = app.lyrics_following;
     // The wheel or a drag over the lyrics is a scroll by hand from its first
     // frame, before following has been given up.
-    let reading = ui.rect_contains_pointer(ui.clip_rect())
+    let by_hand = ui.rect_contains_pointer(ui.clip_rect())
         && ui.input(|input| {
             input.smooth_scroll_delta.y != 0.0
                 || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
@@ -1311,7 +1311,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     let sung_seen = ui
         .data(|data| data.get_temp(egui::Id::new("lyrics-sung-seen")))
         .unwrap_or(true);
-    let reading = reading || !following || !sung_seen;
+    let reading = by_hand || !following || !sung_seen;
     let follow = following && app.lyrics_line_shown != Some(followed);
     // At the opening of the song the view sits at the top.
     let opening = match spot {
@@ -1602,12 +1602,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // picked back up once they stop with its line in view, or by the Follow
     // button in the header.
     // The wheel, and a drag over the lyrics or on the scroll bar.
-    if ui.rect_contains_pointer(scroll.inner_rect)
-        && ui.input(|input| {
-            input.smooth_scroll_delta.y != 0.0
-                || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
-        })
-    {
+    // The scroll area takes the wheel's movement as it is drawn, so the
+    // check was made before it.
+    if by_hand {
         app.actions.push(Action::PauseLyricsFollow);
     }
     // While the reader looks elsewhere, remember where the view was left, so
