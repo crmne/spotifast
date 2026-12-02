@@ -1283,7 +1283,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                             (position.saturating_sub(at) as f32 / (end - at) as f32)
                                 .clamp(0.0, 1.0)
                         }
-                        _ => line_progress(lyrics, index, position),
+                        _ => line_progress(&lyrics, index, position),
                     }
                 } else {
                     1.0
