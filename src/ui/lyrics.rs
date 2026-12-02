@@ -411,10 +411,9 @@ fn line_distance(
 }
 
 /// A line out of focus is blurred by this much for each line it is from the
-/// one being sung, up to `BLUR_LEVELS` lines, a little less than in Spicy
-/// Lyrics (1.25), which was too much here. The blurs
-/// are whole steps, so each is made once and kept.
-const BLUR_STEP: f32 = 0.9;
+/// one being sung, up to `BLUR_LEVELS` lines, a hair less than in Spicy Lyrics
+/// (1.25). The blurs are whole steps, so each is made once and kept.
+const BLUR_STEP: f32 = 1.22;
 const BLUR_LEVELS: f32 = 5.0;
 
 /// How bright, from 0 to 1, the line after the one being sung is, and how
