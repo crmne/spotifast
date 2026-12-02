@@ -266,6 +266,9 @@ impl Client {
 /// has no Autoplay switch of its own, so with Autoplay off the song keeps the
 /// Web API route and stops where it ends.
 fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
+    if let Some(dj) = dj(play) {
+        return Some(dj);
+    }
     let uri = match (play.uris.as_slice(), play.context_uri.as_deref()) {
         ([uri], None) => uri.as_str(),
         ([], Some(context)) => context,
@@ -284,9 +287,21 @@ fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
     .then_some(uri)
 }
 
+/// Spotify DJ, which only Spotify's own player can start. Soloist's `play`
+/// takes its URI; the Web API route cannot play it, and any offset Spotifast
+/// guessed for an ordinary playlist means nothing to DJ.
+fn dj(play: &crate::api::PlayRequest) -> Option<&str> {
+    (play.uris.is_empty() && play.context_uri.as_deref() == Some(crate::made_for_you::DJ_URI))
+        .then_some(crate::made_for_you::DJ_URI)
+}
+
 /// Shuffle Play of one song: shuffle on first, so what Autoplay adds after
 /// it plays shuffled too, as the Web API's shuffle play would.
 fn shuffle_play_commands(play: &crate::api::PlayRequest, autoplay: bool) -> Option<Vec<Value>> {
+    // DJ chooses its own order.
+    if let Some(dj) = dj(play) {
+        return Some(vec![json!({"command":"play", "uri":dj})]);
+    }
     Some(vec![
         json!({"command":"set_shuffle", "enabled":true}),
         json!({"command":"play", "uri":single_song(play, autoplay)?}),
@@ -600,6 +615,28 @@ mod tests {
         ] {
             assert!(commands(&remote_play(play.clone()), true).is_none());
             assert!(shuffle_play_commands(&play, true).is_none());
+        }
+    }
+
+    /// DJ goes to Soloist's `play` with its URI, whatever offset Spotifast
+    /// guessed for it, whether or not Autoplay is on, and without shuffle.
+    #[test]
+    fn dj_goes_through_soloist_play() {
+        let dj = crate::made_for_you::DJ_URI;
+        for play in [
+            crate::api::PlayRequest::context(dj),
+            crate::api::PlayRequest::context(dj).starting_at_index(0),
+        ] {
+            for autoplay in [true, false] {
+                assert_eq!(
+                    commands(&remote_play(play.clone()), autoplay).unwrap(),
+                    vec![json!({"command":"play", "uri":dj})]
+                );
+                assert_eq!(
+                    shuffle_play_commands(&play, autoplay).unwrap(),
+                    vec![json!({"command":"play", "uri":dj})]
+                );
+            }
         }
     }
 

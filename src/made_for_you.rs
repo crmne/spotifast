@@ -24,7 +24,8 @@ const MADE_FOR_YOU: &str = "spotify:section:0JQ5DAUnp4wcj0bCb3wh3S";
 const TOP_MIXES: &str = "spotify:section:0JQ5DAnM3wGh0gz1MXnu89";
 const QUERY_HASH: &str = "eb3fba2d388cf4fc4d696b1757a58584e9538a3b515ea742e9cc9465807340be";
 // Spotify DJ is a special context that librespot cannot play as a playlist.
-pub(crate) const UNSUPPORTED_DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+// Soloist, Spotify's own player, starts it from its URI.
+pub(crate) const DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
 const CACHE_AGE: Duration = Duration::from_secs(600);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SIZE: usize = 20;
@@ -365,9 +366,6 @@ fn parse_page(body: serde_json::Value) -> Result<ShelfPage, ApiError> {
             let Some(uri) = data.get("uri").and_then(|value| value.as_str()) else {
                 continue;
             };
-            if uri == UNSUPPORTED_DJ_URI {
-                continue;
-            }
             let Some(id) = uri
                 .strip_prefix("spotify:playlist:")
                 .filter(|id| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
@@ -486,16 +484,17 @@ mod tests {
         assert!(result.playlists.is_empty());
     }
 
-    /// Excludes the DJ context by URI while retaining ordinary DJ-named lists.
+    /// Keeps the DJ context; Home shows it only where Soloist can play it.
     #[test]
-    fn unsupported_dj_context_is_omitted_without_hiding_dj_named_playlists() {
+    fn dj_context_is_kept_beside_dj_named_playlists() {
         let result = parse_page(shelf(json!([
-            {"content":{"data":{"__typename":"Playlist","uri":UNSUPPORTED_DJ_URI,"name":"DJ"}}},
+            {"content":{"data":{"__typename":"Playlist","uri":DJ_URI,"name":"DJ"}}},
             {"content":{"data":{"__typename":"Playlist","uri":"spotify:playlist:1234567890123456789012","name":"DJ Mix"}}}
         ]))).unwrap();
         assert_eq!(result.count, 2);
-        assert_eq!(result.playlists.len(), 1);
-        assert_eq!(result.playlists[0].name, "DJ Mix");
+        assert_eq!(result.playlists.len(), 2);
+        assert_eq!(result.playlists[0].uri, DJ_URI);
+        assert_eq!(result.playlists[1].name, "DJ Mix");
     }
 
     /// Stops paging according to the response's raw item count and total.

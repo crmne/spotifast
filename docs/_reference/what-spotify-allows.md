@@ -242,9 +242,12 @@ The Web API and librespot do not provide these features:
   generates these for its own clients. Spotifast only has plain shuffle.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
-- **Spotify DJ.** Its special playlist context does not expose playable tracks
-  to librespot, so Spotifast leaves its card out of Made for you. See
+- **Spotify DJ through librespot.** Its special playlist context does not
+  expose playable tracks to librespot, so the built-in player cannot start it. See
   [librespot issue #1604](https://github.com/librespot-org/librespot/issues/1604).
+  [Soloist](/soloist/), Spotify's own player, starts it through the `play`
+  command of its documented API, so Made for you shows the DJ card while
+  Soloist plays on this computer.
 - **Lossless through librespot.** librespot does not receive lossless streams.
   The optional [Soloist player](/soloist/) uses Spotify's own implementation.
   Its API does not report the delivered format or expose raw audio for

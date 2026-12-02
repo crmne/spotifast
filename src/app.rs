@@ -2079,6 +2079,12 @@ impl App {
         matches!(self.target(), Target::Remote(Some(id)) if self.soloist_device_id.as_ref() == Some(&id))
     }
 
+    /// Spotify DJ plays only through Soloist, Spotify's own player, on this
+    /// computer, including while Spotifast brings it back.
+    pub fn plays_dj(&self) -> bool {
+        self.settings.soloist_enabled && (self.targets_own_soloist() || self.soloist_waiting())
+    }
+
     pub fn soloist_stream(&self, uri: &str) -> Option<&crate::soloist::quality::Stream> {
         if !self.targets_own_soloist() {
             return None;
@@ -6605,9 +6611,7 @@ impl App {
                         .collect()
                 })
             });
-            if let Some(mut playlists) = playlists {
-                playlists
-                    .retain(|playlist| playlist.uri != crate::made_for_you::UNSUPPORTED_DJ_URI);
+            if let Some(playlists) = playlists {
                 home.made_for_you = Loadable::Loaded(playlists);
                 home.made_for_you_personalized = personalized;
             }

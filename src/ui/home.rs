@@ -327,8 +327,17 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
 /// Renders session Home cards or approximate fallback cards in the same shelf.
 fn made_for_you(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let dj = app.plays_dj();
     let (playlists, loading, failure) = match &app.home.made_for_you {
-        Loadable::Loaded(playlists) => (playlists.clone(), false, None),
+        Loadable::Loaded(playlists) => (
+            playlists
+                .iter()
+                .filter(|playlist| dj || playlist.uri != crate::made_for_you::DJ_URI)
+                .cloned()
+                .collect::<Vec<_>>(),
+            false,
+            None,
+        ),
         Loadable::Loading | Loadable::NotLoaded => (Vec::new(), true, None),
         Loadable::Failed(error) => (Vec::new(), false, Some(error.clone())),
     };
@@ -474,7 +483,9 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
             &subtitle,
             widgets::CardCover::square(playing_here),
         );
-        if card.play {
+        // DJ has no song list to open; choosing its card plays it.
+        let dj = playlist.uri == crate::made_for_you::DJ_URI;
+        if card.play || (dj && card.clicked) {
             if context_here {
                 app.actions.push(Action::TogglePlay);
             } else {
@@ -485,7 +496,7 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 });
             }
         }
-        if card.clicked {
+        if card.clicked && !dj {
             app.actions
                 .push(Action::Open(Page::Playlist(playlist.id.clone())));
         }
