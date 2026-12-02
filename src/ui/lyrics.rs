@@ -392,6 +392,30 @@ fn line_opacity(index: usize, sung: bool, started: usize, reference: usize, sync
     }
 }
 
+/// How many lines away from what is being sung a line is, for how blurred it
+/// is: 0 for the line being sung and for lyrics with no times.
+fn line_distance(
+    index: usize,
+    sung: bool,
+    started: usize,
+    reference: usize,
+    synced: bool,
+) -> usize {
+    if !synced || sung {
+        0
+    } else if index >= started {
+        index + 1 - started
+    } else {
+        reference.saturating_sub(index).max(1)
+    }
+}
+
+/// A line out of focus is blurred by this much for each line it is from the
+/// one being sung, up to `BLUR_LEVELS` lines, as in Spicy Lyrics. The blurs
+/// are whole steps, so each is made once and kept.
+const BLUR_STEP: f32 = 1.25;
+const BLUR_LEVELS: f32 = 5.0;
+
 /// How bright, from 0 to 1, the line after the one being sung is, and how
 /// low the lines further on fall.
 const UPCOMING_NEXT: f32 = 0.46;
@@ -596,6 +620,7 @@ fn flow_line(
     lit: Color32,
     glow: f32,
     progress: f32,
+    blur: f32,
     timed: Option<(&[crate::lyrics::Word], u32)>,
     side: Side,
     salt: egui::Id,
@@ -717,11 +742,51 @@ fn flow_line(
                 Color32::from_white_alpha((HOVER_ALPHA * plate) as u8),
             );
         }
+        // A line out of focus is drawn as pictures of its words, blurred by
+        // the two whole steps its blur lies between, one fading into the next.
+        let blur = blur.clamp(0.0, BLUR_LEVELS);
+        let steps = (blur.floor() as usize, (blur.ceil() as usize).max(1));
+        let into = if steps.0 == steps.1 {
+            1.0
+        } else {
+            blur - blur.floor()
+        };
+        let blurred = if blur > 0.02 {
+            let pieces: Vec<(&str, &egui::Galley)> = units
+                .iter()
+                .zip(&galleys)
+                .map(|(unit, galley)| (unit.text.as_str(), &**galley))
+                .collect();
+            let made = |step: usize| {
+                if step == 0 {
+                    return Vec::new();
+                }
+                let spread = step as f32 * BLUR_STEP / font.size;
+                lyric_glow::halos(ui.ctx(), &pieces, font.size, spread)
+            };
+            Some((made(steps.0), made(steps.1)))
+        } else {
+            None
+        };
         let dt = ui.input(|input| input.stable_dt);
         for (unit_index, ((unit, galley), place)) in
             units.iter().zip(galleys).zip(places).enumerate()
         {
             let at = rect.min + offset + place;
+            if let Some((near, far)) = &blurred {
+                let tint = blend(base, lit, glow);
+                if steps.0 == 0 {
+                    ui.painter()
+                        .galley(at, galley.clone(), tint.gamma_multiply(1.0 - into));
+                }
+                for (halos, share) in [(near, 1.0 - into), (far, into)] {
+                    if let Some(Some(halo)) = halos.get(unit_index) {
+                        let colour = tint.gamma_multiply(share);
+                        lyric_glow::paint(ui.painter(), at, halo, Placement::STILL, colour);
+                    }
+                }
+                continue;
+            }
             // A timed syllable fills from left to right as it is sung, with a
             // soft edge; the others light up all at once, one after another.
             if let (Some((begin, end)), Some((_, position))) = (unit.span, timed) {
@@ -1309,6 +1374,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 // Lyrics with a time for each line, not for each word, fill
                 // along the line in the time it is sung. A line with word
                 // times lights up word by word from those times.
+                let blur = ui.ctx().animate_value_with_time(
+                    id.with("blur"),
+                    line_distance(index, sung, started, reference, lyrics.synced).min(5) as f32,
+                    crate::motion::seconds(ui.ctx(), FADE_SECONDS),
+                );
                 let progress = if index >= started {
                     0.0
                 } else if lyrics.synced && sung && line.at_ms.is_some() {
@@ -1364,6 +1434,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         glow,
                         progress,
+                        blur,
                         (!line.words.is_empty()).then_some((line.words.as_slice(), position)),
                         side,
                         egui::Id::new("lyric-word").with(index),
@@ -1428,6 +1499,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                             base_colour,
                             lit,
                             glow,
+                            0.0,
                             0.0,
                             Some((voice.as_slice(), position)),
                             side,
