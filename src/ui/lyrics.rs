@@ -1592,8 +1592,12 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // Scrolling by hand means the reader wants to look elsewhere. The song is
     // picked back up once they stop with its line in view, or by the Follow
     // button in the header.
+    // The wheel, and a drag over the lyrics or on the scroll bar.
     if ui.rect_contains_pointer(scroll.inner_rect)
-        && ui.input(|input| input.smooth_scroll_delta.y != 0.0)
+        && ui.input(|input| {
+            input.smooth_scroll_delta.y != 0.0
+                || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
+        })
     {
         app.actions.push(Action::PauseLyricsFollow);
     }
