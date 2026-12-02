@@ -1479,7 +1479,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 let rect = response.rect;
                 if sung {
                     let seen = rect.intersects(ui.clip_rect());
-                    ui.data_mut(|data| data.insert_temp(egui::Id::new("lyrics-sung-seen"), seen));
+                    let id = egui::Id::new("lyrics-sung-seen");
+                    ui.data_mut(|data| data.insert_temp(id, seen));
                 }
                 let mut clicked = response.clicked();
                 // The background voices, smaller, under their line, each
