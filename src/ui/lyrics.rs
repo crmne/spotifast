@@ -13,8 +13,8 @@ use super::lyric_glow;
 use super::lyric_motion::{self, Motion, Placement};
 use super::widgets;
 
-const LINE_SIZE: f32 = 27.0;
-const LINE_GAP: f32 = 16.0;
+const LINE_SIZE: f32 = 33.0;
+const LINE_GAP: f32 = 20.0;
 /// Where the line being sung sits, as a fraction of the visible lyrics from
 /// the top: high up, so the lines to come fill most of the view.
 const SUNG_LINE_AT: f32 = 0.2;
