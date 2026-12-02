@@ -1295,6 +1295,13 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         Spot::Line(index) => Some(index * 2 + 1),
     });
     let following = app.lyrics_following;
+    // The wheel or a drag over the lyrics is a scroll by hand from its first
+    // frame, before following has been given up.
+    let reading = ui.rect_contains_pointer(ui.clip_rect())
+        && ui.input(|input| {
+            input.smooth_scroll_delta.y != 0.0
+                || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
+        });
     let follow = following && app.lyrics_line_shown != Some(followed);
     // At the opening of the song the view sits at the top.
     let opening = match spot {
@@ -1379,7 +1386,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 // The lines to come are blurred less, so they can be read
                 // ahead, and reading by hand takes the blur off all of them.
                 let away = line_distance(index, sung, started, reference, lyrics.synced);
-                let focus = if !following {
+                let focus = if !following || reading {
                     0.0
                 } else if index >= started {
                     away as f32 * BLUR_AHEAD
@@ -1389,7 +1396,12 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 let blur = ui.ctx().animate_value_with_time(
                     id.with("blur"),
                     focus.min(BLUR_LEVELS),
-                    crate::motion::seconds(ui.ctx(), FADE_SECONDS),
+                    // The blur goes at once to be read through, and comes back
+                    // slowly.
+                    crate::motion::seconds(
+                        ui.ctx(),
+                        if focus == 0.0 { 0.12 } else { FADE_SECONDS },
+                    ),
                 );
                 let progress = if index >= started {
                     0.0
