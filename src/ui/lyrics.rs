@@ -417,6 +417,14 @@ struct Side {
     right: bool,
 }
 
+/// The plate under the pointer on a line that can be clicked: how long it
+/// takes to come, how far it reaches past the line, its corners, and how
+/// opaque white it is, out of 255.
+const HOVER_SECONDS: f32 = 0.15;
+const HOVER_PAD: (f32, f32) = (10.0, 6.0);
+const HOVER_RADIUS: f32 = 12.0;
+const HOVER_ALPHA: f32 = 26.0;
+
 /// How long after its end a syllable is still moving: by then its springs have
 /// come to rest.
 const SETTLE_MS: f32 = 1_800.0;
@@ -696,6 +704,19 @@ fn flow_line(
     let offset = vec2(if side.right { side.inset } else { 0.0 }, 0.0);
     let (rect, response) = ui.allocate_exact_size(vec2(full, y + line_height), sense);
     if ui.is_rect_visible(rect) {
+        // A line that can be clicked to seek shows a soft plate under the
+        // pointer, as in Spicy Lyrics.
+        let hovered = sense.senses_click() && response.hovered();
+        let plate = ui
+            .ctx()
+            .animate_bool_with_time(salt.with("hover"), hovered, HOVER_SECONDS);
+        if plate > 0.0 {
+            ui.painter().rect_filled(
+                rect.expand2(vec2(HOVER_PAD.0, HOVER_PAD.1)),
+                HOVER_RADIUS,
+                Color32::from_white_alpha((HOVER_ALPHA * plate) as u8),
+            );
+        }
         let dt = ui.input(|input| input.stable_dt);
         for (unit_index, ((unit, galley), place)) in
             units.iter().zip(galleys).zip(places).enumerate()
