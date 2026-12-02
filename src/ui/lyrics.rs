@@ -1499,6 +1499,16 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                             },
                         ),
                     );
+                    // Out of focus with its line, and sharp while it is sung.
+                    let aim = if sung { 0.0 } else { focus.min(BLUR_LEVELS) };
+                    let blur = ui.ctx().animate_value_with_time(
+                        id.with("blur"),
+                        aim,
+                        crate::motion::seconds(
+                            ui.ctx(),
+                            if aim == 0.0 { 0.12 } else { FADE_SECONDS },
+                        ),
+                    );
                     let base_colour = palette.text.gamma_multiply(base * BACKGROUND_DIM);
                     let lit = palette.text.gamma_multiply(BACKGROUND_LIT);
                     let font = theme::bold(LINE_SIZE * BACKGROUND_SIZE);
@@ -1530,7 +1540,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                             lit,
                             glow,
                             0.0,
-                            0.0,
+                            blur,
                             Some((voice.as_slice(), position)),
                             side,
                             egui::Id::new("lyric-background").with((index, number)),
