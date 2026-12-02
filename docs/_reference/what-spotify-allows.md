@@ -246,8 +246,8 @@ The Web API and librespot do not provide these features:
   expose playable tracks to librespot, so the built-in player cannot start it. See
   [librespot issue #1604](https://github.com/librespot-org/librespot/issues/1604).
   [Soloist](/soloist/), Spotify's own player, starts it through the `play`
-  command of its documented API, so Made for you shows the DJ card while
-  Soloist plays on this computer.
+  command of its documented API, so Home shows DJ while Soloist plays on
+  this computer.
 - **Lossless through librespot.** librespot does not receive lossless streams.
   The optional [Soloist player](/soloist/) uses Spotify's own implementation.
   Its API does not report the delivered format or expose raw audio for

@@ -70,6 +70,8 @@ struct Tile {
     /// A song played on its own, which the tile plays and whose menu it
     /// offers, rather than a playlist, album or artist.
     song: Option<crate::api::models::Track>,
+    /// Spotify DJ, which has no page: choosing the tile plays it.
+    dj: bool,
 }
 
 /// The height of a quick-access tile, and so the side of its cover.
@@ -96,6 +98,7 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
         liked: true,
         owned_playlist: None,
         song: None,
+        dj: false,
     };
     let playlist_tile = |playlist: &Playlist| Tile {
         image: pick_image(&playlist.images, tile_art).map(str::to_string),
@@ -108,9 +111,26 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
             .is_some_and(|id| playlist.owned_by(id))
             .then(|| playlist.clone()),
         song: None,
+        dj: false,
     };
     let mut tiles: Vec<Tile> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    // Spotify's Home leads its shortcuts with DJ. Only Soloist, Spotify's
+    // own player, can play it, so the tile is there only while it plays here.
+    if app.plays_dj() {
+        let id = crate::made_for_you::DJ_URI.trim_start_matches("spotify:playlist:");
+        seen.insert(Page::Playlist(id.into()));
+        tiles.push(Tile {
+            image: None,
+            name: "DJ".into(),
+            page: Page::Playlist(id.into()),
+            uri: Some(crate::made_for_you::DJ_URI.into()),
+            liked: false,
+            owned_playlist: None,
+            song: None,
+            dj: true,
+        });
+    }
     for play in app.home.recently_played.get().into_iter().flatten() {
         if tiles.len() == TILES {
             break;
@@ -133,6 +153,7 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
                     liked: false,
                     owned_playlist: None,
                     song: None,
+                    dj: false,
                 }),
             Some((uri, id)) if uri.starts_with("spotify:artist:") => {
                 app.known_artist(id).map(|artist| Tile {
@@ -143,6 +164,7 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
                     liked: false,
                     owned_playlist: None,
                     song: None,
+                    dj: false,
                 })
             }
             Some((uri, id)) if uri.starts_with("spotify:show:") => {
@@ -154,6 +176,7 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
                     liked: false,
                     owned_playlist: None,
                     song: None,
+                    dj: false,
                 })
             }
             // A song played on its own, or from somewhere Home cannot name.
@@ -169,6 +192,7 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
                     liked: false,
                     owned_playlist: None,
                     song: Some(track.clone()),
+                    dj: false,
                 }),
         };
         if let Some(tile) = tile
@@ -209,6 +233,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     liked,
                     owned_playlist,
                     song,
+                    dj,
                 }) = tiles.get(row * columns + column)
                 else {
                     break;
@@ -226,6 +251,8 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     let cover = Rect::from_min_size(rect.min, Vec2::splat(TILE_HEIGHT));
                     if *liked {
                         super::sidebar::liked_cover(ui, cover, 6.0);
+                    } else if *dj {
+                        dj_cover(ui, cover);
                     } else {
                         widgets::paint_cover(
                             ui,
@@ -296,9 +323,22 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
                 if response.clicked() {
-                    app.actions.push(Action::Open(page.clone()));
+                    if !*dj {
+                        app.actions.push(Action::Open(page.clone()));
+                    } else if app.playing_context_uri().as_deref() == uri.as_deref() {
+                        app.actions.push(Action::TogglePlay);
+                    } else if let Some(uri) = uri {
+                        app.actions.push(Action::PlayContext {
+                            uri: uri.clone(),
+                            offset_uri: None,
+                            offset_index: None,
+                        });
+                    }
                 }
-                if !liked && let Some(uri) = uri {
+                if !liked
+                    && !dj
+                    && let Some(uri) = uri
+                {
                     egui::Popup::context_menu(&response)
                         .id(ui.make_persistent_id(("quick-access-menu", uri)))
                         .frame(widgets::menu_frame(&palette))
@@ -322,6 +362,25 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+}
+
+/// DJ's tile cover, drawn here: Spotify serves no image for it to librespot
+/// or the Web API.
+fn dj_cover(ui: &egui::Ui, rect: Rect) {
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(6),
+        egui::Color32::from_rgb(0x1f, 0x5f, 0xd6),
+    );
+    painter.circle_stroke(
+        rect.center(),
+        rect.width() * 0.26,
+        egui::Stroke::new(
+            rect.width() * 0.08,
+            egui::Color32::from_rgb(0x3d, 0xe0, 0xb0),
+        ),
+    );
 }
 
 /// Renders session Home cards or approximate fallback cards in the same shelf.
