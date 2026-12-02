@@ -40,6 +40,9 @@ fn show_sung_line(
         None => ui.scroll_to_rect(target, Some(Align::Min)),
     }
 }
+/// Whether the lyrics take up following again by themselves after a scroll by
+/// hand. Off: only the Follow button, or a click on a line, brings them back.
+const FOLLOWS_AGAIN_BY_ITSELF: bool = false;
 /// How long the lyrics are left alone after a scroll by hand before they may
 /// follow the song again, as in Spicy Lyrics.
 const FOLLOW_AGAIN_SECONDS: f64 = 0.75;
@@ -50,7 +53,7 @@ const FOLLOW_AGAIN_SHOWING: f32 = 5.0;
 /// left alone for a moment and some of `line`, the one being sung, is in view.
 /// A reader who is further off keeps their place until the song gets there.
 fn follow_again(app: &mut App, ui: &egui::Ui, line: Rect) {
-    if app.lyrics_following {
+    if !FOLLOWS_AGAIN_BY_ITSELF || app.lyrics_following {
         return;
     }
     let Some(scrolled_at) = app.lyrics_scrolled_at else {
