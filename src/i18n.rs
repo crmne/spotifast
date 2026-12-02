@@ -43,6 +43,8 @@ pub enum Locale {
     Turkish,
     #[value(name = "uk")]
     Ukrainian,
+    #[value(name = "vi")]
+    Vietnamese,
 }
 
 impl fastframe_i18n::Locale for Locale {
@@ -65,6 +67,7 @@ impl fastframe_i18n::Locale for Locale {
             Self::ChineseTraditional => Some(&zh_hant::Translator),
             Self::Turkish => Some(&tr::Translator),
             Self::Ukrainian => Some(&uk::Translator),
+            Self::Vietnamese => Some(&vi::Translator),
         }
     }
 }
@@ -91,6 +94,7 @@ impl Locale {
             Self::ChineseTraditional => "zh-Hant",
             Self::Turkish => "tr",
             Self::Ukrainian => "uk",
+            Self::Vietnamese => "vi",
         }
     }
 
@@ -122,6 +126,7 @@ impl Locale {
             Self::ChineseTraditional => "繁體中文",
             Self::Turkish => "Türkçe",
             Self::Ukrainian => "Українська",
+            Self::Vietnamese => "Tiếng Việt",
         }
     }
 
@@ -161,6 +166,7 @@ impl Locale {
             "ko" => Self::Korean,
             "tr" => Self::Turkish,
             "uk" => Self::Ukrainian,
+            "vi" => Self::Vietnamese,
             // Portuguese outside Brazil follows the European standard. A bare
             // "pt" goes to Brazil, where most Portuguese speakers live.
             "pt" => match region {
@@ -251,6 +257,7 @@ pub const LOCALES: &[Locale] = &[
     Locale::PortugueseBrazil,
     Locale::PortuguesePortugal,
     Locale::Swedish,
+    Locale::Vietnamese,
     Locale::Turkish,
     Locale::Russian,
     Locale::Ukrainian,
@@ -301,6 +308,9 @@ mod tests {
             ("uk", Locale::Ukrainian),
             ("uk-UA", Locale::Ukrainian),
             ("uk_UA.UTF-8", Locale::Ukrainian),
+            ("vi", Locale::Vietnamese),
+            ("vi-VN", Locale::Vietnamese),
+            ("vi_VN.UTF-8", Locale::Vietnamese),
             ("pt-BR", Locale::PortugueseBrazil),
             ("pt_BR.UTF-8", Locale::PortugueseBrazil),
             ("pt", Locale::PortugueseBrazil),
@@ -360,6 +370,7 @@ mod tests {
         assert_eq!(Locale::from_tag("en-US"), Some(Locale::English));
         assert_eq!(Locale::from_tag("tr"), Some(Locale::Turkish));
         assert_eq!(Locale::from_tag("uk"), Some(Locale::Ukrainian));
+        assert_eq!(Locale::from_tag("vi"), Some(Locale::Vietnamese));
         assert_eq!(Locale::from_tag("klingon"), None);
     }
 
@@ -370,6 +381,10 @@ mod tests {
         assert_eq!(pgettext(Locale::German, context, source), "Folgen");
         assert_eq!(pgettext(Locale::Japanese, context, source), "追従");
         assert_eq!(pgettext(Locale::Korean, context, source), "따라가기");
+        assert_eq!(
+            pgettext(Locale::Vietnamese, context, source),
+            "Cuộn theo lời"
+        );
         assert_eq!(pgettext(Locale::English, context, source), source);
         assert_eq!(pgettext(Locale::German, "no such context", source), source);
         assert_eq!(gettext(Locale::German, source), source);
@@ -409,6 +424,9 @@ mod tests {
         assert_eq!(Locale::Ukrainian.playlist_count(1), "1 плейліст");
         assert_eq!(Locale::Ukrainian.playlist_count(2), "2 плейлісти");
         assert_eq!(Locale::Ukrainian.playlist_count(5), "5 плейлістів");
+        assert_eq!(Locale::Vietnamese.song_count(2), "2 bài hát");
+        assert_eq!(Locale::Vietnamese.playlist_count(1), "1 danh sách phát");
+        assert_eq!(Locale::Vietnamese.playlist_count(2), "2 danh sách phát");
         for (locale, count, expected) in [
             (Locale::English, 1, "Folder • 1 playlist"),
             (Locale::English, 2, "Folder • 2 playlists"),
@@ -429,6 +447,8 @@ mod tests {
             (Locale::Ukrainian, 1, "Папка • 1 плейліст"),
             (Locale::Ukrainian, 3, "Папка • 3 плейлісти"),
             (Locale::Ukrainian, 5, "Папка • 5 плейлістів"),
+            (Locale::Vietnamese, 1, "Thư mục • 1 danh sách phát"),
+            (Locale::Vietnamese, 2, "Thư mục • 2 danh sách phát"),
         ] {
             assert_eq!(
                 locale.folder_playlist_count(count),
@@ -463,6 +483,14 @@ mod tests {
         assert_eq!(
             Locale::Ukrainian.folder_state_label("Подорожі", false),
             "Подорожі, папка, розгорнута"
+        );
+        assert_eq!(
+            Locale::Vietnamese.folder_state_label("Du lịch", true),
+            "Du lịch, thư mục, đã thu gọn"
+        );
+        assert_eq!(
+            Locale::Vietnamese.folder_state_label("Du lịch", false),
+            "Du lịch, thư mục, đã mở rộng"
         );
     }
 
@@ -506,6 +534,9 @@ mod tests {
             (Locale::Ukrainian, 21, "Плейліст • 21 пісня"),
             (Locale::Ukrainian, 22, "Плейліст • 22 пісні"),
             (Locale::Ukrainian, 112, "Плейліст • 112 пісень"),
+            (Locale::Vietnamese, 0, "Danh sách phát • 0 bài hát"),
+            (Locale::Vietnamese, 1, "Danh sách phát • 1 bài hát"),
+            (Locale::Vietnamese, 2, "Danh sách phát • 2 bài hát"),
         ] {
             assert_eq!(locale.liked_song_count(count), expected);
         }
