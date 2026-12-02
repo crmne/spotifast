@@ -1,5 +1,6 @@
-//! Spotify's personalized Home shelves, Made for you and Your top mixes, read
-//! with the existing playback session.
+//! Spotify's personalized Home shelves, Made for you and Your top mixes, and
+//! the shortcuts grid at the top of Home, read with the existing playback
+//! session.
 //!
 //! The private Pathfinder contract follows Psst's homeSection integration
 //! (jpochyla/psst#745). It can change independently of the public Web API.
@@ -23,6 +24,11 @@ const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 const MADE_FOR_YOU: &str = "spotify:section:0JQ5DAUnp4wcj0bCb3wh3S";
 const TOP_MIXES: &str = "spotify:section:0JQ5DAnM3wGh0gz1MXnu89";
 const QUERY_HASH: &str = "eb3fba2d388cf4fc4d696b1757a58584e9538a3b515ea742e9cc9465807340be";
+/// The persisted `home` query Spotify's web player sends for the whole Home
+/// feed. Its first section, `HomeShortsSectionData`, is the shortcuts grid.
+const HOME_QUERY_HASH: &str = "e8cedfc1aa7cc8bad7a83a3f39456164fbca7eb92dd626640a5910991ec898c0";
+/// Spotify's grid holds eight shortcuts.
+const SHORTCUTS: usize = 8;
 // Spotify DJ is a special context that librespot cannot play as a playlist.
 // Soloist, Spotify's own player, starts it from its URI.
 pub(crate) const DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
@@ -43,6 +49,29 @@ pub struct MadeForYou {
 pub struct Shelves {
     pub made_for_you: Vec<Playlist>,
     pub top_mixes: Result<Vec<Playlist>, ApiError>,
+    pub shortcuts: Result<Vec<Shortcut>, ApiError>,
+}
+
+/// One tile of Spotify's Home shortcuts grid, in Spotify's order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shortcut {
+    pub uri: String,
+    pub name: String,
+    pub images: Vec<Image>,
+    pub kind: ShortcutKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShortcutKind {
+    LikedSongs,
+    Playlist,
+    Album,
+    Artist,
+    Show,
+    /// A song played on its own, with the album it opens.
+    Track {
+        album_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -181,9 +210,10 @@ impl MadeForYou {
             timezone: timezone.iana_name().unwrap_or("UTC"),
             context_token: &context_token,
         };
-        let (made_for_you, top_mixes) = tokio::join!(
+        let (made_for_you, top_mixes, shortcuts) = tokio::join!(
             read_section(&request, MADE_FOR_YOU),
-            read_section(&request, TOP_MIXES)
+            read_section(&request, TOP_MIXES),
+            read_shortcuts(&request)
         );
         if let Some(wait) = longest_wait([&made_for_you, &top_mixes]) {
             state.cooldown = Some((Instant::now(), wait));
@@ -192,9 +222,13 @@ impl MadeForYou {
                 wait.as_secs()
             );
         }
+        if let Err(error) = &shortcuts {
+            log::warn!("Home shortcuts session read failed: {error}");
+        }
         let shelves = Shelves {
             made_for_you: made_for_you.map_err(SectionError::into_api)?,
             top_mixes: top_mixes.map_err(SectionError::into_api),
+            shortcuts,
         };
         state.cached = Some((Instant::now(), shelves.clone()));
         log::debug!("Spotify route operation=MadeForYou source=session");
@@ -271,6 +305,143 @@ async fn read_section(request: &Request<'_>, section: &str) -> Result<Vec<Playli
         }
     }
     Err(response_error().into())
+}
+
+/// Reads Home's shortcuts grid from Spotify's `home` query. It is only the
+/// grid: a failure leaves the rest of Home as it was.
+async fn read_shortcuts(request: &Request<'_>) -> Result<Vec<Shortcut>, ApiError> {
+    let response = request
+        .client
+        .post(ENDPOINT)
+        .bearer_auth(request.token)
+        .header("client-token", request.client_token)
+        .json(&home_query(request.timezone, request.context_token))
+        .send()
+        .await
+        .map_err(|error| ApiError::Network(error.without_url().to_string()))?;
+    if !response.status().is_success() {
+        return Err(ApiError::Status {
+            status: response.status().as_u16(),
+            message: "Spotify couldn't load Home's shortcuts.".into(),
+        });
+    }
+    let body = response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|_| shortcuts_error())?;
+    parse_shortcuts(&body)
+}
+
+/// The persisted `home` query, with the variables Spotify's web player sends.
+fn home_query(timezone: &str, context_token: &str) -> serde_json::Value {
+    serde_json::json!({
+        "operationName": "home",
+        "variables": {
+            "timeZone": timezone,
+            "sp_t": context_token,
+            "facet": "",
+            "sectionItemsLimit": 10,
+            "homeEndUserIntegration": "INTEGRATION_WEB_PLAYER",
+            "includeHomeChapterVideoCards": false,
+            "includeEpisodeContentRatingsV2": false
+        },
+        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": HOME_QUERY_HASH}}
+    })
+}
+
+fn shortcuts_error() -> ApiError {
+    ApiError::Decode("Home's shortcuts are missing from Spotify's response.".into())
+}
+
+/// The shortcuts section's tiles, as Spotify's web player reads them. Kinds
+/// Spotifast cannot open, such as episodes, are left out.
+fn parse_shortcuts(body: &serde_json::Value) -> Result<Vec<Shortcut>, ApiError> {
+    let sections = body
+        .pointer("/data/home/sectionContainer/sections/items")
+        .and_then(|sections| sections.as_array())
+        .ok_or_else(shortcuts_error)?;
+    let Some(section) = sections.iter().find(|section| {
+        section
+            .pointer("/data/__typename")
+            .and_then(|kind| kind.as_str())
+            == Some("HomeShortsSectionData")
+    }) else {
+        return Ok(Vec::new());
+    };
+    let items = section
+        .pointer("/sectionItems/items")
+        .and_then(|items| items.as_array())
+        .ok_or_else(shortcuts_error)?;
+    Ok(items.iter().filter_map(shortcut).take(SHORTCUTS).collect())
+}
+
+fn shortcut(item: &serde_json::Value) -> Option<Shortcut> {
+    let uri = item.get("uri")?.as_str()?;
+    let text = |value: &serde_json::Value, pointer: &str| {
+        value
+            .pointer(pointer)
+            .and_then(|text| text.as_str())
+            .map(str::to_owned)
+    };
+    let images = |value: &serde_json::Value, pointer: &str| -> Vec<Image> {
+        value
+            .pointer(pointer)
+            .and_then(|sources| sources.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|source| serde_json::from_value::<Image>(source.clone()).ok())
+            .filter(|image| image.url.starts_with("https://"))
+            .collect()
+    };
+    let Some(data) = item.pointer("/content/data") else {
+        // Liked Songs comes as a collection Spotify does not describe.
+        return (uri.starts_with("spotify:user:") && uri.ends_with(":collection")).then(|| {
+            Shortcut {
+                uri: uri.into(),
+                name: String::new(),
+                images: Vec::new(),
+                kind: ShortcutKind::LikedSongs,
+            }
+        });
+    };
+    let (name, images, kind) = match data.get("__typename")?.as_str()? {
+        "Playlist" => (
+            text(data, "/name")?,
+            images(data, "/images/items/0/sources"),
+            ShortcutKind::Playlist,
+        ),
+        "Album" => (
+            text(data, "/name")?,
+            images(data, "/coverArt/sources"),
+            ShortcutKind::Album,
+        ),
+        "Artist" => (
+            text(data, "/profile/name")?,
+            images(data, "/visuals/avatarImage/sources"),
+            ShortcutKind::Artist,
+        ),
+        "Podcast" => (
+            text(data, "/name")?,
+            images(data, "/coverArt/sources"),
+            ShortcutKind::Show,
+        ),
+        "Track" => (
+            text(data, "/name")?,
+            images(data, "/albumOfTrack/coverArt/sources"),
+            ShortcutKind::Track {
+                album_id: text(data, "/albumOfTrack/uri")?
+                    .strip_prefix("spotify:album:")?
+                    .to_owned(),
+            },
+        ),
+        _ => return None,
+    };
+    Some(Shortcut {
+        uri: uri.into(),
+        name,
+        images,
+        kind,
+    })
 }
 
 /// Hides playback authentication details from the user-facing failure.
@@ -484,6 +655,57 @@ mod tests {
         assert!(result.playlists.is_empty());
     }
 
+    /// Reads the shortcuts grid as Spotify's web player does: the
+    /// `HomeShortsSectionData` section, in order, with Liked Songs and DJ.
+    #[test]
+    fn shortcuts_come_from_the_home_shorts_section() {
+        let body = json!({"data":{"home":{"sectionContainer":{"sections":{"items":[
+            {"data":{"__typename":"HomeShortsSectionData"},"sectionItems":{"items":[
+                {"uri":DJ_URI,"content":{"__typename":"PlaylistResponseWrapper","data":{"__typename":"Playlist","name":"DJ","images":{"items":[{"sources":[{"url":"https://i.scdn.co/dj","width":300,"height":300}]}]}}}},
+                {"uri":"spotify:user:me:collection","content":{"__typename":"UnknownType"}},
+                {"uri":"spotify:album:a","content":{"data":{"__typename":"Album","name":"An album","coverArt":{"sources":[]}}}},
+                {"uri":"spotify:artist:b","content":{"data":{"__typename":"Artist","profile":{"name":"Someone"},"visuals":{"avatarImage":null}}}},
+                {"uri":"spotify:track:c","content":{"data":{"__typename":"Track","name":"A song","albumOfTrack":{"uri":"spotify:album:d","coverArt":{"sources":[]}}}}},
+                {"uri":"spotify:episode:e","content":{"data":{"__typename":"Episode","name":"Skipped"}}}
+            ]}},
+            {"data":{"__typename":"HomeGenericSectionData"},"sectionItems":{"items":[]}}
+        ]}}}}});
+        let shortcuts = parse_shortcuts(&body).unwrap();
+        let kinds: Vec<_> = shortcuts
+            .iter()
+            .map(|s| (s.uri.as_str(), &s.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (DJ_URI, &ShortcutKind::Playlist),
+                ("spotify:user:me:collection", &ShortcutKind::LikedSongs),
+                ("spotify:album:a", &ShortcutKind::Album),
+                ("spotify:artist:b", &ShortcutKind::Artist),
+                (
+                    "spotify:track:c",
+                    &ShortcutKind::Track {
+                        album_id: "d".into()
+                    }
+                ),
+            ]
+        );
+        assert_eq!(shortcuts[0].images[0].url, "https://i.scdn.co/dj");
+        assert_eq!(shortcuts[3].name, "Someone");
+    }
+
+    /// The `home` query carries the web player's variables and its own hash.
+    #[test]
+    fn home_query_matches_the_web_player() {
+        let query = home_query("Europe/Amsterdam", "grant");
+        assert_eq!(query["operationName"], "home");
+        assert_eq!(query["variables"]["sp_t"], "grant");
+        assert_eq!(
+            query["extensions"]["persistedQuery"]["sha256Hash"],
+            HOME_QUERY_HASH
+        );
+    }
+
     /// Keeps the DJ context; Home shows it only where Soloist can play it.
     #[test]
     fn dj_context_is_kept_beside_dj_named_playlists() {
@@ -526,6 +748,7 @@ mod tests {
                 Shelves {
                     made_for_you: vec![],
                     top_mixes: Ok(vec![]),
+                    shortcuts: Ok(vec![]),
                 },
             )),
             cooldown: Some((Instant::now(), Duration::from_secs(120))),

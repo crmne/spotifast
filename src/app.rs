@@ -8970,11 +8970,19 @@ impl App {
                 }
                 self.receive_recommendations(result);
             }
+            ApiResponse::HomeShortcuts { generation, result } => {
+                if generation == self.home.made_for_you_generation
+                    && let Ok(shortcuts) = result
+                {
+                    self.home.shortcuts = Some(shortcuts);
+                }
+            }
             ApiResponse::MadeForYou {
                 generation,
                 personalized,
                 result,
                 top_mixes,
+                ..
             } => {
                 if generation != self.home.made_for_you_generation {
                     return;
@@ -18830,6 +18838,7 @@ mod tests {
             personalized: false,
             result: Err(crate::api::ApiError::RateLimited),
             top_mixes: Err(crate::api::ApiError::RateLimited),
+            shortcuts: None,
         });
         assert_eq!(
             app.home.recently_played.get(),
@@ -36025,6 +36034,7 @@ mod tests {
             generation: 4,
             result: Ok(vec![playlist.clone()]),
             top_mixes: Ok(vec![mix.clone()]),
+            shortcuts: None,
         });
         assert_eq!(
             app.home.made_for_you.get().unwrap(),
@@ -36035,6 +36045,7 @@ mod tests {
             generation: 4,
             result: Err(crate::api::ApiError::RateLimited),
             top_mixes: Err(crate::api::ApiError::RateLimited),
+            shortcuts: None,
         });
         assert_eq!(app.home.made_for_you.get().unwrap(), &vec![playlist]);
         assert_eq!(app.home.top_mixes.get().unwrap(), &vec![mix.clone()]);
@@ -36043,6 +36054,7 @@ mod tests {
             generation: 3,
             result: Ok(vec![]),
             top_mixes: Ok(vec![]),
+            shortcuts: None,
         });
         assert_eq!(app.home.made_for_you.get().unwrap().len(), 1);
         assert_eq!(app.home.top_mixes.get().unwrap(), &vec![mix]);
@@ -36247,6 +36259,7 @@ mod tests {
                     personalized: false,
                     result: Ok(fallback.clone()),
                     top_mixes: Err(crate::api::ApiError::RateLimited),
+                    shortcuts: None,
                 });
             } else {
                 app.restore_home(HomeSnapshot {
@@ -36281,6 +36294,7 @@ mod tests {
                 personalized: false,
                 result: Ok(fallback),
                 top_mixes: Err(crate::api::ApiError::RateLimited),
+                shortcuts: None,
             });
             assert_eq!(app.home.made_for_you.get().unwrap()[0].id, "personalized");
             assert!(app.home.made_for_you_personalized);
@@ -36303,6 +36317,7 @@ mod tests {
             personalized: true,
             result: Ok(Vec::new()),
             top_mixes: Ok(Vec::new()),
+            shortcuts: None,
         });
         assert!(app.home.made_for_you.is_loading());
         // Three shelves, Made for you and New releases.
@@ -36333,6 +36348,7 @@ mod tests {
             personalized: true,
             result: Ok(cards.clone()),
             top_mixes: Ok(mixes.clone()),
+            shortcuts: None,
         });
         let saved = app.backend.take_home_cache_stores().pop().unwrap().data;
         assert!(saved.made_for_you_personalized);

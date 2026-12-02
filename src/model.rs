@@ -705,6 +705,9 @@ pub struct HomeData {
     /// Whether playback was ready when the current shelf request began.
     pub made_for_you_session_requested: bool,
     pub top_mixes: Loadable<Vec<Playlist>>,
+    /// Spotify's own Home shortcuts grid, from the session read. Until it
+    /// answers, or where it cannot be read, Home builds its own.
+    pub shortcuts: Option<Vec<crate::made_for_you::Shortcut>>,
     /// The latest releases from followed artists, newest first.
     pub new_releases: Loadable<Vec<Album>>,
     pub new_releases_generation: u64,

@@ -40,9 +40,12 @@ Home grant for that playback account are available. If local playback is
 unavailable, the session read fails, or the grant check fails, the same shelf
 shows approximate matches found through a Web API playlist search, which can
 be rate-limited. If a refresh fails, cards already on screen remain available;
-**Retry** is shown when the first load fails. While [Soloist](/soloist/) plays on this computer,
-Spotify DJ leads Home's shortcuts at the top, as in Spotify's apps, and keeps
-its card in Made for you when Spotify lists it there. Choosing either starts DJ;
+**Retry** is shown when the first load fails. The shortcuts at the top of Home are Spotify's own, in Spotify's order, read
+with local playback from the same private Home service as Made for you. Until
+that read answers, or if it fails, Spotifast fills them from what you played
+recently. While [Soloist](/soloist/) plays on this computer, Spotify DJ is
+among them, as in Spotify's apps, and keeps its card in Made for you when
+Spotify lists it there. Choosing either starts DJ;
 it has no song list to open. The built-in player cannot play its special
 context, so DJ is hidden otherwise.
 

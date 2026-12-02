@@ -486,6 +486,14 @@ pub enum ApiResponse {
         personalized: bool,
         result: ApiResult<Vec<Playlist>>,
         top_mixes: ApiResult<Vec<Playlist>>,
+        /// Home's shortcuts grid, from the same session read. The command
+        /// loop passes it on as `HomeShortcuts`.
+        shortcuts: Option<ApiResult<Vec<crate::made_for_you::Shortcut>>>,
+    },
+    /// Spotify's Home shortcuts grid, read with Made for you.
+    HomeShortcuts {
+        generation: u64,
+        result: ApiResult<Vec<crate::made_for_you::Shortcut>>,
     },
     NewReleases {
         generation: u64,
@@ -2657,15 +2665,28 @@ impl Worker {
                         } => self.connect.poll_failed(*seq),
                         _ => {}
                     }
+                    let mut response = response;
+                    let mut shortcuts = None;
                     if let ApiResponse::MadeForYou {
-                        result, top_mixes, ..
-                    } = response.as_ref()
+                        generation,
+                        result,
+                        top_mixes,
+                        shortcuts: slot,
+                        ..
+                    } = response.as_mut()
                     {
-                        for playlists in [result, top_mixes].into_iter().flatten() {
+                        for playlists in [&*result, &*top_mixes].into_iter().flatten() {
                             self.api.observe_playlists(playlists);
                         }
+                        shortcuts = slot.take().map(|result| ApiResponse::HomeShortcuts {
+                            generation: *generation,
+                            result,
+                        });
                     }
                     self.emit(Event::Api(response));
+                    if let Some(shortcuts) = shortcuts {
+                        self.emit(Event::Api(Box::new(shortcuts)));
+                    }
                 }
                 Command::Accent { url } => self.accent(url),
                 Command::WebSignedIn {
@@ -5659,15 +5680,20 @@ async fn handle(
                 message: "The playback session is unavailable for Made for you.".into(),
             }),
         };
-        let (session_result, top_mixes) = match shelves {
+        let (session_result, top_mixes, shortcuts) = match shelves {
             Ok(shelves) => {
                 if let Err(error) = &shelves.top_mixes {
                     log::warn!("Your top mixes session read failed: {error}");
                 }
-                (Ok(shelves.made_for_you), shelves.top_mixes)
+                (
+                    Ok(shelves.made_for_you),
+                    shelves.top_mixes,
+                    shelves.shortcuts,
+                )
             }
-            Err(error) => (Err(error.clone()), Err(error)),
+            Err(error) => (Err(error.clone()), Err(error.clone()), Err(error)),
         };
+
         let (result, personalized, expired) =
             with_shared_made_for_you_fallback(session_result, || async {
                 shared_made_for_you(api).await
@@ -5679,6 +5705,7 @@ async fn handle(
                 personalized,
                 result,
                 top_mixes,
+                shortcuts: Some(shortcuts),
             },
             expired,
         );
@@ -8791,6 +8818,7 @@ mod authorization_tests {
                     personalized: false,
                     result: Ok(Vec::new()),
                     top_mixes: Err(ApiError::RateLimited),
+                    shortcuts: None,
                 }),
                 expired: vec![ApiSource::Personal],
                 shared_lease: worker.credentials.lease(CredentialSlot::Shared),
@@ -8885,6 +8913,7 @@ mod authorization_tests {
                     personalized: true,
                     result: Ok(Vec::new()),
                     top_mixes: Ok(vec![mix]),
+                    shortcuts: None,
                 }),
                 expired: Vec::new(),
                 shared_lease: worker.credentials.lease(CredentialSlot::Shared),

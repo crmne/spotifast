@@ -113,10 +113,15 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
         song: None,
         dj: false,
     };
+    if let Some(shortcuts) = &app.home.shortcuts
+        && !shortcuts.is_empty()
+    {
+        return spotify_tiles(app, shortcuts, tile_art, liked_tile);
+    }
     let mut tiles: Vec<Tile> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    // Spotify's Home leads its shortcuts with DJ. Only Soloist, Spotify's
-    // own player, can play it, so the tile is there only while it plays here.
+    // Spotify's grid could not be read. DJ still leads, as it does there,
+    // while Soloist can play it.
     if app.plays_dj() {
         let id = crate::made_for_you::DJ_URI.trim_start_matches("spotify:playlist:");
         seen.insert(Page::Playlist(id.into()));
@@ -213,6 +218,67 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
     tiles
 }
 
+/// Spotify's own shortcuts, in its order, as its apps show them. DJ is kept
+/// only while Soloist, Spotify's own player, can play it here; a song played
+/// on its own opens its album.
+fn spotify_tiles(
+    app: &App,
+    shortcuts: &[crate::made_for_you::Shortcut],
+    tile_art: u32,
+    liked_tile: impl Fn() -> Tile,
+) -> Vec<Tile> {
+    use crate::made_for_you::ShortcutKind;
+    let dj_playable = app.plays_dj();
+    shortcuts
+        .iter()
+        .filter_map(|shortcut| {
+            let id = shortcut
+                .uri
+                .rsplit(':')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            let image = pick_image(&shortcut.images, tile_art).map(str::to_string);
+            let dj = shortcut.uri == crate::made_for_you::DJ_URI;
+            if dj && !dj_playable {
+                return None;
+            }
+            let (page, song) = match &shortcut.kind {
+                ShortcutKind::LikedSongs => return Some(liked_tile()),
+                ShortcutKind::Playlist => (Page::Playlist(id.clone()), None),
+                ShortcutKind::Album => (Page::Album(id.clone()), None),
+                ShortcutKind::Artist => (Page::Artist(id.clone()), None),
+                ShortcutKind::Show => (Page::Show(id.clone()), None),
+                ShortcutKind::Track { album_id } => (
+                    Page::Album(album_id.clone()),
+                    Some(crate::api::models::Track {
+                        id: Some(id.clone()),
+                        name: shortcut.name.clone(),
+                        uri: shortcut.uri.clone(),
+                        ..Default::default()
+                    }),
+                ),
+            };
+            let owned_playlist = matches!(shortcut.kind, ShortcutKind::Playlist)
+                .then(|| app.known_playlist(&id))
+                .flatten()
+                .filter(|playlist| app.user_id().is_some_and(|user| playlist.owned_by(user)))
+                .cloned();
+            Some(Tile {
+                image,
+                name: shortcut.name.clone(),
+                page,
+                uri: Some(shortcut.uri.clone()),
+                liked: false,
+                owned_playlist,
+                song,
+                dj,
+            })
+        })
+        .take(TILES)
+        .collect()
+}
+
 fn quick_access(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tiles = quick_access_tiles(app);
@@ -251,7 +317,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                     let cover = Rect::from_min_size(rect.min, Vec2::splat(TILE_HEIGHT));
                     if *liked {
                         super::sidebar::liked_cover(ui, cover, 6.0);
-                    } else if *dj {
+                    } else if *dj && image.is_none() {
                         dj_cover(ui, cover);
                     } else {
                         widgets::paint_cover(
