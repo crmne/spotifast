@@ -417,8 +417,6 @@ const BLUR_STEP: f32 = 1.22;
 const BLUR_LEVELS: f32 = 5.0;
 /// How much of that the lines still to come are blurred.
 const BLUR_AHEAD: f32 = 0.4;
-/// How long the blur stays off after the lyrics were last scrolled by hand.
-const BLUR_BACK_SECONDS: f64 = 4.0;
 
 /// How bright, from 0 to 1, the line after the one being sung is, and how
 /// low the lines further on fall.
@@ -1304,20 +1302,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             input.smooth_scroll_delta.y != 0.0
                 || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
         });
-    // The blur stays off for a while after the last scroll by hand, so the
-    // lyrics can be read through a pause.
-    let read_at = egui::Id::new("lyrics-read-at");
-    let now_time = ui.input(|input| input.time);
-    if reading || !following {
-        ui.data_mut(|data| data.insert_temp(read_at, now_time));
-    }
-    let last_read: f64 = ui.data(|data| data.get_temp(read_at)).unwrap_or(f64::MIN);
-    let blur_back = last_read + BLUR_BACK_SECONDS - now_time;
-    let reading = blur_back > 0.0;
-    if reading && following {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f64(blur_back));
-    }
+    // The blur stays off while the lyrics are read by hand, and comes back
+    // when following the song does.
+    let reading = reading || !following;
     let follow = following && app.lyrics_line_shown != Some(followed);
     // At the opening of the song the view sits at the top.
     let opening = match spot {
