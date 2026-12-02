@@ -849,10 +849,10 @@ Choose the microphone button in the player bar, or press **L**, to open lyrics.
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
-Synced lyrics follow the playing line automatically. Scroll to pause following.
-It resumes by itself once you leave the lyrics alone for a moment with the
-playing line in view. Choose **Follow** to resume it at once, or choose a line
-to jump to that part of the song.
+Synced lyrics follow the playing line automatically. Scroll to pause following;
+lines out of focus are blurred while it runs, and the blur goes while you read.
+In the panel, a round button with an arrow appears at the bottom right: choose
+it to follow the song again, or choose a line to jump to that part of the song.
 In the panel, three dots count a wait of three seconds or more without singing.
 A wait between lines shows them when the lyrics say where a line ends or mark
 the pause with an empty line. Where the lyrics mark them, the panel shows

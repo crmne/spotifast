@@ -1172,20 +1172,6 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::SetLyricsFullscreen(true));
                 }
-                let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-                if loaded
-                    && !app.lyrics_following
-                    && theme::pill_button(
-                        ui,
-                        &palette,
-                        &pgettext(app.locale, "lyrics", "Follow"),
-                        false,
-                    )
-                    .clicked()
-                {
-                    app.lyrics_following = true;
-                    app.lyrics_line_shown = None;
-                }
             });
         });
         ui.add_space(8.0);
@@ -1480,7 +1466,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 if sung {
                     let seen = rect.intersects(ui.clip_rect());
                     let id = egui::Id::new("lyrics-sung-seen");
-                    ui.data_mut(|data| data.insert_temp(id, seen));
+                    let above = rect.center().y < ui.clip_rect().center().y;
+                    ui.data_mut(|data| {
+                        data.insert_temp(id, seen);
+                        data.insert_temp(id.with("above"), above);
+                    });
                 }
                 let mut clicked = response.clicked();
                 // The background voices, smaller, under their line, each
@@ -1607,6 +1597,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     if by_hand {
         app.actions.push(Action::PauseLyricsFollow);
     }
+    if !following && matches!(&app.lyrics, Loadable::Loaded(Some(_))) {
+        follow_button(app, ui, scroll.inner_rect, &palette);
+    }
     // While the reader looks elsewhere, remember where the view was left, so
     // following again moves only once the song is somewhere else.
     if following {
@@ -1627,6 +1620,48 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 33
             }));
+    }
+}
+
+/// The round button at the bottom right of the lyrics that takes the view back
+/// to the line being sung, with an arrow toward it, as in Spicy Lyrics.
+fn follow_button(app: &mut App, ui: &mut egui::Ui, view: Rect, palette: &theme::Palette) {
+    const SIZE: f32 = 40.0;
+    const MARGIN: f32 = 16.0;
+    let rect = Rect::from_min_size(
+        pos2(view.right() - MARGIN - SIZE, view.bottom() - MARGIN - SIZE),
+        vec2(SIZE, SIZE),
+    );
+    let response = ui.interact(rect, egui::Id::new("lyrics-follow"), Sense::click());
+    let hovered = response.hovered() || response.has_focus();
+    let fill = Color32::from_black_alpha(if hovered { 150 } else { 110 });
+    ui.painter().circle_filled(rect.center(), SIZE / 2.0, fill);
+    ui.painter().circle_stroke(
+        rect.center(),
+        SIZE / 2.0,
+        egui::Stroke::new(
+            1.0,
+            Color32::from_white_alpha(if hovered { 70 } else { 40 }),
+        ),
+    );
+    let above = ui
+        .data(|data| data.get_temp(egui::Id::new("lyrics-sung-seen").with("above")))
+        .unwrap_or(false);
+    let icon = if above {
+        Icon::ChevronUp
+    } else {
+        Icon::ChevronDown
+    };
+    let tint = if hovered {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    theme::paint_icon(ui, icon, rect, 20.0, tint);
+    let label = pgettext(app.locale, "lyrics", "Follow");
+    if response.on_hover_text(label).clicked() {
+        app.lyrics_following = true;
+        app.lyrics_line_shown = None;
     }
 }
 
