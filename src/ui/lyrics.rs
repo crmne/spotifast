@@ -415,6 +415,8 @@ fn line_distance(
 /// (1.25). The blurs are whole steps, so each is made once and kept.
 const BLUR_STEP: f32 = 1.22;
 const BLUR_LEVELS: f32 = 5.0;
+/// How much of that the lines still to come are blurred.
+const BLUR_AHEAD: f32 = 0.4;
 
 /// How bright, from 0 to 1, the line after the one being sung is, and how
 /// low the lines further on fall.
@@ -1374,9 +1376,19 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 // Lyrics with a time for each line, not for each word, fill
                 // along the line in the time it is sung. A line with word
                 // times lights up word by word from those times.
+                // The lines to come are blurred less, so they can be read
+                // ahead, and reading by hand takes the blur off all of them.
+                let away = line_distance(index, sung, started, reference, lyrics.synced);
+                let focus = if !following {
+                    0.0
+                } else if index >= started {
+                    away as f32 * BLUR_AHEAD
+                } else {
+                    away as f32
+                };
                 let blur = ui.ctx().animate_value_with_time(
                     id.with("blur"),
-                    line_distance(index, sung, started, reference, lyrics.synced).min(5) as f32,
+                    focus.min(BLUR_LEVELS),
                     crate::motion::seconds(ui.ctx(), FADE_SECONDS),
                 );
                 let progress = if index >= started {
