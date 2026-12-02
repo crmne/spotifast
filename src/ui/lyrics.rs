@@ -693,20 +693,6 @@ fn flow_line(
             start = end;
         }
     }
-    // Where each unit starts along the line read row after row, and how wide
-    // it is: a line with no word times fills along this, in its own time.
-    let mut reading = Vec::with_capacity(places.len());
-    let (mut before, mut row_y, mut row_x, mut row_end) = (0.0f32, f32::NAN, 0.0f32, 0.0f32);
-    for (index, place) in places.iter().enumerate() {
-        if place.y != row_y {
-            before += row_end - row_x;
-            row_y = place.y;
-            row_x = place.x;
-        }
-        row_end = place.x + widths[index];
-        reading.push((before + place.x - row_x, widths[index]));
-    }
-    let reading_length = before + row_end - row_x;
     let offset = vec2(if side.right { side.inset } else { 0.0 }, 0.0);
     let (rect, response) = ui.allocate_exact_size(vec2(full, y + line_height), sense);
     if ui.is_rect_visible(rect) {
@@ -791,24 +777,18 @@ fn flow_line(
                 }
                 continue;
             }
-            let (start, wide) = reading[unit_index];
-            let wipe = ((progress * reading_length - start) / wide.max(0.01)).clamp(0.0, 1.0);
+            // A line with no word times fills from its top to its bottom
+            // in the time it is sung, as in Spicy Lyrics.
             let lit = blend(base, lit, glow);
-            if wipe <= 0.0 {
+            let feather = font.size * 0.5;
+            let edge = progress * (rect.height() + 2.0 * feather) - feather - place.y;
+            let height = galley.size().y;
+            if edge <= 0.0 {
                 ui.painter().galley(at, galley, base);
-            } else if wipe >= 1.0 {
+            } else if edge - feather >= height {
                 ui.painter().galley(at, galley, lit);
             } else {
-                let feather = font.size * 0.6;
-                paint_wipe(
-                    ui.painter(),
-                    at,
-                    &galley,
-                    (base, lit),
-                    wipe,
-                    (0.0, wide),
-                    feather,
-                );
+                paint_drop(ui.painter(), at, &galley, (base, lit), edge, feather);
             }
         }
     }
@@ -892,6 +872,41 @@ fn paint_wipe(
         let clip = Rect::from_min_max(
             pos2(at.x + from, at.y - height),
             pos2(at.x + to, at.y + 2.0 * height),
+        )
+        .intersect(painter.clip_rect());
+        if clip.is_positive() {
+            painter
+                .with_clip_rect(clip)
+                .galley(at, galley.clone(), colour);
+        }
+    }
+}
+
+/// A galley with its top part in `lit` and the rest in `base`: the fill runs
+/// down, and its soft edge, `feather` tall, ends `edge` below the top of the
+/// text.
+fn paint_drop(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    galley: &std::sync::Arc<egui::Galley>,
+    (base, lit): (Color32, Color32),
+    edge: f32,
+    feather: f32,
+) {
+    const STEPS: usize = 6;
+    let width = galley.size().x;
+    let step = feather / STEPS as f32;
+    let mut bands = vec![(-1.0e6, edge - feather, lit)];
+    for i in 0..STEPS {
+        let from = edge - feather + step * i as f32;
+        let colour = blend(lit, base, (i as f32 + 0.5) / STEPS as f32);
+        bands.push((from, from + step, colour));
+    }
+    bands.push((edge, 1.0e6, base));
+    for (from, to, colour) in bands {
+        let clip = Rect::from_min_max(
+            pos2(at.x - width, at.y + from),
+            pos2(at.x + 2.0 * width, at.y + to),
         )
         .intersect(painter.clip_rect());
         if clip.is_positive() {

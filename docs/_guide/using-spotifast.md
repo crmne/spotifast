@@ -863,7 +863,7 @@ and hop as they are sung, shine softly meanwhile, and stay at full size once
 sung. A word held for a second or more does it letter by letter, and shines
 brighter.
 Where the lyrics time only each line, the panel fills the line being sung from
-start to end, in the time it is sung.
+top to bottom, in the time it is sung.
 
 The expand button in the lyrics panel or at the right of the player bar, or
 **F** when no text field has focus, opens lyrics in full screen. A narrow
