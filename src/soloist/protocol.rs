@@ -240,6 +240,7 @@ impl Client {
                 let response = receive(&mut socket).await?;
                 let kind = response["type"].as_str().unwrap_or_default();
                 if kind == "error" {
+                    log::warn!("Soloist refused {}: {response}", body["command"]);
                     bail!("Soloist refused this command. Check its connection and try again.");
                 }
                 if response_type == Some(kind)

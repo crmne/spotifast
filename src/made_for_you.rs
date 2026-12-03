@@ -394,6 +394,9 @@ fn shortcut(item: &serde_json::Value) -> Option<Shortcut> {
             .collect()
     };
     let Some(data) = item.pointer("/content/data") else {
+        if !uri.ends_with(":collection") {
+            log::info!("Home shortcut {uri} came without its details");
+        }
         // Liked Songs comes as a collection Spotify does not describe.
         return (uri.starts_with("spotify:user:") && uri.ends_with(":collection")).then(|| {
             Shortcut {
@@ -434,7 +437,10 @@ fn shortcut(item: &serde_json::Value) -> Option<Shortcut> {
                     .to_owned(),
             },
         ),
-        _ => return None,
+        other => {
+            log::info!("Home shortcut {uri} is a {other}, which Spotifast cannot show yet");
+            return None;
+        }
     };
     Some(Shortcut {
         uri: uri.into(),
@@ -529,6 +535,9 @@ fn parse_page(body: serde_json::Value) -> Result<ShelfPage, ApiError> {
         total = total.and_then(|sum| items.total_count.map(|section_count| sum + section_count));
         for item in &items.items {
             let Some(data) = item.pointer("/content/data") else {
+                if !uri.ends_with(":collection") {
+                    log::info!("Home shortcut {uri} came without its details");
+                }
                 continue;
             };
             if data.get("__typename").and_then(|value| value.as_str()) != Some("Playlist") {
