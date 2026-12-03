@@ -664,15 +664,25 @@ fn flow_line(
                 fitted.push(unit);
                 continue;
             }
-            // A word wider than the line, like a long "wooooah", is cut
-            // into pieces that fit rather than running off the panel.
-            let chars: Vec<char> = unit.text.chars().collect();
-            let pieces = (wide / (width * 0.92)).ceil().max(2.0) as usize;
-            let each = chars.len().div_ceil(pieces).max(1);
-            let count = chars.chunks(each).count();
-            for (index, chunk) in chars.chunks(each).enumerate() {
+            // A word wider than the line, like a long "wooooah" or a line of
+            // Japanese with no spaces, is cut into pieces that fit rather than
+            // running off the panel. Each piece takes as many letters as the
+            // row holds, so the rest is left for the next one.
+            let mut chunks: Vec<String> = vec![String::new()];
+            let mut used = 0.0;
+            for letter in unit.text.chars() {
+                let size = measure(letter.encode_utf8(&mut [0; 4]));
+                if used + size > width * 0.96 && !chunks.last().is_some_and(String::is_empty) {
+                    chunks.push(String::new());
+                    used = 0.0;
+                }
+                chunks.last_mut().expect("one piece").push(letter);
+                used += size;
+            }
+            let count = chunks.len();
+            for (index, chunk) in chunks.into_iter().enumerate() {
                 fitted.push(Unit {
-                    text: chunk.iter().collect(),
+                    text: chunk,
                     space_after: unit.space_after && index + 1 == count,
                     weight: unit.weight / count as f32,
                     span: unit.span,
