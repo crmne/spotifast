@@ -725,6 +725,14 @@ fn transport_id(ui: &mut egui::Ui, name: &'static str) -> egui::Id {
     ui.scope_id().with(("transport", name))
 }
 
+/// Whether the transport draws its loading spinner in place of play/pause.
+/// A song already playing keeps its pause control while another play is
+/// pending: a request queued behind a connecting engine must not take away
+/// the control for what is sounding now.
+pub(crate) fn transport_shows_spinner(loading: bool, pending: bool, playing: bool) -> bool {
+    !playing && (loading || pending)
+}
+
 fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
     let palette = app.palette;
     // Everything here is placed with explicit rects: egui's implicit rows
@@ -811,7 +819,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     }
 
     let disc = slot(widths[2]);
-    if loading || app.any_play_pending() {
+    if transport_shows_spinner(loading, app.any_play_pending(), playing) {
         let mut cell = centered(ui, disc);
         theme::circle_spinner(
             &mut cell,
@@ -1430,5 +1438,20 @@ mod player_bar_tint_tests {
     fn the_full_screen_button_goes_when_the_bar_is_tight() {
         assert!(full_screen_button_fits(320.0));
         assert!(!full_screen_button_fits(200.0));
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::transport_shows_spinner;
+
+    /// A restored song that is already playing keeps its pause control
+    /// while a play waits for the engine (#1324).
+    #[test]
+    fn a_playing_song_keeps_its_pause_button_while_a_play_is_pending() {
+        assert!(!transport_shows_spinner(false, true, true));
+        assert!(transport_shows_spinner(false, true, false));
+        assert!(!transport_shows_spinner(true, false, true));
+        assert!(transport_shows_spinner(true, false, false));
     }
 }
