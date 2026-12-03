@@ -1454,7 +1454,8 @@ fn disc_headers(
     let mut headers = Vec::new();
     let mut several = false;
     let mut first = None;
-    // The disc of the nearest song above; a row still loading forgets it.
+    // The disc of the song just above; a row still loading, or one with no
+    // disc number, forgets it.
     let mut above = None;
     for row in 0..rows {
         let Some(index) = item_index(row) else {
@@ -1465,6 +1466,8 @@ fn disc_headers(
             continue;
         };
         let Some(disc) = track.disc_number.filter(|disc| *disc > 0) else {
+            // Its disc is unknown, so it may be the first of the next one.
+            above = None;
             continue;
         };
         if row == 0 {
@@ -3777,6 +3780,18 @@ mod tests {
             disc_headers(&items, items.len(), &all),
             vec![(0, 1), (3, 2)]
         );
+    }
+
+    /// A song with no disc number may be the first of the next disc, so the
+    /// song after it is no evidence of where that disc starts.
+    #[test]
+    fn a_song_without_a_disc_number_does_not_place_a_heading() {
+        let mut items = disc_tracks(&[(1, 1), (1, 2), (2, 2), (2, 3)]);
+        if let (PlayableItem::Track(track), _, _) = &mut items[1] {
+            track.disc_number = None;
+        }
+        let all = |row: usize| (row < items.len()).then_some(row);
+        assert_eq!(disc_headers(&items, items.len(), &all), vec![(0, 1)]);
     }
 
     /// The window that reveals a second disc adds a heading above the songs
