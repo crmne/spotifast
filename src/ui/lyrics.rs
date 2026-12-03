@@ -453,6 +453,8 @@ const HOVER_SECONDS: f32 = 0.15;
 const HOVER_PAD: (f32, f32) = (10.0, 6.0);
 const HOVER_RADIUS: f32 = 12.0;
 const HOVER_ALPHA: f32 = 26.0;
+/// How far toward lit a line under the pointer is brightened.
+const HOVER_LIGHT: f32 = 0.7;
 
 /// How long after its end a syllable is still moving: by then its springs have
 /// come to rest.
@@ -747,6 +749,9 @@ fn flow_line(
                 Color32::from_white_alpha((HOVER_ALPHA * plate) as u8),
             );
         }
+        // Under the pointer the line lights up and comes into focus.
+        let base = blend(base, lit, HOVER_LIGHT * plate);
+        let blur = blur * (1.0 - plate);
         // A line out of focus is drawn as pictures of its words, blurred by
         // the two whole steps its blur lies between, one fading into the next.
         let blur = blur.clamp(0.0, BLUR_LEVELS);
