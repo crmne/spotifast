@@ -2733,6 +2733,18 @@ impl App {
         self.pending_fresh() && !self.pending_play_keys.is_empty()
     }
 
+    /// Puts the demo in the state of a restored song that is playing while
+    /// another play waits for the engine, for the player bar's capture.
+    #[cfg(feature = "demo")]
+    pub(crate) fn demo_hold_play(&mut self) {
+        let uri = self
+            .now_playing()
+            .map(|now| now.uri)
+            .unwrap_or_else(|| "spotify:track:pending".into());
+        self.queued_play = Some(PlayRequest::tracks(vec![uri.clone()]));
+        self.set_play_pending(vec![uri]);
+    }
+
     fn pending_fresh(&self) -> bool {
         // A request queued behind a connecting engine stays pending for as
         // long as the engine may take; an ordinary request times out fast.
@@ -2750,6 +2762,19 @@ impl App {
     fn clear_play_pending(&mut self) {
         self.pending_play_keys.clear();
         self.pending_play_at = None;
+    }
+
+    /// A pause cancels a play still waiting for the engine, along with the
+    /// preview that echoed it, so nothing starts when the engine connects.
+    fn cancel_queued_play(&mut self) {
+        if self.queued_play.take().is_some() {
+            self.intent_track = None;
+            self.assumed_context = None;
+            self.queue_start_pending = None;
+            self.resume_load = None;
+            self.soloist_resume = false;
+            self.clear_play_pending();
+        }
     }
 
     /// The artwork width to ask Spotify for, for art drawn `points` wide on
@@ -11479,7 +11504,28 @@ impl App {
         match self.target() {
             Target::Local => {
                 if self.local.is_active() {
-                    self.backend.player(PlayerCommand::Toggle);
+                    if playing == Some(true) {
+                        // A pause cancels a play still waiting for the engine.
+                        self.cancel_queued_play();
+                        // A retained paused song must stay paused; toggling it
+                        // would start it when the engine reconnects. A recent
+                        // local Play, though, is still pending and must be
+                        // reversed before the engine reports it started.
+                        let pending_local_play = self
+                            .optimistic_playing
+                            .is_some_and(|(playing, at)| playing && at.elapsed() < PLAYBACK_HOLD);
+                        if self.local.playback == Playback::Playing || pending_local_play {
+                            self.backend.player(PlayerCommand::Toggle);
+                        }
+                    } else {
+                        self.backend.player(PlayerCommand::Toggle);
+                    }
+                } else if playing == Some(true) && self.queued_play.is_some() {
+                    // A queued cold-start request shows as playing, but this
+                    // engine is not active yet: Pause cancels it instead of
+                    // resuming it again.
+                    self.cancel_queued_play();
+                    return;
                 } else if let Some(remote) = self.remote_fresh() {
                     // Nothing is playing locally: resume on this computer.
                     let uri = remote
@@ -11527,15 +11573,25 @@ impl App {
                     // a fresh start looks before the local engine is ready:
                     // pick up where the last run left off, the way the
                     // local branch does. The engine plays it once it is up.
+                    if playing == Some(true) && self.queued_play.is_some() {
+                        // The cached restored track made the transport offer
+                        // Pause. Cancel that wait instead of resuming it again.
+                        self.cancel_queued_play();
+                        return;
+                    }
                     if !self.resume_last() {
                         self.toast(gettext(self.locale, "Pick a song, album, or playlist"));
                     }
                     return;
                 }
-                self.set_play_pending(vec!["::toggle".into()]);
                 if playing == Some(true) {
+                    // A pause cancels a play still waiting for the engine,
+                    // so the engine connecting afterwards must not start it.
+                    self.cancel_queued_play();
+                    self.set_play_pending(vec!["::toggle".into()]);
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
+                    self.set_play_pending(vec!["::toggle".into()]);
                     self.remote(RemoteAction::Play, device_id);
                 }
             }
@@ -12929,8 +12985,15 @@ impl App {
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
             );
+        // A queued play shows as playing, so Pause must reach the cancellation
+        // even while Soloist verifies playback. Any other toggle cancels the
+        // queued play without sending a Play command.
+        let queued_toggle = self.queued_play.is_some() && matches!(&action, Action::TogglePlay);
+        let cancels_queued_play =
+            queued_toggle && self.now_playing().is_some_and(|now| now.playing);
         if self.soloist_waiting()
             && !held
+            && !cancels_queued_play
             && matches!(
                 &action,
                 Action::PlayContext { .. }
@@ -12964,6 +13027,11 @@ impl App {
                     | Action::ClearQueue
             )
         {
+            if queued_toggle {
+                // Pressing Play while a paused remote song holds the bar
+                // cancels the queued album without playing that song.
+                self.cancel_queued_play();
+            }
             return;
         }
         if matches!(
@@ -20363,6 +20431,710 @@ mod tests {
             request.position_ms, 19_566,
             "the song resumes where it stopped, not at zero"
         );
+    }
+
+    /// A play queued behind a connecting engine must not replace the pause
+    /// control of a song that is already playing (#1324).
+    #[test]
+    fn a_playing_song_keeps_its_pause_control_while_a_play_is_queued() {
+        let mut app = headless_app();
+        app.frame_now = Some(NowPlaying {
+            local: true,
+            device_name: None,
+            device_kind: None,
+            uri: "spotify:track:playing".into(),
+            id: None,
+            title: String::new(),
+            artists: Vec::new(),
+            subtitle: String::new(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 200_000,
+            position_ms: 1_000,
+            playing: true,
+            loading: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            volume_percent: 50,
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: false,
+        });
+        app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:next".into()]));
+        app.set_play_pending(vec!["spotify:track:next".into()]);
+        let now = app.now_playing().expect("the restored song is showing");
+        assert!(app.any_play_pending());
+        assert!(now.playing);
+        assert!(!crate::ui::player_bar::transport_shows_spinner(
+            now.loading,
+            app.any_play_pending(),
+            now.playing,
+        ));
+    }
+
+    /// A cached preview of a requested song is still loading, but while a
+    /// song is already playing the bar must keep its pause control (#1324).
+    #[test]
+    fn a_requested_track_preview_keeps_the_pause_control_while_playing() {
+        let mut app = headless_app();
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("remote1".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("other".into()),
+                    uri: "spotify:track:other".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.track_cache.insert(
+            "requested".into(),
+            Track {
+                id: Some("requested".into()),
+                uri: "spotify:track:requested".into(),
+                name: "Requested".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.intent_track = Some(TrackIntent {
+            uri: "spotify:track:requested".into(),
+            position_ms: 0,
+            at: Instant::now(),
+            confirmation: TrackConfirmation::Local,
+        });
+        let now = app.now_playing().expect("the requested song is showing");
+        assert_eq!(now.uri, "spotify:track:requested");
+        assert!(now.loading, "the requested song is still loading");
+        assert!(now.playing, "another song is already playing");
+        assert!(!crate::ui::player_bar::transport_shows_spinner(
+            now.loading,
+            app.any_play_pending(),
+            now.playing,
+        ));
+    }
+
+    /// A pause on another device cancels a play still waiting for this
+    /// computer's engine, so the engine connecting cannot start it (#1324).
+    #[test]
+    fn pausing_another_device_cancels_a_queued_play() {
+        let mut app = headless_app();
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("remote1".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("playing".into()),
+                    uri: "spotify:track:playing".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:queued".into()]));
+        app.set_play_pending(vec!["spotify:track:queued".into()]);
+        assert_eq!(app.target(), Target::Remote(Some("remote1".into())));
+
+        app.toggle_play();
+
+        assert!(
+            app.queued_play.is_none(),
+            "the pause cancels the queued play"
+        );
+        assert!(
+            !app.play_pending("spotify:track:queued"),
+            "nothing is left pending for the cancelled request"
+        );
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(
+            app.backend.take_remote_play_requests().is_empty(),
+            "the engine coming up must not start the cancelled play"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Pausing this computer's song cancels a play still waiting for the
+    /// engine, so the engine reconnecting cannot start it (#1324).
+    #[test]
+    fn pausing_a_local_song_cancels_a_queued_play() {
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:playing".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            track_sequence: 1,
+            ..Default::default()
+        };
+        app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:queued".into()]));
+        app.set_play_pending(vec!["spotify:track:queued".into()]);
+        assert_eq!(app.target(), Target::Local);
+
+        app.toggle_play();
+
+        assert!(
+            app.queued_play.is_none(),
+            "the pause cancels the queued play"
+        );
+        assert!(!app.play_pending("spotify:track:queued"));
+        assert!(matches!(
+            app.backend.take_player_commands().as_slice(),
+            [PlayerCommand::Toggle]
+        ));
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(
+            !app.backend
+                .take_player_commands()
+                .iter()
+                .any(|command| matches!(command, PlayerCommand::Load(_))),
+            "the engine coming up must not start the cancelled play"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A pause after the engine dropped must leave a retained paused song
+    /// paused instead of toggling it back to playing (#1324).
+    #[test]
+    fn a_pause_after_a_disconnect_leaves_the_retained_song_paused() {
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: false,
+            playback: Playback::Paused,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:old".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            track_sequence: 1,
+            ..Default::default()
+        };
+        app.track_cache.insert(
+            "requested".into(),
+            Track {
+                id: Some("requested".into()),
+                uri: "spotify:track:requested".into(),
+                name: "Requested".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.intent_track = Some(TrackIntent {
+            uri: "spotify:track:requested".into(),
+            position_ms: 0,
+            at: Instant::now(),
+            confirmation: TrackConfirmation::Local,
+        });
+        app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
+        app.set_play_pending(vec!["spotify:track:requested".into()]);
+        assert_eq!(app.target(), Target::Local);
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        assert!(
+            app.queued_play.is_none(),
+            "the pause cancels the queued play"
+        );
+        assert!(
+            app.backend.take_player_commands().is_empty(),
+            "the paused retained song must not be toggled"
+        );
+        assert_eq!(app.local.playback, Playback::Paused);
+        app.local.connected = true;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(
+            app.backend.take_player_commands().is_empty(),
+            "the engine reconnecting must not start either song"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A Pause right after a local Play, before the engine reports Playing,
+    /// reverses that play instead of being dropped (#1324).
+    #[test]
+    fn a_pause_reverses_a_pending_local_play() {
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Paused,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:old".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            track_sequence: 1,
+            ..Default::default()
+        };
+        assert!(!app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        assert!(
+            app.optimistic_playing.is_some_and(|(playing, _)| playing),
+            "the Play is pending"
+        );
+        assert!(matches!(
+            app.backend.take_player_commands().as_slice(),
+            [PlayerCommand::Toggle]
+        ));
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        assert!(
+            app.optimistic_playing.is_some_and(|(playing, _)| !playing),
+            "the Pause reverses the pending Play"
+        );
+        assert!(
+            matches!(
+                app.backend.take_player_commands().as_slice(),
+                [PlayerCommand::Toggle]
+            ),
+            "the Pause reaches the local player"
+        );
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(
+            app.backend.take_player_commands().is_empty(),
+            "the engine becoming ready must not start the reversed play"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A remote pause drops the cancelled request's preview, so the player
+    /// bar shows the song actually playing instead (#1324).
+    #[test]
+    fn a_remote_pause_returns_the_preview_to_the_actual_song() {
+        let mut app = headless_app();
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("remote1".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("actual".into()),
+                    uri: "spotify:track:actual".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.track_cache.insert(
+            "requested".into(),
+            Track {
+                id: Some("requested".into()),
+                uri: "spotify:track:requested".into(),
+                name: "Requested".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.intent_track = Some(TrackIntent {
+            uri: "spotify:track:requested".into(),
+            position_ms: 0,
+            at: Instant::now(),
+            confirmation: TrackConfirmation::Local,
+        });
+        app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
+        app.set_play_pending(vec!["spotify:track:requested".into()]);
+        assert_eq!(
+            app.now_playing().expect("the requested song previews").uri,
+            "spotify:track:requested"
+        );
+
+        app.toggle_play();
+
+        let now = app
+            .now_playing()
+            .expect("the actual remote song is showing");
+        assert_eq!(now.uri, "spotify:track:actual");
+        assert!(
+            !now.loading,
+            "the cancelled request no longer previews as loading"
+        );
+        assert!(app.intent_track.is_none());
+        assert!(app.queued_play.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A cold-start pause cancels the restored track waiting for the engine,
+    /// instead of queueing the same resume again (#1324).
+    #[test]
+    fn a_cold_start_pause_cancels_the_queued_restored_track() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.local_playback = LocalPlayback::Connecting;
+        app.resume_context = Some("spotify:playlist:old".into());
+        app.resume_track = Some("spotify:track:restored".into());
+        app.resume_position_ms = 19_566;
+        app.track_cache.insert(
+            "restored".into(),
+            Track {
+                id: Some("restored".into()),
+                uri: "spotify:track:restored".into(),
+                name: "Restored".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        assert!(!app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        assert!(
+            app.queued_play.is_some(),
+            "the initial Play waits for the engine"
+        );
+        assert!(
+            app.assumed_context.is_some(),
+            "the resume assumed a context"
+        );
+        assert!(app.resume_load.is_some(), "the resume remembers its place");
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        assert!(app.queued_play.is_none(), "the pause cancels the wait");
+        assert!(app.queue_start_pending.is_none(), "no queue start remains");
+        assert!(app.resume_load.is_none(), "no cancelled resume remains");
+        assert!(
+            app.assumed_context.is_none(),
+            "the cancelled context expectation is gone"
+        );
+        assert!(app.intent_track.is_none(), "no cancelled preview remains");
+        assert!(app.backend.take_player_commands().is_empty());
+        app.backend.shutdown();
+    }
+
+    /// The initial Play on a cold start still resumes the restored track
+    /// when nothing is queued (#1324).
+    #[test]
+    fn a_cold_start_play_still_resumes_the_restored_track() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.local_playback = LocalPlayback::Connecting;
+        app.resume_context = Some("spotify:playlist:old".into());
+        app.resume_track = Some("spotify:track:restored".into());
+        app.resume_position_ms = 19_566;
+        app.track_cache.insert(
+            "restored".into(),
+            Track {
+                id: Some("restored".into()),
+                uri: "spotify:track:restored".into(),
+                name: "Restored".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        assert!(!app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        let request = app
+            .queued_play
+            .as_ref()
+            .expect("the play waits for the engine");
+        assert_eq!(
+            request.offset_uri.as_deref(),
+            Some("spotify:track:restored")
+        );
+        assert_eq!(
+            app.queue_start_pending,
+            Some(Target::Remote(None)),
+            "the resumed request keeps its queue-start marker"
+        );
+        app.backend.shutdown();
+    }
+
+    /// With the local engine ready but not connected, a pause cancels the
+    /// cold-start request instead of resuming it again (#1324).
+    #[test]
+    fn a_pause_with_an_inactive_local_engine_cancels_the_queued_resume() {
+        let mut app = headless_app();
+        app.resume_context = Some("spotify:playlist:old".into());
+        app.resume_track = Some("spotify:track:restored".into());
+        app.resume_position_ms = 19_566;
+        app.track_cache.insert(
+            "restored".into(),
+            Track {
+                id: Some("restored".into()),
+                uri: "spotify:track:restored".into(),
+                name: "Restored".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.target(), Target::Local);
+        assert!(!app.local.is_active());
+
+        app.toggle_play();
+
+        assert!(app.queued_play.is_some(), "the play waits for the engine");
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        assert!(app.queued_play.is_none(), "the pause cancels the wait");
+        assert!(app.queue_start_pending.is_none());
+        assert!(app.resume_load.is_none());
+        assert!(app.assumed_context.is_none());
+        assert!(app.intent_track.is_none());
+        app.local.connected = true;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(
+            !app.backend
+                .take_player_commands()
+                .iter()
+                .any(|command| matches!(command, PlayerCommand::Load(_))),
+            "the engine connecting later must not start the cancelled play"
+        );
+        app.backend.shutdown();
+    }
+
+    /// The initial Play still resumes when the local engine is ready but not
+    /// connected, so the pause check above does not block it (#1324).
+    #[test]
+    fn an_initial_play_with_an_inactive_local_engine_still_resumes() {
+        let mut app = headless_app();
+        app.resume_context = Some("spotify:playlist:old".into());
+        app.resume_track = Some("spotify:track:restored".into());
+        app.resume_position_ms = 19_566;
+        app.track_cache.insert(
+            "restored".into(),
+            Track {
+                id: Some("restored".into()),
+                uri: "spotify:track:restored".into(),
+                name: "Restored".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        assert!(!app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        let request = app
+            .queued_play
+            .as_ref()
+            .expect("the play waits for the engine");
+        assert_eq!(
+            request.offset_uri.as_deref(),
+            Some("spotify:track:restored")
+        );
+        assert_eq!(app.queue_start_pending, Some(Target::Local));
+        app.backend.shutdown();
+    }
+
+    /// A pause during Soloist recovery cancels a queued play even while the
+    /// verification guard holds other playback commands (#1324).
+    #[test]
+    fn a_soloist_recovery_pause_cancels_a_queued_play() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-cancel-queued");
+        app.on_soloist(Update::Status(Status::Starting));
+        assert!(app.soloist_waiting());
+        app.track_cache.insert(
+            "held".into(),
+            Track {
+                id: Some("held".into()),
+                uri: "spotify:track:held".into(),
+                name: "Held".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.apply(
+            Action::PlayUris {
+                uris: vec!["spotify:track:held".into()],
+                index: 0,
+            },
+            &ctx,
+        );
+        assert!(app.queued_play.is_some());
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+        app.soloist_resume = true;
+
+        app.apply(Action::TogglePlay, &ctx);
+
+        assert!(
+            app.queued_play.is_none(),
+            "the pause cancels the queued play"
+        );
+        assert!(!app.any_play_pending());
+        assert!(
+            !app.soloist_resume,
+            "the pause clears the recovery resume intent"
+        );
+
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.bind_soloist_device();
+        assert!(
+            app.backend.take_transfer_requests().is_empty(),
+            "the later bind must not restart the cancelled playback"
+        );
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    /// Without a queued play, Soloist recovery still keeps Pause guarded so
+    /// nothing plays before verification finishes (#1324).
+    #[test]
+    fn a_soloist_recovery_pause_stays_guarded_without_a_queued_play() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-toggle-guarded");
+        app.on_soloist(Update::Status(Status::Starting));
+        app.resume_track = Some("spotify:track:restored".into());
+        assert!(app.soloist_waiting());
+
+        app.apply(Action::TogglePlay, &ctx);
+
+        assert!(
+            app.queued_play.is_none(),
+            "the guard still holds the command"
+        );
+        assert!(app.resume_load.is_none());
+        assert!(app.toasts.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// While Soloist recovers and the remote song is paused, Play on the
+    /// transport cancels the queued album without playing the paused song
+    /// or leaving it for the later bind (#1324).
+    #[test]
+    fn a_soloist_recovery_play_cancels_a_queued_album_without_playing() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-queued-album-paused");
+        app.on_soloist(Update::Status(Status::Starting));
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: false,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("phone".into()),
+                    uri: "spotify:track:phone".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.apply(
+            Action::PlayContext {
+                uri: "spotify:album:uncached".into(),
+                offset_uri: None,
+                offset_index: None,
+            },
+            &ctx,
+        );
+        assert!(app.queued_play.is_some());
+        assert!(!app.now_playing().is_some_and(|now| now.playing));
+
+        app.apply(Action::TogglePlay, &ctx);
+
+        assert!(app.queued_play.is_none(), "the queued album is cancelled");
+        assert!(!app.any_play_pending());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(
+            app.optimistic_playing.is_none(),
+            "no play was sent to the paused remote song"
+        );
+
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.bind_soloist_device();
+        assert!(app.backend.take_transfer_requests().is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    /// While Soloist recovers and the remote song is playing, Pause still
+    /// reaches the remote player after cancelling the queued album (#1324).
+    #[test]
+    fn a_soloist_recovery_pause_still_pauses_a_playing_remote_song() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-queued-album-playing");
+        app.on_soloist(Update::Status(Status::Starting));
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("phone".into()),
+                    uri: "spotify:track:phone".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.apply(
+            Action::PlayContext {
+                uri: "spotify:album:uncached".into(),
+                offset_uri: None,
+                offset_index: None,
+            },
+            &ctx,
+        );
+        assert!(app.queued_play.is_some());
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.apply(Action::TogglePlay, &ctx);
+
+        assert!(app.queued_play.is_none(), "the queued album is cancelled");
+        assert!(app.any_play_pending(), "the remote pause stays pending");
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(
+            app.optimistic_playing.is_some_and(|(playing, _)| !playing),
+            "the remote Pause path ran"
+        );
+        app.backend.shutdown();
     }
 
     /// Play on an in-progress episode continues from the place the row or
