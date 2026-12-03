@@ -1431,6 +1431,42 @@ fn sort_by_text_key(visible: &mut [usize], ascending: bool, key: impl Fn(usize) 
     }
 }
 
+/// Orders rows by artist, then album, then title. Only the artist follows
+/// the direction: a descending sort reverses the artists, and each
+/// artist's songs stay A–Z by album and title.
+fn sort_by_artist(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
+    let mut keyed: Vec<_> = visible
+        .iter()
+        .map(|&index| {
+            let (artist, album) = match &items[index].0 {
+                PlayableItem::Track(track) => (
+                    track.artist_names().to_lowercase(),
+                    track
+                        .album
+                        .as_ref()
+                        .map(|album| album.name.to_lowercase())
+                        .unwrap_or_default(),
+                ),
+                PlayableItem::Episode(_) => (String::new(), String::new()),
+            };
+            (artist, album, items[index].0.name().to_lowercase(), index)
+        })
+        .collect();
+    keyed.sort_by(|a, b| {
+        let artists = if ascending {
+            a.0.cmp(&b.0)
+        } else {
+            b.0.cmp(&a.0)
+        };
+        artists
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    for (slot, key) in visible.iter_mut().zip(keyed) {
+        *slot = key.3;
+    }
+}
+
 /// Orders rows by album name and keeps each album's songs together in disc
 /// and track order (#699). Albums that share a name stay in the order they
 /// first appear, and a descending sort reverses the albums, not the songs
@@ -1501,10 +1537,25 @@ fn plays_order(app: &App, items: &[TableItem], sort: Option<TableSort>) -> u64 {
 }
 
 /// The sort after a click on `column`'s heading: ascending, descending,
-/// then back to the list's own order. Plays start with the most played.
+/// then back to the list's own order. Plays start with the most played,
+/// and Title passes through Artist A–Z and Z–A before the list's order.
 fn next_sort(sort: Option<TableSort>, column: SortColumn) -> Option<TableSort> {
     let first_ascending = column != SortColumn::Plays;
     match sort {
+        // Title's heading goes on through artist: Title A–Z, Z–A, then
+        // Artist A–Z, Z–A, then the list's own order.
+        Some(sort) if column == SortColumn::Title && sort.column == SortColumn::Artist => {
+            sort.ascending.then_some(TableSort {
+                column: SortColumn::Artist,
+                ascending: false,
+            })
+        }
+        Some(sort) if column == SortColumn::Title && sort.column == column && !sort.ascending => {
+            Some(TableSort {
+                column: SortColumn::Artist,
+                ascending: true,
+            })
+        }
         Some(sort) if sort.column == column && sort.ascending != first_ascending => None,
         Some(sort) if sort.column == column => Some(TableSort {
             column,
@@ -1563,6 +1614,7 @@ fn view_indices(
             SortColumn::Title => sort_by_text_key(&mut visible, sort.ascending, |index| {
                 items[index].0.name().to_lowercase()
             }),
+            SortColumn::Artist => sort_by_artist(&mut visible, sort.ascending, items),
             SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items),
             SortColumn::AddedBy => sort_by_text_key(&mut visible, sort.ascending, |index| {
                 items[index].2.as_deref().unwrap_or_default().to_lowercase()
@@ -3733,7 +3785,25 @@ mod tests {
             }
             seen
         };
-        assert_eq!(cycle(SortColumn::Title), [Some(true), Some(false), None]);
+        let mut sort = None;
+        let title_cycle: Vec<_> = (0..6)
+            .map(|_| {
+                sort = next_sort(sort, SortColumn::Title);
+                sort.map(|sort| (sort.column, sort.ascending))
+            })
+            .collect();
+        assert_eq!(
+            title_cycle,
+            [
+                Some((SortColumn::Title, true)),
+                Some((SortColumn::Title, false)),
+                Some((SortColumn::Artist, true)),
+                Some((SortColumn::Artist, false)),
+                None,
+                Some((SortColumn::Title, true)),
+            ]
+        );
+        assert_eq!(cycle(SortColumn::Album), [Some(true), Some(false), None]);
         assert_eq!(cycle(SortColumn::Plays), [Some(false), Some(true), None]);
         assert_eq!(cycle(SortColumn::Index), [Some(false), None, Some(false)]);
         let by_title = Some(TableSort {
@@ -3812,6 +3882,41 @@ mod tests {
                 "{column:?} descending must keep tied rows in playlist order"
             );
         }
+    }
+
+    #[test]
+    fn artist_sort_orders_by_artist_then_album_then_title() {
+        let base = make_test_tracks();
+        let mut items: Vec<TableItem> = (0..5).map(|i| base[i % 4].clone()).collect();
+        for (item, (artist, album, title)) in items.iter_mut().zip([
+            ("Queen", "Opera", "Love"),
+            ("abba", "Gold", "Waterloo"),
+            ("Queen", "Jazz", "Mustapha"),
+            ("Queen", "Opera", "Bohemian"),
+            ("ABBA", "Arrival", "Dancing Queen"),
+        ]) {
+            let PlayableItem::Track(track) = &mut item.0 else {
+                panic!("test rows are tracks");
+            };
+            track.artists.truncate(1);
+            track.artists[0].name = artist.into();
+            track.album.as_mut().unwrap().name = album.into();
+            track.name = title.into();
+        }
+        let sorted = |ascending| {
+            view_indices(
+                &items,
+                &HashMap::new(),
+                "",
+                Some(TableSort {
+                    column: SortColumn::Artist,
+                    ascending,
+                }),
+            )
+        };
+        assert_eq!(sorted(true), vec![4, 1, 2, 3, 0]);
+        // Descending reverses the artists only; each artist's songs stay A–Z.
+        assert_eq!(sorted(false), vec![2, 3, 0, 4, 1]);
     }
 
     #[test]
