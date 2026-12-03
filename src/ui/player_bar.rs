@@ -458,7 +458,7 @@ fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
         return;
     }
     // Near the progress bar, not in the middle of the gap.
-    let middle = free_left + width / 2.0 - 20.0;
+    let middle = free_left + width / 2.0 - 15.0;
     let rect = Rect::from_min_size(
         pos2(middle - width / 2.0, bar.bottom() - 4.0 - height),
         vec2(width, height),
