@@ -535,9 +535,6 @@ fn parse_page(body: serde_json::Value) -> Result<ShelfPage, ApiError> {
         total = total.and_then(|sum| items.total_count.map(|section_count| sum + section_count));
         for item in &items.items {
             let Some(data) = item.pointer("/content/data") else {
-                if !uri.ends_with(":collection") {
-                    log::info!("Home shortcut {uri} came without its details");
-                }
                 continue;
             };
             if data.get("__typename").and_then(|value| value.as_str()) != Some("Playlist") {
