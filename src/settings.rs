@@ -334,6 +334,9 @@ pub struct Settings {
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
     pub player_bar_vis_click: bool,
+    /// The Christmas tree, lights and fir branches, from 1 December to 15
+    /// January.
+    pub holiday_decor: bool,
     /// How many frames a second the player bar's visualizer and the mini
     /// player's analyser draw; 0 is uncapped. MilkDrop has its own.
     pub visualizer_fps: u32,
@@ -544,6 +547,7 @@ impl Default for Settings {
             lyrics_offset_ms: 0,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
+            holiday_decor: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
             sidebar_visible: true,

@@ -4183,3 +4183,11 @@ msgstr ""
 #: src/ui/login.rs
 msgid "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours."
 msgstr ""
+
+#: src/ui/settings.rs
+msgid "Holiday decorations"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "A Christmas tree, lights and fir branches from 1 December to 15 January."
+msgstr ""

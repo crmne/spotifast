@@ -588,7 +588,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
-    holiday_branches(ui, response.response.rect);
+    if app.settings.holiday_decor {
+        holiday_branches(ui, response.response.rect);
+    }
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui.ctx(), "sidebar", &fit)

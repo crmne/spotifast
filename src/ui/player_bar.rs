@@ -107,9 +107,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // is sized to its content and centred on the bar's midline.
             now_playing_block(app, ui, left, now.as_ref());
 
-            holiday_garland(ui, rect.expand2(vec2(16.0, 0.0)));
+            let holidays = app.settings.holiday_decor;
+            if holidays {
+                holiday_garland(ui, rect.expand2(vec2(16.0, 0.0)));
+            }
             transport(app, ui, now.as_ref(), center);
-            holiday_tree(ui, rect, center, side);
+            if holidays {
+                holiday_tree(ui, rect, center, side);
+            }
 
             let right_band =
                 Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));

@@ -1212,6 +1212,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let show_custom_titlebar = cfg!(target_os = "linux") || app.windows_controls_visible();
     let player_bar_vis = gettext(locale, "Player bar visualizer");
     let player_bar_vis_click = gettext(locale, "Click player bar to change visualizer");
+    let holiday_decor = gettext(locale, "Holiday decorations");
     // Follow system's own light and dark palettes. Omarchy's palette already
     // follows the desktop, so they are offered only without it.
     let show_pair = app.settings.custom_theme.is_none()
@@ -1369,6 +1370,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             gettext(
                 locale,
                 "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late.",
+            ),
+        ),
+        RowText::new(
+            holiday_decor.clone(),
+            gettext(
+                locale,
+                "A Christmas tree, lights and fir branches from 1 December to 15 January.",
             ),
         ),
     ];
@@ -1693,6 +1701,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         -1000..=1000,
                         |slider| slider.step_by(50.0),
                         |value| value.suffix(" ms"),
+                    )
+                    .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            filtered_row(
+                ui,
+                &palette,
+                &needle,
+                &appearance,
+                &appearance_rows[21],
+                |ui| {
+                    if widgets::switch(
+                        ui,
+                        &palette,
+                        &holiday_decor,
+                        &mut app.settings.holiday_decor,
                     )
                     .changed()
                     {

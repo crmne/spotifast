@@ -4408,6 +4408,14 @@ msgstr "Показывает текст раньше (плюс) или позж�
 msgid "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours."
 msgstr "Лимит запросов Spotify для вашего приложения исчерпан. Spotifast продолжает пробовать и подключится сам, когда лимит сбросится: это может занять несколько часов."
 
+#: src/ui/settings.rs
+msgid "Holiday decorations"
+msgstr "Новогоднее оформление"
+
+#: src/ui/settings.rs
+msgid "A Christmas tree, lights and fir branches from 1 December to 15 January."
+msgstr "Ёлка, гирлянда и еловые ветки с 1 декабря по 15 января."
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Иначе оно установится при следующем запуске Spotifast."
 
