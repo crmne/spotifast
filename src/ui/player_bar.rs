@@ -457,7 +457,8 @@ fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
     if free_right - free_left < width + 24.0 {
         return;
     }
-    let middle = (free_left + free_right) / 2.0;
+    // Near the progress bar, not in the middle of the gap.
+    let middle = free_left + width / 2.0 + 16.0;
     let rect = Rect::from_min_size(
         pos2(middle - width / 2.0, bar.bottom() - 4.0 - height),
         vec2(width, height),
@@ -465,16 +466,8 @@ fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    // A warm light round it from its own lights, and a shadow under it.
+    // A shadow under it.
     let painter = ui.painter();
-    let glow = rect.center() + vec2(0.0, height * 0.05);
-    for (reach, alpha) in [(0.95, 5), (0.7, 7), (0.5, 9)] {
-        painter.circle_filled(
-            glow,
-            height * reach,
-            Color32::from_rgba_unmultiplied(255, 190, 90, alpha),
-        );
-    }
     painter.add(egui::Shape::ellipse_filled(
         pos2(middle, rect.bottom() - 1.0),
         vec2(width * 0.5, 4.0),
