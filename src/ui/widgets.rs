@@ -3238,14 +3238,17 @@ pub fn error_note(ui: &mut Ui, app: &mut App, message: &str) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         theme::icon(ui, Icon::CircleAlert, 16.0, palette.danger);
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(sanitized.as_ref())
-                    .font(theme::regular(13.0))
-                    .color(palette.secondary),
-            )
-            .wrap(),
-        );
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(sanitized.as_ref())
+                        .font(theme::regular(13.0))
+                        .color(palette.secondary),
+                )
+                .wrap(),
+            );
+        });
     });
 }
 

@@ -3697,7 +3697,7 @@ impl App {
                         .artist_pages
                         .iter()
                         .filter(|(_, page)| {
-                            page.top_tracks_without_session
+                            (page.top_tracks_without_session || page.top_tracks_quota)
                                 && matches!(page.top_tracks, Loadable::Failed(_))
                         })
                         .map(|(id, _)| id.clone())
@@ -16280,6 +16280,35 @@ mod tests {
         assert!(
             crate::app::artist_top_tracks_playback_hint(app.locale, false)
                 .contains("playback on this computer")
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn popular_tracks_retry_a_quota_failure_when_the_session_becomes_ready() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.artist_pages
+            .insert("artist".into(), ArtistPage::default());
+        app.request_artist_top_tracks("artist");
+        app.handle_api(ApiResponse::ArtistTopTracks {
+            id: "artist".into(),
+            generation: app.artist_pages["artist"].top_tracks_generation,
+            result: Err(crate::api::ApiError::QuotaExhausted),
+        });
+        assert!(app.artist_pages["artist"].top_tracks_quota);
+        // The request may have started with a session that then went away, so
+        // the quota failure alone must still ask for a session retry.
+        app.artist_pages
+            .get_mut("artist")
+            .unwrap()
+            .top_tracks_without_session = false;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "device".into(),
+        });
+        assert!(
+            app.artist_pages["artist"].top_tracks.is_loading(),
+            "the ready session retries the quota failure"
         );
         app.backend.shutdown();
     }
