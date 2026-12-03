@@ -926,10 +926,11 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             entry.visible.get(row).copied()
         }
     };
-    // An album on more than one disc heads each disc's songs and numbers
-    // them within their disc, as Spotify does, while its rows keep album
-    // order. Headers take list slots between rows; rows keep their indices.
-    let discs = if matches!(table.page, Page::Album(_)) && sort.is_none() && needle.is_empty() {
+    // An album in its own order numbers songs as Spotify does, within their
+    // disc, and an album on more than one disc heads each disc's songs.
+    // Headers take list slots between rows; rows keep their indices.
+    let album_order = matches!(table.page, Page::Album(_)) && sort.is_none() && needle.is_empty();
+    let discs = if album_order {
         disc_headers(table.items, rows, &item_index)
     } else {
         Vec::new()
@@ -939,7 +940,33 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         .enumerate()
         .map(|(before, (row, _))| row + before)
         .collect();
-    let slot_of = |row: usize| row + discs.partition_point(|(start, _)| *start <= row);
+    let headers_through = |row: usize| discs.partition_point(|(start, _)| *start <= row);
+    let slot_of = |row: usize| row + headers_through(row);
+    // A long album learns its discs as its windows load, so a heading can
+    // arrive above the songs on screen. Scroll by its height so they stay put.
+    let anchor = egui::Id::new(("disc-headings", &table.page));
+    if album_order
+        && let Some((row, before)) = ui.data(|data| data.get_temp::<(usize, usize)>(anchor))
+    {
+        let arrived = headers_through(row) as f32 - before as f32;
+        if arrived != 0.0 {
+            ui.scroll_with_delta_animation(
+                vec2(0.0, -arrived * row_height),
+                egui::style::ScrollAnimation::none(),
+            );
+            ui.ctx().request_repaint();
+        }
+    }
+    let scrolled = ui.clip_rect().top() - list_top;
+    ui.data_mut(|data| {
+        if album_order && scrolled > 0.0 {
+            let slot = (scrolled / row_height) as usize;
+            let row = slot.saturating_sub(header_slots.partition_point(|header| *header <= slot));
+            data.insert_temp(anchor, (row, headers_through(row)));
+        } else {
+            data.remove::<(usize, usize)>(anchor);
+        }
+    });
     app.keep_picked_rows_for(&table.page, &view);
     // A song's link opened this page. Waiting out a load keeps the arriving
     // rows from clearing the pick, and a long album loads until the song
@@ -1063,7 +1090,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 },
                 number: Some(if sorted {
                     row + 1
-                } else if !discs.is_empty()
+                } else if album_order
                     && let PlayableItem::Track(track) = item
                     && let Some(number) = track.track_number.filter(|number| *number > 0)
                 {
@@ -1412,38 +1439,43 @@ fn placeholder_row(
 }
 
 /// Where each disc of a multi-disc album starts, as `(row, disc)` in row
-/// order; empty when every loaded song is on one disc. A disc's first row is
-/// worked out from any of its loaded songs, by its track number, so a header
-/// keeps its place while the windows around it load.
+/// order; empty until a loaded song shows there is more than one disc. The
+/// first disc is headed at row 0, and a later disc only where the song before
+/// its first has loaded too, so a heading never stands on a guessed row.
 fn disc_headers(
     items: &[TableItem],
     rows: usize,
     item_index: &dyn Fn(usize) -> Option<usize>,
 ) -> Vec<(usize, u32)> {
-    let mut starts = std::collections::BTreeMap::<u32, usize>::new();
+    let mut headers = Vec::new();
+    let mut several = false;
+    let mut first = None;
+    // The disc of the nearest song above; a row still loading forgets it.
+    let mut above = None;
     for row in 0..rows {
-        let Some((PlayableItem::Track(track), _, _)) = item_index(row).and_then(|i| items.get(i))
-        else {
+        let Some(index) = item_index(row) else {
+            above = None;
+            continue;
+        };
+        let Some((PlayableItem::Track(track), _, _)) = items.get(index) else {
             continue;
         };
         let Some(disc) = track.disc_number.filter(|disc| *disc > 0) else {
             continue;
         };
-        let start = track
-            .track_number
-            .and_then(|number| row.checked_sub(number.checked_sub(1)? as usize))
-            .unwrap_or(row);
-        starts.entry(disc).or_insert(start);
+        if row == 0 {
+            first = Some(disc);
+        }
+        if above.is_some_and(|above| above != disc) {
+            headers.push((row, disc));
+        }
+        several |= disc > 1;
+        above = Some(disc);
     }
-    if starts.len() < 2 {
+    if !several && headers.is_empty() {
         return Vec::new();
     }
-    let mut headers: Vec<(usize, u32)> =
-        starts.into_iter().map(|(disc, row)| (row, disc)).collect();
-    headers.sort_unstable();
-    // Track numbers that disagree with the order could put two discs on
-    // one row; the first disc there keeps it.
-    headers.dedup_by_key(|(row, _)| *row);
+    headers.insert(0, (0, first.unwrap_or(1)));
     headers
 }
 
@@ -3709,16 +3741,132 @@ mod tests {
         assert!(disc_headers(&single, single.len(), &all).is_empty());
     }
 
-    /// Disc 2's first songs have not loaded yet, but a later one gives its
-    /// place, so the heading does not move when the window arrives.
+    /// Two discs of 60 songs, as the album's 50-song windows deliver them.
+    fn two_long_discs() -> Vec<TableItem> {
+        let songs: Vec<(u32, u32)> = (1..=2)
+            .flat_map(|disc| (1..=60).map(move |number| (disc, number)))
+            .collect();
+        disc_tracks(&songs)
+    }
+
+    /// Headings for the album's rows `start..end`, the only ones loaded.
+    fn window_headers(album: &[TableItem], start: usize, end: usize) -> Vec<(usize, u32)> {
+        let loaded = |row: usize| (start..end).contains(&row).then(|| row - start);
+        disc_headers(&album[start..end], album.len(), &loaded)
+    }
+
     #[test]
-    fn a_disc_heading_keeps_its_row_while_the_window_before_it_loads() {
-        let items = disc_tracks(&[(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)]);
-        let loaded = |row: usize| (row < 2 || row == 5).then_some(row);
+    fn a_disc_is_headed_only_where_its_first_song_has_loaded() {
+        let album = two_long_discs();
+        // The first window holds disc 1 alone: nothing says there is a second.
+        assert!(window_headers(&album, 0, 50).is_empty());
+        // Disc 2's songs show there are two discs, but not yet where it starts.
+        assert_eq!(window_headers(&album, 70, 120), vec![(0, 1)]);
+        assert_eq!(window_headers(&album, 30, 80), vec![(0, 1), (60, 2)]);
+    }
+
+    #[test]
+    fn numbering_that_runs_on_across_discs_still_heads_each_disc() {
+        let items = disc_tracks(&[(1, 1), (1, 2), (1, 3), (2, 4), (2, 5)]);
+        let all = |row: usize| (row < items.len()).then_some(row);
         assert_eq!(
-            disc_headers(&items, items.len(), &loaded),
+            disc_headers(&items, items.len(), &all),
             vec![(0, 1), (3, 2)]
         );
+    }
+
+    /// The window that reveals a second disc adds a heading above the songs
+    /// on screen; the list scrolls by its height so they do not move.
+    #[test]
+    fn songs_on_screen_stay_put_when_a_window_reveals_a_second_disc() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, f32)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_string(),
+                    text.pos.y + text.galley.rect.center().y,
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let album = two_long_discs();
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |app: &mut App, loaded: usize, scroll: Option<f32>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut area = egui::ScrollArea::vertical().animated(false);
+                    if let Some(scroll) = scroll {
+                        area = area.vertical_scroll_offset(scroll);
+                    }
+                    area.show(ui, |ui| {
+                        table(
+                            app,
+                            ui,
+                            Table {
+                                items: &album[..loaded],
+                                row_offset: 0,
+                                pagination: Some(TablePagination {
+                                    total: album.len() as u32,
+                                    loaded_count: loaded,
+                                    positions: None,
+                                }),
+                                context: RowContext::Context {
+                                    uri: "spotify:album:long".into(),
+                                    editable_playlist: None,
+                                },
+                                show_album: false,
+                                show_cover: false,
+                                show_added: false,
+                                show_added_by: false,
+                                show_plays: false,
+                                page: Page::Album("long".into()),
+                                loading: false,
+                                error: None,
+                                can_load_more: true,
+                                filter: "",
+                                items_revision: loaded as u64,
+                                plays_shown_rows: false,
+                            },
+                        );
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            let mut found = Vec::new();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| texts(&clipped.shape, &mut found));
+            found
+        };
+        let at = |shown: &[(String, f32)], label: &str| {
+            shown
+                .iter()
+                .find_map(|(text, y)| (text == label).then_some(*y))
+                .unwrap_or_else(|| panic!("{label} is not drawn: {shown:?}"))
+        };
+        frame(&mut app, 50, Some(1200.0));
+        let before = frame(&mut app, 50, None);
+        assert!(!before.iter().any(|(text, _)| text == "Disc 1"));
+        let anchor = before
+            .iter()
+            .find(|(text, y)| text.starts_with("Song 1.") && *y > 0.0)
+            .map(|(text, _)| text.clone())
+            .expect("a song is on screen");
+        let mut after = Vec::new();
+        for _ in 0..3 {
+            after = frame(&mut app, 100, None);
+        }
+        assert_eq!(at(&after, &anchor), at(&before, &anchor), "{anchor} moved");
+        app.backend.shutdown();
     }
 
     /// Draws `items` as `page` and returns each text with its height on screen.
