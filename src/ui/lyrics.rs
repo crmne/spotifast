@@ -1140,6 +1140,11 @@ fn credit_row(app: &mut App, ui: &mut egui::Ui, lyrics: &crate::lyrics::Lyrics) 
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    // Without its header the panel shrank to its narrowest and saved that as
+    // the width it was given. A width that narrow is taken as that mistake.
+    if app.settings.lyrics_width <= theme::SIDE_PANEL_MIN_WIDTH + 1.0 {
+        app.settings.lyrics_width = 360.0;
+    }
     let fit = super::yielding_panel(
         ui.ctx(),
         "lyrics-panel",
@@ -1171,6 +1176,9 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             ui.available_width(),
         );
         ui.add_space(window_controls.lyrics_top);
+        // Nothing above the lyrics asks for the panel's width now, so the
+        // panel takes all it was given rather than shrinking to its content.
+        ui.set_min_width(ui.available_width());
         contents(app, ui);
         panel_controls(app, ui, plate, window_controls.lyrics_top);
     });
