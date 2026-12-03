@@ -802,6 +802,15 @@ count sort last.
 The same answer gives an artist's monthly listeners, which the top of the
 artist page then shows first.
 
+## Albums on several discs
+
+An album released on more than one disc, such as a double album or a deluxe
+edition with bonus discs, shows a **Disc 1**, **Disc 2** heading above each
+disc's songs, and numbers the songs within their own disc, as Spotify's
+track numbers do. On a long album, a disc's heading appears once the songs
+around it have loaded, without moving the songs on screen. Sorting the album
+by a column hides the headings and numbers the songs in the sorted order.
+
 ## Discography
 
 An artist's discography can be narrowed to Albums, Singles & EPs, Compilations

@@ -2755,6 +2755,12 @@ msgstr ""
 msgid "Added songs appear here."
 msgstr ""
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:1487
+#, rust-format
+msgid "Disc {number}"
+msgstr ""
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr ""

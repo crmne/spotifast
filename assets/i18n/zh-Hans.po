@@ -2778,6 +2778,12 @@ msgstr "这里还没有内容"
 msgid "Added songs appear here."
 msgstr "添加的歌曲会显示在这里。"
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:1487
+#, rust-format
+msgid "Disc {number}"
+msgstr "光盘 {number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "你的热门歌曲"
