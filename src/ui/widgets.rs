@@ -1583,6 +1583,44 @@ pub(crate) fn row_playable(item: &PlayableItem) -> bool {
             if track.is_local || track.is_playable == Some(false))
 }
 
+/// The size of the round picture beside an adder's name.
+const ADDER_AVATAR: f32 = 18.0;
+
+/// The picture Spotify holds for a row's adder, when it gave one.
+pub(crate) fn adder_avatar<'a>(app: &'a App, id: Option<&str>) -> Option<&'a str> {
+    id.and_then(|id| app.user_images.get(id))
+        .and_then(|image| image.as_deref())
+}
+
+/// The square an adder's avatar fills at the reading edge of its cell.
+fn adder_avatar_rect(cell: Rect, rtl: bool, size: f32) -> Rect {
+    let left = if rtl {
+        cell.right() - size
+    } else {
+        cell.left()
+    };
+    Rect::from_min_size(pos2(left, cell.center().y - size / 2.0), Vec2::splat(size))
+}
+
+/// The part of its cell the adder's name may fill: the whole cell without
+/// an avatar, otherwise after the avatar that leads the name in a
+/// left-to-right cell and trails it in a right-to-left one.
+fn adder_text_span(cell: Rect, rtl: bool, avatar: Option<f32>) -> (f32, f32) {
+    const GAP: f32 = 6.0;
+    match avatar {
+        None => (cell.left(), cell.right()),
+        Some(size) if rtl => (cell.left(), cell.right() - size - GAP),
+        Some(size) => (cell.left() + size + GAP, cell.right()),
+    }
+}
+
+/// The room a non-empty adder's name leaves for an avatar whenever the
+/// cell is wide enough, even when Spotify has no picture and the round
+/// user placeholder stands in.
+fn adder_avatar_size(cell: Rect, name: &str) -> Option<f32> {
+    (!name.is_empty() && cell.width() > ADDER_AVATAR + 24.0).then_some(ADDER_AVATAR)
+}
+
 /// Describes one row of a track table.
 pub struct TrackRow<'a> {
     pub index: usize,
@@ -1594,6 +1632,9 @@ pub struct TrackRow<'a> {
     pub added_at: Option<&'a str>,
     /// Who put the song here, on playlists made together.
     pub added_by: Option<&'a str>,
+    /// The adder's Spotify id, so the row can paint the picture the name
+    /// lookup found for it.
+    pub added_by_id: Option<&'a str>,
     pub show_added_by: bool,
     /// Spotify's play count for the song, on album pages and an artist's
     /// popular songs once the counts arrived.
@@ -2180,11 +2221,26 @@ fn track_row_contents(
                 pos2(x, rect.top()),
                 pos2(x + cols.added_by - 12.0, rect.bottom()),
             );
+            let rtl = crate::bidi::is_rtl(adder);
+            let room = adder_avatar_size(cell, adder);
+            let picture = adder_avatar(app, row.added_by_id).filter(|_| room.is_some());
+            let (left, right) = adder_text_span(cell, rtl, room);
+            if room.is_some() {
+                paint_cover(
+                    ui,
+                    &palette,
+                    picture,
+                    adder_avatar_rect(cell, rtl, ADDER_AVATAR),
+                    ADDER_AVATAR / 2.0,
+                    Icon::User,
+                    Some(app.backend.art()),
+                );
+            }
             let clipped = painter.with_clip_rect(cell.intersect(ui.clip_rect()));
             crate::bidi::paint_line(
                 &clipped,
-                cell.left(),
-                cell.right(),
+                left,
+                right,
                 cell.center().y,
                 adder,
                 theme::regular(13.0),
@@ -4772,6 +4828,7 @@ mod tests {
                                     show_album: false,
                                     added_at: None,
                                     added_by: None,
+                                    added_by_id: None,
                                     show_added_by: false,
                                     show_plays: false,
                                     compact: false,
@@ -5096,6 +5153,44 @@ mod tests {
         assert!(
             text.x1 <= control.x0,
             "the control moved: description {text:?}, control {control:?}"
+        );
+    }
+
+    /// The adder's avatar sits at the reading edge of its cell: before the
+    /// name left to right, after it right to left. A name without a
+    /// picture keeps the whole cell.
+    #[test]
+    fn an_adder_avatar_sits_at_the_cells_reading_edge() {
+        let cell = Rect::from_min_max(pos2(100.0, 0.0), pos2(230.0, 32.0));
+        assert_eq!(adder_text_span(cell, false, None), (100.0, 230.0));
+        assert_eq!(adder_text_span(cell, false, Some(18.0)), (124.0, 230.0));
+        assert_eq!(adder_text_span(cell, true, Some(18.0)), (100.0, 206.0));
+        assert_eq!(
+            adder_avatar_rect(cell, false, 18.0),
+            Rect::from_min_size(pos2(100.0, 7.0), vec2(18.0, 18.0))
+        );
+        assert_eq!(
+            adder_avatar_rect(cell, true, 18.0),
+            Rect::from_min_size(pos2(212.0, 7.0), vec2(18.0, 18.0))
+        );
+    }
+
+    /// A name whose adder has no picture still leaves room for the round
+    /// user placeholder, so the text starts at the same edge either way.
+    #[test]
+    fn an_adder_without_a_picture_keeps_the_placeholder_span() {
+        let cell = Rect::from_min_max(pos2(100.0, 0.0), pos2(230.0, 32.0));
+        let room = adder_avatar_size(cell, "Sam");
+        assert_eq!(room, Some(18.0));
+        assert_eq!(adder_text_span(cell, false, room), (124.0, 230.0));
+        assert_eq!(adder_text_span(cell, true, room), (100.0, 206.0));
+        assert_eq!(
+            adder_avatar_rect(cell, false, 18.0),
+            Rect::from_min_size(pos2(100.0, 7.0), vec2(18.0, 18.0))
+        );
+        assert_eq!(
+            adder_avatar_rect(cell, true, 18.0),
+            Rect::from_min_size(pos2(212.0, 7.0), vec2(18.0, 18.0))
         );
     }
 
