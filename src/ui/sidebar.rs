@@ -600,14 +600,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Fir branches hung with lights in the top right corner of the sidebar, going
-/// down along its right edge, in the holiday season. They are only painted: clicks go through them.
+/// Fir branches hung with lights in the top right corner of the sidebar, down
+/// to the line under Home and Search, in the holiday season. They are only painted: clicks go through them.
 fn holiday_branches(ui: &egui::Ui, panel: Rect) {
-    const ASPECT: f32 = 380.0 / 474.0;
+    const ASPECT: f32 = 480.0 / 354.0;
     if !super::player_bar::holiday_season(ui.ctx()) || panel.width() < 200.0 {
         return;
     }
-    let width = (panel.width() * 0.45).min(190.0);
+    // They end at the line under Home and Search.
+    let Some(divider) = ui.data(|data| data.get_temp::<f32>(egui::Id::new("sidebar-divider")))
+    else {
+        return;
+    };
+    let height = divider - panel.top() - 2.0;
+    let width = (height * ASPECT).min(panel.width() * 0.6);
+    if height < 40.0 {
+        return;
+    }
     let rect = Rect::from_min_size(
         pos2(panel.right() - width, panel.top()),
         vec2(width, width / ASPECT),
@@ -1090,9 +1099,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         app.actions.push(Action::FocusSearch);
     }
     ui.add_space(10.0);
+    let divider = ui.cursor().top();
+    ui.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-divider"), divider));
     ui.painter().hline(
         ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
+        divider,
         egui::Stroke::new(1.0, palette.outline),
     );
     ui.add_space(10.0);
