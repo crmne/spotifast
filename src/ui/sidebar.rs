@@ -1390,6 +1390,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
+    // egui fades the rows at the top and bottom of a scrolled list into the
+    // panel's colour. The library runs to its edges.
+    ui.spacing_mut().scroll.fade.strength = 0.0;
     crate::autoscroll::show(
         ui,
         egui::ScrollArea::vertical()
