@@ -1055,6 +1055,12 @@ msgstr "Подкасту цього епізоду немає в Spotify"
 msgid "Cannot open this episode: {error}"
 msgstr "Не вдається відкрити цей епізод: {error}"
 
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr ""
+"Spotify обмежує кількість запитів або стався збій. Спробуйте ще раз трохи "
+"згодом."
+
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
 msgstr "Спершу виберіть пристрій у меню пристроїв."

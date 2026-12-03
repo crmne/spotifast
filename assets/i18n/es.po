@@ -1049,6 +1049,12 @@ msgstr "El pódcast de este episodio no está en Spotify"
 msgid "Cannot open this episode: {error}"
 msgstr "No se puede abrir este episodio: {error}"
 
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr ""
+"Spotify está limitando las solicitudes o tiene una interrupción. Vuelve a "
+"intentarlo en un momento."
+
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
 msgstr "Primero elige un dispositivo en el menú de dispositivos."

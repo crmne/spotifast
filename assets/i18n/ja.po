@@ -1039,6 +1039,10 @@ msgstr "このエピソードのポッドキャストはSpotifyにありませ�
 msgid "Cannot open this episode: {error}"
 msgstr "このエピソードを開けません：{error}"
 
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr "Spotifyがリクエストを制限しているか、障害が発生しています。しばらくしてからもう一度お試しください。"
+
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
 msgstr "先にデバイスメニューからデバイスを選んでください。"

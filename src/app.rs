@@ -68,6 +68,13 @@ const ROOTLIST_REFRESH: Duration = Duration::from_secs(5);
 const RESTART_BEFORE_PREVIOUS: u32 = 3_000;
 
 const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
+/// Identical errors arriving closer than this are one event, not several:
+/// a queued click can ask for playback again before the last answer lands.
+const TOAST_DEDUPE: Duration = Duration::from_secs(3);
+/// How long a failed device read still explains a "Device not found" 404.
+/// Spotify's answer after a cooldown describes the request it turned away,
+/// not the device list read a minute earlier.
+const DEVICE_FAILURE_FRESH: Duration = Duration::from_secs(30);
 /// Match other interface animations. egui subtracts the predicted frame time
 /// from delayed repaints, so 33 ms drives roughly one frame per 16 ms.
 const TOAST_FRAME: Duration = Duration::from_millis(33);
@@ -608,6 +615,12 @@ pub struct App {
     /// then looked for at the usual pace, not once a second, so a failing
     /// read does not stack up one error toast after another.
     devices_failed: bool,
+    /// Why the last device list read failed, when it did. A 404 after a
+    /// recent rate limit or server failure of the list is not the device.
+    devices_failure: Option<DeviceReadFailure>,
+    /// When that failure happened. Kept apart from `devices_fetched_at`,
+    /// which a manual refresh clears before the new read arrives.
+    devices_failed_at: Option<Instant>,
     pub selected_device: Option<String>,
     pub queue: Loadable<Queue>,
     queue_fetched_at: Option<Instant>,
@@ -1393,6 +1406,8 @@ impl App {
             output_devices: Loadable::NotLoaded,
             devices_fetched_at: None,
             devices_failed: false,
+            devices_failure: None,
+            devices_failed_at: None,
             selected_device: None,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
@@ -4015,6 +4030,9 @@ impl App {
         self.devices.clear();
         self.control_devices_stale = true;
         self.devices_fetched_at = None;
+        self.devices_failed = false;
+        self.devices_failure = None;
+        self.devices_failed_at = None;
         self.search.results = Loadable::NotLoaded;
         self.search.committed.clear();
         self.search.committed_run = None;
@@ -8585,6 +8603,8 @@ impl App {
                 self.devices_loading = false;
                 self.devices_fetched_at = Some(Instant::now());
                 self.devices_failed = result.is_err();
+                self.devices_failure = result.as_ref().err().map(DeviceReadFailure::from_error);
+                self.devices_failed_at = result.as_ref().err().map(|_| Instant::now());
                 match result {
                     Ok(devices) => {
                         self.devices = devices;
@@ -10204,17 +10224,12 @@ impl App {
                         }) {
                             self.intent_track = None;
                         }
-                        let hint = if error.status() == Some(404) {
-                            format!(
-                                " {}",
-                                gettext(
-                                    self.locale,
-                                    "Choose a device from the devices menu first."
-                                )
-                            )
-                        } else {
-                            String::new()
-                        };
+                        let hint = remote_error_hint(
+                            error.status(),
+                            self.devices_failure,
+                            self.devices_failed_at,
+                            self.locale,
+                        );
                         self.toast_error(format!(
                             "{}: {error}.{hint}",
                             remote_action_label(self.locale, action)
@@ -14678,6 +14693,13 @@ impl App {
     pub fn toast_error(&mut self, message: impl Into<String>) {
         let message = message.into();
         log::warn!("{message}");
+        if self.toasts.last().is_some_and(|toast| {
+            toast.kind == ToastKind::Error
+                && toast.message == message
+                && toast.created.elapsed() < TOAST_DEDUPE
+        }) {
+            return;
+        }
         self.toasts.push(Toast {
             message,
             kind: ToastKind::Error,
@@ -15938,6 +15960,59 @@ fn remote_action_label(locale: Locale, action: RemoteAction) -> Cow<'static, str
         RemoteAction::Shuffle => gettext(locale, "Couldn't change shuffle"),
         RemoteAction::Repeat => gettext(locale, "Couldn't change repeat"),
     }
+}
+
+/// Why the last device list read failed. Only Spotify turning the request
+/// away, or its own server failing, explains a "Device not found" answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeviceReadFailure {
+    RateLimited,
+    Status(u16),
+    Network,
+    Other,
+}
+
+impl DeviceReadFailure {
+    fn from_error(error: &crate::api::ApiError) -> Self {
+        match error {
+            crate::api::ApiError::RateLimited | crate::api::ApiError::QuotaExhausted => {
+                Self::RateLimited
+            }
+            crate::api::ApiError::Status { status, .. } => Self::Status(*status),
+            crate::api::ApiError::Network(_) => Self::Network,
+            _ => Self::Other,
+        }
+    }
+
+    fn explains_outage(self) -> bool {
+        matches!(self, Self::RateLimited | Self::Status(429 | 500..=599))
+    }
+}
+
+/// What a failed remote action adds after Spotify's answer. A 404 usually
+/// means the chosen device is gone, but right after the device list itself
+/// was rate limited or failed, the 404 is Spotify's answer about that
+/// request, not a device the listener failed to choose (#1292).
+fn remote_error_hint(
+    status: Option<u16>,
+    devices_failure: Option<DeviceReadFailure>,
+    devices_failed_at: Option<Instant>,
+    locale: Locale,
+) -> String {
+    if status != Some(404) {
+        return String::new();
+    }
+    let device_list_outage = devices_failure.is_some_and(DeviceReadFailure::explains_outage)
+        && devices_failed_at.is_some_and(|at| at.elapsed() <= DEVICE_FAILURE_FRESH);
+    let hint = if device_list_outage {
+        gettext(
+            locale,
+            "Spotify is rate limiting requests or having an outage; try again in a moment.",
+        )
+    } else {
+        gettext(locale, "Choose a device from the devices menu first.")
+    };
+    format!(" {hint}")
 }
 
 /// Availability explicitly reported for a song; session-only rows are unknown.
@@ -30359,6 +30434,160 @@ mod tests {
         let toast = app.toasts.last().unwrap();
         assert_eq!(toast.message, fastframe_update::Launch::RESTORED);
         assert_eq!(toast.kind, ToastKind::Error);
+    }
+
+    /// A 404 right after the device list was rate limited or the server
+    /// failed is Spotify's answer about that request, not a device the
+    /// listener failed to choose (#1292).
+    #[test]
+    fn a_recent_device_read_failure_names_spotify_in_a_404_hint() {
+        let recent = Some(Instant::now() - Duration::from_secs(5));
+        let outage =
+            " Spotify is rate limiting requests or having an outage; try again in a moment.";
+        let device = " Choose a device from the devices menu first.";
+        for failure in [
+            DeviceReadFailure::RateLimited,
+            DeviceReadFailure::Status(429),
+            DeviceReadFailure::Status(502),
+        ] {
+            assert_eq!(
+                remote_error_hint(Some(404), Some(failure), recent, Locale::English),
+                outage,
+                "{failure:?}"
+            );
+        }
+        for failure in [
+            DeviceReadFailure::Network,
+            DeviceReadFailure::Other,
+            DeviceReadFailure::Status(404),
+        ] {
+            assert_eq!(
+                remote_error_hint(Some(404), Some(failure), recent, Locale::English),
+                device,
+                "{failure:?}"
+            );
+        }
+        assert_eq!(
+            remote_error_hint(
+                Some(404),
+                Some(DeviceReadFailure::RateLimited),
+                Some(Instant::now() - DEVICE_FAILURE_FRESH - Duration::from_secs(1)),
+                Locale::English,
+            ),
+            device,
+            "an old failure does not explain a new 404"
+        );
+        assert_eq!(
+            remote_error_hint(Some(404), None, recent, Locale::English),
+            device
+        );
+        assert_eq!(
+            remote_error_hint(
+                Some(404),
+                Some(DeviceReadFailure::RateLimited),
+                None,
+                Locale::English,
+            ),
+            device
+        );
+        assert_eq!(
+            remote_error_hint(
+                Some(429),
+                Some(DeviceReadFailure::RateLimited),
+                recent,
+                Locale::English,
+            ),
+            "",
+            "a rate limit on the command itself gets no hint"
+        );
+        assert_eq!(
+            remote_error_hint(
+                Some(502),
+                Some(DeviceReadFailure::Status(502)),
+                recent,
+                Locale::English,
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_device_read_failure_is_remembered_with_its_reason() {
+        let mut app = headless_app();
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.devices_failure, Some(DeviceReadFailure::RateLimited));
+        assert!(app.devices_failed);
+        assert!(app.devices_failed_at.is_some());
+
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::Status {
+            status: 502,
+            message: "Bad gateway".into(),
+        })));
+        assert_eq!(app.devices_failure, Some(DeviceReadFailure::Status(502)));
+
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        assert_eq!(app.devices_failure, None);
+        assert!(!app.devices_failed);
+        assert_eq!(app.devices_failed_at, None);
+    }
+
+    /// A manual refresh or a successful read must not carry an old failure
+    /// into the 404 hint's window.
+    #[test]
+    fn a_device_failure_is_fresh_only_inside_its_window() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        let outage =
+            " Spotify is rate limiting requests or having an outage; try again in a moment.";
+        let device = " Choose a device from the devices menu first.";
+        let hint = |app: &App| {
+            remote_error_hint(
+                Some(404),
+                app.devices_failure,
+                app.devices_failed_at,
+                app.locale,
+            )
+        };
+
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(hint(&app), outage);
+
+        // Asking for the list again clears the cache time, not the failure.
+        app.apply(Action::RefreshDevices, &ctx);
+        assert_eq!(app.devices_fetched_at, None);
+        assert!(app.devices_failed_at.is_some());
+        assert_eq!(hint(&app), outage, "a pending refresh keeps the reason");
+
+        app.devices_failed_at =
+            Some(Instant::now() - DEVICE_FAILURE_FRESH - Duration::from_secs(1));
+        assert_eq!(hint(&app), device, "the window closes on its own");
+
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        assert_eq!(hint(&app), device, "a successful read clears the failure");
+        assert_eq!(app.devices_failed_at, None);
+
+        // A new account starts without the old account's failure.
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        app.reset_data();
+        assert_eq!(app.devices_failure, None);
+        assert_eq!(app.devices_failed_at, None);
+        assert!(!app.devices_failed);
+    }
+
+    #[test]
+    fn identical_error_toasts_are_collapsed() {
+        let mut app = headless_app();
+        app.toast_error("Couldn't start playback: Device not found.");
+        app.toast_error("Couldn't start playback: Device not found.");
+        assert_eq!(app.toasts.len(), 1, "the same failure is shown once");
+
+        app.toast_error("Couldn't skip: Device not found.");
+        assert_eq!(app.toasts.len(), 2, "a different failure is still news");
+
+        // Once the newest toast has faded, saying it again is news too.
+        app.toasts.last_mut().unwrap().created = Instant::now() - Duration::from_secs(5);
+        app.toast_error("Couldn't skip: Device not found.");
+        assert_eq!(app.toasts.len(), 3);
     }
 
     #[test]

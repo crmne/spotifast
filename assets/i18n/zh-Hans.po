@@ -1028,6 +1028,10 @@ msgstr "这个单集所属的播客不在 Spotify 上"
 msgid "Cannot open this episode: {error}"
 msgstr "无法打开这个单集：{error}"
 
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr "Spotify 正在限制请求或发生故障。请稍后重试。"
+
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
 msgstr "请先在设备菜单中选择一个设备。"
