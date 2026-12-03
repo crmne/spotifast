@@ -418,6 +418,71 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
     }
 }
 
+/// The colour of the playing cover behind its picture and name: strongest at
+/// the left, with rounded corners there, and fading to nothing toward the
+/// transport, as in the Spotify player bar of Spicetify.
+fn now_playing_glow(ui: &egui::Ui, region: Rect, tint: Color32) {
+    const RADIUS: f32 = 12.0;
+    const ARC: usize = 8;
+    const DEPTH: f32 = 0.6;
+    let rect = Rect::from_min_max(
+        pos2(region.left() - 8.0, region.top() + 8.0),
+        pos2(region.right(), region.bottom() - 8.0),
+    );
+    if rect.width() <= 2.0 * RADIUS || !ui.is_rect_visible(rect) {
+        return;
+    }
+    let colour = |x: f32| {
+        let along = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let alpha = (1.0 - along) * (1.0 - along);
+        let scale = |channel: u8| (f32::from(channel) * DEPTH) as u8;
+        Color32::from_rgba_unmultiplied(
+            scale(tint.r()),
+            scale(tint.g()),
+            scale(tint.b()),
+            (alpha * 255.0) as u8,
+        )
+    };
+    // The outline: the left corners are arcs, the right ones square.
+    let mut outline = Vec::new();
+    for step in 0..=ARC {
+        let turn = std::f32::consts::FRAC_PI_2 * step as f32 / ARC as f32;
+        outline.push(pos2(
+            rect.left() + RADIUS - RADIUS * turn.cos(),
+            rect.top() + RADIUS - RADIUS * turn.sin(),
+        ));
+    }
+    outline.push(rect.right_top());
+    outline.push(rect.right_bottom());
+    for step in 0..=ARC {
+        let turn = std::f32::consts::FRAC_PI_2 * step as f32 / ARC as f32;
+        outline.push(pos2(
+            rect.left() + RADIUS - RADIUS * (std::f32::consts::FRAC_PI_2 - turn).cos(),
+            rect.bottom() - RADIUS + RADIUS * (std::f32::consts::FRAC_PI_2 - turn).sin(),
+        ));
+    }
+    let centre = rect.center();
+    let mut mesh = egui::epaint::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: centre,
+        uv: egui::epaint::WHITE_UV,
+        color: colour(centre.x),
+    });
+    for point in &outline {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: *point,
+            uv: egui::epaint::WHITE_UV,
+            color: colour(point.x),
+        });
+    }
+    let count = outline.len() as u32;
+    for index in 0..count {
+        mesh.indices
+            .extend([0, 1 + index, 1 + (index + 1) % count]);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option<&NowPlaying>) {
     let palette = app.palette;
     let cy = region.center().y;
@@ -451,6 +516,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         return;
     };
 
+    if let Some(tint) = app.now_playing_tint() {
+        now_playing_glow(ui, region, tint);
+    }
     super::widgets::playing_cover(
         ui,
         &palette,
