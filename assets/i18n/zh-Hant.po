@@ -1029,6 +1029,10 @@ msgstr "這個單集所屬的 Podcast 不在 Spotify 上"
 msgid "Cannot open this episode: {error}"
 msgstr "無法開啟這個單集：{error}"
 
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr "Spotify 正在限制請求或發生故障。請稍後再試一次。"
+
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
 msgstr "請先從裝置選單中選擇裝置。"
