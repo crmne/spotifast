@@ -110,7 +110,7 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
                         "Radio comes from playback on this computer. Turn it on in Settings.",
                     )
                 };
-                widgets::error_row(ui, app, &message, None);
+                widgets::error_note(ui, app, &message);
             } else {
                 widgets::skeleton_rows(ui, &app.palette, app.locale, 8);
             }

@@ -1625,10 +1625,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.winamp.demo_settings_filter = Some("Update automatically".into());
             }
             // Settings filtered down to what Spotify access enables, with
-            // Soloist selected, for screenshots of that row.
+            // Soloist selected, for screenshots of that row. The filter
+            // matches the row title, so it follows the demo's language.
             "settings-spotify-access" => {
                 app.settings.soloist_enabled = true;
-                app.winamp.demo_settings_filter = Some("Spotify access".into());
+                app.winamp.demo_settings_filter =
+                    Some(crate::i18n::gettext(app.locale, "Spotify access").into_owned());
             }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
