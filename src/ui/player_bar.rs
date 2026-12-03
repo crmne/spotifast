@@ -422,7 +422,7 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
 
 /// Whether it is the holiday season: from the 1st of December to the 15th of
 /// January. Looked up once a minute.
-fn holiday_season(ctx: &egui::Context) -> bool {
+pub(super) fn holiday_season(ctx: &egui::Context) -> bool {
     let id = egui::Id::new("holiday-season");
     let now = ctx.input(|input| input.time);
     if let Some((at, season)) = ctx.data(|data| data.get_temp::<(f64, bool)>(id))

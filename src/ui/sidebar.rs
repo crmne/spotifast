@@ -588,6 +588,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    holiday_branches(ui, response.response.rect);
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui.ctx(), "sidebar", &fit)
@@ -595,6 +596,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
     }
+}
+
+/// Fir branches hung with lights in the top right corner of the sidebar, in
+/// the holiday season. They are only painted: clicks go through them.
+fn holiday_branches(ui: &egui::Ui, panel: Rect) {
+    const ASPECT: f32 = 480.0 / 220.0;
+    if !super::player_bar::holiday_season(ui.ctx()) || panel.width() < 200.0 {
+        return;
+    }
+    let width = (panel.width() * 0.6).min(230.0);
+    let rect = Rect::from_min_size(
+        pos2(panel.right() - 6.0 - width, panel.top()),
+        vec2(width, width / ASPECT),
+    );
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    egui::Image::from_bytes(
+        "bytes://holiday-branches.png",
+        include_bytes!("../../assets/holiday/branches.png"),
+    )
+    .paint_at(ui, rect);
 }
 
 fn expanded_art_rect(ui: &egui::Ui) -> Rect {
