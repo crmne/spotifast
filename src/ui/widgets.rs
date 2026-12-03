@@ -344,10 +344,17 @@ pub fn vertical_gradient(rect: Rect, top: Color32, bottom: Color32) -> egui::Sha
 
 /// Lays out only the rows that intersect the visible area of the enclosing
 /// scroll view. Every row must occupy exactly `row_height`.
-pub fn virtual_rows(
+pub fn virtual_rows(ui: &mut Ui, count: usize, row_height: f32, row: impl FnMut(&mut Ui, usize)) {
+    virtual_rows_with_neighbours(ui, count, row_height, 1, row);
+}
+
+/// [`virtual_rows`] that builds `neighbours` rows beyond each edge of the
+/// view, for lists whose rows Tab and the arrow keys cannot all land on.
+pub fn virtual_rows_with_neighbours(
     ui: &mut Ui,
     count: usize,
     row_height: f32,
+    neighbours: usize,
     mut row: impl FnMut(&mut Ui, usize),
 ) {
     if count == 0 {
@@ -358,11 +365,12 @@ pub fn virtual_rows(
     let clip = ui.clip_rect();
     let start_y = ui.cursor().top();
     let width = ui.available_width();
-    // Retain a neighbour on either side so Tab can focus it and scroll it in.
+    // Retain neighbours on either side so Tab can focus one and scroll it in.
     let first = (((clip.top() - start_y) / row_height).floor().max(0.0) as usize)
         .min(count)
-        .saturating_sub(1);
-    let last = (((clip.bottom() - start_y) / row_height).ceil().max(0.0) as usize + 1).min(count);
+        .saturating_sub(neighbours);
+    let last =
+        (((clip.bottom() - start_y) / row_height).ceil().max(0.0) as usize + neighbours).min(count);
     if first > 0 {
         ui.allocate_space(vec2(width, first as f32 * row_height));
     }

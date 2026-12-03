@@ -1013,7 +1013,11 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let mut row_responses = Vec::new();
     let mut missing = None;
     let mut retry_shown = false;
-    widgets::virtual_rows(ui, rows + discs.len(), row_height, |ui, slot| {
+    // A heading is not a song the arrow keys can land on, so build a second
+    // neighbour past each edge: the song beyond a heading is then still there.
+    let neighbours = if discs.is_empty() { 1 } else { 2 };
+    let slots = rows + discs.len();
+    widgets::virtual_rows_with_neighbours(ui, slots, row_height, neighbours, |ui, slot| {
         let row = match header_slots.binary_search(&slot) {
             Ok(header) => {
                 disc_header(ui, &palette, locale, row_height, discs[header].1);
@@ -3866,6 +3870,124 @@ mod tests {
             after = frame(&mut app, 100, None);
         }
         assert_eq!(at(&after, &anchor), at(&before, &anchor), "{anchor} moved");
+        app.backend.shutdown();
+    }
+
+    /// The window ends at the last song of disc 1, so the next slot is the
+    /// heading of disc 2. Down from that song still reaches disc 2's first.
+    #[test]
+    fn arrow_down_crosses_a_disc_heading_at_the_edge_of_the_window() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, f32)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_string(),
+                    text.pos.y + text.galley.rect.center().y,
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let items = disc_tracks(&[(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)]);
+        let page = Page::Album("edge".into());
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |app: &mut App, height: f32, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, height))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::ScrollArea::vertical().animated(false).show(ui, |ui| {
+                        table(
+                            app,
+                            ui,
+                            Table {
+                                items: &items,
+                                row_offset: 0,
+                                pagination: Some(TablePagination {
+                                    total: items.len() as u32,
+                                    loaded_count: items.len(),
+                                    positions: None,
+                                }),
+                                context: RowContext::Context {
+                                    uri: "spotify:album:edge".into(),
+                                    editable_playlist: None,
+                                },
+                                show_album: false,
+                                show_cover: false,
+                                show_added: false,
+                                show_added_by: false,
+                                show_plays: false,
+                                page: Page::Album("edge".into()),
+                                loading: false,
+                                error: None,
+                                can_load_more: false,
+                                filter: "",
+                                items_revision: 1,
+                                plays_shown_rows: false,
+                            },
+                        );
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            let mut found = Vec::new();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| texts(&clipped.shape, &mut found));
+            found
+        };
+        let at = |shown: &[(String, f32)], label: &str| {
+            shown
+                .iter()
+                .find_map(|(text, y)| (text == label).then_some(*y))
+                .unwrap_or_else(|| panic!("{label} is not drawn: {shown:?}"))
+        };
+        frame(&mut app, 2000.0, Vec::new());
+        let tall = frame(&mut app, 2000.0, Vec::new());
+        // Headings sit centred in their slot, four slots apart.
+        let row = (at(&tall, "Disc 2") - at(&tall, "Disc 1")) / 4.0;
+        let height = at(&tall, "Disc 1") - row / 2.0 + 4.0 * row;
+        frame(&mut app, height, Vec::new());
+        let shown = frame(&mut app, height, Vec::new());
+        assert!(
+            !shown.iter().any(|(text, _)| text == "Song 2.1"),
+            "{shown:?}"
+        );
+        let song = pos2(300.0, at(&shown, "Song 1.3"));
+        let press = |pressed| egui::Event::PointerButton {
+            pos: song,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&mut app, height, vec![egui::Event::PointerMoved(song)]);
+        frame(&mut app, height, vec![press(true)]);
+        frame(&mut app, height, vec![press(false)]);
+        let picked = |app: &App| -> Vec<usize> {
+            app.picked_rows(&page)
+                .map(|rows| rows.iter().copied().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(picked(&app), [2]);
+        let down = egui::Event::Key {
+            key: egui::Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(&mut app, height, vec![down]);
+        for _ in 0..3 {
+            frame(&mut app, height, Vec::new());
+        }
+        assert_eq!(picked(&app), [3], "Down from the last song of disc 1");
         app.backend.shutdown();
     }
 
