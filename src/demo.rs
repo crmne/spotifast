@@ -1624,6 +1624,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "settings-updates" => {
                 app.winamp.demo_settings_filter = Some("Update automatically".into());
             }
+            // Settings filtered down to what Spotify access enables, with
+            // Soloist selected, for screenshots of that row. The filter
+            // matches the row title, so it follows the demo's language.
+            "settings-spotify-access" => {
+                app.settings.soloist_enabled = true;
+                app.winamp.demo_settings_filter =
+                    Some(crate::i18n::gettext(app.locale, "Spotify access").into_owned());
+            }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
             "update-aur" | "update-homebrew" | "update-copr" | "update-nixos" | "update-deb"
@@ -13713,6 +13721,43 @@ mod tests {
             app.track_cache[&id].name, "Cached name",
             "the cached song is kept"
         );
+        app.backend.shutdown();
+    }
+
+    /// A radio page with no playback connected says where to turn it on,
+    /// naming the Soloist access row when Soloist is the selected player.
+    #[test]
+    fn radio_page_names_the_setting_that_turns_on_playback() {
+        use crate::backend::LocalPlayback;
+
+        fn view(app: &mut App, ui: &mut egui::Ui) {
+            crate::ui::radio::radio(app, ui, "spotify:track:radio-hint");
+        }
+
+        let (ctx, mut app) = accessible_app("radio-playback-setting");
+        app.backend.set_offline(true);
+        app.radio_pages.insert(
+            "spotify:track:radio-hint".into(),
+            RadioPage {
+                songs: Loadable::NotLoaded,
+                ..Default::default()
+            },
+        );
+        app.local_playback = LocalPlayback::Unavailable;
+        for (soloist, expected) in [
+            (
+                true,
+                "Radio comes from Spotify's playback session. Authorize Spotify access in Settings under Spotify Soloist.",
+            ),
+            (
+                false,
+                "Radio comes from playback on this computer. Turn it on in Settings.",
+            ),
+        ] {
+            app.settings.soloist_enabled = soloist;
+            let text = view_frame(&ctx, &mut app, vec![], view);
+            assert!(text.iter().any(|(text, _)| text == expected), "{text:?}");
+        }
         app.backend.shutdown();
     }
 

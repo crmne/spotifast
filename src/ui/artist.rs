@@ -107,8 +107,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     widgets::skeleton_rows(ui, &palette, app.locale, 5)
                 }
                 Loadable::Failed(error) => {
-                    let error = error.clone();
-                    widgets::error_row(ui, app, &error, None);
+                    let error = if page.top_tracks_quota {
+                        crate::app::artist_top_tracks_playback_hint(
+                            app.locale,
+                            app.settings.soloist_enabled,
+                        )
+                    } else {
+                        error.clone()
+                    };
+                    widgets::error_note(ui, app, &error);
                 }
             }
             ui.add_space(20.0);

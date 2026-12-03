@@ -3230,6 +3230,28 @@ pub fn error_row(ui: &mut Ui, app: &mut App, message: &str, retry: Option<Page>)
     });
 }
 
+/// `error_row` for an instruction: the sentence wraps instead of ending at
+/// the first line's ellipsis, so it stays readable in a narrow window.
+pub fn error_note(ui: &mut Ui, app: &mut App, message: &str) {
+    let palette = app.palette;
+    let sanitized = sanitize_error_message(message, app.locale);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        theme::icon(ui, Icon::CircleAlert, 16.0, palette.danger);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(sanitized.as_ref())
+                        .font(theme::regular(13.0))
+                        .color(palette.secondary),
+                )
+                .wrap(),
+            );
+        });
+    });
+}
+
 pub fn empty_state(ui: &mut Ui, palette: &Palette, icon: Icon, title: &str, body: &str) {
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
