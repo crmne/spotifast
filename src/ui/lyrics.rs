@@ -21,8 +21,8 @@ const LYRICS_SIDE_PAD: i8 = 16;
 /// the top: high up, so the lines to come fill most of the view.
 const SUNG_LINE_AT: f32 = 0.2;
 /// Where the line being sung sits in the side panel, as a share of the way
-/// down it: the middle, as in Spicy Lyrics.
-const PANEL_SUNG_AT: f32 = 0.5;
+/// down it: a little above the middle, as in Spicy Lyrics.
+const PANEL_SUNG_AT: f32 = 0.42;
 
 /// How much bigger the line being sung is in full screen.
 const SUNG_LINE_GROWTH: f32 = 1.15;
@@ -158,10 +158,10 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
 /// vivid and a little darker than the one behind the window, as in Spicy
 /// Lyrics.
 const PANEL_LOOK: crate::images::BackdropLook = crate::images::BackdropLook {
-    blur: 16.0,
-    saturation: 1.7,
-    contrast: 1.15,
-    brightness: 0.75,
+    blur: 10.0,
+    saturation: 2.0,
+    contrast: 1.3,
+    brightness: 0.7,
 };
 /// How much of the plate that backdrop covers, from 0 to 1; 0 turns it off.
 const PANEL_BACKGROUND_ALPHA: f32 = 0.92;
@@ -171,8 +171,8 @@ const PANEL_BACKGROUND_ALPHA: f32 = 0.92;
 /// has room to move, how far it drifts, where its drift starts, and how much
 /// of the backdrop's opacity it has.
 const PANEL_BACKGROUND_LAYERS: [(f32, f32, f32, f32, f32); 2] = [
-    (0.16, 1.5, 0.07, 0.0, 1.0),
-    (-0.11, 2.0, 0.08, 2.0, 0.55),
+    (0.16, 1.25, 0.07, 0.0, 1.0),
+    (-0.11, 1.6, 0.08, 2.0, 0.55),
 ];
 /// How much of the panel's height is left empty above the first line, so
 /// the song starts without a wide blank.
@@ -1171,43 +1171,8 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             ui.available_width(),
         );
         ui.add_space(window_controls.lyrics_top);
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            theme::text(
-                ui,
-                gettext(app.locale, "Lyrics"),
-                theme::bold(18.0),
-                palette.text,
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Close"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::ToggleLyricsPanel);
-                }
-                if theme::icon_button(
-                    ui,
-                    Icon::Expand,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Full screen lyrics"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::SetLyricsFullscreen(true));
-                }
-            });
-        });
-        ui.add_space(8.0);
         contents(app, ui);
+        panel_controls(app, ui, plate, window_controls.lyrics_top);
     });
     let current_width = response.response.rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0
@@ -1664,6 +1629,78 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// A round button with an icon, `fade` of the way shown, for the lyrics.
+fn round_icon(
+    ui: &egui::Ui,
+    id: egui::Id,
+    rect: Rect,
+    icon: Icon,
+    palette: &theme::Palette,
+    fade: f32,
+) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    let hovered = response.hovered() || response.has_focus();
+    let alpha = |value: u8| (f32::from(value) * fade) as u8;
+    let radius = rect.width() / 2.0;
+    ui.painter().circle_filled(
+        rect.center(),
+        radius,
+        Color32::from_black_alpha(alpha(if hovered { 150 } else { 110 })),
+    );
+    ui.painter().circle_stroke(
+        rect.center(),
+        radius,
+        egui::Stroke::new(
+            1.0,
+            Color32::from_white_alpha(alpha(if hovered { 70 } else { 40 })),
+        ),
+    );
+    let tint = if hovered {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    theme::paint_icon(ui, icon, rect, rect.width() * 0.5, tint.gamma_multiply(fade));
+    response
+}
+
+/// The buttons at the top right of the lyrics panel, for the full screen view
+/// and for closing it. They show while the pointer is over the panel, so the
+/// lyrics run to the top, as in Spicy Lyrics.
+fn panel_controls(app: &mut App, ui: &mut egui::Ui, plate: Rect, top_room: f32) {
+    const SIZE: f32 = 32.0;
+    const MARGIN: f32 = 16.0;
+    let palette = app.palette;
+    let over = ui.rect_contains_pointer(plate);
+    let fade = ui
+        .ctx()
+        .animate_bool_with_time(egui::Id::new("lyrics-controls"), over, 0.15);
+    if fade <= 0.01 {
+        return;
+    }
+    let top = plate.top() + MARGIN + top_room;
+    let close = Rect::from_min_size(pos2(plate.right() - MARGIN - SIZE, top), vec2(SIZE, SIZE));
+    let expand = close.translate(vec2(-SIZE - 8.0, 0.0));
+    let live = fade > 0.5;
+    let closing = round_icon(ui, egui::Id::new("lyrics-close"), close, Icon::X, &palette, fade)
+        .on_hover_text(gettext(app.locale, "Close").to_string());
+    let widening = round_icon(
+        ui,
+        egui::Id::new("lyrics-expand"),
+        expand,
+        Icon::Expand,
+        &palette,
+        fade,
+    )
+    .on_hover_text(gettext(app.locale, "Full screen lyrics").to_string());
+    if live && closing.clicked() {
+        app.actions.push(Action::ToggleLyricsPanel);
+    }
+    if live && widening.clicked() {
+        app.actions.push(Action::SetLyricsFullscreen(true));
+    }
+}
+
 /// The round button at the bottom right of the lyrics that takes the view back
 /// to the line being sung, with an arrow toward it, as in Spicy Lyrics.
 fn follow_button(app: &mut App, ui: &mut egui::Ui, view: Rect, palette: &theme::Palette) {
@@ -1673,18 +1710,6 @@ fn follow_button(app: &mut App, ui: &mut egui::Ui, view: Rect, palette: &theme::
         pos2(view.right() - MARGIN - SIZE, view.bottom() - MARGIN - SIZE),
         vec2(SIZE, SIZE),
     );
-    let response = ui.interact(rect, egui::Id::new("lyrics-follow"), Sense::click());
-    let hovered = response.hovered() || response.has_focus();
-    let fill = Color32::from_black_alpha(if hovered { 150 } else { 110 });
-    ui.painter().circle_filled(rect.center(), SIZE / 2.0, fill);
-    ui.painter().circle_stroke(
-        rect.center(),
-        SIZE / 2.0,
-        egui::Stroke::new(
-            1.0,
-            Color32::from_white_alpha(if hovered { 70 } else { 40 }),
-        ),
-    );
     let above = ui
         .data(|data| data.get_temp(egui::Id::new("lyrics-sung-seen").with("above")))
         .unwrap_or(false);
@@ -1693,12 +1718,7 @@ fn follow_button(app: &mut App, ui: &mut egui::Ui, view: Rect, palette: &theme::
     } else {
         Icon::ChevronDown
     };
-    let tint = if hovered {
-        palette.text
-    } else {
-        palette.secondary
-    };
-    theme::paint_icon(ui, icon, rect, 20.0, tint);
+    let response = round_icon(ui, egui::Id::new("lyrics-follow"), rect, icon, palette, 1.0);
     let label = pgettext(app.locale, "lyrics", "Follow");
     if response.on_hover_text(label).clicked() {
         app.lyrics_following = true;
