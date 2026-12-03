@@ -8870,6 +8870,7 @@ mod authorization_tests {
                             ..Default::default()
                         }]),
                         top_mixes: Ok(Vec::new()),
+                        shortcuts: None,
                     }),
                     expired: Vec::new(),
                     shared_lease,

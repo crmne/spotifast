@@ -36235,6 +36235,7 @@ mod tests {
                 ..Default::default()
             }]),
             top_mixes: Err(crate::api::ApiError::RateLimited),
+            shortcuts: None,
         });
         assert!(app.home.made_for_you.get().is_some());
         assert!(app.home.top_mixes.get().is_none());
@@ -36288,6 +36289,7 @@ mod tests {
                     ..Default::default()
                 }]),
                 top_mixes: Ok(Vec::new()),
+                shortcuts: None,
             });
             app.handle_api(ApiResponse::MadeForYou {
                 generation: old,
