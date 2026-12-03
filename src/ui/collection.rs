@@ -10,7 +10,7 @@ use crate::api::models::{Album, Image, PlayableItem, Playlist, pick_image};
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{
-    Action, Dialog, DragTrack, Loadable, Page, PagedList, RowContext, RowPick, SortColumn,
+    Action, Adder, Dialog, DragTrack, Loadable, Page, PagedList, RowContext, RowPick, SortColumn,
     TableItem, TableRowsCache, TableSort, TopPeriod,
 };
 use crate::theme::{self, Icon, Palette};
@@ -1006,7 +1006,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             .and_then(|page| page.positions)
             .map_or(index, |positions| positions[index]);
         let actual_index = absolute_row_index(table.row_offset, local_index);
-        let (item, added_at, added_by) = &table.items[index];
+        let (item, added_at, adder) = &table.items[index];
         if item.uri().is_empty() {
             placeholder_row(
                 ui,
@@ -1044,7 +1044,8 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 show_album: table.show_album,
                 // Rows reserve the column only where the header does.
                 added_at: added_at.as_deref().filter(|_| table.show_added),
-                added_by: added_by.as_deref(),
+                added_by: adder.as_ref().map(|adder| adder.name.as_str()),
+                added_by_id: adder.as_ref().and_then(|adder| adder.id.as_deref()),
                 show_added_by: table.show_added_by,
                 show_plays: table.show_plays,
                 compact: false,
@@ -1565,7 +1566,12 @@ fn view_indices(
             }),
             SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items),
             SortColumn::AddedBy => sort_by_text_key(&mut visible, sort.ascending, |index| {
-                items[index].2.as_deref().unwrap_or_default().to_lowercase()
+                items[index]
+                    .2
+                    .as_ref()
+                    .map(|adder| adder.name.as_str())
+                    .unwrap_or_default()
+                    .to_lowercase()
             }),
             SortColumn::Plays => visible.sort_by_key(|&index| {
                 let count = play_counts.get(items[index].0.uri()).copied();
@@ -1628,15 +1634,16 @@ fn playlist_rows(
                 .added_by
                 .as_ref()
                 .and_then(|user| user.id.as_deref())
-                .map(|id| {
-                    if Some(id) == owner_id {
+                .map(|id| Adder {
+                    id: Some(id.to_string()),
+                    name: if Some(id) == owner_id {
                         owner_name.to_string()
                     } else {
                         names
                             .get(id)
                             .and_then(|name| name.clone())
                             .unwrap_or_else(|| id.to_string())
-                    }
+                    },
                 });
             positions.push(start + index);
             rows.push((playable, item.added_at.clone(), adder));
@@ -3687,7 +3694,10 @@ mod tests {
                 (
                     PlayableItem::Track(track),
                     Some(format!("2024-01-0{i}")),
-                    Some(format!("User {i}")),
+                    Some(Adder {
+                        id: Some(format!("user_{i}")),
+                        name: format!("User {i}"),
+                    }),
                 )
             })
             .collect()
@@ -3781,7 +3791,10 @@ mod tests {
             };
             track.name = label.into();
             track.album.as_mut().unwrap().name = label.into();
-            item.2 = Some(label.into());
+            item.2 = Some(Adder {
+                id: None,
+                name: label.into(),
+            });
         }
 
         for column in [SortColumn::Title, SortColumn::Album, SortColumn::AddedBy] {

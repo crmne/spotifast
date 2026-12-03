@@ -829,6 +829,13 @@ The browser's **Open in app** action uses the registered `spotify:` handler.
 Pasting an HTTPS address into the browser opens Spotify's website; Spotifast
 does not take over HTTP or HTTPS associations.
 
+## Playlist contributors
+
+On a playlist made together, the **Added by** column names the person who put
+each song there. Their Spotify picture sits beside the name, or the round user
+placeholder when there is none, so you can scan who added what without reading
+every name.
+
 ## Playlist covers
 
 **In development, not included in 0.8.0:** open a playlist you own and choose

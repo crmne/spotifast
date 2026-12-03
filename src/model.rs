@@ -6,8 +6,16 @@ use std::time::Instant;
 
 use crate::api::models::*;
 
+/// Who put a song in a playlist: their Spotify id when Spotify names one,
+/// and the name to show beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Adder {
+    pub id: Option<String>,
+    pub name: String,
+}
+
 /// One table row: the playable, when it was added, who added it.
-pub type TableItem = (PlayableItem, Option<String>, Option<String>);
+pub type TableItem = (PlayableItem, Option<String>, Option<Adder>);
 
 /// Cached track-table rows for one page.
 ///
@@ -46,7 +54,9 @@ impl TableRowsCache {
                 .map(|(item, added, by)| {
                     playable_retained_bytes(item)
                         + added.as_ref().map(String::len).unwrap_or(0)
-                        + by.as_ref().map(String::len).unwrap_or(0)
+                        + by.as_ref().map_or(0, |adder| {
+                            adder.id.as_ref().map_or(0, String::len) + adder.name.len()
+                        })
                 })
                 .sum::<usize>()
     }
