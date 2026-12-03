@@ -706,11 +706,26 @@ fn flow_line(
             run[index] += run[index + 1];
         }
     }
+    // A word wider than a whole row cannot move to the next one and fit, so
+    // it is broken between its syllables, as Spicy Lyrics breaks it.
+    let mut too_long = vec![false; units.len()];
+    let mut word_start = 0;
+    for index in 0..units.len() {
+        if index == 0 || !units[index - 1].glue {
+            word_start = index;
+        }
+        too_long[index] = width >= 60.0 && run[word_start] > width;
+    }
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let mut places = Vec::with_capacity(units.len());
     for (index, unit) in units.iter().enumerate() {
         let starts_word = index == 0 || !units[index - 1].glue;
-        if starts_word && x > 0.0 && x + run[index] > width {
+        let needed = if too_long[index] {
+            widths[index]
+        } else {
+            run[index]
+        };
+        if (starts_word || too_long[index]) && x > 0.0 && x + needed > width {
             x = 0.0;
             y += line_height * 1.1;
         }
