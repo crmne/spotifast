@@ -72,6 +72,10 @@ pub enum ShortcutKind {
     Track {
         album_id: String,
     },
+    /// A podcast episode, with the show it opens.
+    Episode {
+        show_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -437,6 +441,15 @@ fn shortcut(item: &serde_json::Value) -> Option<Shortcut> {
                     .to_owned(),
             },
         ),
+        "Episode" => (
+            text(data, "/name")?,
+            images(data, "/coverArt/sources"),
+            ShortcutKind::Episode {
+                show_id: text(data, "/podcastV2/data/uri")?
+                    .strip_prefix("spotify:show:")?
+                    .to_owned(),
+            },
+        ),
         other => {
             log::info!("Home shortcut {uri} is a {other}, which Spotifast cannot show yet");
             return None;
@@ -672,7 +685,8 @@ mod tests {
                 {"uri":"spotify:album:a","content":{"data":{"__typename":"Album","name":"An album","coverArt":{"sources":[]}}}},
                 {"uri":"spotify:artist:b","content":{"data":{"__typename":"Artist","profile":{"name":"Someone"},"visuals":{"avatarImage":null}}}},
                 {"uri":"spotify:track:c","content":{"data":{"__typename":"Track","name":"A song","albumOfTrack":{"uri":"spotify:album:d","coverArt":{"sources":[]}}}}},
-                {"uri":"spotify:episode:e","content":{"data":{"__typename":"Episode","name":"Skipped"}}}
+                {"uri":"spotify:episode:e","content":{"data":{"__typename":"Episode","name":"An episode","coverArt":{"sources":[]},"podcastV2":{"data":{"uri":"spotify:show:f"}}}}},
+                {"uri":"spotify:audiobook:g","content":{"data":{"__typename":"Audiobook","name":"Skipped"}}}
             ]}},
             {"data":{"__typename":"HomeGenericSectionData"},"sectionItems":{"items":[]}}
         ]}}}}});
@@ -692,6 +706,12 @@ mod tests {
                     "spotify:track:c",
                     &ShortcutKind::Track {
                         album_id: "d".into()
+                    }
+                ),
+                (
+                    "spotify:episode:e",
+                    &ShortcutKind::Episode {
+                        show_id: "f".into()
                     }
                 ),
             ]

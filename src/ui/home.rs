@@ -249,6 +249,7 @@ fn spotify_tiles(
                 ShortcutKind::Album => (Page::Album(id.clone()), None),
                 ShortcutKind::Artist => (Page::Artist(id.clone()), None),
                 ShortcutKind::Show => (Page::Show(id.clone()), None),
+                ShortcutKind::Episode { show_id } => (Page::Show(show_id.clone()), None),
                 ShortcutKind::Track { album_id } => (
                     Page::Album(album_id.clone()),
                     Some(crate::api::models::Track {
@@ -373,7 +374,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                         {
                             if context_here {
                                 app.actions.push(Action::TogglePlay);
-                            } else if song.is_some() {
+                            } else if song.is_some() || uri.starts_with("spotify:episode:") {
                                 app.actions.push(Action::PlayUris {
                                     uris: vec![uri.clone()],
                                     index: 0,
