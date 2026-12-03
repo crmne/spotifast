@@ -108,6 +108,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             now_playing_block(app, ui, left, now.as_ref());
 
             transport(app, ui, now.as_ref(), center);
+            holiday_tree(ui, rect, center, side);
 
             let right_band =
                 Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));
@@ -416,6 +417,55 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
     } else {
         Color32::from_rgba_unmultiplied(eased[0], eased[1], eased[2], target.a())
     }
+}
+
+/// Whether it is the holiday season: from the 1st of December to the 15th of
+/// January. Looked up once a minute.
+fn holiday_season(ctx: &egui::Context) -> bool {
+    let id = egui::Id::new("holiday-season");
+    let now = ctx.input(|input| input.time);
+    if let Some((at, season)) = ctx.data(|data| data.get_temp::<(f64, bool)>(id))
+        && now - at < 60.0
+    {
+        return season;
+    }
+    let today = jiff::Zoned::now().date();
+    let season = today.month() == 12 || (today.month() == 1 && today.day() <= 15);
+    ctx.data_mut(|data| data.insert_temp(id, (now, season)));
+    season
+}
+
+/// A Christmas tree in the empty place of the player bar between the
+/// progress bar and the buttons at the right, in the holiday season. It is
+/// drawn only where it fits, so it never covers anything.
+fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
+    // The picture's width for its height.
+    const ASPECT: f32 = 189.0 / 256.0;
+    // About how far the progress bar and its time reach right of the middle,
+    // and how wide the buttons at the right are.
+    const PROGRESS_REACH: f32 = 372.0;
+    const BUTTONS: f32 = 340.0;
+    if !holiday_season(ui.ctx()) {
+        return;
+    }
+    let slider = (center.width() - 120.0).clamp(120.0, 620.0);
+    let free_left = center.center().x + slider / 2.0 + (PROGRESS_REACH - 310.0);
+    let free_right = (bar.right() - BUTTONS).max(bar.right() - side);
+    let height = (bar.height() - 14.0).max(40.0);
+    let width = height * ASPECT;
+    if free_right - free_left < width + 24.0 {
+        return;
+    }
+    let middle = (free_left + free_right) / 2.0;
+    let rect = Rect::from_center_size(pos2(middle, bar.center().y), vec2(width, height));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    egui::Image::from_bytes(
+        "bytes://holiday-tree.png",
+        include_bytes!("../../assets/holiday/tree.png"),
+    )
+    .paint_at(ui, rect);
 }
 
 fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option<&NowPlaying>) {
