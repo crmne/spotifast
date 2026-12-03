@@ -1443,9 +1443,9 @@ fn placeholder_row(
 }
 
 /// Where each disc of a multi-disc album starts, as `(row, disc)` in row
-/// order; empty until a loaded song shows there is more than one disc. The
-/// first disc is headed at row 0, and a later disc only where the song before
-/// its first has loaded too, so a heading never stands on a guessed row.
+/// order; empty until a loaded song shows there is more than one disc. Only
+/// loaded songs place a heading: the first disc's once row 0 has loaded, and a
+/// later disc's once the song before its first has too. None is guessed.
 fn disc_headers(
     items: &[TableItem],
     rows: usize,
@@ -1482,7 +1482,9 @@ fn disc_headers(
     if !several && headers.is_empty() {
         return Vec::new();
     }
-    headers.insert(0, (0, first.unwrap_or(1)));
+    if let Some(first) = first {
+        headers.insert(0, (0, first));
+    }
     headers
 }
 
@@ -3767,9 +3769,10 @@ mod tests {
         let album = two_long_discs();
         // The first window holds disc 1 alone: nothing says there is a second.
         assert!(window_headers(&album, 0, 50).is_empty());
-        // Disc 2's songs show there are two discs, but not yet where it starts.
-        assert_eq!(window_headers(&album, 70, 120), vec![(0, 1)]);
-        assert_eq!(window_headers(&album, 30, 80), vec![(0, 1), (60, 2)]);
+        // Disc 2's songs show there are two discs, but neither where it starts
+        // nor, with row 0 still loading, the first disc's number.
+        assert!(window_headers(&album, 70, 120).is_empty());
+        assert_eq!(window_headers(&album, 30, 80), vec![(60, 2)]);
     }
 
     #[test]
