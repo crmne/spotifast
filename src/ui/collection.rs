@@ -1423,47 +1423,11 @@ fn absolute_row_index(row_offset: u32, local_index: usize) -> usize {
     (row_offset as usize).saturating_add(local_index)
 }
 
-fn sort_by_text_key(visible: &mut [usize], ascending: bool, key: impl Fn(usize) -> String) {
+fn sort_by_text_key<K: Ord>(visible: &mut [usize], ascending: bool, key: impl Fn(usize) -> K) {
     if ascending {
         visible.sort_by_cached_key(|&index| key(index));
     } else {
         visible.sort_by_cached_key(|&index| std::cmp::Reverse(key(index)));
-    }
-}
-
-/// Orders rows by artist, then album, then title. Only the artist follows
-/// the direction: a descending sort reverses the artists, and each
-/// artist's songs stay A–Z by album and title.
-fn sort_by_artist(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
-    let mut keyed: Vec<_> = visible
-        .iter()
-        .map(|&index| {
-            let (artist, album) = match &items[index].0 {
-                PlayableItem::Track(track) => (
-                    track.artist_names().to_lowercase(),
-                    track
-                        .album
-                        .as_ref()
-                        .map(|album| album.name.to_lowercase())
-                        .unwrap_or_default(),
-                ),
-                PlayableItem::Episode(_) => (String::new(), String::new()),
-            };
-            (artist, album, items[index].0.name().to_lowercase(), index)
-        })
-        .collect();
-    keyed.sort_by(|a, b| {
-        let artists = if ascending {
-            a.0.cmp(&b.0)
-        } else {
-            b.0.cmp(&a.0)
-        };
-        artists
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.2.cmp(&b.2))
-    });
-    for (slot, key) in visible.iter_mut().zip(keyed) {
-        *slot = key.3;
     }
 }
 
@@ -1614,7 +1578,23 @@ fn view_indices(
             SortColumn::Title => sort_by_text_key(&mut visible, sort.ascending, |index| {
                 items[index].0.name().to_lowercase()
             }),
-            SortColumn::Artist => sort_by_artist(&mut visible, sort.ascending, items),
+            SortColumn::Artist => {
+                // The artist pass is stable, so songs stay A–Z by album
+                // and title even when artists go Z–A.
+                sort_by_text_key(&mut visible, true, |index| {
+                    let item = &items[index].0;
+                    let album = match item {
+                        PlayableItem::Track(track) => {
+                            track.album.as_ref().map_or("", |album| &album.name)
+                        }
+                        PlayableItem::Episode(_) => "",
+                    };
+                    [album, item.name()].map(str::to_lowercase)
+                });
+                sort_by_text_key(&mut visible, sort.ascending, |index| {
+                    items[index].0.subtitle().to_lowercase()
+                });
+            }
             SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items),
             SortColumn::AddedBy => sort_by_text_key(&mut visible, sort.ascending, |index| {
                 items[index].2.as_deref().unwrap_or_default().to_lowercase()
