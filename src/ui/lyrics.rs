@@ -811,7 +811,9 @@ fn flow_line(
         {
             let at = rect.min + offset + place;
             if let Some((near, far)) = &blurred {
-                let tint = blend(base, lit, glow);
+                // Only what is filled takes the lit colour: a line that has just
+                // begun to be sung is not lit whole while its blur goes.
+                let tint = blend(base, lit, glow * progress);
                 if steps.0 == 0 {
                     ui.painter()
                         .galley(at, galley.clone(), tint.gamma_multiply(1.0 - into));
