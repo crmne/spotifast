@@ -600,10 +600,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Fir branches hung with lights in the top right corner of the sidebar, down
-/// to the line under Home and Search, in the holiday season. They are only painted: clicks go through them.
+/// Fir branches hung with lights in the top right corner of the sidebar, the
+/// whole picture fitted above the line under Home and Search, in the holiday
+/// season. They are only painted: clicks go through them.
 fn holiday_branches(ui: &egui::Ui, panel: Rect) {
-    const ASPECT: f32 = 480.0 / 354.0;
+    const ASPECT: f32 = 1.0;
     if !super::player_bar::holiday_season(ui.ctx()) || panel.width() < 200.0 {
         return;
     }
