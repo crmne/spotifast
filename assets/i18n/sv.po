@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "Pausa {name}"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "Lokal egen ordning"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Egen Spotify-ordning"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "Biblioteksalternativ"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -169,6 +175,12 @@ msgstr "Sortera efter nyligen spelade"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "Spela"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "Fler alternativ för {name}"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1741,8 +1753,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "Använd det aktuella omslagets färg på sidor och i spelarfältet."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "Visa namn utan omslag i sidofältet."
+msgid "Show covers without names in the sidebar."
+msgstr "Visa omslag utan namn i sidofältet."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4812,3 +4824,4 @@ msgstr "Förlustfri"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Minska låttextrörelse"
+

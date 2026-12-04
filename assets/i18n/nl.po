@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "{name} pauzeren"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "Lokale aangepaste volgorde"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Aangepaste Spotify-volgorde"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "Bibliotheekopties"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -169,6 +175,12 @@ msgstr "Sorteren op onlangs afgespeeld"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "Afspelen"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "Meer opties voor {name}"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1761,8 +1773,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "Gebruik de kleur van de huidige cover op pagina's en in de spelerbalk."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "Namen zonder covers tonen in de zijbalk."
+msgid "Show covers without names in the sidebar."
+msgstr "Omslagen zonder namen in de zijbalk tonen."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4854,3 +4866,4 @@ msgstr "Verliesvrij"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Songtekstbeweging verminderen"
+

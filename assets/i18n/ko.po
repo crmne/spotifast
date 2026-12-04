@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "{name} 일시정지"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "로컬 사용자 지정 순서"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Spotify 사용자 지정 순서"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "라이브러리 옵션"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -169,6 +175,12 @@ msgstr "최근 재생순으로 정렬"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "재생"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "{name}의 추가 옵션"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1725,8 +1737,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "페이지와 플레이어 바에 현재 커버의 색상을 사용합니다."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "사이드바에 커버 없이 이름만 표시합니다."
+msgid "Show covers without names in the sidebar."
+msgstr "사이드바에 이름 없이 표지 이미지만 표시합니다."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4740,3 +4752,4 @@ msgstr "무손실"
 
 #~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
 #~ msgstr "PulseAudio는 PipeWire도 지원합니다. Rodio는 ALSA와 직접 통신합니다."
+

@@ -10,7 +10,21 @@ use crate::settings::{LIKED_SONGS_KEY, LibraryShelf as Filter, LibrarySort};
 use crate::theme::{self, Icon, Palette};
 
 const DEFAULT_ROW_HEIGHT: f32 = 60.0;
-const COMPACT_ROW_HEIGHT: f32 = 32.0;
+/// A compact row is a square cover and nothing else, so it is only as tall
+/// as that cover plus the padding either side of it. A sidebar therefore fits
+/// about twice the rows per screen that the named rows do.
+const COMPACT_ROW_HEIGHT: f32 = 44.0;
+/// The cover of a compact row, sized to its height.
+const COMPACT_COVER: f32 = 36.0;
+/// The sidebar's own margin either side of its content: the panel's inner
+/// margin, left and right, as set in `show`.
+const SIDEBAR_MARGIN: f32 = 12.0 + 8.0;
+/// The width a compact sidebar draws at: the panel's own margin, one cover,
+/// and the library's padding either side of it. It is fixed rather than the
+/// person's chosen width, so compact mode really is a smaller sidebar; their
+/// width stays in the settings for when compact mode is turned off.
+const COMPACT_SIDEBAR_WIDTH: f32 =
+    SIDEBAR_MARGIN + LIBRARY_ITEM_PADDING + COMPACT_COVER + LIBRARY_ITEM_PADDING;
 
 struct Entry {
     image: Option<String>,
@@ -68,6 +82,9 @@ fn entry_is_playing_context(entry: &Entry, context: Option<&str>) -> bool {
     }
 }
 
+/// The cover's play control. It reports whether it took the click, and its
+/// own response: the cover sits over the row, so a right click on it must
+/// still reach the row's menu.
 fn cover_play_button(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -76,14 +93,16 @@ fn cover_play_button(
     cover_rect: Rect,
     parent: &egui::Response,
     current_context: bool,
-) -> bool {
+) -> (bool, Option<egui::Response>) {
     let Some(uri) = entry_play_uri(app, entry) else {
-        return false;
+        return (false, None);
     };
     // The control pauses only while this context is actually playing; a
     // paused one keeps the play glyph, but pressing it resumes in place
     // instead of restarting the context.
     let playing = current_context && app.believed_playing();
+    // A right click on the cover is not a request to play: it belongs to the
+    // row's menu, which is why the cover does not claim the secondary button.
     let play = ui.interact(
         cover_rect,
         ui.id().with(("library-cover-play", index)),
@@ -124,7 +143,7 @@ fn cover_play_button(
         );
     }
     if !play.clicked() {
-        return false;
+        return (false, Some(play));
     }
     // The first click of a double click plays; the second must not play again.
     if !play.double_clicked() {
@@ -138,7 +157,103 @@ fn cover_play_button(
             });
         }
     }
-    true
+    (true, Some(play))
+}
+
+/// The play control of a compact row. The whole row is the cover there, so a
+/// full-cover button would swallow the row's own click and drag; this small
+/// square in the cover's bottom right corner leaves the rest of the row to
+/// the row.
+fn compact_play_rect(cover_rect: Rect) -> Rect {
+    let size = COMPACT_COVER * 0.5;
+    let inset = size / 2.0 - 2.0;
+    Rect::from_center_size(
+        pos2(cover_rect.right() - inset, cover_rect.bottom() - inset),
+        Vec2::splat(size),
+    )
+}
+
+/// The compact row's play control, drawn only while its row is pointed at,
+/// playing, or focused. It reports whether it took a click.
+fn compact_play_button(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    entry: &Entry,
+    index: usize,
+    cover_rect: Rect,
+    parent: &egui::Response,
+    current_context: bool,
+) -> (bool, Option<egui::Response>) {
+    if !(parent.hovered() || current_context) {
+        return (false, None);
+    }
+    let Some(uri) = entry_play_uri(app, entry) else {
+        return (false, None);
+    };
+    let rect = compact_play_rect(cover_rect);
+    let playing = current_context && app.believed_playing();
+    let button = ui.interact(
+        rect,
+        ui.id().with(("library-compact-play", index)),
+        Sense::click(),
+    );
+    let label = if playing {
+        // Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
+        gettext(app.locale, "Pause {name}")
+    } else {
+        // Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
+        gettext(app.locale, "Play {name}")
+    }
+    .replace("{name}", &entry.name);
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.clone())
+    });
+    let radius = if entry.round {
+        rect.width() / 2.0
+    } else {
+        rect.width() / 3.0
+    };
+    let fill = if button.hovered() {
+        app.palette.accent_hover
+    } else {
+        app.palette.accent
+    };
+    ui.painter().circle_filled(
+        rect.center(),
+        radius,
+        egui::Color32::from_black_alpha(if button.hovered() { 40 } else { 120 }),
+    );
+    ui.painter()
+        .circle_filled(rect.center(), radius - 3.0, fill);
+    let icon = if playing {
+        Icon::PauseFilled
+    } else {
+        Icon::PlayFilled
+    };
+    let icon_size = rect.width() * 0.42;
+    icon.image(app.palette.on_accent, icon_size).paint_at(
+        ui,
+        Rect::from_center_size(
+            rect.center() + theme::play_glyph_offset(icon, icon_size),
+            Vec2::splat(icon_size),
+        ),
+    );
+    theme::focus_ring(ui, &button);
+    if !button.clicked() {
+        return (false, Some(button));
+    }
+    if !button.double_clicked() {
+        if current_context {
+            app.actions.push(Action::TogglePlay);
+        } else {
+            app.actions.push(Action::PlayContext {
+                uri,
+                offset_uri: None,
+                offset_index: None,
+            });
+        }
+    }
+    (true, Some(button))
 }
 
 fn grid_play_rect(cover_rect: Rect) -> Rect {
@@ -346,10 +461,11 @@ pub(crate) fn selected_sort(app: &App, shelf: Filter) -> LibrarySort {
     }
 }
 
-/// Offer only the sort modes supported by this shelf and queue the selected change.
-fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibrarySort) {
+/// The sort modes this shelf offers, in the order they are listed.
+fn sort_choices(app: &App, shelf: Filter) -> Vec<(LibrarySort, std::borrow::Cow<'static, str>)> {
     let locale = app.locale;
-    let labels = [
+    let mut choices: Vec<(LibrarySort, std::borrow::Cow<'static, str>)> = Vec::new();
+    for (sort, label) in [
         (LibrarySort::Library, gettext(locale, "Library order")),
         (
             LibrarySort::RecentlyPlayed,
@@ -365,16 +481,38 @@ fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibraryS
             LibrarySort::Spotify,
             gettext(locale, "Spotify custom order"),
         ),
-    ];
-    let label = &labels
-        .iter()
-        .find(|(sort, _)| *sort == selected)
-        .expect("sort label")
-        .1;
+    ] {
+        if !sort.supports(shelf)
+            || (sort == LibrarySort::Library && shelf == Filter::Playlists)
+            || (sort == LibrarySort::Local && app.settings.sidebar_order.is_empty())
+        {
+            continue;
+        }
+        choices.push((sort, label));
+    }
+    choices
+}
+
+/// The label of the sort currently in use, for the control that shows it.
+fn sort_label(app: &App, sort: LibrarySort) -> String {
+    let locale = app.locale;
+    match sort {
+        LibrarySort::Library => gettext(locale, "Library order").into_owned(),
+        LibrarySort::RecentlyPlayed => gettext(locale, "Recently played").into_owned(),
+        LibrarySort::Name => gettext(locale, "Name").into_owned(),
+        LibrarySort::RecentlyAdded => gettext(locale, "Recently added").into_owned(),
+        LibrarySort::Local => gettext(locale, "Local custom order").into_owned(),
+        LibrarySort::Spotify => gettext(locale, "Spotify custom order").into_owned(),
+    }
+}
+
+/// Offer only the sort modes supported by this shelf and queue the selected change.
+fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibrarySort) {
+    let label = sort_label(app, selected);
     let response = ui.add(
         egui::Button::image_and_text(
             Icon::ChevronDown.image(app.palette.text, 15.0),
-            egui::RichText::new(label.as_ref()).font(theme::medium(13.0)),
+            egui::RichText::new(label).font(theme::medium(13.0)),
         )
         .wrap()
         .fill(app.palette.surface)
@@ -384,35 +522,232 @@ fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibraryS
     egui::Popup::menu(&response)
         .frame(super::widgets::menu_frame(&app.palette))
         .show(|ui| {
-            let width = labels
-                .iter()
-                .map(|(_, label)| {
-                    ui.painter()
-                        .layout_no_wrap(label.to_string(), theme::regular(13.5), app.palette.text)
-                        .size()
-                        .x
-                })
-                .fold(140.0_f32, f32::max)
-                + 52.0;
-            ui.set_width(width.min(ui.ctx().content_rect().width() - 24.0));
-            for (sort, label) in &labels {
-                if !sort.supports(shelf)
-                    || (*sort == LibrarySort::Library && shelf == Filter::Playlists)
-                    || (*sort == LibrarySort::Local && app.settings.sidebar_order.is_empty())
-                {
-                    continue;
-                }
+            sort_items(app, ui, shelf, selected);
+        });
+}
+
+/// The sort choices as menu items, shared by the sort button and the
+/// library menu so both offer exactly the same orders.
+fn sort_items(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibrarySort) {
+    let choices = sort_choices(app, shelf);
+    let width = choices
+        .iter()
+        .map(|(_, label)| {
+            ui.painter()
+                .layout_no_wrap(label.to_string(), theme::regular(13.5), app.palette.text)
+                .size()
+                .x
+        })
+        .fold(140.0_f32, f32::max)
+        + 52.0;
+    ui.set_width(width.min(ui.ctx().content_rect().width() - 24.0));
+    for (sort, label) in &choices {
+        if super::widgets::menu_item(
+            ui,
+            &app.palette,
+            (*sort == selected).then_some(Icon::Check),
+            label,
+        ) {
+            app.actions
+                .push(Action::SetLibrarySort { shelf, sort: *sort });
+        }
+    }
+}
+
+/// The page a shelf loads when nothing has asked for it yet, so switching
+/// to it from a menu fills the list exactly as the shelf button does.
+fn shelf_page(shelf: Filter) -> Option<Page> {
+    match shelf {
+        Filter::Playlists => None,
+        Filter::Albums => Some(Page::Albums),
+        Filter::Artists => Some(Page::Artists),
+        Filter::Podcasts => Some(Page::Podcasts),
+    }
+}
+
+/// What a shelf's list reports about its first page, so the same question
+/// can be asked of all three without repeating the match.
+struct ShelfState {
+    loaded_once: bool,
+    loading: bool,
+    failed: bool,
+    can_load_more: bool,
+}
+
+/// Whether the chosen shelf needs its first (or next) page.
+fn shelf_needs_load(app: &App, shelf: Filter, sort: LibrarySort) -> bool {
+    let state = match shelf {
+        Filter::Playlists => return false,
+        Filter::Albums => ShelfState {
+            loaded_once: app.library.albums.loaded_once,
+            loading: app.library.albums.loading,
+            failed: app.library.albums.error.is_some(),
+            can_load_more: app.library.albums.can_load_more(),
+        },
+        Filter::Artists => ShelfState {
+            loaded_once: app.library.artists.loaded_once,
+            loading: app.library.artists.loading,
+            failed: app.library.artists.error.is_some(),
+            can_load_more: app.library.artists.can_load_more(),
+        },
+        Filter::Podcasts => ShelfState {
+            loaded_once: app.library.shows.loaded_once,
+            loading: app.library.shows.loading,
+            failed: app.library.shows.error.is_some(),
+            can_load_more: app.library.shows.can_load_more(),
+        },
+    };
+    if state.loading || state.failed {
+        return false;
+    }
+    !state.loaded_once || (sort != LibrarySort::Library && state.can_load_more)
+}
+
+/// Switching shelf from a menu starts the load a shelf button would start.
+fn request_shelf(app: &mut App, shelf: Filter, sort: LibrarySort) {
+    if shelf_needs_load(app, shelf, sort)
+        && let Some(page) = shelf_page(shelf)
+    {
+        app.actions.push(Action::LoadMore(page));
+    }
+}
+
+/// The state the library header and its menu read and write.
+struct LibraryControls {
+    filter: Filter,
+    sort: LibrarySort,
+    show_search: bool,
+    focus_search: bool,
+}
+
+/// The library-level controls, as one menu behind the header's kebab.
+/// Every entry does what the button it replaces did, including starting the
+/// load a newly chosen shelf needs.
+fn library_menu(app: &mut App, ui: &mut egui::Ui, controls: &mut LibraryControls) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let more = theme::icon_button(
+        ui,
+        Icon::Ellipsis,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(locale, "Library options"),
+    );
+    egui::Popup::menu(&more)
+        .frame(super::widgets::menu_frame(&palette))
+        .show(|ui| {
+            ui.set_min_width(200.0);
+            ui.set_max_width(300.0);
+            let mut chosen = None;
+            for (value, label) in [
+                (Filter::Playlists, gettext(locale, "Playlists")),
+                (Filter::Albums, gettext(locale, "Albums")),
+                (Filter::Artists, gettext(locale, "Artists")),
+                (Filter::Podcasts, gettext(locale, "Podcasts")),
+            ] {
                 if super::widgets::menu_item(
                     ui,
-                    &app.palette,
-                    (*sort == selected).then_some(Icon::Check),
-                    label,
+                    &palette,
+                    (controls.filter == value).then_some(Icon::Check),
+                    &label,
                 ) {
-                    app.actions
-                        .push(Action::SetLibrarySort { shelf, sort: *sort });
+                    chosen = Some(value);
                 }
             }
+            if let Some(value) = chosen {
+                controls.filter = value;
+                controls.sort = selected_sort(app, value);
+                request_shelf(app, value, controls.sort);
+            }
+            super::widgets::menu_separator(ui, &palette);
+            // The sort control reads like the button it replaces: it shows
+            // the order in use and opens the orders this shelf offers.
+            let current_sort = sort_label(app, controls.sort);
+            super::widgets::menu_submenu(
+                ui,
+                &palette,
+                Some(Icon::ChevronDown),
+                &current_sort,
+                |ui| {
+                    ui.set_min_width(200.0);
+                    ui.set_max_width(300.0);
+                    sort_items(app, ui, controls.filter, controls.sort);
+                },
+            );
+            if controls.filter == Filter::Playlists {
+                // Translators: Library filter for playlists created by the signed-in user.
+                let label = gettext(locale, "By You");
+                let by_you = app.settings.library_by_you;
+                if super::widgets::menu_item(ui, &palette, by_you.then_some(Icon::Check), &label) {
+                    app.actions.push(Action::SetLibraryByYou(!by_you));
+                }
+            }
+            if super::widgets::menu_item(
+                ui,
+                &palette,
+                controls.show_search.then_some(Icon::Check),
+                &gettext(locale, "Search Your Library"),
+            ) {
+                controls.show_search = !controls.show_search;
+                if controls.show_search {
+                    controls.focus_search = true;
+                } else {
+                    app.library.filter.clear();
+                }
+            }
+            super::widgets::menu_separator(ui, &palette);
+            let mut grid = app.settings.sidebar_grid;
+            let (icon, label) = if grid {
+                (Icon::LayoutList, gettext(locale, "Show as list"))
+            } else {
+                (Icon::LayoutGrid, gettext(locale, "Show as grid"))
+            };
+            if super::widgets::menu_item(ui, &palette, Some(icon), &label) {
+                grid = !grid;
+                app.actions.push(Action::SetLibraryGrid(grid));
+            }
+            if super::widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::Plus),
+                &gettext(locale, "Create a playlist"),
+            ) {
+                app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
+                    name: String::new(),
+                    public: false,
+                    add_uris: Vec::new(),
+                }));
+            }
+            if super::widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::PanelLeft),
+                super::keys::platform_shortcut(
+                    &gettext(locale, "Hide sidebar (Ctrl+B)"),
+                    &gettext(locale, "Hide sidebar (Cmd+B)"),
+                ),
+            ) {
+                app.actions.push(Action::ToggleSidebar);
+            }
         });
+}
+
+/// The Library search field, under the header in both modes.
+fn library_search_field(app: &mut App, ui: &mut egui::Ui, focus: bool) {
+    let palette = app.palette;
+    let response = super::widgets::search_field(
+        ui,
+        &palette,
+        app.locale,
+        egui::Id::new("sidebar-search"),
+        &mut app.library.filter,
+        &gettext(app.locale, "Search in Your Library"),
+        ui.available_width() - 4.0,
+    );
+    if focus {
+        response.request_focus();
+    }
 }
 
 fn saved_time(value: Option<&str>) -> Option<i64> {
@@ -541,6 +876,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let expanded_art = has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
+    // A compact sidebar is as narrow as its covers, unless its search field
+    // is open: a field needs room to be worth opening. The person's chosen
+    // width stays in the settings either way, so turning compact mode off
+    // brings back the width they set, and the resize handle never saves the
+    // compact width over it.
+    let compact = app.settings.sidebar_compact;
+    let searching = compact
+        && ui
+            .data(|data| data.get_temp::<bool>(egui::Id::new("sidebar-show-search")))
+            .unwrap_or(false);
+    let chosen_width = if compact && !searching {
+        COMPACT_SIDEBAR_WIDTH
+    } else {
+        app.settings.sidebar_width
+    };
     // The traffic lights float over the top-left of the sidebar now, so the
     // first nav row has to start below them.
     let top = 12
@@ -551,16 +901,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         0.0
     };
+    // A covers-only column has no use for width, and no drag handle either.
+    // With its search field open it takes the room a named sidebar takes, so
+    // the field can be used.
+    let (range, resizable) = if compact && !searching {
+        (COMPACT_SIDEBAR_WIDTH..=COMPACT_SIDEBAR_WIDTH, false)
+    } else {
+        (super::SIDEBAR_MIN_WIDTH..=600.0, true)
+    };
     let fit = super::yielding_panel(
         ui.ctx(),
         "sidebar",
-        super::SIDEBAR_MIN_WIDTH..=600.0,
-        app.settings.sidebar_width,
+        range,
+        chosen_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()) - beside,
     );
     let panel = egui::Panel::left("sidebar")
-        .resizable(true)
-        .default_size(app.settings.sidebar_width)
+        .resizable(resizable)
+        .default_size(chosen_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
@@ -583,7 +941,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     let width = response.response.rect.width();
-    if (width - app.settings.sidebar_width).abs() > 1.0
+    // Neither the compact width nor the borrowed search width is a choice to
+    // remember, so compact mode never writes over the chosen width.
+    if !compact
+        && (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui.ctx(), "sidebar", &fit)
     {
         app.settings.sidebar_width = width;
@@ -997,12 +1358,16 @@ fn playlist_entry(
     }
 }
 
+/// One of the app's navigation rows. In a compact sidebar there is no room
+/// for a name, so the icon sits alone, centred, and a tooltip and its
+/// accessible name keep it findable.
 fn nav_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     icon: Icon,
     label: &str,
     active: bool,
+    compact: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -1011,22 +1376,33 @@ fn nav_row(
         } else {
             palette.secondary
         };
-        let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), Vec2::splat(22.0));
-        icon.image(color, 22.0).paint_at(ui, icon_rect);
-        ui.painter().text(
-            pos2(rect.left() + 46.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::bold(15.0),
-            color,
-        );
+        if compact {
+            icon.image(color, 24.0)
+                .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(24.0)));
+        } else {
+            let icon_rect = Rect::from_center_size(
+                pos2(rect.left() + 22.0, rect.center().y),
+                Vec2::splat(22.0),
+            );
+            icon.image(color, 22.0).paint_at(ui, icon_rect);
+            ui.painter().text(
+                pos2(rect.left() + 46.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                theme::bold(15.0),
+                color,
+            );
+        }
     }
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, label)
     });
     theme::focus_ring(ui, &response);
-    response
+    if compact {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 /// Draw Library navigation, shelf controls, search, and the visible rows.
@@ -1035,6 +1411,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let palette = app.palette;
     let page = app.page().clone();
     let locale = app.locale;
+    let compact = app.settings.sidebar_compact;
     ui.add_space(4.0);
     if nav_row(
         ui,
@@ -1042,6 +1419,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         Icon::House,
         &gettext(locale, "Home"),
         page == Page::Home,
+        compact,
     )
     .clicked()
     {
@@ -1053,6 +1431,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         Icon::Search,
         &gettext(locale, "Search"),
         page == Page::Search,
+        compact,
     )
     .clicked()
     {
@@ -1077,128 +1456,152 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 
     let mut focus_search = false;
 
-    ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        theme::icon(ui, Icon::Library, 22.0, palette.secondary);
-        ui.add_space(2.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            if theme::icon_button(
-                ui,
-                Icon::PanelLeft,
-                16.0,
-                palette.secondary,
-                palette.text,
-                super::keys::platform_shortcut(
-                    &gettext(locale, "Hide sidebar (Ctrl+B)"),
-                    &gettext(locale, "Hide sidebar (Cmd+B)"),
-                ),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::ToggleSidebar);
-            }
-            let grid = app.settings.sidebar_grid;
-            let (icon, label) = if grid {
-                (Icon::LayoutList, gettext(locale, "Show as list"))
-            } else {
-                (Icon::LayoutGrid, gettext(locale, "Show as grid"))
-            };
-            if theme::icon_button(ui, icon, 16.0, palette.secondary, palette.text, &label).clicked()
-            {
-                app.actions.push(Action::SetLibraryGrid(!grid));
-            }
-            // One item never deserved a menu: the plus creates directly.
-            if theme::icon_button(
-                ui,
-                Icon::Plus,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Create a playlist"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
-                    name: String::new(),
-                    public: false,
-                    add_uris: Vec::new(),
-                }));
-            }
-            if theme::icon_button(
-                ui,
-                Icon::Search,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Search Your Library"),
-            )
-            .clicked()
-            {
-                show_search = !show_search;
-                if show_search {
-                    focus_search = true;
-                } else {
-                    app.library.filter.clear();
-                }
-            }
-            // The buttons come first; the heading takes the space left,
-            // a little smaller where a translation runs long, and gives way
-            // to them in the narrowest sidebar, where the icon still names
-            // the section.
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let heading = gettext(locale, "Library");
-                let room = ui.available_width() - 6.0;
-                let fits = [15.0, 14.0, 13.0].into_iter().find(|&size| {
-                    ui.painter()
-                        .layout_no_wrap(heading.to_string(), theme::bold(size), palette.text)
-                        .size()
-                        .x
-                        <= room
-                });
-                if let Some(size) = fits {
-                    theme::text(ui, heading, theme::bold(size), palette.text);
-                }
+    let sort = selected_sort(app, filter);
+    if compact {
+        // One header row and nothing else: the library controls live behind
+        // the kebab, which sits at the sidebar's right edge.
+        let mut menu = LibraryControls {
+            filter,
+            sort,
+            show_search,
+            focus_search: false,
+        };
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                library_menu(app, ui, &mut menu);
             });
         });
-    });
-    ui.add_space(6.0);
-
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (value, label) in [
-            (Filter::Playlists, gettext(locale, "Playlists")),
-            (Filter::Albums, gettext(locale, "Albums")),
-            (Filter::Artists, gettext(locale, "Artists")),
-            (Filter::Podcasts, gettext(locale, "Podcasts")),
-        ] {
-            if theme::soft_button(ui, &palette, None, &label, filter == value).clicked() {
-                filter = value;
-            }
-        }
-    });
-    let sort = selected_sort(app, filter);
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        sort_menu(app, ui, filter, sort);
-        if filter == Filter::Playlists {
-            // Translators: Library filter for playlists created by the signed-in user.
-            let label = gettext(locale, "By You");
-            let by_you = app.settings.library_by_you;
-            let response = theme::soft_button(ui, &palette, None, &label, by_you);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Button,
-                    ui.is_enabled(),
-                    by_you,
-                    &*label,
+        filter = menu.filter;
+        show_search = menu.show_search;
+        focus_search = menu.focus_search;
+    } else {
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            theme::icon(ui, Icon::Library, 22.0, palette.secondary);
+            ui.add_space(2.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if theme::icon_button(
+                    ui,
+                    Icon::PanelLeft,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    super::keys::platform_shortcut(
+                        &gettext(locale, "Hide sidebar (Ctrl+B)"),
+                        &gettext(locale, "Hide sidebar (Cmd+B)"),
+                    ),
                 )
+                .clicked()
+                {
+                    app.actions.push(Action::ToggleSidebar);
+                }
+                let grid = app.settings.sidebar_grid;
+                let (icon, label) = if grid {
+                    (Icon::LayoutList, gettext(locale, "Show as list"))
+                } else {
+                    (Icon::LayoutGrid, gettext(locale, "Show as grid"))
+                };
+                if theme::icon_button(ui, icon, 16.0, palette.secondary, palette.text, &label)
+                    .clicked()
+                {
+                    app.actions.push(Action::SetLibraryGrid(!grid));
+                }
+                // One item never deserved a menu: the plus creates directly.
+                if theme::icon_button(
+                    ui,
+                    Icon::Plus,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    &gettext(locale, "Create a playlist"),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::ShowDialog(Dialog::CreatePlaylist {
+                        name: String::new(),
+                        public: false,
+                        add_uris: Vec::new(),
+                    }));
+                }
+                if theme::icon_button(
+                    ui,
+                    Icon::Search,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    &gettext(locale, "Search Your Library"),
+                )
+                .clicked()
+                {
+                    show_search = !show_search;
+                    if show_search {
+                        focus_search = true;
+                    } else {
+                        app.library.filter.clear();
+                    }
+                }
+                // The buttons come first; the heading takes the space left,
+                // a little smaller where a translation runs long, and gives way
+                // to them in the narrowest sidebar, where the icon still names
+                // the section.
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let heading = gettext(locale, "Library");
+                    let room = ui.available_width() - 6.0;
+                    let fits = [15.0, 14.0, 13.0].into_iter().find(|&size| {
+                        ui.painter()
+                            .layout_no_wrap(heading.to_string(), theme::bold(size), palette.text)
+                            .size()
+                            .x
+                            <= room
+                    });
+                    if let Some(size) = fits {
+                        theme::text(ui, heading, theme::bold(size), palette.text);
+                    }
+                });
             });
-            if response.clicked() {
-                app.actions.push(Action::SetLibraryByYou(!by_you));
+        });
+        ui.add_space(6.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for (value, label) in [
+                (Filter::Playlists, gettext(locale, "Playlists")),
+                (Filter::Albums, gettext(locale, "Albums")),
+                (Filter::Artists, gettext(locale, "Artists")),
+                (Filter::Podcasts, gettext(locale, "Podcasts")),
+            ] {
+                if theme::soft_button(ui, &palette, None, &label, filter == value).clicked() {
+                    filter = value;
+                }
             }
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            sort_menu(app, ui, filter, sort);
+            if filter == Filter::Playlists {
+                // Translators: Library filter for playlists created by the signed-in user.
+                let label = gettext(locale, "By You");
+                let by_you = app.settings.library_by_you;
+                let response = theme::soft_button(ui, &palette, None, &label, by_you);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        by_you,
+                        &*label,
+                    )
+                });
+                if response.clicked() {
+                    app.actions.push(Action::SetLibraryByYou(!by_you));
+                }
+            }
+        });
+        if show_search {
+            ui.add_space(4.0);
+            library_search_field(app, ui, focus_search);
         }
-    });
+    }
     ui.data_mut(|data| {
         data.insert_temp(filter_id, filter);
         data.insert_temp(show_search_id, show_search);
@@ -1513,6 +1916,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 // Set when the cover play button takes a click, so a double
                 // click on it does not also play from the row.
                 let mut cover_took_click = false;
+                // The cover's own control, when the row drew one, so its
+                // right click can open the row's menu.
+                let mut cover: Option<egui::Response> = None;
                 if ui.is_rect_visible(rect) {
                     if active {
                         ui.painter()
@@ -1543,7 +1949,55 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                         palette.text
                     };
                     let indent = f32::from(entry.depth) * 14.0;
-                    if let Some((_, collapsed, _)) = &entry.folder {
+                    if entry.folder.is_some() && compact {
+                        // A folder is a cover-shaped tile with the library
+                        // mark on it, still one click to roll it up or open.
+                        let cover_rect = compact_cover_rect(rect, indent);
+                        ui.painter().rect_filled(
+                            cover_rect,
+                            CornerRadius::same(6),
+                            palette.surface,
+                        );
+                        Icon::Library
+                            .image(palette.secondary, COMPACT_COVER * 0.5)
+                            .paint_at(
+                                ui,
+                                Rect::from_center_size(
+                                    cover_rect.center(),
+                                    Vec2::splat(COMPACT_COVER * 0.5),
+                                ),
+                            );
+                        if pinned {
+                            let icon_rect = Rect::from_center_size(
+                                pos2(cover_rect.right() - 5.0, cover_rect.bottom() - 5.0),
+                                Vec2::splat(11.0),
+                            );
+                            ui.painter().circle_filled(
+                                icon_rect.center(),
+                                icon_rect.width() / 2.0,
+                                egui::Color32::from_black_alpha(170),
+                            );
+                            Icon::Pin.image(egui::Color32::WHITE, 9.0).paint_at(
+                                ui,
+                                Rect::from_center_size(icon_rect.center(), Vec2::splat(9.0)),
+                            );
+                        }
+                        if playing {
+                            let icon_rect = Rect::from_center_size(
+                                pos2(cover_rect.right() - 6.0, cover_rect.top() + 6.0),
+                                Vec2::splat(12.0),
+                            );
+                            ui.painter().circle_filled(
+                                icon_rect.center(),
+                                icon_rect.width() / 2.0,
+                                egui::Color32::from_black_alpha(170),
+                            );
+                            Icon::Volume2.image(palette.accent, 10.0).paint_at(
+                                ui,
+                                Rect::from_center_size(icon_rect.center(), Vec2::splat(10.0)),
+                            );
+                        }
+                    } else if let Some((_, collapsed, _)) = &entry.folder {
                         let chevron = if *collapsed {
                             Icon::ChevronRight
                         } else {
@@ -1574,43 +2028,69 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             &painter,
                             text_left,
                             text_right,
-                            rect.center().y - if compact { 0.0 } else { 9.0 },
+                            rect.center().y - 9.0,
                             &entry.name,
-                            theme::medium(if compact { 13.5 } else { 14.0 }),
+                            theme::medium(14.0),
                             name_color,
                         );
-                        if !compact {
-                            crate::bidi::paint_line(
-                                &painter,
-                                text_left,
-                                text_right,
-                                rect.center().y + 10.0,
-                                &entry.subtitle,
-                                theme::regular(12.5),
-                                palette.secondary,
-                            );
-                        }
-                    } else if compact {
-                        let text_left = rect.left() + LIBRARY_ITEM_PADDING + indent;
-                        let text_right = rect.right()
-                            - if playing || pinned {
-                                28.0
-                            } else {
-                                LIBRARY_ITEM_PADDING
-                            };
-                        let painter = ui.painter().with_clip_rect(Rect::from_min_max(
-                            pos2(text_left, rect.top()),
-                            pos2(text_right, rect.bottom()),
-                        ));
                         crate::bidi::paint_line(
                             &painter,
                             text_left,
                             text_right,
-                            rect.center().y,
-                            &entry.name,
-                            theme::medium(13.5),
-                            name_color,
+                            rect.center().y + 10.0,
+                            &entry.subtitle,
+                            theme::regular(12.5),
+                            palette.secondary,
                         );
+                    } else if compact {
+                        // A compact row is its cover: no name, no subtitle,
+                        // no chevron. The accessible name still carries it.
+                        let cover_rect = compact_cover_rect(rect, indent);
+                        if entry.liked {
+                            liked_cover(ui, cover_rect, 6.0);
+                        } else {
+                            super::widgets::paint_cover(
+                                ui,
+                                &palette,
+                                entry.image.as_deref(),
+                                cover_rect,
+                                if entry.round {
+                                    COMPACT_COVER / 2.0
+                                } else {
+                                    6.0
+                                },
+                                if entry.round { Icon::User } else { Icon::Music },
+                                Some(app.backend.art()),
+                            );
+                        }
+                        if playing {
+                            ui.painter().rect_stroke(
+                                cover_rect,
+                                CornerRadius::same(6),
+                                egui::Stroke::new(2.0, palette.accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if pinned {
+                            let icon_rect = Rect::from_center_size(
+                                pos2(cover_rect.right() - 5.0, cover_rect.bottom() - 5.0),
+                                Vec2::splat(11.0),
+                            );
+                            ui.painter().circle_filled(
+                                icon_rect.center(),
+                                icon_rect.width() / 2.0,
+                                egui::Color32::from_black_alpha(170),
+                            );
+                            Icon::Pin.image(egui::Color32::WHITE, 9.0).paint_at(
+                                ui,
+                                Rect::from_center_size(icon_rect.center(), Vec2::splat(9.0)),
+                            );
+                        }
+                        let (took_click, play) = compact_play_button(
+                            app, ui, entry, index, cover_rect, &response, current,
+                        );
+                        cover_took_click = took_click;
+                        cover = play;
                     } else {
                         let cover_rect = Rect::from_center_size(
                             pos2(
@@ -1662,26 +2142,32 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             palette.secondary,
                         );
                         // Hovering the art offers to play right from here.
-                        cover_took_click = cover_play_button(
+                        let (took_click, play) = cover_play_button(
                             app, ui, entry, index, cover_rect, &response, current,
                         );
+                        cover_took_click = took_click;
+                        cover = play;
                     }
-                    if playing {
-                        let icon_rect = Rect::from_center_size(
-                            pos2(rect.right() - 16.0, rect.center().y),
-                            Vec2::splat(16.0),
-                        );
-                        Icon::Volume2
-                            .image(palette.accent, 16.0)
-                            .paint_at(ui, icon_rect);
-                    } else if pinned {
-                        let icon_rect = Rect::from_center_size(
-                            pos2(rect.right() - 16.0, rect.center().y),
-                            Vec2::splat(13.0),
-                        );
-                        Icon::Pin
-                            .image(palette.secondary, 13.0)
-                            .paint_at(ui, icon_rect);
+                    // A compact row marks its playing and pinned state on the
+                    // cover, so the kebab keeps the right edge to itself.
+                    if !compact {
+                        if playing {
+                            let icon_rect = Rect::from_center_size(
+                                pos2(rect.right() - 16.0, rect.center().y),
+                                Vec2::splat(16.0),
+                            );
+                            Icon::Volume2
+                                .image(palette.accent, 16.0)
+                                .paint_at(ui, icon_rect);
+                        } else if pinned {
+                            let icon_rect = Rect::from_center_size(
+                                pos2(rect.right() - 16.0, rect.center().y),
+                                Vec2::splat(13.0),
+                            );
+                            Icon::Pin
+                                .image(palette.secondary, 13.0)
+                                .paint_at(ui, icon_rect);
+                        }
                     }
                     // Rows that cannot take the song step back a little.
                     if dragging_song && !droppable {
@@ -1692,12 +2178,17 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                         );
                     }
                 }
+                if let Some(cover) = &cover {
+                    cover_right_click(app, cover, entry, custom_order);
+                }
+                let menu_took_click = compact
+                    && row_menu_button(app, ui, rect, &response, entry, index, custom_order);
                 finish_entry_interaction(
                     app,
                     ui,
                     &response,
                     entry,
-                    cover_took_click,
+                    cover_took_click || menu_took_click,
                     custom_order,
                     true,
                 );
@@ -1732,6 +2223,23 @@ const EXPANDED_ART_GAP: f32 = 10.0;
 const LIBRARY_ITEM_PADDING: f32 = 8.0;
 /// The cover of a list row.
 const ROW_ART: f32 = 44.0;
+/// The square a compact row's kebab is drawn and clicked in. A sidebar only
+/// as wide as its covers has no lane beside the art for a button, so the
+/// kebab sits on the cover's top right corner as a round chip, clear of the
+/// play glyph in its middle and the pin dot in the opposite corner.
+const COMPACT_ROW_MENU: f32 = 16.0;
+
+/// The square cover of a compact row, centered on the row and indented as
+/// far as the row's depth inside folders.
+fn compact_cover_rect(row: Rect, indent: f32) -> Rect {
+    Rect::from_center_size(
+        pos2(
+            row.left() + LIBRARY_ITEM_PADDING + indent + COMPACT_COVER / 2.0,
+            row.center().y,
+        ),
+        Vec2::splat(COMPACT_COVER),
+    )
+}
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
 const GRID_MAX_COLUMNS: usize = 4;
 const GRID_TEXT_HEIGHT: f32 = 44.0;
@@ -2010,7 +2518,47 @@ fn library_grid(
     }
 }
 
+/// A row's menu, opened by a right click on the row or by its kebab button.
+/// The two take the same path, so nothing is reachable only by right click.
 fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_order: bool) {
+    if !entry_has_menu(entry) {
+        return;
+    }
+    egui::Popup::context_menu(response)
+        .frame(super::widgets::menu_frame(&app.palette))
+        .show(|ui| {
+            entry_menu_items(ui, app, entry, custom_order);
+        });
+}
+
+/// The cover sits over its row, so a right click on it would otherwise be
+/// swallowed by the play control. This opens the row's menu at the pointer,
+/// which is what a right click anywhere on the row does.
+fn cover_right_click(app: &mut App, cover: &egui::Response, entry: &Entry, custom_order: bool) {
+    if !entry_has_menu(entry) {
+        return;
+    }
+    egui::Popup::menu(cover)
+        .open_memory(
+            cover
+                .secondary_clicked()
+                .then_some(egui::SetOpenCommand::Bool(true)),
+        )
+        .at_pointer()
+        .frame(super::widgets::menu_frame(&app.palette))
+        .show(|ui| {
+            entry_menu_items(ui, app, entry, custom_order);
+        });
+}
+
+/// Whether a row offers a menu at all: every row with a URI, and Liked
+/// Songs, which has none of its own.
+fn entry_has_menu(entry: &Entry) -> bool {
+    !entry.uri.is_empty() || entry.liked
+}
+
+/// The entries of a row's menu, shared by the right click and the kebab.
+fn entry_menu_items(ui: &mut egui::Ui, app: &mut App, entry: &Entry, custom_order: bool) {
     if !entry.uri.is_empty() {
         let owned_playlist = entry
             .owned
@@ -2023,55 +2571,117 @@ fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_or
                     .and_then(|list| list.get(index))
                     .cloned()
             });
-        egui::Popup::context_menu(response)
-            .frame(super::widgets::menu_frame(&app.palette))
-            .show(|ui| {
-                super::widgets::context_menu_items(
-                    ui,
-                    app,
-                    &entry.uri,
-                    &entry.name,
-                    owned_playlist.as_ref(),
-                );
-                pin_menu(app, ui, entry.ordering_key());
-                if custom_order
-                    && super::widgets::menu_item(
-                        ui,
-                        &app.palette,
-                        Some(Icon::Clock),
-                        &gettext(app.locale, "Sort by recently played"),
-                    )
-                {
-                    app.actions.push(Action::SetLibrarySort {
-                        shelf: Filter::Playlists,
-                        sort: LibrarySort::RecentlyPlayed,
-                    });
-                }
+        super::widgets::context_menu_items(
+            ui,
+            app,
+            &entry.uri,
+            &entry.name,
+            owned_playlist.as_ref(),
+        );
+        pin_menu(app, ui, entry.ordering_key());
+        if custom_order
+            && super::widgets::menu_item(
+                ui,
+                &app.palette,
+                Some(Icon::Clock),
+                &gettext(app.locale, "Sort by recently played"),
+            )
+        {
+            app.actions.push(Action::SetLibrarySort {
+                shelf: Filter::Playlists,
+                sort: LibrarySort::RecentlyPlayed,
             });
+        }
     } else if entry.liked {
-        egui::Popup::context_menu(response)
-            .frame(super::widgets::menu_frame(&app.palette))
-            .show(|ui| {
-                // The same width as every other menu; without it the menu
-                // stretches as wide as the window.
-                ui.set_min_width(200.0);
-                ui.set_max_width(300.0);
-                if super::widgets::menu_item(
-                    ui,
-                    &app.palette,
-                    Some(Icon::Play),
-                    &gettext(app.locale, "Play"),
-                ) && let Some(user) = &app.user
-                {
-                    app.actions.push(Action::PlayContext {
-                        uri: crate::link::liked_songs_uri(&user.id),
-                        offset_uri: None,
-                        offset_index: None,
-                    });
-                }
-                pin_menu(app, ui, entry.ordering_key());
+        // The same width as every other menu; without it the menu
+        // stretches as wide as the window.
+        ui.set_min_width(200.0);
+        ui.set_max_width(300.0);
+        if super::widgets::menu_item(
+            ui,
+            &app.palette,
+            Some(Icon::Play),
+            &gettext(app.locale, "Play"),
+        ) && let Some(user) = &app.user
+        {
+            app.actions.push(Action::PlayContext {
+                uri: crate::link::liked_songs_uri(&user.id),
+                offset_uri: None,
+                offset_index: None,
             });
+        }
+        pin_menu(app, ui, entry.ordering_key());
     }
+}
+
+/// Whether the pointer is over the row itself, from the row rectangle the
+/// list already knows, so the kebab can show while the pointer is there.
+fn row_under_pointer(ui: &egui::Ui, rect: Rect) -> bool {
+    ui.is_enabled() && ui.rect_contains_pointer(rect)
+}
+
+/// The kebab at a compact row's right edge. It stays out of the way until
+/// the row is hovered or focused, or its own menu is open, and then opens
+/// the same menu a right click on the row does.
+fn row_menu_button(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    row_rect: Rect,
+    row: &egui::Response,
+    entry: &Entry,
+    index: usize,
+    custom_order: bool,
+) -> bool {
+    if !entry_has_menu(entry) {
+        return false;
+    }
+    let cover = compact_cover_rect(row_rect, 0.0);
+    let rect = Rect::from_center_size(
+        pos2(
+            cover.right() - COMPACT_ROW_MENU / 2.0 + 2.0,
+            cover.top() + COMPACT_ROW_MENU / 2.0 - 2.0,
+        ),
+        Vec2::splat(COMPACT_ROW_MENU),
+    );
+    let id = ui.id().with(("library-row-menu", index));
+    // A popup's id is its button's, suffixed by egui; reading it back lets
+    // the button stay put while its own menu is open.
+    let menu_id = id.with("popup");
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    let open = egui::Popup::is_id_open(ui.ctx(), menu_id);
+    let over_row = row_under_pointer(ui, row_rect);
+    // The button is claimed every frame, so it keeps its focus and its open
+    // menu, but it is only drawn and reachable while the row shows it.
+    let button = ui.interact(rect, id, Sense::click());
+    if !(over_row || row.hovered() || focused || open || row.has_focus()) {
+        return false;
+    }
+    // Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+    let label = gettext(app.locale, "More options for {name}").replace("{name}", &entry.name);
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.clone())
+    });
+    // It sits on the artwork, so it keeps its own dark disc to read against
+    // whatever the cover shows.
+    let disc = if button.hovered() || open || button.has_focus() {
+        egui::Color32::from_black_alpha(200)
+    } else {
+        egui::Color32::from_black_alpha(150)
+    };
+    ui.painter()
+        .circle_filled(rect.center(), rect.width() / 2.0, disc);
+    Icon::Ellipsis
+        .image(egui::Color32::WHITE, 12.0)
+        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(12.0)));
+    theme::focus_ring(ui, &button);
+    egui::Popup::menu(&button)
+        .frame(super::widgets::menu_frame(&app.palette))
+        .show(|ui| {
+            entry_menu_items(ui, app, entry, custom_order);
+        });
+    // The chip sits on the row it belongs to, so a click on it must not also
+    // open the page, exactly as with the cover's play button.
+    button.clicked()
 }
 
 fn pin_menu(app: &mut App, ui: &mut egui::Ui, key: &str) {
@@ -3169,6 +3779,693 @@ mod ordering_tests {
         drop_playlist_row(&mut app, &entries, 0, end, LIKED_SONGS_KEY);
         apply_actions(&mut app);
         assert_eq!(full_playlist_order(&app).last().unwrap(), LIKED_SONGS_KEY);
+        app.backend.shutdown();
+    }
+
+    /// A compact row is only as tall as its cover plus its padding, so a
+    /// sidebar fits roughly twice as many rows per screen as the named rows.
+    #[test]
+    fn compact_rows_reserve_the_compact_height_and_cover() {
+        assert_eq!(COMPACT_ROW_HEIGHT, 44.0);
+        assert_eq!(COMPACT_COVER, 36.0);
+        // Named rows are 60 points, compact ones 44, so a screen of each
+        // shows roughly a third more compact rows.
+        let per_screen = |row_height: f32| 800.0 / row_height;
+        assert!(per_screen(DEFAULT_ROW_HEIGHT) < per_screen(COMPACT_ROW_HEIGHT) * 0.9);
+        let row = Rect::from_min_size(pos2(12.0, 100.0), vec2(240.0, COMPACT_ROW_HEIGHT));
+        let root = compact_cover_rect(row, 0.0);
+        assert_eq!(root.size(), Vec2::splat(COMPACT_COVER));
+        assert_eq!(root.center().y, row.center().y);
+        assert_eq!(root.left(), row.left() + LIBRARY_ITEM_PADDING);
+        assert!(root.top() >= row.top() && root.bottom() <= row.bottom());
+        let nested = compact_cover_rect(row, 14.0);
+        assert_eq!(nested.left(), root.left() + 14.0);
+    }
+
+    /// The library menu's shelf choice asks for the same first page the
+    /// shelf button does, so switching shelf there still fills the list.
+    #[test]
+    fn the_library_menu_loads_the_same_page_as_the_shelf_button() {
+        let mut app = app("shelf-load");
+        app.library.albums = Default::default();
+        app.library.artists = Default::default();
+        app.library.shows = Default::default();
+        for (shelf, page) in [
+            (Filter::Albums, Page::Albums),
+            (Filter::Artists, Page::Artists),
+            (Filter::Podcasts, Page::Podcasts),
+        ] {
+            assert_eq!(shelf_page(shelf), Some(page.clone()));
+            assert!(shelf_needs_load(&app, shelf, LibrarySort::Library));
+            app.actions.clear();
+            request_shelf(&mut app, shelf, LibrarySort::Library);
+            assert!(
+                matches!(app.actions.as_slice(), [Action::LoadMore(found)] if *found == page),
+                "{shelf:?} must ask for {page:?}"
+            );
+        }
+        assert_eq!(shelf_page(Filter::Playlists), None);
+        assert!(!shelf_needs_load(
+            &app,
+            Filter::Playlists,
+            LibrarySort::Library
+        ));
+        app.backend.shutdown();
+    }
+
+    /// A shelf that is already loaded, loading, or failed asks for nothing,
+    /// which is the same condition the shelf buttons use before paging on.
+    #[test]
+    fn the_library_menu_does_not_repeat_a_load_already_in_flight() {
+        let mut app = app("shelf-settled");
+        app.actions.clear();
+        request_shelf(&mut app, Filter::Albums, LibrarySort::Library);
+        assert!(app.actions.is_empty(), "Albums is already loaded");
+
+        app.library.artists = Default::default();
+        app.library.artists.loading = true;
+        app.actions.clear();
+        request_shelf(&mut app, Filter::Artists, LibrarySort::Library);
+        assert!(app.actions.is_empty(), "a load in flight is not asked for");
+
+        app.library.artists.loading = false;
+        app.library.artists.error = Some("Try again later".into());
+        request_shelf(&mut app, Filter::Artists, LibrarySort::Library);
+        assert!(app.actions.is_empty(), "a failed shelf is not retried here");
+
+        app.library.shows = Default::default();
+        request_shelf(&mut app, Filter::Podcasts, LibrarySort::Library);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::LoadMore(Page::Podcasts)]
+        ));
+        app.backend.shutdown();
+    }
+
+    /// The menu and the sort button offer the same orders for the same
+    /// shelf, so neither can drift from the other.
+    #[test]
+    fn the_library_menu_offers_the_same_sorts_as_the_sort_button() {
+        let mut app = app("shelf-sorts");
+        app.settings.sidebar_order = ["a", "b"].map(uri).to_vec();
+        for shelf in [
+            Filter::Playlists,
+            Filter::Albums,
+            Filter::Artists,
+            Filter::Podcasts,
+        ] {
+            let chosen: Vec<LibrarySort> = sort_choices(&app, shelf)
+                .into_iter()
+                .map(|(sort, _)| sort)
+                .collect();
+            for sort in [
+                LibrarySort::Library,
+                LibrarySort::RecentlyPlayed,
+                LibrarySort::Name,
+                LibrarySort::RecentlyAdded,
+                LibrarySort::Local,
+                LibrarySort::Spotify,
+            ] {
+                let offered = chosen.contains(&sort);
+                let supported = sort.supports(shelf)
+                    && !(sort == LibrarySort::Library && shelf == Filter::Playlists)
+                    && !(sort == LibrarySort::Local && app.settings.sidebar_order.is_empty());
+                assert_eq!(offered, supported, "{shelf:?} offers {sort:?}");
+            }
+            assert!(!chosen.is_empty(), "{shelf:?} offers an order");
+            for (sort, label) in sort_choices(&app, shelf) {
+                assert_eq!(label, sort_label(&app, sort));
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    /// Every row that offers a right-click menu offers the same one from its
+    /// kebab, so nothing is reachable only by right click. Folder rows had no
+    /// context menu before this change and still do not.
+    #[test]
+    fn every_library_row_with_a_menu_offers_it_to_the_kebab() {
+        let mut app = app("row-menu");
+        let mut entries = rows(&app);
+        entries.push(liked_entry(&app));
+        for entry in &entries {
+            assert!(entry_has_menu(entry), "{} must offer its menu", entry.name);
+        }
+        let folder = Entry {
+            folder: Some(("folder".into(), false, 2)),
+            uri: String::new(),
+            liked: false,
+            ..liked_entry(&app)
+        };
+        assert!(
+            !entry_has_menu(&folder),
+            "a folder has no menu, from a right click or a kebab"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Draw one frame of the sidebar alone and return the text it painted
+    /// and the screen-reader tree it produced.
+    fn sidebar_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> (Vec<(String, Rect)>, egui::accesskit::TreeUpdate) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 2200.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| show(app, ui),
+        );
+        output.textures_delta.clear();
+        fn walk(shape: &egui::epaint::Shape, text: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(shape) => text.push((
+                    shape.galley.job.text.clone(),
+                    shape.galley.rect.translate(shape.pos.to_vec2()),
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| walk(shape, text));
+                }
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for shape in &output.shapes {
+            walk(&shape.shape, &mut painted);
+        }
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .expect("screen-reader tree");
+        (painted, tree)
+    }
+
+    /// A sidebar frame on a context that reports focus, which a bare
+    /// `Context::default` does not.
+    fn accessible_app(name: &str) -> (egui::Context, App) {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let waker = crate::backend::Waker::default();
+        waker.attach(&ctx);
+        let root =
+            std::env::temp_dir().join(format!("spotifast-sidebar-{name}-{}", std::process::id()));
+        let mut app = App::new(
+            &waker,
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.attach(&ctx);
+        crate::demo::populate(&mut app);
+        app.reveal_theme_changes = false;
+        app.settings.art_expanded = false;
+        (ctx, app)
+    }
+
+    fn accessible_action(
+        target: egui::accesskit::NodeId,
+        action: egui::accesskit::Action,
+    ) -> egui::Event {
+        egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: target,
+            action,
+            data: None,
+        })
+    }
+
+    fn node_bounds(tree: &egui::accesskit::TreeUpdate, label: &str) -> Rect {
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button && node.label() == Some(label)
+            })
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| panic!("missing sidebar control {label}"));
+        Rect::from_min_max(
+            pos2(bounds.x0 as f32, bounds.y0 as f32),
+            pos2(bounds.x1 as f32, bounds.y1 as f32),
+        )
+    }
+
+    /// Compact mode draws covers and no titles, and its rows are the compact
+    /// height, so a screen holds clearly more of them. The names stay in the
+    /// screen-reader tree, and the header is the kebab alone.
+    #[test]
+    fn compact_rows_are_covers_without_titles_and_more_fit_per_screen() {
+        let (ctx, mut app) = accessible_app("covers-only");
+        app.settings.sidebar_compact = true;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (painted, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        for name in ["Discover Weekly", "Late night focus", "Sunday morning"] {
+            assert!(
+                !painted.iter().any(|(text, _)| text == name),
+                "{name} must not be drawn in compact mode"
+            );
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.role() == egui::accesskit::Role::Button && node.label() == Some(name)
+                }),
+                "{name} must stay readable to screen readers"
+            );
+        }
+        for label in ["Show as grid", "Search Your Library", "Create a playlist"] {
+            assert!(
+                !tree
+                    .nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(label)),
+                "{label} moves into the menu in compact mode"
+            );
+        }
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Library options")),
+            "the header offers the library menu"
+        );
+        let compact_height = node_bounds(&tree, "Discover Weekly").height();
+        assert!(
+            (compact_height - COMPACT_ROW_HEIGHT).abs() < 1.0,
+            "compact rows reserve {COMPACT_ROW_HEIGHT}, got {compact_height}"
+        );
+
+        app.settings.sidebar_compact = false;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (painted, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            painted.iter().any(|(text, _)| text == "Discover Weekly"),
+            "the named rows draw their titles"
+        );
+        let named_height = node_bounds(&tree, "Discover Weekly").height();
+        assert!(
+            (named_height - DEFAULT_ROW_HEIGHT).abs() < 1.0,
+            "named rows stay {DEFAULT_ROW_HEIGHT} tall, got {named_height}"
+        );
+        assert!(
+            compact_height < named_height,
+            "compact rows must be shorter than the named ones"
+        );
+        app.backend.shutdown();
+    }
+
+    /// The header menu's shelf choice queues the same page load the shelf
+    /// button does, and its other entries queue what their buttons did.
+    #[test]
+    fn the_header_menu_queues_what_the_buttons_it_replaced_did() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("header-menu");
+        app.settings.sidebar_compact = true;
+        app.library.albums = Default::default();
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let more = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Library options")
+            })
+            .map(|(id, _)| *id)
+            .expect("the header kebab");
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(more, AccessibleAction::Click)],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        for label in [
+            "Playlists",
+            "Albums",
+            "Artists",
+            "Podcasts",
+            "Recently played",
+            "By You",
+            "Search Your Library",
+            "Show as grid",
+            "Create a playlist",
+        ] {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.role() == Role::Button && node.label() == Some(label)),
+                "the header menu must offer {label}"
+            );
+        }
+        let albums = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Albums"))
+            .map(|(id, _)| *id)
+            .unwrap();
+        app.actions.clear();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(albums, AccessibleAction::Click)],
+        );
+        // The sidebar only emits actions; the app applies them.
+        let shelf_load = app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::LoadMore(Page::Albums)));
+        assert!(
+            shelf_load,
+            "choosing Albums must ask for the page its button asks for: {:?}",
+            app.actions
+        );
+        // Choosing a shelf closes the menu. The shelf is the last thing this
+        // test changes, so back to Playlists for the menu's By You entry.
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let more = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Library options")
+            })
+            .map(|(id, _)| *id)
+            .unwrap();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(more, AccessibleAction::Click)],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let playlists = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Playlists"))
+            .map(|(id, _)| *id)
+            .unwrap();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(playlists, AccessibleAction::Click)],
+        );
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let more = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Library options")
+            })
+            .map(|(id, _)| *id)
+            .unwrap();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(more, AccessibleAction::Click)],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let by_you = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("By You"))
+            .map(|(id, _)| *id)
+            .unwrap();
+        app.actions.clear();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(by_you, AccessibleAction::Click)],
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::SetLibraryByYou(true))),
+            "the menu toggles By You: {:?}",
+            app.actions
+        );
+        app.backend.shutdown();
+    }
+
+    /// A compact row's kebab opens the menu its right click opens, and the
+    /// kebab stays hidden until the row is pointed at.
+    #[test]
+    fn a_compact_rows_kebab_opens_the_same_menu_as_a_right_click() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("row-kebab");
+        app.settings.sidebar_compact = true;
+        app.settings.liked_songs_pinned = false;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| { node.label() == Some("More options for Sunday morning") }),
+            "the kebab stays out of the way until the row is pointed at"
+        );
+        let row = node_bounds(&tree, "Sunday morning").center();
+        sidebar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(row)]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(row)]);
+        let kebab = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label() == Some("More options for Sunday morning")
+            })
+            .map(|(id, _)| *id)
+            .expect("the row kebab on hover");
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(kebab, AccessibleAction::Click)],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        for label in ["Play", "Shuffle play", "Pin to top"] {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.role() == Role::Button && node.label() == Some(label)),
+                "the kebab's menu must offer {label}"
+            );
+        }
+        let play = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Play"))
+            .map(|(id, _)| *id)
+            .unwrap();
+        app.actions.clear();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(play, AccessibleAction::Click)],
+        );
+        assert!(
+            app.actions.iter().any(|action| matches!(
+                action,
+                Action::PlayContext { uri, .. } if uri == "spotify:playlist:pl2"
+            )),
+            "the kebab's Play plays the row: {:?}",
+            app.actions
+        );
+        // The chip sits on the row it belongs to, so choosing from its menu
+        // must not also open the page underneath it.
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Open(_))),
+            "a click on the kebab must not open the row's page: {:?}",
+            app.actions
+        );
+
+        // The right click still opens the same menu on the same row.
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(row),
+                egui::Event::PointerButton {
+                    pos: row,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: row,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        for label in ["Play", "Pin to top"] {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.role() == Role::Button && node.label() == Some(label)),
+                "the right click must still offer {label}"
+            );
+        }
+        app.backend.shutdown();
+    }
+
+    /// A compact sidebar draws at its own narrow width, sized from one cover
+    /// plus its padding, and never at the wider column the person chose.
+    #[test]
+    fn a_compact_sidebar_draws_narrow_and_keeps_the_chosen_width() {
+        assert_eq!(
+            COMPACT_SIDEBAR_WIDTH,
+            SIDEBAR_MARGIN + LIBRARY_ITEM_PADDING * 2.0 + COMPACT_COVER
+        );
+        let narrowest_named = super::super::SIDEBAR_MIN_WIDTH;
+        let cover_plus_margins = SIDEBAR_MARGIN + LIBRARY_ITEM_PADDING * 2.0 + COMPACT_COVER;
+        assert!(
+            COMPACT_SIDEBAR_WIDTH < narrowest_named,
+            "compact mode must be narrower than the narrowest named sidebar"
+        );
+        // The cover, the padding either side of it and the panel's margin fit
+        // inside the width exactly, so nothing is clipped.
+        assert!(
+            COMPACT_SIDEBAR_WIDTH >= cover_plus_margins,
+            "the covers must fit inside the compact width"
+        );
+    }
+
+    /// Compact mode leaves the person's sidebar width alone: it neither reads
+    /// it for drawing nor writes its own width back over it.
+    #[test]
+    fn compact_mode_neither_uses_nor_overwrites_the_chosen_sidebar_width() {
+        let (ctx, mut app) = accessible_app("compact-width");
+        app.settings.sidebar_width = 420.0;
+        app.settings.sidebar_compact = true;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let drawn = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("sidebar"))
+            .expect("the sidebar panel")
+            .size()
+            .x;
+        assert!(
+            (drawn - COMPACT_SIDEBAR_WIDTH).abs() < 1.0,
+            "compact mode draws at {COMPACT_SIDEBAR_WIDTH}, got {drawn}"
+        );
+        assert_eq!(
+            app.settings.sidebar_width, 420.0,
+            "compact mode must not save its own width over the chosen one"
+        );
+
+        // Turning compact mode off brings the chosen width straight back.
+        app.settings.sidebar_compact = false;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let widened = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("sidebar"))
+            .expect("the sidebar panel")
+            .size()
+            .x;
+        assert!(
+            (widened - 420.0).abs() < 1.0,
+            "the chosen width comes back, got {widened}"
+        );
+        assert_eq!(app.settings.sidebar_width, 420.0);
+        app.backend.shutdown();
+    }
+
+    /// The library search field needs room, so opening it in compact mode
+    /// borrows the person's width and closing it goes back to the narrow one.
+    #[test]
+    fn opening_the_compact_searches_field_widens_the_sidebar_again() {
+        let (ctx, mut app) = accessible_app("compact-search-width");
+        app.settings.sidebar_width = 380.0;
+        app.settings.sidebar_compact = true;
+        let width = |ctx: &egui::Context| {
+            egui::containers::panel::PanelState::load(ctx, egui::Id::new("sidebar"))
+                .expect("the sidebar panel")
+                .size()
+                .x
+        };
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        assert!((width(&ctx) - COMPACT_SIDEBAR_WIDTH).abs() < 1.0);
+
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-show-search"), true));
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            (width(&ctx) - 380.0).abs() < 1.0,
+            "the field borrows the chosen width, got {}",
+            width(&ctx)
+        );
+
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-show-search"), false));
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            (width(&ctx) - COMPACT_SIDEBAR_WIDTH).abs() < 1.0,
+            "closing the field returns to the narrow width, got {}",
+            width(&ctx)
+        );
+        assert_eq!(app.settings.sidebar_width, 380.0);
+        app.backend.shutdown();
+    }
+
+    /// Compact nav rows are their icons alone, spanning the narrow sidebar,
+    /// and keep their accessible name and their active marking.
+    #[test]
+    fn compact_nav_rows_keep_their_names_and_mark_the_current_page() {
+        use egui::accesskit::{Role, Toggled};
+        let (ctx, mut app) = accessible_app("compact-nav");
+        app.settings.sidebar_compact = true;
+        app.open(crate::model::Page::Home);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (painted, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        for name in ["Home", "Search"] {
+            assert!(
+                !painted.iter().any(|(text, _)| text == name),
+                "compact nav rows draw no {name} label"
+            );
+            let bounds = node_bounds(&tree, name);
+            assert!(
+                (bounds.width() - (COMPACT_SIDEBAR_WIDTH - SIDEBAR_MARGIN)).abs() < 2.0,
+                "{name} spans the compact sidebar, got {}",
+                bounds.width()
+            );
+        }
+        let toggled = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(name))
+                .and_then(|(_, n)| n.toggled())
+        };
+        assert_eq!(
+            toggled(&tree, "Home"),
+            Some(Toggled::True),
+            "the current page's nav row stays marked"
+        );
+        assert_ne!(
+            toggled(&tree, "Search"),
+            Some(Toggled::True),
+            "the row for another page is not marked"
+        );
+
+        // The named sidebar still draws the labels.
+        app.settings.sidebar_compact = false;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (painted, _) = sidebar_frame(&ctx, &mut app, vec![]);
+        for name in ["Home", "Search"] {
+            assert!(
+                painted.iter().any(|(text, _)| text == name),
+                "the named sidebar keeps its {name} label"
+            );
+        }
         app.backend.shutdown();
     }
 }

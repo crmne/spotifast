@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "Pausar {name}"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "Orden personalizado local"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Orden personalizado de Spotify"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "Opciones de la biblioteca"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -169,6 +175,12 @@ msgstr "Ordenar por reproducido recientemente"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "Reproducir"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "Más opciones para {name}"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1760,8 +1772,8 @@ msgstr ""
 "reproductor."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "Muestra los nombres sin carátulas en la barra lateral."
+msgid "Show covers without names in the sidebar."
+msgstr "Mostrar las portadas sin nombres en la barra lateral."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4857,3 +4869,4 @@ msgstr "Sin pérdida"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Reducir movimiento de la letra"
+

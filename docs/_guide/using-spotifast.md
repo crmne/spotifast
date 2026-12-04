@@ -223,8 +223,13 @@ stay until the new list arrives.
 
 Double-click a playlist, Liked Songs, album, artist, or podcast row in the
 Library sidebar to start playing it. A single click still opens the row's page.
-Pointing at a row's cover art also shows a play button, but only when the
-sidebar is not in compact mode.
+Pointing at a row's cover art also shows a play button.
+
+With **Compact library sidebar** on in **Settings > Appearance**, each row is
+just its cover, so more of the library fits on screen. Pointing at a row shows
+its **…** button, which opens the same menu as a right click on the row. The
+shelf buttons, the sort control and the rest of the library controls move into
+the **…** menu at the top of the sidebar.
 
 ## Playing a song from search
 

@@ -19,12 +19,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr ""
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -65,6 +67,10 @@ msgstr ""
 
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
+msgstr ""
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
 msgstr ""
 
 #: src/ui/sidebar.rs:805
@@ -171,6 +177,12 @@ msgstr ""
 #: src/ui/artist.rs:544 src/ui/collection.rs:373 src/ui/new_releases.rs:117
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
+msgstr ""
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
 msgstr ""
 
 #: src/ui/sidebar.rs:2081
@@ -1706,7 +1718,7 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr ""
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
+msgid "Show covers without names in the sidebar."
 msgstr ""
 
 #: src/ui/settings.rs:1270
@@ -4151,3 +4163,4 @@ msgstr ""
 #: src/ui/soloist.rs:1006
 msgid "Lossless"
 msgstr ""
+
