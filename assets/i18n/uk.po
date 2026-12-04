@@ -17,12 +17,14 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n % 10 == 1 && n % 100 != 11 ? 0 : n % 10 "
 ">= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 1 : 2);\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "Призупинити {name}"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -64,6 +66,10 @@ msgstr "Власний локальний порядок"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Власний порядок Spotify"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "Параметри бібліотеки"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -161,6 +167,14 @@ msgstr "Тут поки нічого немає."
 msgid "No matches."
 msgstr "Нічого не знайдено."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Розгорнути папку"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Згорнути папку"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Сортувати за нещодавно прослуханими"
@@ -170,6 +184,12 @@ msgstr "Сортувати за нещодавно прослуханими"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "Відтворити"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "Інші параметри для {name}"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1779,8 +1799,8 @@ msgstr ""
 "Використовувати колір поточної обкладинки на сторінках і панелі плеєра."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "Показувати назви без обкладинок на бічній панелі."
+msgid "Show covers without names in the sidebar."
+msgstr "Показувати обкладинки без назв у бічній панелі."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4887,3 +4907,4 @@ msgstr "Без втрат"
 
 #~ msgid "Spotify does not let apps remove one queued song."
 #~ msgstr "Spotify не дозволяє застосункам видаляти з черги окрему пісню."
+
