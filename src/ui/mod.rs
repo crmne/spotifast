@@ -16,6 +16,7 @@ pub mod new_releases;
 pub mod player_bar;
 mod prerelease;
 pub mod queue;
+mod quick_search;
 pub mod radio;
 pub mod search;
 pub mod settings;

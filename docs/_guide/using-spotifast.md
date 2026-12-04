@@ -232,6 +232,15 @@ A song picked from the search results plays on its own, and, with Autoplay on,
 Spotify continues with songs it suggests after it, as in the Spotify apps. The other results are
 not queued after it.
 
+## Quick search
+
+`Ctrl+K` (`Cmd+K` on macOS) opens a search box over the page you are on.
+Type, choose a song with `↑` and `↓`, and press `Enter` or click it to play it.
+`Esc` or a click outside closes the box. It lists the first eight songs of the
+same search the top bar runs, so the query and results stay in the search
+field and in Recent searches. The song plays on its own, as one picked from the
+search results does.
+
 ## Opening a Spotify link
 
 Paste a link to a song, album, artist, playlist or podcast into the search box
@@ -329,6 +338,7 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | `V` | Full screen lyrics: MilkDrop or the cover's art behind the words |
 | `N` / `P` | Full screen lyrics: next or previous MilkDrop preset |
 | `Ctrl+F` or `/` | Search |
+| `Ctrl+K` | Quick search: find a song and play it |
 | `Ctrl+B` | Show or hide the sidebar |
 | `Alt+←` / `Alt+→` | Back or forward |
 | `Page Up` / `Page Down` | Scroll the main page one page |
