@@ -16,6 +16,7 @@ pub(super) const SIDEBAR_SHORTCUT: &str = platform_shortcut("Ctrl+B", "Cmd+B");
 pub(super) const QUIT_SHORTCUT: &str = platform_shortcut("Ctrl+Q", "Cmd+Q");
 pub(super) const WINAMP_SHORTCUT: &str = platform_shortcut("Ctrl+M", "Cmd+Shift+M");
 pub(super) const MILKDROP_SHORTCUT: &str = platform_shortcut("Ctrl+Shift+K", "Cmd+Shift+K");
+pub(super) const PALETTE_SHORTCUT: &str = platform_shortcut("Ctrl+K", "Cmd+K");
 
 pub fn handle(app: &mut App, ctx: &egui::Context) {
     if app.soloist_view() != crate::app::SoloistView::App {
@@ -113,6 +114,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             Modifiers::COMMAND,
             Key::Slash,
             Action::ShowDialog(Dialog::Shortcuts),
+        );
+        // The command palette opens over any page; its own row actions close
+        // it like any dialog. Opening it while it is already open asks for it
+        // again rather than stacking a second.
+        key(
+            Modifiers::COMMAND,
+            Key::K,
+            Action::ShowDialog(Dialog::Palette),
         );
         // In a text field these keys move the caret: Ctrl or Alt by a word,
         // Cmd to the end of the line, Up and Down to the end of the text.
@@ -358,6 +367,7 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             keys(SIDEBAR_SHORTCUT),
             gettext(locale, "Show or hide the sidebar"),
         ),
+        (keys(PALETTE_SHORTCUT), gettext(locale, "Go to anything")),
         (keys("Alt+←  /  Alt+→"), gettext(locale, "Back or forward")),
         (
             keys("Page Up  /  Page Down"),
