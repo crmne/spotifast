@@ -9,9 +9,14 @@ can search this page for them.
 
 ## Spotify refused the audio key {#audio-key}
 
-You may see this banner when you press play:
+You may see this banner when you press play, or as a playlist moves on to
+its next song:
 
 > **Spotify won't let this computer play this song right now.**
+>
+> Spotify refused the key that unlocks the audio. Spotifast can't fix that,
+> but it sometimes clears up on its own. You can still play on your phone or
+> another Spotify device.
 
 Or you may find lines like these in the log:
 
@@ -27,8 +32,10 @@ Spotify sends music to your computer locked. To play a song, the player has
 to ask Spotify for that song's key and use it to unlock the audio. Spotifast's
 built-in player uses [librespot](https://github.com/librespot-org/librespot),
 and librespot asks for a key every time a song starts. Here, Spotify said no.
-Your sign-in works and your library looks normal, but without the key there
-is nothing to turn into sound.
+Spotifast asks again after 3, 5 and 10 seconds before it shows the banner,
+and the song you picked stays on screen while it waits. Your sign-in works
+and your library looks normal, but without the key there is nothing to turn
+into sound.
 
 This comes from Spotify, not from your computer. Other apps built on
 librespot run into it too.
@@ -42,8 +49,7 @@ summed up in
 
 - **Newer accounts, refused every time.** If your Spotify username is a long
   string of random letters and numbers that Spotify made up for you, Spotify
-  may refuse every key. Nothing in Spotifast or librespot can change that
-  today.
+  may refuse every key. The built-in player cannot change that today.
 - **Older accounts, refused in bursts.** Some older accounts play fine for a
   long time, then get a run of refusals. It looks like Spotify limits how fast
   keys can be asked for. It clears up after a while, so trying again later
