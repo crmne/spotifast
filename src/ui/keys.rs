@@ -15,6 +15,7 @@ pub(super) const fn platform_shortcut<'a>(ctrl: &'a str, cmd: &'a str) -> &'a st
 pub(super) const SIDEBAR_SHORTCUT: &str = platform_shortcut("Ctrl+B", "Cmd+B");
 pub(super) const QUIT_SHORTCUT: &str = platform_shortcut("Ctrl+Q", "Cmd+Q");
 pub(super) const WINAMP_SHORTCUT: &str = platform_shortcut("Ctrl+M", "Cmd+Shift+M");
+pub(super) const QUICK_SEARCH_SHORTCUT: &str = platform_shortcut("Ctrl+K", "Cmd+K");
 pub(super) const MILKDROP_SHORTCUT: &str = platform_shortcut("Ctrl+Shift+K", "Cmd+Shift+K");
 
 pub fn handle(app: &mut App, ctx: &egui::Context) {
@@ -108,6 +109,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             Modifiers::COMMAND | Modifiers::SHIFT,
             Key::K,
             Action::ToggleWinampMilkdrop,
+        );
+        key(
+            Modifiers::COMMAND,
+            Key::K,
+            Action::ShowDialog(Dialog::QuickSearch),
         );
         key(
             Modifiers::COMMAND,
@@ -355,6 +361,10 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             gettext(locale, "Search"),
         ),
         (
+            keys(QUICK_SEARCH_SHORTCUT),
+            gettext(locale, "Quick search: play a song"),
+        ),
+        (
             keys(SIDEBAR_SHORTCUT),
             gettext(locale, "Show or hide the sidebar"),
         ),
@@ -558,6 +568,15 @@ mod tests {
         let mut space = press(Key::Space, Modifiers::NONE);
         space.push(egui::Event::Text(" ".into()));
         assert_eq!(frame(&mut app, &mut text, space), "[]");
+        assert_eq!(text, "find this song ");
+
+        // Quick search opens from a field, as Ctrl+F does, and the field
+        // keeps its text.
+        caret_at(4);
+        assert_eq!(
+            frame(&mut app, &mut text, press(Key::K, command)),
+            format!("{:?}", [Action::ShowDialog(Dialog::QuickSearch)])
+        );
         assert_eq!(text, "find this song ");
 
         // With nothing being typed into, the shortcuts are the app's again.
@@ -826,6 +845,16 @@ mod tests {
             press(&mut app, Key::F, command),
             format!("{:?}", [Action::FocusSearch]),
             "the search shortcut is not taken by plain F"
+        );
+        assert_eq!(
+            press(&mut app, Key::K, shift),
+            format!("{:?}", [Action::ToggleWinampMilkdrop]),
+            "the MilkDrop shortcut is not taken by quick search"
+        );
+        assert_eq!(
+            press(&mut app, Key::K, command),
+            format!("{:?}", [Action::ShowDialog(Dialog::QuickSearch)]),
+            "the quick search shortcut opens quick search"
         );
         assert_eq!(
             press(&mut app, Key::F, Modifiers::NONE),
