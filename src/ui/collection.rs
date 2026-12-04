@@ -1550,7 +1550,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         let app = &mut *self.app;
         // A song that cannot play fades in every cell, as in the song lists.
         let opacity = ui.opacity();
-        if look.unavailable {
+        if widgets::row_faded(&track_row, &look) {
             ui.multiply_opacity(widgets::UNAVAILABLE_ROW_OPACITY);
         }
         match cell.key {

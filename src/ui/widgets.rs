@@ -1719,6 +1719,23 @@ fn cell_child(ui: &mut Ui, rect: Rect, id: Option<egui::Id>) -> Ui {
     })
 }
 
+/// Spotify can omit track details without reporting whether the song plays.
+fn incomplete_playlist_track(context: &RowContext, item: &PlayableItem) -> bool {
+    let playlist = matches!(
+        context,
+        RowContext::Context { uri, .. } | RowContext::View { context_uri: uri, .. }
+            if uri.starts_with("spotify:playlist:")
+    );
+    playlist
+        && matches!(item, PlayableItem::Track(track)
+            if !track.is_local
+                && track.uri.starts_with("spotify:track:")
+                && track.is_playable.is_none()
+                && (track.name.trim().is_empty()
+                    || track.duration_ms == 0
+                    || track.artists.iter().all(|artist| artist.name.trim().is_empty())))
+}
+
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
@@ -1772,7 +1789,7 @@ fn track_row_contents(
     // cover, album and dates but loses its title, so dimming the title alone
     // left the row looking playable.
     let opacity = ui.opacity();
-    if look.unavailable {
+    if row_faded(&row, &look) {
         ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
     }
     let mut x = rect.left() + 8.0;
@@ -1883,6 +1900,12 @@ pub(crate) struct RowLook {
     pub pending: bool,
     pub playing: bool,
     pub hovered: bool,
+}
+
+/// Whether a song row fades in every cell: its song cannot play, or a
+/// playlist left out the details that would say whether it can.
+pub(crate) fn row_faded(row: &TrackRow<'_>, look: &RowLook) -> bool {
+    look.unavailable || incomplete_playlist_track(row.context, row.item)
 }
 
 /// What a song row at `rect`, sensing with `response`, shows about playback.
@@ -4774,6 +4797,67 @@ mod tests {
         }
     }
 
+    #[test]
+    fn missing_playlist_metadata_only_fades_unknown_catalogue_tracks() {
+        let playlist = RowContext::Context {
+            uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
+        let view = RowContext::View {
+            uris: Default::default(),
+            context_uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
+        let complete = Track {
+            uri: "spotify:track:song".into(),
+            name: "Song".into(),
+            duration_ms: 180_000,
+            artists: vec![ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!incomplete_playlist_track(
+            &playlist,
+            &PlayableItem::Track(complete.clone())
+        ));
+        for missing in [
+            Track {
+                name: " ".into(),
+                ..complete.clone()
+            },
+            Track {
+                artists: vec![ArtistRef::default()],
+                ..complete.clone()
+            },
+            Track {
+                duration_ms: 0,
+                ..complete.clone()
+            },
+        ] {
+            let item = PlayableItem::Track(missing.clone());
+            assert!(incomplete_playlist_track(&playlist, &item));
+            assert!(incomplete_playlist_track(&view, &item));
+            assert!(!incomplete_playlist_track(&RowContext::Queue, &item));
+            assert!(row_playable(&item));
+            assert!(!incomplete_playlist_track(
+                &playlist,
+                &PlayableItem::Track(Track {
+                    is_playable: Some(true),
+                    ..missing.clone()
+                })
+            ));
+            assert!(!incomplete_playlist_track(
+                &playlist,
+                &PlayableItem::Track(Track {
+                    is_local: true,
+                    ..missing
+                })
+            ));
+        }
+    }
+
     /// A removed song keeps its cover, album and dates but has no title, so
     /// every cell of a row that cannot play fades, not only the title.
     #[test]
@@ -4802,7 +4886,10 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         theme::apply(&ctx, &app.palette);
-        let context = RowContext::Queue;
+        let context = RowContext::Context {
+            uri: "spotify:playlist:followed".into(),
+            editable_playlist: None,
+        };
         // The strongest alpha each piece of text is drawn with.
         let mut strengths = |item: &PlayableItem| {
             let mut draw = || {
@@ -4872,6 +4959,11 @@ mod tests {
         };
         let shown = strengths(&song(None));
         let faded = strengths(&song(Some(false)));
+        let mut incomplete = song(None);
+        if let PlayableItem::Track(track) = &mut incomplete {
+            track.duration_ms = 0;
+        }
+        let incomplete = strengths(&incomplete);
         for text in ["1", "Gone", "Someone", "WOW", "3:20"] {
             let (Some(&before), Some(&after)) = (shown.get(text), faded.get(text)) else {
                 panic!("{text} is drawn in both rows: {shown:?} {faded:?}");
@@ -4880,6 +4972,9 @@ mod tests {
                 f32::from(after) <= f32::from(before) * UNAVAILABLE_ROW_OPACITY + 1.0,
                 "{text} fades with its row: {before} -> {after}"
             );
+            if text != "3:20" {
+                assert_eq!(incomplete.get(text), Some(&after));
+            }
         }
         assert!(app.actions.is_empty());
     }
