@@ -4,7 +4,7 @@
 
 use egui::{Align2, CornerRadius, Frame, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
-use crate::api::models::Track;
+use crate::api::models::{PlayableItem, Track};
 use crate::app::App;
 use crate::i18n::gettext;
 use crate::model::{Action, Loadable};
@@ -55,8 +55,10 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     });
     let last_row = songs.len().saturating_sub(1);
     chosen = (chosen + down).saturating_sub(up).min(last_row);
+    let mut moved = down + up > 0;
 
-    let mut play = enter.then_some(chosen).filter(|_| !songs.is_empty());
+    let mut play = None;
+    let mut rows_drawn = false;
     let width = (ctx.content_rect().width() - 48.0).clamp(240.0, 560.0);
     let frame = Frame::new()
         .fill(palette.overlay)
@@ -103,6 +105,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 app.search.typed_at = Some(std::time::Instant::now());
                 chosen = 0;
+                moved = true;
             }
             if app.search.query.trim().is_empty() {
                 return;
@@ -121,13 +124,35 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 return;
             }
+            // At a large zoom the rows can outgrow the window; they scroll
+            // within it, keeping the chosen one in view.
+            let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - 36.0;
             let art = app.backend.art();
-            for (index, track) in songs.iter().enumerate() {
-                if song_row(ui, &palette, art, track, index == chosen).clicked() {
-                    play = Some(index);
-                }
-            }
+            crate::autoscroll::show(
+                ui,
+                egui::ScrollArea::vertical()
+                    .max_height(room.max(ROW_HEIGHT))
+                    .auto_shrink([false, true]),
+                egui::Vec2b::new(false, true),
+                |ui| {
+                    for (index, track) in songs.iter().enumerate() {
+                        let row = song_row(ui, &palette, art, track, index == chosen);
+                        if index == chosen && moved {
+                            row.scroll_to_me(None);
+                        }
+                        if row.clicked() {
+                            play = Some(index);
+                        }
+                    }
+                },
+            );
+            rows_drawn = true;
         });
+    // Enter plays the row highlighted once the field has had its say, and
+    // only when rows are shown: an emptied query hides the old results.
+    if enter && rows_drawn {
+        play = play.or(Some(chosen));
+    }
     ctx.data_mut(|data| data.insert_temp(chosen_id, (frame_nr, chosen)));
     app.dialog_rect = Some(response.response.rect);
     if let Some(track) = play.and_then(|index| songs.get(index)) {
@@ -143,14 +168,14 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The first songs of the latest search results.
+/// The first songs of the latest search results that can play here.
 fn songs(app: &App) -> Vec<Track> {
     match &app.search.results {
         Loadable::Loaded(results) => results
             .tracks
             .iter()
             .flat_map(|page| page.items.iter())
-            .filter(|track| !track.uri.is_empty())
+            .filter(|track| app.row_playable(&PlayableItem::Track((*track).clone())))
             .take(ROWS)
             .cloned()
             .collect(),
@@ -269,10 +294,19 @@ mod tests {
 
     /// Draws the box for one frame and returns the actions it asked for.
     fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) -> String {
+        frame_height(ctx, app, events, 800.0)
+    }
+
+    fn frame_height(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        height: f32,
+    ) -> String {
         app.actions.clear();
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, height))),
                 events,
                 ..Default::default()
             },
@@ -375,6 +409,69 @@ mod tests {
         assert_eq!(
             frame(&ctx, &mut app, press(egui::Key::Escape)),
             format!("{:?}", [Action::CloseDialog])
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn enter_plays_nothing_once_the_query_is_emptied() {
+        let ctx = egui::Context::default();
+        let mut app = app("emptied");
+        frame(&ctx, &mut app, vec![]);
+        // The old results stay loaded until the pause ends, but no row shows.
+        app.search.query.clear();
+        assert_eq!(frame(&ctx, &mut app, press(egui::Key::Enter)), "[]");
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn enter_with_typing_plays_the_row_it_highlights() {
+        let ctx = egui::Context::default();
+        let mut app = app("type-enter");
+        let first = songs(&app)[0].uri.clone();
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, press(egui::Key::ArrowDown));
+        // Typing starts the choice again at the top, in the same frame.
+        let mut events = vec![egui::Event::Text("k".into())];
+        events.extend(press(egui::Key::Enter));
+        let actions = frame(&ctx, &mut app, events);
+        assert!(
+            actions.contains(&format!("{first:?}")),
+            "Enter plays the highlighted first song: {actions}"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn songs_that_cannot_play_are_left_out() {
+        let mut app = app("unplayable");
+        let Loadable::Loaded(results) = &mut app.search.results else {
+            panic!("the demo search has results");
+        };
+        let tracks = &mut results.tracks.as_mut().expect("songs").items;
+        tracks[0].is_playable = Some(false);
+        let (gone, next) = (tracks[0].uri.clone(), tracks[1].uri.clone());
+        let listed: Vec<String> = songs(&app).into_iter().map(|track| track.uri).collect();
+        assert!(!listed.contains(&gone));
+        assert_eq!(listed[0], next);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_rows_scroll_inside_the_window_at_a_large_zoom() {
+        let ctx = egui::Context::default();
+        let mut app = app("zoom");
+        // The shortest window, 520 pixels, is 400 points at 130%. The rows
+        // scroll there rather than run past the bottom edge, where Down
+        // could choose a song nobody can see.
+        let height = 400.0;
+        for _ in 0..3 {
+            frame_height(&ctx, &mut app, vec![], height);
+        }
+        let rect = app.dialog_rect.expect("the box was drawn");
+        assert!(
+            rect.top() >= 0.0 && rect.bottom() <= height,
+            "{rect:?} leaves a window {height} points tall"
         );
         app.backend.shutdown();
     }
