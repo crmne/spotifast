@@ -168,6 +168,18 @@ fn heading(locale: Locale, kind: Kind) -> Option<Cow<'static, str>> {
     }
 }
 
+/// Whether the row at `index` opens a group and so is drawn under a heading,
+/// with air above that heading. The drawing loop and [`rows_height`] both ask
+/// this, so the panel is exactly as tall as the rows it draws.
+fn starts_group(rows: &[Row], index: usize) -> bool {
+    let Some(row) = rows.get(index) else {
+        return false;
+    };
+    // The search row is the only kind without a heading, and it is always
+    // alone at the end, so its presence is the whole question.
+    row.kind != Kind::SearchFor && (index == 0 || rows[index - 1].kind != row.kind)
+}
+
 /// Moves the highlighted row by `step`, wrapping at either end. A list with no
 /// rows keeps the highlight where it was.
 fn moved(selected: usize, count: usize, step: i32) -> usize {
@@ -198,10 +210,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if state.selected >= rows.len() {
         state.selected = 0;
     }
-    // Read before drawing, so the highlight moves and Enter runs in the frame
-    // the key was pressed, and so the field does not also move its caret on Up
-    // and Down or end its edit on Enter.
-    let mut chosen = keys(ctx, &mut state, &rows);
+    // Up and Down are read before drawing, so the highlight moves in the frame
+    // the key was pressed and the field does not also move its caret. Enter is
+    // only noted here: what it runs is settled after the field has taken this
+    // frame's text and the rows have been rebuilt from it, so a character or a
+    // paste that arrives with Enter searches what was just typed.
+    let entered = keys(ctx, &mut state, &rows);
+    // A pointer that is merely resting over a row must not take the highlight
+    // back from the keyboard, so only a pointer that moved this frame does.
+    let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
     let palette = app.palette;
     let locale = app.locale;
     let frame = super::widgets::menu_frame(&palette)
@@ -235,7 +252,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let scroll = std::mem::replace(&mut state.scroll, false);
             let mut clicked = None;
             let mut hovered = None;
-            let mut last_kind = None;
             let heading_h = heading_height(ui);
             let height = rows_height(&rows, heading_h).min(rows_room(ctx));
             let area = egui::ScrollArea::vertical()
@@ -248,16 +264,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     crate::autoscroll::show(ui, area, egui::Vec2b::new(false, true), |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (index, row) in rows.iter().enumerate() {
-                            if last_kind != Some(row.kind)
+                            // The same question `rows_height` asked, so the
+                            // drawing and the panel's height cannot disagree.
+                            if starts_group(&rows, index)
                                 && let Some(title) = heading(locale, row.kind)
                             {
                                 ui.add_space(HEADING_SPACE);
                                 heading_line(ui, &palette, &title, heading_h);
                                 ui.add_space(2.0);
                             }
-                            last_kind = Some(row.kind);
                             let painted = row_button(ui, &palette, row, index == state.selected);
-                            if painted.hovered() {
+                            if painted.hovered() && pointer_moved {
                                 hovered = Some(index);
                             }
                             if painted.clicked() {
@@ -279,11 +296,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             clicked
                 .and_then(|index| rows.get(index))
                 .map(|row| row.action.clone())
-        })
-        .inner;
-    chosen = chosen.or(response);
+        });
+    let chosen = response.inner.clone();
+    // Enter runs what the list has settled on now the field has taken this
+    // frame's text. The rows drawn above are the ones from before that text,
+    // so they are rebuilt here: a character or a paste that lands in the same
+    // frame as Enter searches what was just typed, not what came before it.
+    let chosen = chosen.or_else(|| {
+        let rows = matching(app, &state.query);
+        entered
+            .then(|| rows.get(state.selected.min(rows.len().saturating_sub(1))))
+            .flatten()
+            .map(|row| row.action.clone())
+    });
     if let Some(action) = chosen {
         run(app, action);
+        return;
+    }
+    // Esc, and a click on the dimmed page, close the palette the same way the
+    // other dialogs close: through the modal's own answer.
+    if response.should_close() {
+        app.actions.push(Action::CloseDialog);
         return;
     }
     ctx.data_mut(|data| data.insert_temp(state_id(), state));
@@ -291,7 +324,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
 /// Reads Up, Down and Enter while the palette is open, returning the action of
 /// the row Enter ran.
-fn keys(ctx: &egui::Context, state: &mut State, rows: &[Row]) -> Option<Action> {
+fn keys(ctx: &egui::Context, state: &mut State, rows: &[Row]) -> bool {
     let (mut step, mut run_row) = (0, false);
     ctx.input_mut(|input| {
         if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
@@ -309,9 +342,6 @@ fn keys(ctx: &egui::Context, state: &mut State, rows: &[Row]) -> Option<Action> 
         }
     }
     run_row
-        .then(|| rows.get(state.selected))
-        .flatten()
-        .map(|row| row.action.clone())
 }
 
 /// Closes the palette and then does what the row said, in that order: the
@@ -483,15 +513,10 @@ fn rows_room(ctx: &egui::Context) -> f32 {
 /// empty tail.
 fn rows_height(rows: &[Row], heading_height: f32) -> f32 {
     let mut height = 0.0;
-    let mut last_kind = None;
-    for row in rows {
-        if last_kind != Some(row.kind) {
-            if row.kind != Kind::GoTo {
-                height += HEADING_SPACE;
-            }
-            height += heading_height + 2.0;
+    for index in 0..rows.len() {
+        if starts_group(rows, index) {
+            height += HEADING_SPACE + heading_height + 2.0;
         }
-        last_kind = Some(row.kind);
         height += ROW_HEIGHT;
     }
     height
@@ -711,6 +736,18 @@ mod tests {
     /// Draws frames of the whole window with the palette open, so its keys,
     /// its field and the rows meet as they do in the app.
     fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) -> Vec<String> {
+        painted(ctx, app, events)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
+    }
+
+    /// Where each painted line of text was drawn, in screen points.
+    fn painted(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
         app.actions.clear();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -725,9 +762,12 @@ mod tests {
         );
         output.textures_delta.clear();
         let mut found = Vec::new();
-        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<String>) {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, egui::Rect)>) {
             match shape {
-                egui::epaint::Shape::Text(text) => found.push(text.galley.job.text.clone()),
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.job.text.clone(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
                 egui::epaint::Shape::Vec(shapes) => {
                     shapes.iter().for_each(|shape| texts(shape, found));
                 }
@@ -902,6 +942,198 @@ mod tests {
                 .query,
             "berlin",
             "the open palette keeps what is typed"
+        );
+        app.backend.shutdown();
+    }
+
+    /// #1: a pointer resting over a row must not take the highlight back from
+    /// the keyboard.
+    #[test]
+    fn a_parked_pointer_does_not_override_the_keyboard() {
+        let (ctx, mut app) = window("palette-parked-pointer");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        // Park the pointer over the first row and leave it there.
+        let rows = painted(&ctx, &mut app, Vec::new());
+        let home = rows
+            .iter()
+            .find(|(text, _)| text == "Home")
+            .map(|(_, rect)| rect.center())
+            .expect("the first row is drawn");
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(home)]);
+        frame(&ctx, &mut app, Vec::new());
+        let state = || {
+            ctx.data(|data| data.get_temp::<State>(state_id()))
+                .expect("the palette keeps its state")
+        };
+        assert_eq!(state().selected, 0, "the parked pointer sits on row 0");
+
+        // Three Down presses with the pointer still parked over row 0: the
+        // highlight moves to row 3, and Enter runs row 3, not row 0.
+        for _ in 0..3 {
+            frame(&ctx, &mut app, key(egui::Key::ArrowDown));
+            frame(&ctx, &mut app, Vec::new());
+        }
+        assert_eq!(
+            state().selected,
+            3,
+            "a still pointer must not drag the highlight back to row 0"
+        );
+        let expected = matching(&app, "").get(3).map(|row| row.action.clone());
+        frame(&ctx, &mut app, key(egui::Key::Enter));
+        assert_eq!(
+            app.page(),
+            &Page::Settings,
+            "Enter runs row 3, which is Settings: {:?}",
+            expected
+        );
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    /// #2: Enter must run the text that arrives with it, not the text from
+    /// before.
+    #[test]
+    fn enter_runs_the_text_that_arrives_in_the_same_frame() {
+        let (ctx, mut app) = window("palette-enter-text");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        // One frame carrying both a text event and Enter.
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::Text("zzzz".into()),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        assert_eq!(
+            app.search.query, "zzzz",
+            "the search runs the text that arrived with Enter, not the empty field before it"
+        );
+        assert_eq!(app.page(), &Page::Search);
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    /// #3: the immersive branch draws the same overlays as the ordinary
+    /// window, from one function, so the palette cannot be missing from full
+    /// screen MilkDrop. The branch itself needs MilkDrop, which this build
+    /// leaves out, so what is checked is the call inside it.
+    #[test]
+    fn the_palette_is_drawn_where_the_immersive_branch_cannot_skip_it() {
+        let source = include_str!("mod.rs");
+        let immersive = source
+            .find("    if app.immersive() {")
+            .expect("ui::show has an immersive branch");
+        let branch = &source[immersive..];
+        let branch_end = branch
+            .find("\n    if titlebar_spans_window")
+            .expect("the immersive branch ends before the ordinary window");
+        assert!(
+            branch[..branch_end].contains("        modals(app, ctx);"),
+            "the immersive branch draws the shared overlays before it returns"
+        );
+        // And the shared function really does draw the palette, once.
+        assert_eq!(
+            source.matches("    palette::show(app, ctx);\n").count(),
+            1,
+            "the palette is drawn from exactly one place"
+        );
+        assert_eq!(
+            source.matches("    dialogs::show(app, ctx);\n").count(),
+            1,
+            "and so is the dialog"
+        );
+    }
+
+    /// #4: one palette means one dimmed backdrop, not the ordinary dialog's
+    /// empty frame underneath it as well.
+    #[test]
+    fn the_palettes_modal_is_the_only_one_drawn() {
+        let (ctx, mut app) = window("palette-one-modal");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        // egui records every area it drew. The ordinary dialog builds its
+        // modal under `egui::Id::new("dialog")`, and the palette under its own
+        // id, so exactly one of the two may be among them.
+        let dialog_area = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("dialog"));
+        let palette_area = egui::LayerId::new(egui::Order::Foreground, state_id());
+        let (dialog_drawn, palette_drawn) = ctx.memory(|memory| {
+            (
+                memory.areas().visible_last_frame(&dialog_area),
+                memory.areas().visible_last_frame(&palette_area),
+            )
+        });
+        assert!(
+            palette_drawn,
+            "the palette's own modal is the one that drew"
+        );
+        assert!(
+            !dialog_drawn,
+            "the ordinary dialog's modal must not be drawn for the palette"
+        );
+        // Esc still closes it, so the palette's own modal carries the close.
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    /// #5: the panel's height counts the same headings the drawing loop draws.
+    #[test]
+    fn the_height_counts_exactly_the_headings_that_are_drawn() {
+        let mut app = app("heights");
+        let heading = 17.0;
+        // Only the search row: no heading, so one row and nothing more.
+        let search = matching(&app, "zzzz");
+        assert_eq!(search.len(), 1);
+        assert_eq!(rows_height(&search, heading), ROW_HEIGHT);
+        // One Go to row plus the search row: the Go to heading, then two rows.
+        let mut mixed = vec![Row {
+            kind: Kind::GoTo,
+            label: "Home".into(),
+            shown: "Home".into(),
+            action: Action::Open(Page::Home),
+        }];
+        mixed.extend(search.iter().cloned());
+        assert_eq!(
+            rows_height(&mixed, heading),
+            HEADING_SPACE + heading + 2.0 + ROW_HEIGHT + ROW_HEIGHT,
+            "Go to does take the air above its heading, and the search row takes none"
+        );
+        // An unfiltered list: three headings, each with its air.
+        let all = matching(&app, "");
+        let headings = all
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| starts_group(&all, *index))
+            .count();
+        assert_eq!(headings, 3, "Go to, Your playlists and Recent searches");
+        assert_eq!(
+            rows_height(&all, heading),
+            all.len() as f32 * ROW_HEIGHT + headings as f32 * (HEADING_SPACE + heading + 2.0)
         );
         app.backend.shutdown();
     }
