@@ -15,6 +15,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         cover_art(app, ctx, url, shown.as_deref(), title);
         return;
     }
+    // The palette draws its own modal, in `super::palette`. An ordinary
+    // dialog's frame here would put a second dimmed backdrop and an empty
+    // panel underneath it.
+    if matches!(dialog, Dialog::Palette) {
+        return;
+    }
     let palette = app.palette;
     let locale = app.locale;
     let frame = Frame::new()
@@ -40,8 +46,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             match dialog {
                 // Drawn by cover_art above.
                 Dialog::CoverArt { .. } => {}
-                // Drawn by `super::palette`, over the page but under no
-                // ordinary dialog's frame.
+                // Unreachable: returned early above. `super::palette` draws it.
                 Dialog::Palette => {}
                 Dialog::PersonalAppIntro => {
                     theme::text(ui, gettext(locale, "Register Spotifast with Spotify"), theme::bold(20.0), palette.text);
