@@ -1,6 +1,6 @@
 //! The left panel: navigation and Your Library.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -638,7 +638,62 @@ fn holiday_branches(ui: &egui::Ui, panel: Rect) {
         include_bytes!("../../assets/holiday/branches.png"),
     )
     .paint_at(ui, rect);
+    // The bulbs glow, each at its own pace.
+    let time = ui.input(|input| input.time) as f32;
+    let painter = ui.painter();
+    for (index, (x, y, size)) in BULBS.iter().enumerate() {
+        let shine = 0.6 + 0.4 * (time * 1.5 + index as f32 * 2.3).sin();
+        let centre = rect.min + vec2(x * rect.width(), y * rect.height());
+        let reach = rect.width() * (0.05 + 0.05 * size);
+        for (scale, alpha) in [(1.0, 0.10), (0.6, 0.16), (0.3, 0.3)] {
+            painter.circle_filled(
+                centre,
+                reach * scale,
+                Color32::from_rgba_unmultiplied(255, 205, 90, (alpha * shine * 255.0) as u8),
+            );
+        }
+    }
+    if ui.input(|input| input.focused) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(66));
+    }
 }
+
+/// Where the bulbs are in the branches picture, as shares of its width and
+/// height, with how big each one is.
+const BULBS: [(f32, f32, f32); 31] = [
+    (0.818, 0.018, 0.76),
+    (0.313, 0.044, 0.85),
+    (0.469, 0.052, 0.21),
+    (0.660, 0.067, 0.70),
+    (0.761, 0.071, 0.71),
+    (0.199, 0.096, 0.61),
+    (0.966, 0.114, 0.29),
+    (0.412, 0.121, 0.72),
+    (0.315, 0.147, 0.39),
+    (0.645, 0.208, 0.33),
+    (0.107, 0.225, 0.49),
+    (0.990, 0.238, 0.54),
+    (0.186, 0.246, 0.73),
+    (0.895, 0.311, 0.53),
+    (0.955, 0.351, 1.00),
+    (0.677, 0.381, 1.00),
+    (0.798, 0.481, 0.82),
+    (0.902, 0.553, 0.25),
+    (0.860, 0.644, 0.76),
+    (0.856, 0.664, 0.34),
+    (0.785, 0.699, 0.21),
+    (0.725, 0.706, 0.27),
+    (0.764, 0.715, 1.00),
+    (0.990, 0.737, 0.47),
+    (0.925, 0.774, 0.55),
+    (0.942, 0.822, 0.47),
+    (0.792, 0.901, 0.47),
+    (0.934, 0.928, 0.32),
+    (0.713, 0.939, 0.83),
+    (0.592, 0.952, 0.57),
+    (0.875, 0.967, 0.56),
+];
 
 fn expanded_art_rect(ui: &egui::Ui) -> Rect {
     let side = expanded_art_side(ui);
