@@ -1030,9 +1030,13 @@ mod tests {
     /// window, from one function, so the palette cannot be missing from full
     /// screen MilkDrop. The branch itself needs MilkDrop, which this build
     /// leaves out, so what is checked is the call inside it.
+    ///
+    /// The source is split into lines before matching, because a Windows
+    /// checkout writes these files with CRLF line endings and a pattern
+    /// containing `\n` would match nothing there.
     #[test]
     fn the_palette_is_drawn_where_the_immersive_branch_cannot_skip_it() {
-        let source = include_str!("mod.rs");
+        let source = include_str!("mod.rs").replace("\r\n", "\n");
         let immersive = source
             .find("    if app.immersive() {")
             .expect("ui::show has an immersive branch");
