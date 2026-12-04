@@ -4389,7 +4389,7 @@ msgstr "Без втрат"
 
 #: src/ui/keys.rs:365
 msgid "Quick search: play a song"
-msgstr ""
+msgstr "Швидкий пошук: відтворити пісню"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Інакше оновлення встановиться під час наступного запуску Spotifast."
