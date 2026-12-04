@@ -668,7 +668,7 @@ fn glow_dot(painter: &egui::Painter, centre: egui::Pos2, radius: f32, strength: 
         for side in 0..SIDES {
             let angle = side as f32 / SIDES as f32 * std::f32::consts::TAU;
             mesh.colored_vertex(
-                centre + vec2(angle.cos(), angle.sin()) * radius * reach,
+                centre + vec2(angle.cos(), angle.sin()) * radius * *reach,
                 colour(*share),
             );
         }
