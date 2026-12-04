@@ -206,16 +206,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if first && let Some(query) = take_demo_query() {
         state.query = query;
     }
-    let rows = matching(app, &state.query);
-    if state.selected >= rows.len() {
+    // The rows are built once, below, after the field has taken this frame's
+    // text. Only their count is needed here, to keep the highlight inside the
+    // list the keys are about to move through.
+    let shown_before = matching(app, &state.query).len();
+    if state.selected >= shown_before {
         state.selected = 0;
     }
     // Up and Down are read before drawing, so the highlight moves in the frame
     // the key was pressed and the field does not also move its caret. Enter is
-    // only noted here: what it runs is settled after the field has taken this
-    // frame's text and the rows have been rebuilt from it, so a character or a
-    // paste that arrives with Enter searches what was just typed.
-    let entered = keys(ctx, &mut state, &rows);
+    // only noted here: what it runs is settled from the rows the field's own
+    // text produces, so a character or a paste that arrives with Enter
+    // searches what was just typed.
+    let entered = keys(ctx, &mut state, shown_before);
     // A pointer that is merely resting over a row must not take the highlight
     // back from the keyboard, so only a pointer that moved this frame does.
     let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
@@ -231,10 +234,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         } else {
             80
         }))
-        .show(ctx, |ui| -> Option<Action> {
+        .show(ctx, |ui| -> (Vec<Row>, Option<Action>) {
             ui.set_width((ctx.content_rect().width() - 80.0).clamp(260.0, 520.0));
             let field = field(ui, &palette, locale, &mut state.query, first);
-            if field.changed() {
+            // The one list this frame draws, measures and runs. It is built
+            // here, after the field has taken the text, so a row's index always
+            // belongs to the list it is drawn in: a pointer move onto a row of
+            // the longer list from before this frame cannot leave an index
+            // behind that means a different row now.
+            let rows = matching(app, &state.query);
+            if field.changed() || state.selected >= rows.len() {
                 // A new query starts again at the first row that matches it.
                 state.selected = 0;
                 state.scroll = true;
@@ -247,7 +256,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     theme::regular(13.5),
                     palette.secondary,
                 );
-                return None;
+                return (Vec::new(), None);
             }
             let scroll = std::mem::replace(&mut state.scroll, false);
             let mut clicked = None;
@@ -274,6 +283,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 ui.add_space(2.0);
                             }
                             let painted = row_button(ui, &palette, row, index == state.selected);
+                            // The index is the row's place in the list drawn
+                            // above, which is this frame's filtered list.
                             if painted.hovered() && pointer_moved {
                                 hovered = Some(index);
                             }
@@ -293,19 +304,22 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 state.selected = index;
                 state.scroll = true;
             }
-            clicked
+            // The list and the clicked row both leave the closure, so what
+            // Enter runs is the list that was actually drawn.
+            let clicked = clicked
                 .and_then(|index| rows.get(index))
-                .map(|row| row.action.clone())
+                .map(|row| row.action.clone());
+            (rows, clicked)
         });
-    let chosen = response.inner.clone();
-    // Enter runs what the list has settled on now the field has taken this
-    // frame's text. The rows drawn above are the ones from before that text,
-    // so they are rebuilt here: a character or a paste that lands in the same
-    // frame as Enter searches what was just typed, not what came before it.
-    let chosen = chosen.or_else(|| {
-        let rows = matching(app, &state.query);
+    // Enter runs the row the list settled on: the same filtered rows the
+    // frame drew, with the highlight already moved by the keys, the field's
+    // text and a pointer that moved. It is not clamped into the list, so an
+    // index that belonged to a list from before this frame cannot resolve to a
+    // different row now.
+    let (rows_run, clicked) = response.inner.clone();
+    let chosen = clicked.or_else(|| {
         entered
-            .then(|| rows.get(state.selected.min(rows.len().saturating_sub(1))))
+            .then(|| rows_run.get(state.selected))
             .flatten()
             .map(|row| row.action.clone())
     });
@@ -324,7 +338,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
 /// Reads Up, Down and Enter while the palette is open, returning the action of
 /// the row Enter ran.
-fn keys(ctx: &egui::Context, state: &mut State, rows: &[Row]) -> bool {
+fn keys(ctx: &egui::Context, state: &mut State, shown: usize) -> bool {
     let (mut step, mut run_row) = (0, false);
     ctx.input_mut(|input| {
         if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
@@ -334,8 +348,8 @@ fn keys(ctx: &egui::Context, state: &mut State, rows: &[Row]) -> bool {
         }
         run_row = input.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
     });
-    if step != 0 && !rows.is_empty() {
-        let selected = moved(state.selected, rows.len(), step);
+    if step != 0 && shown > 0 {
+        let selected = moved(state.selected, shown, step);
         if selected != state.selected {
             state.selected = selected;
             state.scroll = true;
@@ -1139,6 +1153,75 @@ mod tests {
             rows_height(&all, heading),
             all.len() as f32 * ROW_HEIGHT + headings as f32 * (HEADING_SPACE + heading + 2.0)
         );
+        app.backend.shutdown();
+    }
+
+    /// CodeRabbit's case: text, pointer movement and Enter in one frame. The
+    /// rows the pointer landed in are the ones from before the text, so their
+    /// index means a different row in the filtered list. Building the list
+    /// once, after the field, keeps the index honest.
+    #[test]
+    fn a_pointer_move_arriving_with_text_cannot_pick_a_stale_row() {
+        let (ctx, mut app) = window("palette-stale-index");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        // Where "Settings" sits in the unfiltered list: index 3, after Home,
+        // Search and Liked Songs. This is the row the pointer is about to move
+        // onto, and index 3 means something else once "night" is typed.
+        let unfiltered = painted(&ctx, &mut app, Vec::new());
+        let settings = unfiltered
+            .iter()
+            .filter(|(text, _)| text == "Settings")
+            .map(|(_, rect)| rect.center())
+            .find(|centre| centre.x > 300.0)
+            .expect("Settings is drawn in the palette");
+        let unfiltered_rows = matching(&app, "");
+        assert_eq!(unfiltered_rows[3].shown, "Settings");
+        let filtered = matching(&app, "night");
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|row| row.shown.as_str())
+                .collect::<Vec<_>>(),
+            ["Late night focus", "Berlin nights"],
+            "the filtered list is two rows, so index 3 is not in it"
+        );
+
+        // The pointer settles over Settings, and the frame that draws it there
+        // is the one that matters. Then the text and Enter arrive in one frame
+        // with the pointer nudged a pixel, so it counts as having moved: the
+        // row under it is Settings, whose index 3 is "Berlin nights" once
+        // "night" is typed.
+        // Park the pointer over Settings and let a frame draw it there.
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(settings)]);
+        frame(&ctx, &mut app, Vec::new());
+        // Nudge it so this frame counts as a move, and send text and Enter.
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::Text("night".into()),
+                egui::Event::PointerMoved(settings + egui::vec2(1.0, 0.0)),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    repeat: false,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        // The highlight stays at index 0, the first row of the filtered list,
+        // so Enter opens "Late night focus". The stale index 3, clamped into
+        // the two-row list, would have opened "Berlin nights" instead.
+        assert_eq!(
+            app.page(),
+            &Page::Playlist("pl1".into()),
+            "Enter ran the row at index 0 of the filtered list, not a stale index"
+        );
+        assert!(app.dialog.is_none());
         app.backend.shutdown();
     }
 
