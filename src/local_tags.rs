@@ -124,21 +124,20 @@ fn restore_lrc_lines(text: &str) -> std::borrow::Cow<'_, str> {
         return text.into();
     }
     let mut lines = String::with_capacity(text.len() + 32);
-    let mut at = 0;
     let mut stamp_end = 0;
-    while let Some(c) = text[at..].chars().next() {
-        if let Some((_, length)) = leading_stamp(&text[at..]) {
+    // A stamp holds no `[`, so each one is looked for only up to the next
+    // bracket: the text is read once however many brackets never close.
+    let mut opens = text.match_indices('[').map(|(at, _)| at).peekable();
+    while let Some(at) = opens.next() {
+        let piece = &text[at..opens.peek().copied().unwrap_or(text.len())];
+        if let Some((_, length)) = leading_stamp(piece) {
             // A stamp right after another one is the same line's next time.
             if at > 0 && at != stamp_end {
                 lines.push('\n');
             }
-            lines.push_str(&text[at..at + length]);
-            at += length;
-            stamp_end = at;
-        } else {
-            lines.push(c);
-            at += c.len_utf8();
+            stamp_end = at + length;
         }
+        lines.push_str(piece);
     }
     lines.into()
 }
@@ -306,6 +305,21 @@ pub(crate) mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A long run of brackets that never close is read once, not again at
+    /// every bracket, and the stamps around it still start their lines.
+    #[test]
+    fn restoring_tag_lines_reads_unclosed_brackets_once() {
+        let brackets = "[".repeat(400_000);
+        let text = format!("[00:01.00]One {brackets}[00:02.00]Two [0[0[00:03.00]Three");
+        let started = std::time::Instant::now();
+        let restored = restore_lrc_lines(&text);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            restored,
+            format!("[00:01.00]One {brackets}\n[00:02.00]Two [0[0\n[00:03.00]Three")
+        );
     }
 
     /// A `.lrc` file saved with a byte order mark keeps its first line,
