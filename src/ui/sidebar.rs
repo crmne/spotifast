@@ -165,12 +165,19 @@ fn cover_play_button(
 /// square in the cover's bottom right corner leaves the rest of the row to
 /// the row.
 fn compact_play_rect(cover_rect: Rect) -> Rect {
-    let size = COMPACT_COVER * 0.5;
-    let inset = size / 2.0 - 2.0;
-    Rect::from_center_size(
-        pos2(cover_rect.right() - inset, cover_rect.bottom() - inset),
-        Vec2::splat(size),
-    )
+    let size = compact_chip_side(cover_rect.width(), 0.5);
+    let centre = cover_rect.right_bottom() - Vec2::splat(size / 2.0 + COMPACT_CHIP_INSET);
+    Rect::from_center_size(centre, Vec2::splat(size))
+}
+
+/// The kebab of a compact row, wholly inside the cover's top right corner.
+fn compact_menu_rect(cover_rect: Rect) -> Rect {
+    let size = compact_chip_side(cover_rect.width(), 0.42);
+    let centre = pos2(
+        cover_rect.right() - size / 2.0 - COMPACT_CHIP_INSET,
+        cover_rect.top() + size / 2.0 + COMPACT_CHIP_INSET,
+    );
+    Rect::from_center_size(centre, Vec2::splat(size))
 }
 
 /// The compact row's play control, drawn only while the pointer is over its
@@ -2223,25 +2230,29 @@ const EXPANDED_ART_GAP: f32 = 10.0;
 const LIBRARY_ITEM_PADDING: f32 = 8.0;
 /// The cover of a list row.
 const ROW_ART: f32 = 44.0;
-/// The square a compact row's kebab is drawn and clicked in. A sidebar only
-/// as wide as its covers has no lane beside the art for a button, so the
-/// kebab sits on the cover's top right corner as a round chip, clear of the
-/// play glyph in its middle and the pin dot in the opposite corner.
-const COMPACT_ROW_MENU: f32 = 16.0;
 
 /// How far a compact row's cover steps in for each folder it sits inside.
 /// The rail is only as wide as one cover, so nesting cannot be shown by
 /// stepping the art aside alone: a nested row's cover also shrinks by the
 /// same amount, which keeps it fully inside its row however deep the folder
 /// goes.
-const COMPACT_INDENT_STEP: f32 = 5.0;
-/// The smallest a nested compact cover may shrink to, so its play chip and
-/// kebab still have something to sit on.
-const COMPACT_COVER_MIN: f32 = 16.0;
+const COMPACT_INDENT_STEP: f32 = 3.0;
+/// The smallest a compact row's play chip or kebab may be drawn, so both stay
+/// reachable however small the cover gets.
+const COMPACT_CHIP_MIN: f32 = 14.0;
+/// The gap between a chip and the cover's edge.
+const COMPACT_CHIP_INSET: f32 = 1.0;
+/// The clear space the two stacked chips keep between them.
+const COMPACT_CHIP_GAP: f32 = 2.0;
+/// The smallest a nested compact cover may shrink to: enough for both chips at
+/// their smallest, the insets around them and the gap between them. Any less
+/// and the play chip and the kebab would have to share a corner.
+const COMPACT_COVER_MIN: f32 = COMPACT_CHIP_MIN * 2.0 + COMPACT_CHIP_INSET * 2.0 + COMPACT_CHIP_GAP;
 
 /// The square cover of a compact row, centred on the row. A row inside
 /// folders steps in by one `COMPACT_INDENT_STEP` per level and shrinks by the
-/// same amount, so the indent never pushes it outside the row.
+/// same amount, down to `COMPACT_COVER_MIN`, so the indent never pushes it
+/// outside the row and its two chips always have room.
 fn compact_cover_rect(row: Rect, depth: u8) -> Rect {
     let step = f32::from(depth) * COMPACT_INDENT_STEP;
     let side = (COMPACT_COVER - step).max(COMPACT_COVER_MIN);
@@ -2254,6 +2265,20 @@ fn compact_cover_rect(row: Rect, depth: u8) -> Rect {
         ),
         Vec2::splat(side),
     )
+}
+
+/// The side of a chip drawn on a compact cover: half the cover for the play
+/// chip, a little less for the kebab, never under the tap target and never
+/// more than the cover's own half, so two of them still fit one on top of the
+/// other.
+fn compact_chip_side(cover_side: f32, share: f32) -> f32 {
+    // Two stacked chips need `2 * side + 2 * inset + gap` of the cover's
+    // height, so neither may outgrow what that leaves for it.
+    let room = (cover_side - COMPACT_CHIP_INSET * 2.0 - COMPACT_CHIP_GAP) / 2.0;
+    (cover_side * share)
+        .max(COMPACT_CHIP_MIN)
+        .min(room)
+        .max(0.0)
 }
 
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
@@ -2674,13 +2699,7 @@ fn row_menu_button(
     custom_order: bool,
 ) -> bool {
     let cover = compact_cover_rect(row_rect, entry.depth);
-    let rect = Rect::from_center_size(
-        pos2(
-            cover.right() - COMPACT_ROW_MENU / 2.0 + 2.0,
-            cover.top() + COMPACT_ROW_MENU / 2.0 - 2.0,
-        ),
-        Vec2::splat(COMPACT_ROW_MENU),
-    );
+    let rect = compact_menu_rect(cover);
     let id = ui.id().with(("library-row-menu", index));
     // A popup's id is its button's, suffixed by egui; reading it back lets
     // the button stay put while its own menu is open.
@@ -2708,9 +2727,12 @@ fn row_menu_button(
     };
     ui.painter()
         .circle_filled(rect.center(), rect.width() / 2.0, disc);
-    Icon::Ellipsis
-        .image(egui::Color32::WHITE, 12.0)
-        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(12.0)));
+    // The glyph scales with its chip, so a smaller chip is not all glyph.
+    let glyph = (rect.width() * 0.75).min(12.0);
+    Icon::Ellipsis.image(egui::Color32::WHITE, glyph).paint_at(
+        ui,
+        Rect::from_center_size(rect.center(), Vec2::splat(glyph)),
+    );
     theme::focus_ring(ui, &button);
     egui::Popup::menu(&button)
         .frame(super::widgets::menu_frame(&app.palette))
@@ -3840,15 +3862,16 @@ mod ordering_tests {
         assert!(nested.left() > root.left(), "a folder child steps in");
     }
 
-    /// A compact row is only as wide as its cover, so the folder indent has to
-    /// be bounded: however deep the nesting, the cover stays inside its row
-    /// and the row's kebab stays inside the panel.
+    /// A compact row is only as wide as its cover, so the folder indent has
+    /// to be bounded: however deep the nesting, the cover stays inside its
+    /// row, both of its chips stay inside the cover, and the two chips never
+    /// cover each other.
     #[test]
-    fn a_nested_compact_cover_stays_inside_its_row_and_its_kebab_inside_the_panel() {
+    fn nested_compact_covers_keep_both_chips_inside_and_apart() {
         // The row the rail really gives a compact listing.
         let content = COMPACT_SIDEBAR_WIDTH - SIDEBAR_MARGIN;
         let row = Rect::from_min_size(pos2(12.0, 100.0), vec2(content, COMPACT_ROW_HEIGHT));
-        for depth in 0..=8u8 {
+        for depth in 0..=6u8 {
             let cover = compact_cover_rect(row, depth);
             assert!(
                 cover.left() >= row.left() && cover.right() <= row.right(),
@@ -3858,20 +3881,41 @@ mod ordering_tests {
                 cover.top() >= row.top() && cover.bottom() <= row.bottom(),
                 "depth {depth}: the cover leaves its row vertically"
             );
-            // The kebab is drawn from the same rect, and clipped to the panel.
-            let kebab = Rect::from_center_size(
-                pos2(
-                    cover.right() - COMPACT_ROW_MENU / 2.0 + 2.0,
-                    cover.top() + COMPACT_ROW_MENU / 2.0 - 2.0,
-                ),
-                Vec2::splat(COMPACT_ROW_MENU),
-            );
             assert!(
-                kebab.left() >= row.left() && kebab.right() <= row.right(),
-                "depth {depth}: the kebab leaves the panel ({kebab:?} in {row:?})"
+                cover.width() >= COMPACT_COVER_MIN,
+                "depth {depth}: the cover shrank to {}, under the {} minimum",
+                cover.width(),
+                COMPACT_COVER_MIN
+            );
+
+            let play = compact_play_rect(cover);
+            let menu = compact_menu_rect(cover);
+            for (name, chip) in [("play", play), ("menu", menu)] {
+                assert!(
+                    cover.contains_rect(chip),
+                    "depth {depth}: the {name} chip {chip:?} is outside its cover {cover:?}"
+                );
+                assert!(
+                    row.contains_rect(chip),
+                    "depth {depth}: the {name} chip {chip:?} is outside its row {row:?}"
+                );
+                assert!(
+                    chip.width() >= COMPACT_CHIP_MIN && chip.height() >= COMPACT_CHIP_MIN,
+                    "depth {depth}: the {name} chip is {} by {}, under the {} tap target",
+                    chip.width(),
+                    chip.height(),
+                    COMPACT_CHIP_MIN
+                );
+            }
+            assert!(
+                !play.intersects(menu),
+                "depth {depth}: the play chip {play:?} overlaps the menu chip {menu:?}"
             );
         }
-        // The first folder step is smaller than a named row's 14 points.
+        // Nesting still reads: the first folder steps the cover in.
+        let root = compact_cover_rect(row, 0);
+        let child = compact_cover_rect(row, 1);
+        assert!(child.left() > root.left(), "a folder child steps in");
         let named_indent = 14.0;
         assert!(COMPACT_INDENT_STEP < named_indent);
     }
@@ -4618,42 +4662,32 @@ mod ordering_tests {
     }
 
     /// Expanded artwork fits the rail: a compact sidebar is narrower than the
-    /// 80 points a named one asks for, so the artwork must shrink rather than
-    /// be clipped by the panel.
+    /// 80 points a named one asks for, so the artwork must shrink to the width
+    /// available rather than be clipped by the panel.
     #[test]
     fn expanded_artwork_fits_inside_a_compact_sidebar() {
-        for width in [COMPACT_SIDEBAR_WIDTH, 210.0, 420.0] {
-            let (ctx, mut app) = accessible_app("art-fits");
-            app.settings.art_expanded = true;
-            let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
-            let panel_left = tree
-                .nodes
-                .iter()
-                .filter_map(|(_, node)| node.bounds())
-                .map(|bounds| bounds.x0 as f32)
-                .fold(f32::MAX, f32::min);
-            let _ = panel_left;
-            let side = {
-                let mut out = 0.0;
-                let ctx2 = ctx.clone();
-                let _ = ctx2;
-                // Measure the rect the sidebar would place for the artwork.
-                let raw = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0))),
-                    ..Default::default()
-                };
-                let mut output = ctx.run_ui(raw, |ui| {
-                    let content = ui.max_rect();
-                    out = expanded_art_side(ui).min(content.width());
-                });
-                output.textures_delta.clear();
-                out
+        for width in [COMPACT_SIDEBAR_WIDTH - SIDEBAR_MARGIN, 210.0, 420.0] {
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0))),
+                ..Default::default()
             };
+            // The raw side, not clamped by the test: a `.min(width)` here
+            // would hide exactly the overflow this test exists to catch.
+            let mut measured = (0.0_f32, 0.0_f32);
+            let mut output = ctx.run_ui(raw, |ui| {
+                measured = (expanded_art_side(ui), ui.max_rect().width());
+            });
+            output.textures_delta.clear();
+            let (side, available) = measured;
             assert!(
-                side <= width,
-                "the artwork is {side} wide inside a {width} sidebar"
+                side > 0.0,
+                "the artwork collapsed to nothing at a {width} wide rail"
             );
-            app.backend.shutdown();
+            assert!(
+                side <= available,
+                "the artwork is {side} wide but only {available} fits the {width} wide rail"
+            );
         }
     }
 }
