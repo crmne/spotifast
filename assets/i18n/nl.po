@@ -3331,6 +3331,11 @@ msgstr "Ctrl+F  of  /"
 msgid "Show or hide the sidebar"
 msgstr "Zijbalk tonen of verbergen"
 
+#. Translators: The hint in the command palette's text field.
+#: src/ui/keys.rs:370 src/ui/palette.rs:386
+msgid "Go to anything"
+msgstr "Ga naar alles"
+
 #: src/ui/keys.rs:361
 msgid "Back or forward"
 msgstr "Terug of vooruit"
@@ -3606,6 +3611,23 @@ msgstr "Maximaliseren"
 #: src/ui/mod.rs:683
 msgid "Restore"
 msgstr "Herstellen"
+
+#: src/ui/palette.rs:149
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Zoeken naar “{query}” in Spotify"
+
+#: src/ui/palette.rs:163
+msgid "Go to"
+msgstr "Ga naar"
+
+#: src/ui/palette.rs:164
+msgid "Your playlists"
+msgstr "Je playlists"
+
+#: src/ui/palette.rs:229
+msgid "Nothing to go to"
+msgstr "Geen bestemmingen"
 
 #: src/ui/prerelease.rs:135
 msgid "Releases"

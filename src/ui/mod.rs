@@ -13,6 +13,7 @@ pub mod library;
 pub mod login;
 mod lyrics;
 pub mod new_releases;
+pub mod palette;
 pub mod player_bar;
 mod prerelease;
 pub mod queue;
@@ -112,6 +113,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
     dialogs::show(app, ctx);
+    palette::show(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);

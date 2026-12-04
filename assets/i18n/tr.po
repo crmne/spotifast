@@ -3327,6 +3327,11 @@ msgstr "Ctrl+F  veya  /"
 msgid "Show or hide the sidebar"
 msgstr "Kenar çubuğunu göster veya gizle"
 
+#. Translators: The hint in the command palette's text field.
+#: src/ui/keys.rs:370 src/ui/palette.rs:386
+msgid "Go to anything"
+msgstr "Herhangi bir yere git"
+
 #: src/ui/keys.rs:361
 msgid "Back or forward"
 msgstr "Geri veya ileri"
@@ -3602,6 +3607,23 @@ msgstr "Ekranı kapla"
 #: src/ui/mod.rs:683
 msgid "Restore"
 msgstr "Önceki boyuta getir"
+
+#: src/ui/palette.rs:149
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Spotify'da “{query}” ara"
+
+#: src/ui/palette.rs:163
+msgid "Go to"
+msgstr "Git"
+
+#: src/ui/palette.rs:164
+msgid "Your playlists"
+msgstr "Çalma listeleriniz"
+
+#: src/ui/palette.rs:229
+msgid "Nothing to go to"
+msgstr "Gidilecek yer yok"
 
 #: src/ui/prerelease.rs:135
 msgid "Releases"

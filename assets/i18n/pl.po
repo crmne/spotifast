@@ -3344,6 +3344,11 @@ msgstr "Ctrl+F  lub  /"
 msgid "Show or hide the sidebar"
 msgstr "Pokaż lub ukryj pasek boczny"
 
+#. Translators: The hint in the command palette's text field.
+#: src/ui/keys.rs:370 src/ui/palette.rs:386
+msgid "Go to anything"
+msgstr "Przejdź do dowolnego miejsca"
+
 #: src/ui/keys.rs:361
 msgid "Back or forward"
 msgstr "Wstecz lub dalej"
@@ -3620,6 +3625,23 @@ msgstr "Maksymalizuj"
 #: src/ui/mod.rs:683
 msgid "Restore"
 msgstr "Przywróć"
+
+#: src/ui/palette.rs:149
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Szukaj „{query}” w Spotify"
+
+#: src/ui/palette.rs:163
+msgid "Go to"
+msgstr "Przejdź do"
+
+#: src/ui/palette.rs:164
+msgid "Your playlists"
+msgstr "Twoje playlisty"
+
+#: src/ui/palette.rs:229
+msgid "Nothing to go to"
+msgstr "Brak miejsc docelowych"
 
 #: src/ui/prerelease.rs:135
 msgid "Releases"
