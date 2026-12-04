@@ -613,13 +613,16 @@ fn holiday_branches(ui: &egui::Ui, panel: Rect) {
     else {
         return;
     };
-    let height = divider - panel.top() - 2.0;
+    // Kept inside the rounded corner, not over its edge.
+    const INSET: f32 = 8.0;
+    let top = panel.top() + INSET;
+    let height = divider - top - 2.0;
     let width = (height * ASPECT).min(panel.width() * 0.6);
     if height < 40.0 {
         return;
     }
     let rect = Rect::from_min_size(
-        pos2(panel.right() - width, panel.top()),
+        pos2(panel.right() - INSET - width, top),
         vec2(width, width / ASPECT),
     );
     if !ui.is_rect_visible(rect) {
