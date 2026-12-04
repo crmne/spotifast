@@ -4205,7 +4205,7 @@ msgstr "无损"
 
 #: src/ui/keys.rs:365
 msgid "Quick search: play a song"
-msgstr ""
+msgstr "快速搜索：播放歌曲"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "否则会在下次启动 Spotifast 时安装。"

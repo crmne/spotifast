@@ -4362,7 +4362,7 @@ msgstr "Kayıpsız"
 
 #: src/ui/keys.rs:365
 msgid "Quick search: play a song"
-msgstr ""
+msgstr "Hızlı arama: şarkı çal"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Aksi halde Spotifast bir sonraki açılışta yüklenir."
