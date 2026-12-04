@@ -222,6 +222,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // A pointer that is merely resting over a row must not take the highlight
     // back from the keyboard, so only a pointer that moved this frame does.
     let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
+    // Where the pointer is this frame, for checking a hover against the row's
+    // own rectangle rather than against the id egui resolved last frame.
+    let pointer_pos = ctx.input(|input| input.pointer.latest_pos());
     let palette = app.palette;
     let locale = app.locale;
     let frame = super::widgets::menu_frame(&palette)
@@ -282,10 +285,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 heading_line(ui, &palette, &title, heading_h);
                                 ui.add_space(2.0);
                             }
-                            let painted = row_button(ui, &palette, row, index == state.selected);
-                            // The index is the row's place in the list drawn
-                            // above, which is this frame's filtered list.
-                            if painted.hovered() && pointer_moved {
+                            let (painted, rect) =
+                                row_button(ui, &palette, row, index == state.selected);
+                            // Three things must hold before the pointer takes
+                            // the highlight: it moved this frame, egui calls
+                            // the row hovered, and the pointer is inside the
+                            // rectangle this row was just drawn in. The last
+                            // is not redundant: `hovered()` comes from the
+                            // previous frame's rectangles by id, so after a
+                            // filter shortens the list a row's id can be
+                            // hovered while it is drawn somewhere else.
+                            if pointer_chooses(pointer_moved, painted.hovered(), rect, pointer_pos)
+                            {
                                 hovered = Some(index);
                             }
                             if painted.clicked() {
@@ -461,8 +472,16 @@ fn heading_line(ui: &mut egui::Ui, palette: &Palette, title: &str, height: f32) 
 }
 
 /// One row, with a tinted band and an accent bar while it is the highlighted
-/// one.
-fn row_button(ui: &mut egui::Ui, palette: &Palette, row: &Row, selected: bool) -> egui::Response {
+/// one. The rectangle it drew in comes back with the response: `hovered()` is
+/// answered from the previous frame's rectangles by widget id, so a caller
+/// that means "the pointer is over this row now" has to check this frame's
+/// rect itself.
+fn row_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    row: &Row,
+    selected: bool,
+) -> (egui::Response, egui::Rect) {
     let galley = crate::bidi::layout(
         ui.painter(),
         &row.shown,
@@ -509,7 +528,24 @@ fn row_button(ui: &mut egui::Ui, palette: &Palette, row: &Row, selected: bool) -
         ui.painter().galley(pos, galley, palette.text);
     }
     theme::focus_ring(ui, &response);
-    response
+    (response, rect)
+}
+
+/// Whether the pointer, rather than the keyboard, chooses this row.
+///
+/// All three must hold. It moved this frame, so a pointer merely resting over
+/// a row cannot take the highlight back after Up or Down. egui calls it
+/// hovered. And the pointer is inside the rectangle the row was drawn in this
+/// frame, which is the part `hovered()` cannot answer: that comes from the
+/// previous frame's rectangles by widget id, so after a filter shortens the
+/// list an id can still be hovered while its row is drawn somewhere else.
+fn pointer_chooses(
+    moved: bool,
+    hovered: bool,
+    rect: egui::Rect,
+    pointer: Option<egui::Pos2>,
+) -> bool {
+    moved && hovered && pointer.is_some_and(|pos| rect.contains(pos))
 }
 
 /// The most room the rows may take: 60 percent of the window, and never more
@@ -1222,6 +1258,85 @@ mod tests {
             "Enter ran the row at index 0 of the filtered list, not a stale index"
         );
         assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    /// CodeRabbit's stale-hover case, as the decision itself sees it. egui
+    /// answers `hovered()` from the previous frame's rectangles by widget id,
+    /// so a row whose id survives a filter can report itself hovered on a
+    /// frame where it is drawn somewhere else. The rectangle check is what
+    /// refuses that, and it also refuses a pointer that is over no row.
+    #[test]
+    fn a_hover_from_a_previous_frame_cannot_select_a_row_it_is_not_over() {
+        let row = egui::Rect::from_min_size(egui::pos2(380.0, 440.0), egui::vec2(520.0, 30.0));
+        // A stale id, hovered by egui, with the pointer outside the row's
+        // current rectangle (below it, where the row used to be drawn before
+        // the list shortened).
+        let below = egui::pos2(row.center().x, row.bottom() + 24.0);
+        assert!(
+            !pointer_chooses(true, true, row, Some(below)),
+            "a stale hover must not be adopted from outside the row"
+        );
+        // A pointer that did not move cannot take the highlight either, even
+        // when it is inside the row: that is the keyboard's frame.
+        assert!(
+            !pointer_chooses(false, true, row, Some(row.center())),
+            "a resting pointer must not override the keyboard"
+        );
+        // The pointer really over the row, and moving, does choose it.
+        assert!(
+            pointer_chooses(true, true, row, Some(row.center())),
+            "a pointer over the row chooses it"
+        );
+        // No pointer at all never chooses anything.
+        assert!(!pointer_chooses(true, true, row, None));
+        // And a row egui does not call hovered is not chosen, however the
+        // pointer sits: the rect alone is not enough.
+        assert!(!pointer_chooses(true, false, row, Some(row.center())));
+    }
+
+    /// The same guard end to end in the window: a pointer resting where a row
+    /// used to be does not take the highlight after a filter shortens the
+    /// list, and Enter runs the first row of the filtered list. This pins the
+    /// behaviour; the rectangle check above is what pins the mechanism, since
+    /// in the window the moved guard already refuses a resting pointer before
+    /// the rectangle is consulted.
+    #[test]
+    fn a_resting_pointer_never_takes_the_highlight_after_a_filter() {
+        let (ctx, mut app) = window("palette-stale-hover-window");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        // Rest the pointer on the palette's row 1, "Search".
+        let rows = painted(&ctx, &mut app, Vec::new());
+        let search = rows
+            .iter()
+            .filter(|(text, _)| text == "Search")
+            .map(|(_, rect)| rect.center())
+            .find(|centre| centre.x > 300.0)
+            .expect("Search is drawn in the palette");
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(search)]);
+        frame(&ctx, &mut app, Vec::new());
+        let state = || {
+            ctx.data(|data| data.get_temp::<State>(state_id()))
+                .expect("the palette keeps its state")
+        };
+        // Filter to a shorter list with the pointer left where it was.
+        frame(&ctx, &mut app, vec![egui::Event::Text("night".into())]);
+        frame(&ctx, &mut app, Vec::new());
+        frame(&ctx, &mut app, Vec::new());
+        assert_eq!(
+            state().selected,
+            0,
+            "the highlight stays on the first row of the filtered list"
+        );
+        frame(&ctx, &mut app, key(egui::Key::Enter));
+        assert_eq!(
+            app.page(),
+            &Page::Playlist("pl1".into()),
+            "Enter runs the highlighted row, not one the pointer is no longer over"
+        );
         app.backend.shutdown();
     }
 
