@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "{name}を一時停止"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "ローカルのカスタム順"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Spotifyのカスタム順"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "ライブラリのオプション"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -160,6 +166,14 @@ msgstr "まだ何もありません。"
 msgid "No matches."
 msgstr "一致する項目はありません。"
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "フォルダを展開"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "フォルダを折りたたむ"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "最近再生した順に並べ替え"
@@ -169,6 +183,12 @@ msgstr "最近再生した順に並べ替え"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "再生"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "{name} のその他のオプション"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1738,8 +1758,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "現在のカバーの色をページとプレイヤーバーに使います。"
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "サイドバーにカバーなしで名前を表示します。"
+msgid "Show covers without names in the sidebar."
+msgstr "サイドバーにカバーのみを表示します。"
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4823,3 +4843,4 @@ msgstr "ロスレス"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "歌詞の動きを減らす"
+

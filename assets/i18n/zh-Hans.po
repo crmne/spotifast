@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "暂停 {name}"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "本地自定义顺序"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Spotify 自定义顺序"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "音乐库选项"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -160,6 +166,14 @@ msgstr "这里还没有内容。"
 msgid "No matches."
 msgstr "没有匹配项。"
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "展开文件夹"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "折叠文件夹"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "按最近播放排序"
@@ -169,6 +183,12 @@ msgstr "按最近播放排序"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "播放"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "{name} 的更多选项"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1699,8 +1719,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "在页面和播放栏中使用当前封面的颜色。"
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "在侧边栏中只显示名称，不显示封面。"
+msgid "Show covers without names in the sidebar."
+msgstr "在侧边栏中显示封面而不显示名称。"
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4637,3 +4657,4 @@ msgstr "无损"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "减少歌词动画"
+

@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "{name} duraklat"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "Yerel özel sıralama"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Spotify özel sıralaması"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "Kitaplık seçenekleri"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -160,6 +166,14 @@ msgstr "Burada henüz bir şey yok."
 msgid "No matches."
 msgstr "Eşleşme bulunamadı."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Klasörü genişlet"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Klasörü daralt"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Son çalınanlara göre sırala"
@@ -169,6 +183,12 @@ msgstr "Son çalınanlara göre sırala"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "Çal"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "{name} için diğer seçenekler"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1751,8 +1771,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "Sayfalarda ve çalar çubuğunda mevcut kapağın rengini kullanır."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "Kenar çubuğunda adları kapaksız gösterir."
+msgid "Show covers without names in the sidebar."
+msgstr "Kenar çubuğunda adlar olmadan kapakları göster."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4828,3 +4848,4 @@ msgstr "Kayıpsız"
 #~ msgid "Spotify does not let apps remove one queued song."
 #~ msgstr ""
 #~ "Spotify uygulamaların sıradan tek bir şarkıyı kaldırmasına izin vermiyor."
+

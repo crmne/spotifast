@@ -1263,7 +1263,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         RowText::new(
             sidebar_compact.clone(),
-            gettext(locale, "Show names without covers in the sidebar."),
+            gettext(locale, "Show covers without names in the sidebar."),
         ),
         RowText::new(
             tracklist_compact.clone(),
