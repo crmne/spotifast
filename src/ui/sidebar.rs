@@ -589,7 +589,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if app.settings.holiday_decor {
-        holiday_branches(ui, response.response.rect);
+        // The panel's rect takes in the gap around its plate; the plate is
+        // what the branches hang from.
+        let gap = super::gap(app);
+        let plate = Rect::from_min_max(
+            response.response.rect.min + vec2(f32::from(gap.left), f32::from(gap.top)),
+            response.response.rect.max - vec2(f32::from(gap.right), f32::from(gap.bottom)),
+        );
+        holiday_branches(ui, plate);
     }
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
@@ -613,16 +620,14 @@ fn holiday_branches(ui: &egui::Ui, panel: Rect) {
     else {
         return;
     };
-    // Kept inside the rounded corner, not over its edge.
-    const INSET: f32 = 8.0;
-    let top = panel.top() + INSET;
+    let top = panel.top();
     let height = divider - top - 2.0;
     let width = (height * ASPECT).min(panel.width() * 0.6);
     if height < 40.0 {
         return;
     }
     let rect = Rect::from_min_size(
-        pos2(panel.right() - INSET - width, top),
+        pos2(panel.right() - width, top),
         vec2(width, width / ASPECT),
     );
     if !ui.is_rect_visible(rect) {
