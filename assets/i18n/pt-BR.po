@@ -166,6 +166,14 @@ msgstr "Nada por aqui ainda."
 msgid "No matches."
 msgstr "Nenhum resultado."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Expandir a pasta"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Recolher a pasta"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Ordenar por reproduzidos recentemente"

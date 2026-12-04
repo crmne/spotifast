@@ -166,6 +166,14 @@ msgstr "아직 아무것도 없습니다."
 msgid "No matches."
 msgstr "일치하는 항목이 없습니다."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "폴더 펼치기"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "폴더 접기"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "최근 재생순으로 정렬"

@@ -166,6 +166,14 @@ msgstr "Todavía no hay nada."
 msgid "No matches."
 msgstr "Sin coincidencias."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Expandir la carpeta"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Contraer la carpeta"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Ordenar por reproducido recientemente"

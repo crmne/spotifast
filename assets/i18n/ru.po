@@ -167,6 +167,14 @@ msgstr "Здесь пока ничего нет."
 msgid "No matches."
 msgstr "Ничего не найдено."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Раскрыть папку"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Свернуть папку"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Сортировать по недавно прослушанным"

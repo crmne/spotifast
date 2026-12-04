@@ -166,6 +166,14 @@ msgstr "Burada henüz bir şey yok."
 msgid "No matches."
 msgstr "Eşleşme bulunamadı."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Klasörü genişlet"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Klasörü daralt"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Son çalınanlara göre sırala"

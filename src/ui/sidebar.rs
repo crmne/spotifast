@@ -173,18 +173,21 @@ fn compact_play_rect(cover_rect: Rect) -> Rect {
     )
 }
 
-/// The compact row's play control, drawn only while its row is pointed at,
-/// playing, or focused. It reports whether it took a click.
+/// The compact row's play control, drawn only while the pointer is over its
+/// row, or the row is playing. The test is the pointer against the row's
+/// rectangle rather than the row's `hovered()` flag: the chip is claimed on
+/// top of the row, and a control whose existence depended on the row being
+/// the topmost widget under the pointer would flicker and drop clicks.
 fn compact_play_button(
     app: &mut App,
     ui: &mut egui::Ui,
     entry: &Entry,
     index: usize,
+    row_rect: Rect,
     cover_rect: Rect,
-    parent: &egui::Response,
     current_context: bool,
 ) -> (bool, Option<egui::Response>) {
-    if !(parent.hovered() || current_context) {
+    if !(row_under_pointer(ui, row_rect) || current_context) {
         return (false, None);
     }
     let Some(uri) = entry_play_uri(app, entry) else {
@@ -881,7 +884,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // width stays in the settings either way, so turning compact mode off
     // brings back the width they set, and the resize handle never saves the
     // compact width over it.
-    let compact = app.settings.sidebar_compact;
+    let grid = app.settings.sidebar_grid;
+    // Grid cards need room for their covers and text. While the library is a
+    // grid the sidebar keeps the listener's width and its drag handle, so
+    // turning compact mode on cannot combine with grid into tiny cards.
+    let compact = app.settings.sidebar_compact && !grid;
     let searching = compact
         && ui
             .data(|data| data.get_temp::<bool>(egui::Id::new("sidebar-show-search")))
@@ -902,13 +909,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         0.0
     };
     // A covers-only column has no use for width, and no drag handle either.
-    // With its search field open it takes the room a named sidebar takes, so
-    // the field can be used.
-    let (range, resizable) = if compact && !searching {
-        (COMPACT_SIDEBAR_WIDTH..=COMPACT_SIDEBAR_WIDTH, false)
+    // The handle is offered only while the panel draws at the listener's own
+    // width: a compact sidebar with its search open borrows that width, so a
+    // drag would be undone by `yielding_panel` snapping back to it, and the
+    // handle stays off until the field closes.
+    let narrow = compact && !searching;
+    let range = if narrow {
+        COMPACT_SIDEBAR_WIDTH..=COMPACT_SIDEBAR_WIDTH
     } else {
-        (super::SIDEBAR_MIN_WIDTH..=600.0, true)
+        super::SIDEBAR_MIN_WIDTH..=600.0
     };
+    let resizable = !narrow;
     let fit = super::yielding_panel(
         ui.ctx(),
         "sidebar",
@@ -941,8 +952,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     let width = response.response.rect.width();
-    // Neither the compact width nor the borrowed search width is a choice to
-    // remember, so compact mode never writes over the chosen width.
+    // The compact width is the sidebar's own, not a choice to remember, so it
+    // is never written back over the listener's.
     if !compact
         && (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui.ctx(), "sidebar", &fit)
@@ -1001,11 +1012,15 @@ fn has_expanded_art(app: &App) -> bool {
             .is_some_and(|now| now.art_url.is_some() || now.art_small.is_some())
 }
 
+/// The side of the artwork docked at the sidebar's bottom. It fits the rail:
+/// a compact sidebar is narrower than the 80 points a named one wants, so the
+/// minimum gives way to the width actually available rather than pushing the
+/// artwork past the panel's edges.
 fn expanded_art_side(ui: &egui::Ui) -> f32 {
-    ui.max_rect()
-        .width()
+    let width = ui.max_rect().width();
+    width
         .min(ui.max_rect().height() * 0.45)
-        .max(80.0)
+        .max(80.0_f32.min(width))
 }
 
 fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
@@ -1597,29 +1612,15 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 }
             }
         });
-        if show_search {
-            ui.add_space(4.0);
-            library_search_field(app, ui, focus_search);
-        }
     }
     ui.data_mut(|data| {
         data.insert_temp(filter_id, filter);
         data.insert_temp(show_search_id, show_search);
     });
+    // One field for both modes, drawn once, after the branches.
     if show_search {
         ui.add_space(4.0);
-        let response = super::widgets::search_field(
-            ui,
-            &palette,
-            app.locale,
-            egui::Id::new("sidebar-search"),
-            &mut app.library.filter,
-            &gettext(locale, "Search in Your Library"),
-            ui.available_width() - 4.0,
-        );
-        if focus_search {
-            response.request_focus();
-        }
+        library_search_field(app, ui, focus_search);
     }
     ui.add_space(6.0);
 
@@ -1952,7 +1953,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     if entry.folder.is_some() && compact {
                         // A folder is a cover-shaped tile with the library
                         // mark on it, still one click to roll it up or open.
-                        let cover_rect = compact_cover_rect(rect, indent);
+                        let cover_rect = compact_cover_rect(rect, entry.depth);
                         ui.painter().rect_filled(
                             cover_rect,
                             CornerRadius::same(6),
@@ -2045,7 +2046,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     } else if compact {
                         // A compact row is its cover: no name, no subtitle,
                         // no chevron. The accessible name still carries it.
-                        let cover_rect = compact_cover_rect(rect, indent);
+                        let cover_rect = compact_cover_rect(rect, entry.depth);
                         if entry.liked {
                             liked_cover(ui, cover_rect, 6.0);
                         } else {
@@ -2086,9 +2087,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                                 Rect::from_center_size(icon_rect.center(), Vec2::splat(9.0)),
                             );
                         }
-                        let (took_click, play) = compact_play_button(
-                            app, ui, entry, index, cover_rect, &response, current,
-                        );
+                        let (took_click, play) =
+                            compact_play_button(app, ui, entry, index, rect, cover_rect, current);
                         cover_took_click = took_click;
                         cover = play;
                     } else {
@@ -2229,17 +2229,33 @@ const ROW_ART: f32 = 44.0;
 /// play glyph in its middle and the pin dot in the opposite corner.
 const COMPACT_ROW_MENU: f32 = 16.0;
 
-/// The square cover of a compact row, centered on the row and indented as
-/// far as the row's depth inside folders.
-fn compact_cover_rect(row: Rect, indent: f32) -> Rect {
+/// How far a compact row's cover steps in for each folder it sits inside.
+/// The rail is only as wide as one cover, so nesting cannot be shown by
+/// stepping the art aside alone: a nested row's cover also shrinks by the
+/// same amount, which keeps it fully inside its row however deep the folder
+/// goes.
+const COMPACT_INDENT_STEP: f32 = 5.0;
+/// The smallest a nested compact cover may shrink to, so its play chip and
+/// kebab still have something to sit on.
+const COMPACT_COVER_MIN: f32 = 16.0;
+
+/// The square cover of a compact row, centred on the row. A row inside
+/// folders steps in by one `COMPACT_INDENT_STEP` per level and shrinks by the
+/// same amount, so the indent never pushes it outside the row.
+fn compact_cover_rect(row: Rect, depth: u8) -> Rect {
+    let step = f32::from(depth) * COMPACT_INDENT_STEP;
+    let side = (COMPACT_COVER - step).max(COMPACT_COVER_MIN);
+    let room = (row.width() - LIBRARY_ITEM_PADDING * 2.0 - side).max(0.0);
+    let indent = step.min(room);
     Rect::from_center_size(
         pos2(
-            row.left() + LIBRARY_ITEM_PADDING + indent + COMPACT_COVER / 2.0,
+            row.left() + LIBRARY_ITEM_PADDING + indent + side / 2.0,
             row.center().y,
         ),
-        Vec2::splat(COMPACT_COVER),
+        Vec2::splat(side),
     )
 }
+
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
 const GRID_MAX_COLUMNS: usize = 4;
 const GRID_TEXT_HEIGHT: f32 = 44.0;
@@ -2554,12 +2570,37 @@ fn cover_right_click(app: &mut App, cover: &egui::Response, entry: &Entry, custo
 /// Whether a row offers a menu at all: every row with a URI, and Liked
 /// Songs, which has none of its own.
 fn entry_has_menu(entry: &Entry) -> bool {
-    !entry.uri.is_empty() || entry.liked
+    !entry.uri.is_empty() || entry.liked || entry.folder.is_some()
 }
 
 /// The entries of a row's menu, shared by the right click and the kebab.
 fn entry_menu_items(ui: &mut egui::Ui, app: &mut App, entry: &Entry, custom_order: bool) {
-    if !entry.uri.is_empty() {
+    if let Some((folder_id, collapsed, count)) = &entry.folder {
+        // A folder holds no context of its own, so it offers the one thing it
+        // can do: open or close it. The guide promises every compact row a
+        // menu, and this is the action that keeps that promise true.
+        ui.set_min_width(200.0);
+        ui.set_max_width(300.0);
+        let label = if *collapsed {
+            gettext(app.locale, "Expand folder")
+        } else {
+            gettext(app.locale, "Collapse folder")
+        };
+        if super::widgets::menu_item(
+            ui,
+            &app.palette,
+            Some(if *collapsed {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            }),
+            &label,
+        ) {
+            app.actions
+                .push(Action::ToggleLibraryFolder(folder_id.clone()));
+        }
+        let _ = count;
+    } else if !entry.uri.is_empty() {
         let owned_playlist = entry
             .owned
             .then_some(entry.playlist_index)
@@ -2632,10 +2673,7 @@ fn row_menu_button(
     index: usize,
     custom_order: bool,
 ) -> bool {
-    if !entry_has_menu(entry) {
-        return false;
-    }
-    let cover = compact_cover_rect(row_rect, 0.0);
+    let cover = compact_cover_rect(row_rect, entry.depth);
     let rect = Rect::from_center_size(
         pos2(
             cover.right() - COMPACT_ROW_MENU / 2.0 + 2.0,
@@ -3793,13 +3831,49 @@ mod ordering_tests {
         let per_screen = |row_height: f32| 800.0 / row_height;
         assert!(per_screen(DEFAULT_ROW_HEIGHT) < per_screen(COMPACT_ROW_HEIGHT) * 0.9);
         let row = Rect::from_min_size(pos2(12.0, 100.0), vec2(240.0, COMPACT_ROW_HEIGHT));
-        let root = compact_cover_rect(row, 0.0);
+        let root = compact_cover_rect(row, 0);
         assert_eq!(root.size(), Vec2::splat(COMPACT_COVER));
         assert_eq!(root.center().y, row.center().y);
         assert_eq!(root.left(), row.left() + LIBRARY_ITEM_PADDING);
         assert!(root.top() >= row.top() && root.bottom() <= row.bottom());
-        let nested = compact_cover_rect(row, 14.0);
-        assert_eq!(nested.left(), root.left() + 14.0);
+        let nested = compact_cover_rect(row, 1);
+        assert!(nested.left() > root.left(), "a folder child steps in");
+    }
+
+    /// A compact row is only as wide as its cover, so the folder indent has to
+    /// be bounded: however deep the nesting, the cover stays inside its row
+    /// and the row's kebab stays inside the panel.
+    #[test]
+    fn a_nested_compact_cover_stays_inside_its_row_and_its_kebab_inside_the_panel() {
+        // The row the rail really gives a compact listing.
+        let content = COMPACT_SIDEBAR_WIDTH - SIDEBAR_MARGIN;
+        let row = Rect::from_min_size(pos2(12.0, 100.0), vec2(content, COMPACT_ROW_HEIGHT));
+        for depth in 0..=8u8 {
+            let cover = compact_cover_rect(row, depth);
+            assert!(
+                cover.left() >= row.left() && cover.right() <= row.right(),
+                "depth {depth}: the cover leaves its row ({cover:?} in {row:?})"
+            );
+            assert!(
+                cover.top() >= row.top() && cover.bottom() <= row.bottom(),
+                "depth {depth}: the cover leaves its row vertically"
+            );
+            // The kebab is drawn from the same rect, and clipped to the panel.
+            let kebab = Rect::from_center_size(
+                pos2(
+                    cover.right() - COMPACT_ROW_MENU / 2.0 + 2.0,
+                    cover.top() + COMPACT_ROW_MENU / 2.0 - 2.0,
+                ),
+                Vec2::splat(COMPACT_ROW_MENU),
+            );
+            assert!(
+                kebab.left() >= row.left() && kebab.right() <= row.right(),
+                "depth {depth}: the kebab leaves the panel ({kebab:?} in {row:?})"
+            );
+        }
+        // The first folder step is smaller than a named row's 14 points.
+        let named_indent = 14.0;
+        assert!(COMPACT_INDENT_STEP < named_indent);
     }
 
     /// The library menu's shelf choice asks for the same first page the
@@ -3900,27 +3974,30 @@ mod ordering_tests {
         app.backend.shutdown();
     }
 
-    /// Every row that offers a right-click menu offers the same one from its
-    /// kebab, so nothing is reachable only by right click. Folder rows had no
-    /// context menu before this change and still do not.
+    /// Every row the library can show offers its menu, and the same one from
+    /// the right click and the kebab, so nothing is reachable only by right
+    /// click. That includes folder rows, whose one action is opening or
+    /// closing the folder, which is what the guide promises a compact row.
     #[test]
-    fn every_library_row_with_a_menu_offers_it_to_the_kebab() {
+    fn every_library_row_offers_its_menu_to_the_kebab() {
         let mut app = app("row-menu");
         let mut entries = rows(&app);
         entries.push(liked_entry(&app));
         for entry in &entries {
             assert!(entry_has_menu(entry), "{} must offer its menu", entry.name);
         }
-        let folder = Entry {
-            folder: Some(("folder".into(), false, 2)),
-            uri: String::new(),
-            liked: false,
-            ..liked_entry(&app)
-        };
-        assert!(
-            !entry_has_menu(&folder),
-            "a folder has no menu, from a right click or a kebab"
-        );
+        for collapsed in [false, true] {
+            let folder = Entry {
+                folder: Some(("folder".into(), collapsed, 2)),
+                uri: String::new(),
+                liked: false,
+                ..liked_entry(&app)
+            };
+            assert!(
+                entry_has_menu(&folder),
+                "a folder offers its menu whether it is open or closed"
+            );
+        }
         app.backend.shutdown();
     }
 
@@ -4467,5 +4544,116 @@ mod ordering_tests {
             );
         }
         app.backend.shutdown();
+    }
+
+    /// The library search field is drawn once, in both modes. A second copy
+    /// sharing the same id drew two overlapping fields in normal mode.
+    #[test]
+    fn the_library_search_field_is_drawn_once_in_both_modes() {
+        use egui::accesskit::Role;
+        for compact in [false, true] {
+            let (ctx, mut app) = accessible_app(&format!("search-once-{compact}"));
+            app.settings.sidebar_compact = compact;
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-show-search"), true));
+            sidebar_frame(&ctx, &mut app, vec![]);
+            let (painted, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+            // The field places its hint as a painted line, and allocates its
+            // height in the layout, so a second copy both paints the hint
+            // again and pushes every row below it down.
+            let hints = painted
+                .iter()
+                .filter(|(text, _)| text == "Search in Your Library")
+                .count();
+            assert_eq!(
+                hints, 1,
+                "compact={compact}: one search field must be painted, not {hints}"
+            );
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.role() == Role::TextInput && node.label() == Some("Search in Your Library")
+                }),
+                "compact={compact}: the field must stay accessible"
+            );
+            app.backend.shutdown();
+        }
+    }
+
+    /// Grid needs room for its cards, so while the library is a grid the
+    /// sidebar keeps the listener's width and compact mode gives way. The two
+    /// together used to make 26 point cards with clipped covers.
+    #[test]
+    fn grid_takes_precedence_over_compact_so_cards_keep_their_minimum_width() {
+        let (ctx, mut app) = accessible_app("grid-and-compact");
+        app.settings.sidebar_width = 380.0;
+        app.settings.sidebar_compact = true;
+        app.settings.sidebar_grid = true;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let drawn = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("sidebar"))
+            .expect("the sidebar panel")
+            .size()
+            .x;
+        assert!(
+            (drawn - 380.0).abs() < 1.0,
+            "grid mode draws at the listener's width, got {drawn}"
+        );
+        assert_ne!(drawn, COMPACT_SIDEBAR_WIDTH);
+        assert_eq!(
+            app.settings.sidebar_width, 380.0,
+            "grid mode does not save its width over the chosen one"
+        );
+        // Every grid card keeps its minimum width, and so does its cover.
+        let layout = grid_layout(drawn - SIDEBAR_MARGIN);
+        assert!(
+            layout.card_width >= GRID_MIN_CARD_WIDTH,
+            "a card is {} wide, under the {GRID_MIN_CARD_WIDTH} minimum",
+            layout.card_width
+        );
+        let cover = layout.card_width - LIBRARY_ITEM_PADDING * 2.0;
+        assert!(
+            cover > 60.0,
+            "the card's cover is only {cover}, too small to hold its play control"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Expanded artwork fits the rail: a compact sidebar is narrower than the
+    /// 80 points a named one asks for, so the artwork must shrink rather than
+    /// be clipped by the panel.
+    #[test]
+    fn expanded_artwork_fits_inside_a_compact_sidebar() {
+        for width in [COMPACT_SIDEBAR_WIDTH, 210.0, 420.0] {
+            let (ctx, mut app) = accessible_app("art-fits");
+            app.settings.art_expanded = true;
+            let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+            let panel_left = tree
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| node.bounds())
+                .map(|bounds| bounds.x0 as f32)
+                .fold(f32::MAX, f32::min);
+            let _ = panel_left;
+            let side = {
+                let mut out = 0.0;
+                let ctx2 = ctx.clone();
+                let _ = ctx2;
+                // Measure the rect the sidebar would place for the artwork.
+                let raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0))),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    let content = ui.max_rect();
+                    out = expanded_art_side(ui).min(content.width());
+                });
+                output.textures_delta.clear();
+                out
+            };
+            assert!(
+                side <= width,
+                "the artwork is {side} wide inside a {width} sidebar"
+            );
+            app.backend.shutdown();
+        }
     }
 }

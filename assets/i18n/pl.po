@@ -167,6 +167,14 @@ msgstr "Na razie nic tu nie ma."
 msgid "No matches."
 msgstr "Brak wyników."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Rozwiń folder"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Zwiń folder"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Sortuj według ostatnio odtwarzanych"

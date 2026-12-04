@@ -166,6 +166,14 @@ msgstr "まだ何もありません。"
 msgid "No matches."
 msgstr "一致する項目はありません。"
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "フォルダを展開"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "フォルダを折りたたむ"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "最近再生した順に並べ替え"

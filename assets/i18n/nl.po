@@ -166,6 +166,14 @@ msgstr "Hier staat nog niets."
 msgid "No matches."
 msgstr "Geen resultaten."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Map uitvouwen"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Map invouwen"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Sorteren op onlangs afgespeeld"

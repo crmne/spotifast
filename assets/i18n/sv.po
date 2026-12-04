@@ -166,6 +166,14 @@ msgstr "Här finns inget än."
 msgid "No matches."
 msgstr "Inga träffar."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Expandera mappen"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Fäll ihop mappen"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Sortera efter nyligen spelade"

@@ -169,6 +169,14 @@ msgstr ""
 msgid "No matches."
 msgstr ""
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr ""
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr ""
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr ""

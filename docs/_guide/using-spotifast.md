@@ -227,9 +227,11 @@ Pointing at a row's cover art also shows a play button.
 
 With **Compact library sidebar** on in **Settings > Appearance**, each row is
 just its cover, so more of the library fits on screen. Pointing at a row shows
-its **…** button, which opens the same menu as a right click on the row. The
+its **…** button, which opens the same menu as a right click on the row; a
+folder's **…** opens or closes it, which is the one thing a folder can do. The
 shelf buttons, the sort control and the rest of the library controls move into
-the **…** menu at the top of the sidebar.
+the **…** menu at the top of the sidebar. Turning on **Show as grid** keeps the
+width you chose, because cards need room for their covers and names.
 
 ## Playing a song from search
 

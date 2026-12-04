@@ -166,6 +166,14 @@ msgstr "这里还没有内容。"
 msgid "No matches."
 msgstr "没有匹配项。"
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "展开文件夹"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "折叠文件夹"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "按最近播放排序"

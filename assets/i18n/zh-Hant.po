@@ -166,6 +166,14 @@ msgstr "這裡還沒有內容。"
 msgid "No matches."
 msgstr "沒有相符的項目。"
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "展開資料夾"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "摺疊資料夾"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "依最近播放排序"

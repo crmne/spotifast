@@ -166,6 +166,14 @@ msgstr "Hier ist noch nichts."
 msgid "No matches."
 msgstr "Keine Treffer."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Ordner ausklappen"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Ordner zuklappen"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Nach zuletzt gespielt sortieren"
