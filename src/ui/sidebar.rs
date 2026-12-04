@@ -644,19 +644,45 @@ fn holiday_branches(ui: &egui::Ui, panel: Rect) {
     for (index, (x, y, size)) in BULBS.iter().enumerate() {
         let shine = 0.6 + 0.4 * (time * 1.5 + index as f32 * 2.3).sin();
         let centre = rect.min + vec2(x * rect.width(), y * rect.height());
-        let reach = rect.width() * (0.05 + 0.05 * size);
-        for (scale, alpha) in [(1.0, 0.10), (0.6, 0.16), (0.3, 0.3)] {
-            painter.circle_filled(
-                centre,
-                reach * scale,
-                Color32::from_rgba_unmultiplied(255, 205, 90, (alpha * shine * 255.0) as u8),
-            );
-        }
+        let reach = rect.width() * (0.045 + 0.045 * size);
+        glow_dot(painter, centre, reach, 0.55 * shine);
     }
     if ui.input(|input| input.focused) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(66));
     }
+}
+
+/// A soft warm light around a point: bright in the middle and fading smoothly
+/// to nothing at `radius`.
+fn glow_dot(painter: &egui::Painter, centre: egui::Pos2, radius: f32, strength: f32) {
+    const SIDES: u32 = 20;
+    // Share of the radius and of the strength at each ring, middle first.
+    const RINGS: [(f32, f32); 3] = [(0.0, 1.0), (0.3, 0.45), (1.0, 0.0)];
+    let colour = |share: f32| {
+        Color32::from_rgba_unmultiplied(255, 205, 90, (strength * share * 255.0) as u8)
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(centre, colour(RINGS[0].1));
+    for (reach, share) in &RINGS[1..] {
+        for side in 0..SIDES {
+            let angle = side as f32 / SIDES as f32 * std::f32::consts::TAU;
+            mesh.colored_vertex(
+                centre + vec2(angle.cos(), angle.sin()) * radius * reach,
+                colour(*share),
+            );
+        }
+    }
+    for side in 0..SIDES {
+        let next = (side + 1) % SIDES;
+        // The middle to the first ring, then the first ring to the last.
+        mesh.add_triangle(0, 1 + side, 1 + next);
+        let (inner, outer) = (1 + side, 1 + SIDES + side);
+        let (inner_next, outer_next) = (1 + next, 1 + SIDES + next);
+        mesh.add_triangle(inner, outer, outer_next);
+        mesh.add_triangle(inner, outer_next, inner_next);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Where the bulbs are in the branches picture, as shares of its width and
