@@ -57,6 +57,16 @@ impl Entry {
             &self.uri
         }
     }
+
+    /// A row's stable identity, for a widget that must keep pointing at the
+    /// same row however the library is reordered under it. A folder has no
+    /// URI of its own, so it uses its rootlist id.
+    fn menu_key(&self) -> String {
+        match &self.folder {
+            Some((id, _, _)) => format!("folder:{id}"),
+            None => self.ordering_key().to_string(),
+        }
+    }
 }
 
 /// The context a library row plays, matching the cover play button and the
@@ -2188,8 +2198,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 if let Some(cover) = &cover {
                     cover_right_click(app, cover, entry, custom_order);
                 }
-                let menu_took_click = compact
-                    && row_menu_button(app, ui, rect, &response, entry, index, custom_order);
+                let menu_took_click =
+                    compact && row_menu_button(app, ui, rect, &response, entry, custom_order);
                 finish_entry_interaction(
                     app,
                     ui,
@@ -2695,12 +2705,14 @@ fn row_menu_button(
     row_rect: Rect,
     row: &egui::Response,
     entry: &Entry,
-    index: usize,
     custom_order: bool,
 ) -> bool {
     let cover = compact_cover_rect(row_rect, entry.depth);
     let rect = compact_menu_rect(cover);
-    let id = ui.id().with(("library-row-menu", index));
+    // Keyed by the row itself, never by its position: a background update can
+    // reorder the list while a menu is open, and a menu keyed to an index
+    // would then act on whichever playlist moved into that place.
+    let id = ui.id().with(("library-row-menu", entry.menu_key()));
     // A popup's id is its button's, suffixed by egui; reading it back lets
     // the button stay put while its own menu is open.
     let menu_id = id.with("popup");
@@ -4689,5 +4701,119 @@ mod ordering_tests {
                 "the artwork is {side} wide but only {available} fits the {width} wide rail"
             );
         }
+    }
+
+    /// A row's menu is keyed by the row, not by its position, so a background
+    /// reorder with a menu open cannot make it act on a different playlist.
+    /// This opens the menu, reorders the library underneath it, and checks the
+    /// menu still names the playlist that opened it and plays that one.
+    #[test]
+    fn an_open_row_menu_keeps_its_playlist_when_the_library_reorders() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("menu-stable-row");
+        app.settings.sidebar_compact = true;
+        app.settings.liked_songs_pinned = false;
+        // Recently played order, so the order comes from data that can change.
+        // The menu is opened on Late night focus, which is pl1.
+        let opened_on = "spotify:playlist:pl1";
+        let moves_up = "spotify:playlist:pl2";
+        app.settings
+            .library_sort
+            .insert(Filter::Playlists, LibrarySort::RecentlyPlayed);
+        app.recent_contexts = vec![opened_on.to_string(), moves_up.to_string()];
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let row = node_bounds(&tree, "Late night focus").center();
+        sidebar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(row)]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(row)]);
+        let kebab = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label() == Some("More options for Late night focus")
+            })
+            .map(|(id, _)| *id)
+            .expect("the row kebab on hover");
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(kebab, AccessibleAction::Click)],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::Button && node.label() == Some("Play")),
+            "the menu is open before the order changes"
+        );
+
+        // A background update puts the other playlist first, so the row the
+        // menu was opened from moves down one place.
+        app.recent_contexts = vec![moves_up.to_string(), opened_on.to_string()];
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let play = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Play"))
+            .map(|(id, _)| *id)
+            .expect("the menu is still open after the reorder");
+        app.actions.clear();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(play, AccessibleAction::Click)],
+        );
+        assert!(
+            app.actions.iter().any(
+                |action| matches!(action, Action::PlayContext { uri, .. } if uri == opened_on)
+            ),
+            "the open menu must play the playlist that opened it, not the one \
+             that moved into its place: {:?}",
+            app.actions
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::PlayContext { uri, .. } if uri == moves_up)),
+            "the menu must not act on the playlist that moved up: {:?}",
+            app.actions
+        );
+        app.backend.shutdown();
+    }
+
+    /// A row's menu id comes from the row's identity, so two playlists never
+    /// share one and reordering does not change it.
+    #[test]
+    fn row_menu_ids_follow_the_row_and_never_the_position() {
+        let mut app = app("menu-ids");
+        let entries = rows(&app);
+        let keys: Vec<String> = entries.iter().map(Entry::menu_key).collect();
+        let unique: std::collections::HashSet<&String> = keys.iter().collect();
+        assert_eq!(
+            unique.len(),
+            keys.len(),
+            "every playlist needs its own menu id: {keys:?}"
+        );
+        // Liked Songs has no URI and uses its own key.
+        let liked = liked_entry(&app);
+        assert_eq!(liked.menu_key(), LIKED_SONGS_KEY);
+        assert!(!keys.contains(&LIKED_SONGS_KEY.to_string()));
+        // A folder uses its rootlist id, which no playlist can collide with.
+        let folder = Entry {
+            folder: Some(("folder-1".into(), false, 2)),
+            uri: String::new(),
+            liked: false,
+            ..liked_entry(&app)
+        };
+        assert_eq!(folder.menu_key(), "folder:folder-1");
+        assert!(!keys.contains(&folder.menu_key()));
+        // The key is the ordering key for a playlist, which is stable across
+        // any reordering of the list.
+        for entry in &entries {
+            assert_eq!(entry.menu_key(), entry.ordering_key());
+        }
+        app.backend.shutdown();
     }
 }
