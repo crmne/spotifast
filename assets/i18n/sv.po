@@ -282,6 +282,10 @@ msgstr "Upprepa en låt"
 msgid "Repeat off"
 msgstr "Stäng av upprepning"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Gå till nästa kapitel"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Uppspelningsposition (%)"

@@ -282,6 +282,10 @@ msgstr "Einen Titel wiederholen"
 msgid "Repeat off"
 msgstr "Wiederholen aus"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Zum nächsten Kapitel springen"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Wiedergabeposition (%)"

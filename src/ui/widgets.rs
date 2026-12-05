@@ -7,6 +7,7 @@ use egui::{
 
 use crate::api::models::*;
 use crate::app::App;
+use crate::chapters::Chapter;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
 use crate::model::{Action, Dialog, DragEntry, DragTrack, Page, RowContext, RowPick};
 use crate::theme::{self, Icon, Palette};
@@ -3294,6 +3295,41 @@ pub fn thin_slider(
     width: f32,
     wheel_step: Option<f32>,
 ) -> SliderEvent {
+    thin_slider_with_track(
+        ui,
+        palette,
+        id,
+        label,
+        value,
+        width,
+        SliderTrack::Plain { wheel_step },
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SliderTrack<'a> {
+    Plain {
+        wheel_step: Option<f32>,
+    },
+    Chapters {
+        entries: &'a [Chapter],
+        duration_ms: u32,
+    },
+}
+
+pub(super) fn thin_slider_with_track(
+    ui: &mut Ui,
+    palette: &Palette,
+    id: egui::Id,
+    label: &str,
+    value: f32,
+    width: f32,
+    track: SliderTrack<'_>,
+) -> SliderEvent {
+    let wheel_step = match track {
+        SliderTrack::Plain { wheel_step } => wheel_step,
+        SliderTrack::Chapters { .. } => None,
+    };
     let (_, rect) = ui.allocate_space(vec2(width, 16.0));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let dragging_value = ui.data(|data| data.get_temp::<f32>(id));
@@ -3392,19 +3428,73 @@ pub fn thin_slider(
         } else {
             Color32::from_black_alpha(40)
         };
-        ui.painter().rect_filled(bar, 2.0, track_color);
-        let filled = Rect::from_min_max(
-            bar.min,
-            pos2(bar.left() + bar.width() * shown.clamp(0.0, 1.0), bar.max.y),
-        );
+        let filled_right = bar.left() + bar.width() * shown.clamp(0.0, 1.0);
         let fill = if active { palette.accent } else { palette.text };
-        ui.painter().rect_filled(filled, 2.0, fill);
+        let paint_segment = |segment: Rect| {
+            ui.painter().rect_filled(segment, 2.0, track_color);
+            let right = filled_right.min(segment.right());
+            if right > segment.left() {
+                let filled = Rect::from_min_max(segment.min, pos2(right, segment.bottom()));
+                ui.painter().rect_filled(filled, 2.0, fill);
+            }
+        };
+        match track {
+            SliderTrack::Chapters {
+                entries,
+                duration_ms,
+            } if duration_ms > 0 => chapter_segments(bar, entries, duration_ms, paint_segment),
+            _ => paint_segment(bar),
+        }
         if active {
             ui.painter()
-                .circle_filled(pos2(filled.right(), bar.center().y), 6.0, palette.text);
+                .circle_filled(pos2(filled_right, bar.center().y), 6.0, palette.text);
+        }
+    }
+    if let SliderTrack::Chapters {
+        entries,
+        duration_ms,
+    } = track
+        && duration_ms > 0
+        && !entries.is_empty()
+        && let Some(pos) = response.hover_pos()
+    {
+        let hovered_ms = f64::from((pos.x - rect.left()) / rect.width()) * f64::from(duration_ms);
+        if let Some(chapter) = entries
+            .iter()
+            .rfind(|chapter| f64::from(chapter.start_ms) <= hovered_ms)
+        {
+            response.on_hover_text_at_pointer(chapter.title.as_str());
         }
     }
     event
+}
+
+fn chapter_segments(bar: Rect, chapters: &[Chapter], duration_ms: u32, mut add: impl FnMut(Rect)) {
+    let mut boundaries = chapters
+        .iter()
+        .skip(1)
+        .take_while(|chapter| chapter.start_ms < duration_ms)
+        .map(|chapter| bar.left() + bar.width() * (chapter.start_ms as f32 / duration_ms as f32))
+        .peekable();
+    let mut previous = bar.left();
+    let mut left = bar.left();
+    while let Some(boundary) = boundaries.next() {
+        if boundary <= previous || boundary >= bar.right() {
+            continue;
+        }
+        let next = boundaries.peek().copied().unwrap_or(bar.right());
+        // Keep closely spaced dividers from consuming the segment between them.
+        let half_gap = 1.5_f32
+            .min((boundary - previous) / 4.0)
+            .min((next - boundary) / 4.0);
+        add(Rect::from_min_max(
+            pos2(left, bar.top()),
+            pos2(boundary - half_gap, bar.bottom()),
+        ));
+        left = boundary + half_gap;
+        previous = boundary;
+    }
+    add(Rect::from_min_max(pos2(left, bar.top()), bar.max));
 }
 
 /// A tab-like chip row: returns the newly selected index, if any.
@@ -4483,6 +4573,45 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn chapter_dividers_are_centered_on_their_start_times() {
+        let bar = Rect::from_min_size(pos2(10.0, 0.0), vec2(381.0, 4.0));
+        let chapters = [0, 2_600_000, 5_180_000].map(|start_ms| Chapter {
+            start_ms,
+            title: String::new(),
+        });
+        let mut segments = Vec::new();
+        chapter_segments(bar, &chapters, 7_620_000, |segment| segments.push(segment));
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0].left(), bar.left());
+        assert_eq!(segments[2].right(), bar.right());
+        for (pair, offset) in segments.windows(2).zip([130.0, 259.0]) {
+            let gap = pair[1].left() - pair[0].right();
+            let center = pair[0].right() + gap / 2.0;
+            assert!((gap - 3.0).abs() < 0.001);
+            assert!((center - (bar.left() + offset)).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn close_chapter_dividers_leave_room_for_every_segment() {
+        let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 4.0));
+        let chapters = [0, 500, 501, 502, 595].map(|start_ms| Chapter {
+            start_ms,
+            title: String::new(),
+        });
+        let mut segments = Vec::new();
+        chapter_segments(bar, &chapters, 600, |segment| segments.push(segment));
+        assert_eq!(segments.len(), chapters.len());
+        assert!(segments.iter().all(|segment| segment.width() > 0.0));
+        assert!(
+            segments
+                .windows(2)
+                .all(|pair| pair[0].right() < pair[1].left())
+        );
+    }
+
     fn run(size: Vec2, clip: Rect, events: Vec<egui::Event>, f: impl FnMut(&mut Ui)) {
         run_on(&egui::Context::default(), size, clip, events, f);
     }

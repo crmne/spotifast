@@ -420,6 +420,8 @@ pub struct Episode {
     #[serde(default)]
     #[serde(deserialize_with = "null_default")]
     pub description: String,
+    #[serde(default, deserialize_with = "null_default", skip_serializing)]
+    pub html_description: String,
     #[serde(default, deserialize_with = "null_default")]
     pub images: Vec<Image>,
     #[serde(default)]

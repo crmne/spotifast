@@ -282,6 +282,10 @@ msgstr "Eén nummer herhalen"
 msgid "Repeat off"
 msgstr "Herhalen uit"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Naar het volgende hoofdstuk"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Afspeelpositie (%)"

@@ -278,6 +278,10 @@ msgstr "1曲リピート"
 msgid "Repeat off"
 msgstr "リピートをオフ"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "次のチャプターへ移動"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "再生位置 (%)"

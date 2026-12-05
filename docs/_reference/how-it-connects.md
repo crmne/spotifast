@@ -478,6 +478,14 @@ run when Home refreshes: on opening Home, at most once every ten minutes, and
 on a manual refresh. A rate limit, exhausted quota or expired sign-in stops the
 remaining shows for that refresh; the shelf keeps what it showed before.
 
+## Podcast chapter markers
+
+The main player reads chapter timestamps from the current episode's description.
+It uses the description already loaded with playback, a podcast page, saved
+episodes, search, or Home when available. Otherwise it asks the Web API for the
+episode in the background when playback reaches it. A missing description or a
+failed lookup leaves the standard seek bar available.
+
 ## Album queueing
 
 Since 0.9.0, adding an album, single, or EP to the queue resolves

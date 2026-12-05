@@ -287,6 +287,10 @@ msgstr "Powtarzaj jeden utwór"
 msgid "Repeat off"
 msgstr "Wyłącz powtarzanie"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Przejdź do następnego rozdziału"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Pozycja odtwarzania (%)"

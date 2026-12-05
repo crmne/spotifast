@@ -282,6 +282,10 @@ msgstr "Répéter un titre"
 msgid "Repeat off"
 msgstr "Désactiver la répétition"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Passer au chapitre suivant"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Position de lecture (%)"
