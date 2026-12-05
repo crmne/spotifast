@@ -121,25 +121,38 @@ fn path(plate: Rect, high: f32, top: f32, buttons_left: f32, radius: f32) -> Vec
     let (first, last) = (left + radius, right - radius);
     let length = last - first;
     let across = (length / STEP).ceil().max(1.0) as usize;
-    // The string hangs from hooks along the top and sags between them; the
-    // last hook is lower, by the buttons, so the string comes down there.
+    // The string hangs from hooks along the top and sags between them. The
+    // hook by the buttons is lower, so there it comes down in one deep swag,
+    // and under the buttons it hangs once more to the corner.
     let end = buttons_left.clamp(first + 40.0, last);
     let swags = ((end - first) / HOOKS_APART).round().max(1.0) as usize;
-    let hook_y = |hook: usize| if hook == swags { top } else { high };
+    let mut hooks: Vec<(f32, f32)> = (0..=swags)
+        .map(|hook| (first + (end - first) * hook as f32 / swags as f32, high))
+        .collect();
+    if end < last {
+        hooks[swags].1 = top;
+        hooks.push((last, top));
+    }
+    let last_swag = hooks.len() - 2;
+    let down_swag = if end < last { swags - 1 } else { usize::MAX };
     for step in 0..=across {
         let x = first + step as f32 / across as f32 * length;
-        let y = if x < end {
-            let place = (x - first) / (end - first) * swags as f32;
-            let hook = (place.floor() as usize).min(swags - 1);
-            let share = place - hook as f32;
-            // Each swag hangs by its own amount.
-            let sag = SAG * (0.75 + 0.5 * chance(hook, 9));
-            let (from, to) = (hook_y(hook), hook_y(hook + 1));
-            // Hung loosely, the string is a deep round curve, steeper at the hooks.
-            from + (to - from) * share + sag * (4.0 * share * (1.0 - share)).powf(0.8)
+        let hook = hooks
+            .windows(2)
+            .position(|pair| x < pair[1].0)
+            .unwrap_or(last_swag);
+        let (from, to) = (hooks[hook], hooks[hook + 1]);
+        let share = ((x - from.0) / (to.0 - from.0)).clamp(0.0, 1.0);
+        // Each swag hangs by its own amount; the one coming down hangs deepest.
+        let sag = if hook == down_swag {
+            SAG * 2.2
+        } else if hook == swags {
+            SAG * 0.5
         } else {
-            top
+            SAG * (0.75 + 0.5 * chance(hook, 9))
         };
+        // Hung loosely, the string is a deep round curve, steeper at the hooks.
+        let y = from.1 + (to.1 - from.1) * share + sag * (4.0 * share * (1.0 - share)).powf(0.8);
         points.push(pos2(x, y));
     }
     arc(
