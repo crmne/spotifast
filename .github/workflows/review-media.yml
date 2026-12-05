@@ -1,9 +1,16 @@
 name: Review media
 
-# Runs on the base branch's copy of the script and reads the pull request
-# through the API, so it never checks out or runs the contributor's code.
+# Runs the base commit's copy of the script and reads the pull request through
+# the API, so it never checks out or runs the contributor's code.
+#
+# GitHub's default Actions event policy blocks pull_request_target in public
+# repositories since 2 December 2026, so runs of this workflow no longer start.
+# The check needs no secrets and no write scope, which is all pull_request
+# withholds from fork pull requests, so it runs there with the same result. The
+# checkout pins the script to the base commit because pull_request would
+# otherwise check out the pull request's merge commit.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
 
 permissions:
@@ -21,6 +28,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: Interface changes show captures
         env:
           GH_TOKEN: ${{ github.token }}
