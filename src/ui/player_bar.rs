@@ -508,9 +508,9 @@ fn red_lights(ui: &egui::Ui, tree: Rect) {
         super::holiday_lights::glow_dot(
             painter,
             centre,
-            size * 2.4,
+            size * 2.0,
             [255, 40, 30],
-            strength * 0.55,
+            strength * 0.5,
         );
         painter.circle_filled(
             centre,
