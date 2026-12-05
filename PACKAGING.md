@@ -6,7 +6,7 @@ DEB/RPM/AppImage contents, dependencies, the macOS disk image and Windows
 Installer packages, recipe templates and downstream repositories.
 Application assets and native recipes stay in `packaging/`.
 
-Public AUR, Homebrew, DEB/RPM and release download names use Spotifast, and
+Public AUR, Homebrew, DEB/RPM/Arch and release download names use Spotifast, and
 Linux packages install `spotifast` as the only executable.
 
 Linux builds provide `spotifast.desktop` and `spotifast.svg`, matching the
@@ -57,18 +57,26 @@ Configured recipes are attached as an archive. Package checksums are separate
 from the original binary checksums. PR validation never publishes.
 
 The Linux release runners are pinned to Ubuntu 24.04 (glibc 2.39). The native
-packages target Ubuntu 24.04 / Debian 13 and newer, and Fedora 41 and newer.
-Runtime-loaded GUI libraries must be declared explicitly in the YAML; ELF
-inspection only discovers linked dependencies. The ALSA library mapping also
-uses the Debian/Ubuntu `libasound2t64` name for this baseline.
+packages declare that floor (`libc6 (>= 2.39)`, `glibc >= 2.39`), so they
+install on Ubuntu 24.04 / Debian 13 and newer, Fedora 40 and newer, openSUSE
+Tumbleweed and Leap 16, and Arch, and Debian 12, Ubuntu 22.04 and Leap 15
+refuse them with a dependency error. Runtime-loaded GUI libraries must be
+declared explicitly in the YAML; ELF inspection only discovers linked
+dependencies. The ALSA library mapping also uses the Debian/Ubuntu
+`libasound2t64` name for this baseline. The RPM requires libraries by name
+(`libasound.so.2()(64bit)`), not Fedora's package names, so one RPM installs on
+Fedora and openSUSE. The Arch package lists its Arch dependencies itself and
+conflicts with the AUR's `spotifast-bin` and `spotifast-git`.
 
 Packaging CI builds both architectures using a pinned published release
-(`v0.11.2`) for pushes and PRs, or the requested version for manual and release
+(`v0.17.3`) for pushes and PRs, or the requested version for manual and release
 runs. It then installs and removes each package in clean Ubuntu 24.04, Debian
-13, Fedora 41 and current Fedora containers on native amd64 and arm64 runners.
+13, Fedora 41, current Fedora, openSUSE Tumbleweed and Leap 16 containers on
+native amd64 and arm64 runners, and in Arch on amd64.
 Each case verifies that a settings fixture survives installation and removal,
-runs `spotifast --version`, loads the GUI libraries with `dlopen`, and
-verifies the desktop entry and icon. They cover installation and library
+runs `spotifast --version`, checks that `ldd` finds every linked library,
+loads the GUI libraries with `dlopen`, and verifies the desktop entry and
+icon. They cover installation and library
 resolution, not a running desktop or Spotify playback. On release runs these
 checks follow artifact attachment; a failure marks the workflow as failed.
 The generated Homebrew cask is also installed, launched with `--version`,
@@ -81,6 +89,8 @@ compiler available:
 ```sh
 bash packaging/test-install.sh ubuntu:24.04 dist/packages/1.2.3
 bash packaging/test-install.sh fedora:latest dist/packages/1.2.3
+bash packaging/test-install.sh opensuse/tumbleweed dist/packages/1.2.3
+bash packaging/test-install.sh archlinux:latest dist/packages/1.2.3
 ```
 
 Review or publish an existing build with the same installed CLI:

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Published version (empty tests the pinned v0.11.2 fixture)
+        description: Published version (empty tests the pinned v0.17.3 fixture)
         type: string
         default: ''
       publish:
@@ -48,7 +48,7 @@ jobs:
       targets: linux-amd64,linux-arm64
       # Packaging changes exercise real release binaries on both architectures.
       # Update this fixture deliberately; releases use their own tag instead.
-      version: ${{ inputs.version || 'v0.11.2' }}
+      version: ${{ inputs.version || 'v0.17.3' }}
       publish: ${{ inputs.publish == true && inputs.version != '' }}
     secrets: inherit
 
@@ -102,7 +102,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       ARCH: ${{ matrix.arch }}
-      VERSION: ${{ inputs.version || 'v0.11.2' }}
+      VERSION: ${{ inputs.version || 'v0.17.3' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -158,7 +158,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
-        image: ['ubuntu:24.04', 'debian:13-slim', 'fedora:41', 'fedora:latest']
+        # One RPM for Fedora and openSUSE (Tumbleweed and Leap 16); Arch's
+        # image is amd64 only.
+        image: ['ubuntu:24.04', 'debian:13-slim', 'fedora:41', 'fedora:latest', 'opensuse/tumbleweed', 'opensuse/leap:16.0', 'archlinux:latest']
+        exclude:
+          - os: ubuntu-24.04-arm
+            image: 'archlinux:latest'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
