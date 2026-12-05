@@ -179,13 +179,16 @@ const PANEL_TOP_ROOM: f32 = 0.26;
 /// The backdrop under the lyrics: the playing song's cover, blurred and
 /// vivid, slowly turning, filling the plate `plate` with corners `radius`
 /// wide. A new cover comes up over the old one.
-fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
+fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32, top_room: f32) {
     if PANEL_BACKGROUND_ALPHA <= 0.0 || !app.palette.dark {
         return;
     }
     if app.settings.holiday_decor && super::player_bar::holiday_season(ui.ctx()) {
-        // The part of the winter scene that lies under the panel.
-        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius, 1.0, false);
+        // The part of the winter scene that lies under the panel, below the
+        // window buttons, which keep the panel's own colour as the strip over
+        // the other panels does.
+        let scene = Rect::from_min_max(pos2(plate.left(), plate.top() + top_room), plate.max);
+        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), scene, radius, 1.0, false);
         return;
     }
     let art = app
@@ -1220,13 +1223,13 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         // The lyrics have a backdrop of their own under them.
         let plate = ui.max_rect().expand(12.0);
         let radius = super::rounding_points(app);
-        panel_background(app, ui, plate, radius);
         let window_controls = super::window_controls_reservation(
             ui.ctx(),
             app.show_queue_panel,
             app.show_lyrics_panel,
             ui.available_width(),
         );
+        panel_background(app, ui, plate, radius, window_controls.lyrics_top);
         ui.add_space(window_controls.lyrics_top);
         // Nothing above the lyrics asks for the panel's width now, so the
         // panel takes all it was given rather than shrinking to its content.
