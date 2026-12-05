@@ -1,4 +1,6 @@
 # Shared CLI: gem install native-packages --version 0.14.1
+# The DEB, RPM and Arch packages also go into Plenty's signed apt, dnf and
+# pacman repositories at https://pkgs.plenty.is (apt, dnf and pacman below).
 ---
 schema: 1
 tool:
@@ -294,3 +296,37 @@ repositories:
     version_pattern: version "([^"]+)"
     publish: push
 version_file: Cargo.toml
+# The signed repositories at pkgs.plenty.is, shared with Plenty's other apps
+# under one name, "plenty". Stable releases only: native-packages never
+# publishes a prerelease here, and packaging.yml publishes only when the
+# repository variable PUBLISH_HOSTED is true.
+apt:
+  url: https://pkgs.plenty.is/apt
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: apt
+    region: auto
+dnf:
+  url: https://pkgs.plenty.is/rpm
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: rpm
+    region: auto
+pacman:
+  url: https://pkgs.plenty.is/arch
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: arch
+    region: auto

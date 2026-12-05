@@ -13,7 +13,7 @@ on:
         type: string
         default: ''
       publish:
-        description: Attach packages and run enabled downstream publishers
+        description: Attach packages, run enabled downstream publishers, publish to pkgs.plenty.is (each as its variable allows)
         type: boolean
         default: false
   workflow_call:
@@ -35,6 +35,17 @@ on:
         required: false
       COPR_CONFIG:
         required: false
+      # The signed apt, dnf and pacman repositories at pkgs.plenty.is: the
+      # repositories' OpenPGP key and the bucket's R2 credentials. Used only
+      # for a stable release while the variable PUBLISH_HOSTED is true.
+      NATIVE_PACKAGES_GPG_KEY:
+        required: false
+      NATIVE_PACKAGES_GPG_PASSPHRASE:
+        required: false
+      AWS_ACCESS_KEY_ID:
+        required: false
+      AWS_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -43,6 +54,8 @@ jobs:
   packaging:
     permissions:
       contents: write
+    # v0.14.1 publishes the hosted repositories (apt, dnf and pacman in
+    # native-packages.yaml) on a stable release when PUBLISH_HOSTED is true.
     uses: crmne/native-packages/.github/workflows/package.yml@718845f7ab62af3bdd49e8803d144b279c3a393b # v0.14.1
     with:
       targets: linux-amd64,linux-arm64

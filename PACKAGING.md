@@ -93,6 +93,21 @@ bash packaging/test-install.sh opensuse/tumbleweed dist/packages/1.2.3
 bash packaging/test-install.sh archlinux:latest dist/packages/1.2.3
 ```
 
+## Signed repositories at pkgs.plenty.is
+
+Stable releases also publish the DEB, RPM and Arch packages into Plenty's
+signed apt, dnf and pacman repositories at <https://pkgs.plenty.is>, shared
+with Plenty's other apps under the name `plenty` (`apt`, `dnf` and `pacman` in
+`native-packages.yaml`). The shared workflow does it right after attaching the
+release assets, on a publishing run of a stable version while the repository
+variable `PUBLISH_HOSTED` is `true`. It needs the secrets
+`NATIVE_PACKAGES_GPG_KEY` and `NATIVE_PACKAGES_GPG_PASSPHRASE` (the
+repositories' key, fingerprint `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`) and
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the R2 bucket `pkgs`). Each
+repository keeps the newest 5 versions. Prereleases never go there. To publish
+an existing release, run the Packaging workflow with its version and
+`publish` on.
+
 Review or publish an existing build with the same installed CLI:
 
 ```sh
