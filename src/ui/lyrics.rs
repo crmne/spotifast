@@ -162,6 +162,7 @@ const PANEL_LOOK: crate::images::BackdropLook = crate::images::BackdropLook {
     saturation: 2.0,
     contrast: 1.3,
     brightness: 0.7,
+    ceiling: 1.0,
 };
 /// How much of the plate that backdrop covers, from 0 to 1; 0 turns it off.
 const PANEL_BACKGROUND_ALPHA: f32 = 0.92;

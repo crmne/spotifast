@@ -901,6 +901,9 @@ pub struct BackdropLook {
     pub saturation: f32,
     pub contrast: f32,
     pub brightness: f32,
+    /// How bright the whole backdrop may be on average, from 0 to 1: a
+    /// brighter one is darkened to this. 1.0 leaves it as it is.
+    pub ceiling: f32,
 }
 
 impl Default for BackdropLook {
@@ -910,6 +913,7 @@ impl Default for BackdropLook {
             saturation: 1.0,
             contrast: 1.0,
             brightness: 1.0,
+            ceiling: 1.0,
         }
     }
 }
@@ -1163,7 +1167,11 @@ fn graded_background(bytes: &[u8], look: BackdropLook) -> Option<egui::ColorImag
 /// Saturation, then contrast about the middle grey, then brightness: each
 /// channel is clamped once at the end.
 fn grade(image: &mut egui::ColorImage, look: BackdropLook) {
-    if look.saturation == 1.0 && look.contrast == 1.0 && look.brightness == 1.0 {
+    if look.saturation == 1.0
+        && look.contrast == 1.0
+        && look.brightness == 1.0
+        && look.ceiling >= 1.0
+    {
         return;
     }
     for pixel in &mut image.pixels {
@@ -1183,6 +1191,27 @@ fn grade(image: &mut egui::ColorImage, look: BackdropLook) {
             (channels[1] * 255.0 + 0.5) as u8,
             (channels[2] * 255.0 + 0.5) as u8,
         );
+    }
+    if look.ceiling >= 1.0 || image.pixels.is_empty() {
+        return;
+    }
+    // A bright cover is darkened as a whole, so its shapes and colours stay.
+    let total: f32 = image
+        .pixels
+        .iter()
+        .map(|pixel| {
+            0.299 * f32::from(pixel.r())
+                + 0.587 * f32::from(pixel.g())
+                + 0.114 * f32::from(pixel.b())
+        })
+        .sum();
+    let mean = total / image.pixels.len() as f32 / 255.0;
+    if mean > look.ceiling {
+        let scale = look.ceiling / mean;
+        for pixel in &mut image.pixels {
+            let dim = |channel: u8| (f32::from(channel) * scale + 0.5) as u8;
+            *pixel = egui::Color32::from_rgb(dim(pixel.r()), dim(pixel.g()), dim(pixel.b()));
+        }
     }
 }
 
