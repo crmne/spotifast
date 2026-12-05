@@ -43,9 +43,19 @@ use crate::backend::AuthStatus;
 use crate::model::{Action, Loadable, Page, ToastKind};
 use crate::theme::{self, Icon};
 
+/// Whether the holiday decorations are on now: the setting is on and it is the
+/// season. The setting is noted each frame for the places that draw without
+/// the app at hand.
+pub(crate) fn holiday_decor_on(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(Id::new("holiday-decor")))
+        .unwrap_or(false)
+        && player_bar::holiday_season(ctx)
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
+    ctx.data_mut(|data| data.insert_temp(Id::new("holiday-decor"), app.settings.holiday_decor));
     keys::handle(app, ctx);
     for path in winamp::dropped_skins(ctx) {
         app.actions.push(Action::InstallSkin(path));

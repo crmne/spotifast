@@ -2312,6 +2312,16 @@ fn drop_row(app: &mut App, entries: &[Entry], pinned_rows: usize, slot: usize, k
 
 /// The purple-to-blue Liked Songs tile.
 pub fn liked_cover(ui: &egui::Ui, rect: Rect, radius: f32) {
+    if super::holiday_decor_on(ui.ctx()) {
+        // In the holiday season, a picture in place of the tile.
+        egui::Image::from_bytes(
+            "bytes://holiday-liked.jpg",
+            include_bytes!("../../assets/holiday/liked-cat.jpg"),
+        )
+        .corner_radius(CornerRadius::same(radius.min(127.0) as u8))
+        .paint_at(ui, rect);
+        return;
+    }
     let texture_id = egui::Id::new("liked-cover-gradient");
     let texture = ui
         .data(|data| data.get_temp::<egui::TextureHandle>(texture_id))
