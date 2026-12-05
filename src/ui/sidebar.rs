@@ -596,7 +596,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             response.response.rect.min + vec2(f32::from(gap.left), f32::from(gap.top)),
             response.response.rect.max - vec2(f32::from(gap.right), f32::from(gap.bottom)),
         );
-        super::holiday_snow::cap(ui, plate, super::rounding_points(app));
         holiday_branches(ui, plate);
     }
     let width = response.response.rect.width();

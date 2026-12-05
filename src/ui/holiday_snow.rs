@@ -117,12 +117,14 @@ pub fn fall(ui: &egui::Ui, area: Rect) {
 
 /// Snow lying along the top edge of `plate`, round its corners of `radius`:
 /// a run of soft white lumps of different sizes, each with a faint blue
-/// shadow under it. It is only painted.
+/// shadow under it. The lumps are as big as the surface calls for: small
+/// ones on a small one. It is only painted.
 pub fn cap(ui: &egui::Ui, plate: Rect, radius: f32) {
     if !super::holiday_decor_on(ui.ctx()) || plate.width() < 40.0 {
         return;
     }
-    const STEP: f32 = 5.0;
+    let scale = (plate.width() / 260.0).clamp(0.45, 1.0);
+    let step_len = 5.0 * scale;
     let radius = radius.clamp(0.0, plate.width() / 2.0);
     // How far down the plate's own edge is at `across` from its left end,
     // round the corners.
@@ -140,13 +142,13 @@ pub fn cap(ui: &egui::Ui, plate: Rect, radius: f32) {
     let painter = ui.painter().with_clip_rect(plate.expand(3.0));
     let shadow = Color32::from_rgba_unmultiplied(160, 182, 222, 150);
     let snow = Color32::from_rgb(249, 251, 255);
-    let steps = (plate.width() / STEP).floor() as u32;
+    let steps = (plate.width() / step_len).floor() as u32;
     let lumps: Vec<(egui::Pos2, f32)> = (0..=steps)
         .map(|step| {
-            let across = (step as f32 * STEP).min(plate.width());
+            let across = (step as f32 * step_len).min(plate.width());
             // The lumps are bigger in the middle than over the corners.
             let room = (across.min(plate.width() - across) / radius.max(1.0)).clamp(0.4, 1.0);
-            let size = (3.2 + 3.4 * unit(step, 21) + 1.2 * (across / 31.0).sin()) * room;
+            let size = (3.2 + 3.4 * unit(step, 21) + 1.2 * (across / 31.0).sin()) * room * scale;
             let centre = pos2(plate.left() + across, plate.top() + drop(across) + 0.5);
             (centre, size.max(1.5))
         })

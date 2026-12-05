@@ -1289,7 +1289,6 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         contents(app, ui);
         panel_controls(app, ui, plate, window_controls.lyrics_top);
         if app.settings.holiday_decor {
-            super::holiday_snow::cap(ui, plate, radius);
             super::holiday_lights::string(
                 ui,
                 plate,

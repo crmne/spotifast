@@ -655,9 +655,6 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             {
                 widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
             }
-            if app.settings.holiday_decor {
-                holiday_snow::cap(ui, rect, rounding_points(app));
-            }
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             // egui fades a scrolled page's edge into the panel's plain
             // colour, which shows as a pale band over a cover's tint; the
