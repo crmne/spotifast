@@ -328,15 +328,13 @@ fn glass_factor(app: &App) -> f32 {
 /// How the blurred cover behind the window is made: how soft, and how
 /// saturated, contrasty and bright. A lower brightness keeps the text
 /// easier to read.
-fn backdrop_look(app: &App, calm: bool) -> crate::images::BackdropLook {
+fn backdrop_look(app: &App) -> crate::images::BackdropLook {
     let percent = |value: u8, least: u8| f32::from(value.clamp(least, 200)) / 100.0;
     crate::images::BackdropLook {
         blur: f32::from(app.settings.glass_blur.clamp(1, 40)),
         saturation: percent(app.settings.glass_saturation, 0),
         contrast: percent(app.settings.glass_contrast, 10),
         brightness: percent(app.settings.glass_brightness, 10),
-        // In the holiday season a bright cover is not let make the window bright.
-        ceiling: if calm { BACKDROP_CEILING } else { 1.0 },
     }
 }
 
@@ -417,7 +415,7 @@ fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
     }
     let rect = ui.ctx().viewport_rect();
     let calm = app.settings.holiday_decor && player_bar::holiday_season(ui.ctx());
-    let look = backdrop_look(app, calm);
+    let look = backdrop_look(app);
     let art = app
         .now_playing()
         .and_then(|now| now.art_small.or(now.art_url));
@@ -466,7 +464,13 @@ fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
             tint,
         );
     };
-    let full = Color32::WHITE;
+    let luma = app.window_backdrop.mean_luma();
+    let calm = calm && luma > BACKDROP_CEILING;
+    let full = if calm {
+        Color32::from_gray((255.0 * BACKDROP_CEILING / luma) as u8)
+    } else {
+        Color32::WHITE
+    };
     if progress < 1.0 {
         if let Some(from) = &fade.from {
             paint(from, full);
@@ -478,19 +482,21 @@ fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
     }
     // A bright cover leaves the window to the winter scene, which fades in
     // and out as the songs change.
-    let bright = calm && app.window_backdrop.mean_luma() >= BACKDROP_CEILING - 0.01;
+    let bright = calm && luma >= BACKDROP_BRIGHT;
     let scene = ui
         .ctx()
         .animate_bool_with_time(Id::new("window-winter-scene"), bright, 0.8);
     if scene > 0.0 {
-        holiday_scene::paint(ui, rect, rect, 0.0, scene);
+        holiday_scene::paint(ui, rect, rect, 0.0, scene, true);
     }
 }
 
-/// How bright the window's backdrop may be on average in the holiday season.
-/// A cover that is brighter than this is not shown, and the winter scene
-/// takes the window instead.
+/// How bright the window's backdrop may be on average in the holiday season:
+/// a brighter cover is darkened to this.
 const BACKDROP_CEILING: f32 = 0.2;
+/// How bright a cover's backdrop has to be on average, in the holiday
+/// season, for the winter scene to take the window instead.
+const BACKDROP_BRIGHT: f32 = 0.4;
 
 /// How long the new cover takes to come up over the old one.
 const BACKDROP_FADE_SECS: f64 = 0.8;

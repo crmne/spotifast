@@ -162,7 +162,6 @@ const PANEL_LOOK: crate::images::BackdropLook = crate::images::BackdropLook {
     saturation: 2.0,
     contrast: 1.3,
     brightness: 0.7,
-    ceiling: 1.0,
 };
 /// How much of the plate that backdrop covers, from 0 to 1; 0 turns it off.
 const PANEL_BACKGROUND_ALPHA: f32 = 0.92;
@@ -186,7 +185,7 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
     }
     if app.settings.holiday_decor && super::player_bar::holiday_season(ui.ctx()) {
         // The part of the winter scene that lies under the panel.
-        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius, 1.0);
+        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius, 1.0, false);
         return;
     }
     let art = app
