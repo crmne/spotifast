@@ -56,7 +56,7 @@ fn santa_hat(ui: &egui::Ui, centre: egui::Pos2) {
     const ASPECT: f32 = 146.0 / 144.0;
     const WIDTH: f32 = 29.0;
     // How far it is turned to the right, in radians, about the band.
-    const TURN: f32 = 0.25;
+    const TURN: f32 = 0.38;
     const BAND: (f32, f32) = (0.37, 0.53);
     // Where that middle goes: on the avatar's upper edge, so that the hat
     // sits on the head and leaves the face clear.
