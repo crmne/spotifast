@@ -115,61 +115,62 @@ pub fn fall(ui: &egui::Ui, area: Rect) {
     }
 }
 
-/// How thick the snow on an edge is at its thinnest and at its thickest.
-const CAP_THIN: f32 = 3.0;
-const CAP_THICK: f32 = 9.0;
-
-/// How thick the snow is `across` the edge from its left end, in a lumpy way
-/// that stays the same for the same place.
-fn cap_thickness(across: f32) -> f32 {
-    let lumps = 0.5
-        + 0.28 * (across / 23.0).sin()
-        + 0.14 * (across / 9.0 + 1.3).sin()
-        + 0.08 * (across / 4.7 + 0.4).sin();
-    CAP_THIN + (CAP_THICK - CAP_THIN) * lumps.clamp(0.0, 1.0)
-}
-
-/// Snow lying along the top edge of `plate`, round its corners of `radius`,
-/// with a lumpy lower edge. It is only painted.
+/// Snow lying along the top edge of `plate`, round its corners of `radius`:
+/// a run of soft white lumps of different sizes, each with a faint blue
+/// shadow under it. It is only painted.
 pub fn cap(ui: &egui::Ui, plate: Rect, radius: f32) {
     if !super::holiday_decor_on(ui.ctx()) || plate.width() < 40.0 {
         return;
     }
-    const STEP: f32 = 2.0;
+    const STEP: f32 = 5.0;
     let radius = radius.clamp(0.0, plate.width() / 2.0);
-    let steps = (plate.width() / STEP).ceil() as usize;
-    let mut mesh = egui::Mesh::default();
-    let (top_colour, foot_colour) = (
-        Color32::from_rgba_unmultiplied(250, 252, 255, 245),
-        Color32::from_rgba_unmultiplied(205, 220, 244, 235),
-    );
-    for step in 0..=steps {
-        let across = (step as f32 * STEP).min(plate.width());
-        let x = plate.left() + across;
-        // How far down the plate's own edge is here, round the corners.
+    // How far down the plate's own edge is at `across` from its left end,
+    // round the corners.
+    let drop = |across: f32| {
         let from_end = across.min(plate.width() - across);
-        let drop = if from_end < radius {
+        if from_end < radius {
             radius
                 - (radius * radius - (radius - from_end) * (radius - from_end))
                     .max(0.0)
                     .sqrt()
         } else {
             0.0
-        };
-        // The snow is thinner over the corners, where it has little to rest on.
-        let corner = (from_end / radius.max(1.0)).clamp(0.35, 1.0);
-        let edge = plate.top() + drop;
-        mesh.colored_vertex(pos2(x, edge - 1.0), top_colour);
-        mesh.colored_vertex(pos2(x, edge + cap_thickness(across) * corner), foot_colour);
-        if step > 0 {
-            let at = (step * 2) as u32;
-            mesh.add_triangle(at - 2, at - 1, at);
-            mesh.add_triangle(at - 1, at + 1, at);
         }
+    };
+    let painter = ui.painter().with_clip_rect(plate.expand(3.0));
+    let shadow = Color32::from_rgba_unmultiplied(160, 182, 222, 150);
+    let snow = Color32::from_rgb(249, 251, 255);
+    let steps = (plate.width() / STEP).floor() as u32;
+    let lumps: Vec<(egui::Pos2, f32)> = (0..=steps)
+        .map(|step| {
+            let across = (step as f32 * STEP).min(plate.width());
+            // The lumps are bigger in the middle than over the corners.
+            let room = (across.min(plate.width() - across) / radius.max(1.0)).clamp(0.4, 1.0);
+            let size = (3.2 + 3.4 * unit(step, 21) + 1.2 * (across / 31.0).sin()) * room;
+            let centre = pos2(plate.left() + across, plate.top() + drop(across) + 0.5);
+            (centre, size.max(1.5))
+        })
+        .collect();
+    // The shadows first, a little lower, so each lump rests on its own.
+    for (centre, size) in &lumps {
+        painter.circle_filled(*centre + vec2(0.0, 1.6), *size, shadow);
     }
-    ui.painter()
-        .with_clip_rect(plate.expand(2.0))
-        .add(egui::Shape::mesh(mesh));
+    for (centre, size) in &lumps {
+        painter.circle_filled(*centre, *size, snow);
+    }
+    // A band along the edge joins the lumps into one drift.
+    for step in 0..steps {
+        let (from, _) = lumps[step as usize];
+        let (to, _) = lumps[step as usize + 1];
+        painter.rect_filled(
+            Rect::from_min_max(
+                pos2(from.x, from.y.min(to.y) - 2.0),
+                pos2(to.x, from.y.max(to.y) + 1.5),
+            ),
+            0.0,
+            snow,
+        );
+    }
 }
 
 #[cfg(test)]
