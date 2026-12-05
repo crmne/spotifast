@@ -487,7 +487,7 @@ fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
 /// Red lights scattered over the tree. Each one swells and dims on its own
 /// beat, so the whole tree seems to blink.
 fn red_lights(ui: &egui::Ui, tree: Rect) {
-    const LIGHTS: usize = 26;
+    const LIGHTS: usize = 11;
     const FRAME_MS: u64 = 33;
     let time = ui.input(|input| input.time) as f32;
     let painter = ui.painter();
