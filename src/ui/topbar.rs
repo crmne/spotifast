@@ -47,6 +47,55 @@ const LEAD_GUESS: f32 = super::widgets::PAGE_PADDING + 2.0 * 32.0 + 3.0 * ITEM_S
 /// A badge collapsed to its icon: a square as tall as its 12.5 pt label.
 const BADGE_CHIP: f32 = 15.0 + BADGE_PADDING_Y;
 
+/// A Santa hat on the account avatar, tilted a little, in the holiday season.
+/// It is only painted, so the avatar is clicked as before.
+fn santa_hat(ui: &egui::Ui, centre: egui::Pos2) {
+    use egui::{Color32, Shape, Stroke};
+    const SCALE: f32 = 0.85;
+    const TILT: f32 = 0.35;
+    const RED: Color32 = Color32::from_rgb(205, 32, 44);
+    const SHADE: Color32 = Color32::from_rgb(160, 20, 32);
+    const FUR: Color32 = Color32::from_rgb(246, 246, 250);
+    // A point of the hat, given as it is for an upright hat on the middle of
+    // the avatar, turned and moved to where it goes.
+    let (sin, cos) = TILT.sin_cos();
+    let at = |x: f32, y: f32| {
+        let (x, y) = (x * SCALE, y * SCALE);
+        centre + vec2(x * cos - y * sin, x * sin + y * cos)
+    };
+    let painter = ui.painter();
+    // The cone, with its darker side, and its tip bent over to the right.
+    painter.add(Shape::convex_polygon(
+        vec![
+            at(-11.0, -9.0),
+            at(11.0, -9.0),
+            at(9.0, -24.0),
+            at(2.0, -27.0),
+        ],
+        RED,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        vec![
+            at(3.0, -9.0),
+            at(11.0, -9.0),
+            at(9.0, -24.0),
+            at(5.0, -25.5),
+        ],
+        SHADE,
+        Stroke::NONE,
+    ));
+    // The fur band over the cone's foot, with round ends.
+    painter.line_segment(
+        [at(-11.0, -9.0), at(11.0, -9.0)],
+        Stroke::new(5.0 * SCALE, FUR),
+    );
+    painter.circle_filled(at(-11.0, -9.0), 2.5 * SCALE, FUR);
+    painter.circle_filled(at(11.0, -9.0), 2.5 * SCALE, FUR);
+    // The pompom at the tip.
+    painter.circle_filled(at(3.0, -27.5), 3.2 * SCALE, FUR);
+}
+
 fn lead_id() -> egui::Id {
     egui::Id::new("topbar-lead")
 }
@@ -474,6 +523,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             );
                         }
                     }
+                }
+                if app.settings.holiday_decor && super::player_bar::holiday_season(ui.ctx()) {
+                    santa_hat(ui, rect.center());
                 }
                 theme::focus_ring(ui, &response);
                 let response = response.on_hover_text(&name);
