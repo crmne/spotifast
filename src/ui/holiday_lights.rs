@@ -5,9 +5,13 @@
 use egui::{Color32, Pos2, Rect, Shape, Stroke, pos2, vec2};
 
 /// How far the string hangs down along the top edge.
-const SAG: f32 = 9.0;
+const SAG: f32 = 15.0;
+/// How far the string wanders sideways along the other edges.
+const WANDER: f32 = 4.0;
+/// How far in from the edge of the panel the string is held.
+const INSET: f32 = 6.0;
 /// How far apart the bulbs are along the string.
-const BULB_EVERY: f32 = 27.0;
+const BULB_EVERY: f32 = 34.0;
 /// How far a bulb hangs inside the string.
 const HANG: f32 = 3.0;
 /// The bulbs, mostly warm yellow with some orange and red.
@@ -60,6 +64,12 @@ pub(super) fn glow_dot(
     painter.add(Shape::mesh(mesh));
 }
 
+/// A gentle wandering from 0 to 0 over `share` from 0 to 1, with `waves` ups
+/// and downs, so a string hung loosely is not straight.
+fn sway(share: f32, waves: f32, phase: f32) -> f32 {
+    (std::f32::consts::PI * share).sin() * (share * std::f32::consts::TAU * waves + phase).sin()
+}
+
 /// A quarter turn round a corner, from angle `from`, in turns of a circle.
 fn arc(points: &mut Vec<Pos2>, centre: Pos2, from: f32, radius: f32) {
     for step in 0..=6 {
@@ -73,9 +83,11 @@ fn arc(points: &mut Vec<Pos2>, centre: Pos2, from: f32, radius: f32) {
 /// left side, with round corners of `radius`.
 fn path(plate: Rect, top: f32, radius: f32) -> Vec<Pos2> {
     const STEP: f32 = 3.0;
-    let (left, right) = (plate.left() + 2.0, plate.right() - 2.0);
-    let (top, bottom) = (top, plate.bottom() - 2.0);
-    let radius = radius.min((right - left) / 2.0).min((bottom - top) / 2.0);
+    let (left, right) = (plate.left() + INSET, plate.right() - INSET);
+    let (top, bottom) = (top + INSET - 3.0, plate.bottom() - INSET);
+    let radius = (radius * 0.6)
+        .min((right - left) / 2.0)
+        .min((bottom - top) / 2.0);
     let mut points = Vec::new();
     let length = right - left - 2.0 * radius;
     let across = (length / STEP).ceil().max(1.0) as usize;
@@ -84,7 +96,7 @@ fn path(plate: Rect, top: f32, radius: f32) -> Vec<Pos2> {
         let share = step as f32 / across as f32;
         top_edge.push(pos2(
             left + radius + share * length,
-            top + SAG * (std::f32::consts::PI * share).sin(),
+            top + SAG * (std::f32::consts::PI * share).sin() + 2.0 * sway(share, 3.0, 0.7),
         ));
     }
     points.extend(top_edge);
@@ -98,7 +110,7 @@ fn path(plate: Rect, top: f32, radius: f32) -> Vec<Pos2> {
     for step in 1..down {
         let share = step as f32 / down as f32;
         points.push(pos2(
-            right,
+            right + WANDER * sway(share, 5.0, 1.1),
             top + radius + share * (bottom - top - 2.0 * radius),
         ));
     }
@@ -110,7 +122,10 @@ fn path(plate: Rect, top: f32, radius: f32) -> Vec<Pos2> {
     );
     for step in 1..across {
         let share = step as f32 / across as f32;
-        points.push(pos2(right - radius - share * length, bottom));
+        points.push(pos2(
+            right - radius - share * length,
+            bottom + 0.75 * WANDER * sway(share, 4.0, 2.3),
+        ));
     }
     arc(
         &mut points,
@@ -121,7 +136,7 @@ fn path(plate: Rect, top: f32, radius: f32) -> Vec<Pos2> {
     for step in 1..down {
         let share = step as f32 / down as f32;
         points.push(pos2(
-            left,
+            left + WANDER * sway(share, 5.0, 3.1),
             bottom - radius - share * (bottom - top - 2.0 * radius),
         ));
     }
@@ -153,13 +168,14 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
         if until_next > 0.0 {
             continue;
         }
-        until_next += BULB_EVERY;
+        // Not quite even, as they are hung by hand.
+        until_next += BULB_EVERY * (0.8 + 0.4 * ((index * 7 % 10) as f32 / 10.0));
         let on_wire = pair[1];
         let inward = (centre - on_wire).normalized();
         let spot = on_wire + inward * HANG;
         let rgb = COLOURS[index % COLOURS.len()];
         let shine = 0.7 + 0.3 * (time * 1.6 + index as f32 * 2.1).sin();
-        glow_dot(&painter, spot, 9.0, rgb, 0.55 * shine);
+        glow_dot(&painter, spot, 12.0, rgb, 0.6 * shine);
         painter.line_segment([on_wire, spot], Stroke::new(1.0, wire));
         let [r, g, b] = rgb;
         let lit = |share: f32| {
@@ -169,10 +185,10 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
                 (b as f32 * share) as u8,
             )
         };
-        painter.circle_filled(spot, 1.9, lit(0.7 + 0.3 * shine));
+        painter.circle_filled(spot, 2.5, lit(0.7 + 0.3 * shine));
         painter.circle_filled(
             spot,
-            0.8,
+            1.1,
             Color32::from_white_alpha((120.0 + 100.0 * shine) as u8),
         );
         index += 1;
