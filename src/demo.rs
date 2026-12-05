@@ -1392,6 +1392,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 play_here(app);
                 app.local.playback = crate::player::Playback::Paused;
             }
+            "podcast-chapters" => {
+                if let Some(remote) = &mut app.remote {
+                    remote.state.item = Some(PlayableItem::Episode(Episode {
+                        name: "Three stories after dark".into(),
+                        duration_ms: 7_620_000,
+                        description: concat!(
+                            "<p>Three stories from the trail.</p>",
+                            "TIMESTAMPS:0:00:00 \"First light\"0:43:20 \"Thin ice\"",
+                            "1:26:20 \"Long way home\"",
+                        )
+                        .into(),
+                        ..episode(0, 0)
+                    }));
+                    remote.state.currently_playing_type = Some("episode".into());
+                    remote.state.context = None;
+                    remote.state.progress_ms = Some(3_200_000);
+                    remote.state.is_playing = false;
+                }
+            }
             "player-bar-spectrum" | "player-bar-waveform" => {
                 app.settings.player_bar_vis = if surface == "player-bar-spectrum" {
                     crate::settings::PlayerBarVis::Spectrum
@@ -4787,6 +4806,81 @@ mod tests {
             Some(ActionData::NumericValue(f64::NAN)),
         )]);
         assert_eq!(value, 1.0);
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn podcast_chapters_keep_one_accessible_seek_slider() {
+        use egui::accesskit::{Action, ActionData, Role};
+
+        let (ctx, mut app) = accessible_app("podcast-chapters");
+        apply_flags(&mut app, None, Some("podcast-chapters"));
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let now = app.now_playing().expect("the demo episode");
+        let starts: Vec<_> = app
+            .current_episode_chapters(&now)
+            .iter()
+            .map(|chapter| chapter.start_ms)
+            .collect();
+        assert_eq!(starts, [0, 2_600_000, 5_180_000]);
+
+        let slider = accessible_node(&tree, "Playback position (%)", Role::Slider);
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.label() == Some("Playback position (%)") && node.role() == Role::Slider
+                })
+                .count(),
+            1
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                slider,
+                Action::SetValue,
+                Some(ActionData::NumericValue(75.0)),
+            )],
+        );
+        assert_eq!(app.now_playing().unwrap().position_ms, 5_715_000);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn skip_chapter_seeks_forward_and_hides_when_no_chapter_is_left() {
+        use egui::accesskit::{Action, Role, TreeUpdate};
+
+        let (ctx, mut app) = accessible_app("skip-chapter");
+        let has_skip_button = |tree: &TreeUpdate| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Skip chapter")
+            })
+        };
+        assert!(!has_skip_button(&accessible_frame(&ctx, &mut app, vec![])));
+
+        apply_flags(&mut app, None, Some("podcast-chapters"));
+        app.remote.as_mut().unwrap().state.progress_ms = Some(0);
+        let mut tree = accessible_frame(&ctx, &mut app, vec![]);
+        for expected in [2_600_000, 5_180_000] {
+            let button = accessible_node(&tree, "Skip chapter", Role::Button);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(button, Action::Click, None)],
+            );
+            assert_eq!(app.now_playing().unwrap().position_ms, expected);
+            tree = accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(!has_skip_button(&tree));
+
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.item = Some(PlayableItem::Episode(episode(1, 0)));
+        remote.state.progress_ms = Some(0);
+        assert!(!has_skip_button(&accessible_frame(&ctx, &mut app, vec![])));
+        app.backend.shutdown();
     }
 
     #[test]

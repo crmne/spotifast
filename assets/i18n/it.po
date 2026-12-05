@@ -282,6 +282,10 @@ msgstr "Ripeti un brano"
 msgid "Repeat off"
 msgstr "Disattiva ripetizione"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Passa al capitolo successivo"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Posizione di riproduzione (%)"

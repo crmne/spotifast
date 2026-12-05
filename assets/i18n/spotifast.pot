@@ -285,6 +285,10 @@ msgstr ""
 msgid "Repeat off"
 msgstr ""
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr ""
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr ""

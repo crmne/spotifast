@@ -102,6 +102,7 @@ fn episode_retained_bytes(episode: &Episode) -> usize {
         + episode.name.len()
         + episode.uri.len()
         + episode.description.len()
+        + episode.html_description.len()
         + image_retained_bytes(&episode.images)
 }
 

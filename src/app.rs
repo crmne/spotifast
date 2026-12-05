@@ -9,13 +9,14 @@ use egui::Color32;
 
 use crate::api::PlayRequest;
 use crate::api::models::{
-    Album, Artist, ArtistRef, Device, PlayableItem, PlaybackState, Playlist, PlaylistItem, Queue,
-    Show, Track, TrackCount, User, UserRef, pick_image,
+    Album, Artist, ArtistRef, Device, Episode, PlayableItem, PlaybackState, Playlist, PlaylistItem,
+    Queue, Show, Track, TrackCount, User, UserRef, pick_image,
 };
 use crate::backend::{
-    ApiRequest, ApiResponse, AuthStatus, Backend, Command, Event, LocalPlayback, LyricsRequest,
-    PLAYLIST_PAGE_SIZE, PlaylistCacheRows, RecentsFor, RemoteAction, Waker,
+    ApiRequest, ApiResponse, AuthStatus, Backend, Command, EpisodeLookup, Event, LocalPlayback,
+    LyricsRequest, PLAYLIST_PAGE_SIZE, PlaylistCacheRows, RecentsFor, RemoteAction, Waker,
 };
+use crate::chapters::{self, Chapter};
 use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::QueueTab;
 use crate::model::*;
@@ -274,6 +275,32 @@ pub struct NowPlaying {
     /// The remembered song from the last session, shown paused before a
     /// first press. Nothing is playing yet.
     pub resuming: bool,
+}
+
+struct EpisodeChapters {
+    uri: String,
+    duration_ms: u32,
+    chapters: Option<Vec<Chapter>>,
+    request: Option<u64>,
+}
+
+impl EpisodeChapters {
+    fn matches(&self, now: &NowPlaying) -> bool {
+        now.is_episode && self.uri == now.uri && self.duration_ms == now.duration_ms
+    }
+
+    fn has_notes(episode: &Episode) -> bool {
+        !episode.description.trim().is_empty() || !episode.html_description.trim().is_empty()
+    }
+
+    fn parse(episode: &Episode, duration_ms: u32) -> Vec<Chapter> {
+        let chapters = chapters::parse(&episode.description, duration_ms);
+        if chapters.is_empty() {
+            chapters::parse(&episode.html_description, duration_ms)
+        } else {
+            chapters
+        }
+    }
 }
 
 /// What Soloist's state does to the window: see `App::soloist_view`.
@@ -669,6 +696,9 @@ pub struct App {
     hidden_songs_requested: bool,
     pub track_cache: HashMap<String, Track>,
     track_requests: HashSet<String>,
+    episode_chapters: Option<EpisodeChapters>,
+    /// Keep the request serial across account resets so a late answer cannot match.
+    episode_chapters_generation: u64,
     /// Album URIs already resolved or attempted through librespot this session.
     album_types_requested: HashSet<String>,
     /// Saved shows Spotify marks as audiobooks, which librespot cannot play;
@@ -1450,6 +1480,8 @@ impl App {
             hidden_songs_requested: false,
             track_cache: HashMap::new(),
             track_requests: HashSet::new(),
+            episode_chapters: None,
+            episode_chapters_generation: 0,
             album_types_requested: HashSet::new(),
             audiobook_shows: HashSet::new(),
             audiobooks_requested: HashSet::new(),
@@ -2455,6 +2487,110 @@ impl App {
             .requested_track_preview()
             .or_else(|| self.now_playing_live())
             .or_else(|| self.resume_preview());
+        self.refresh_episode_chapters();
+    }
+
+    pub(crate) fn current_episode_chapters(&self, now: &NowPlaying) -> &[Chapter] {
+        self.episode_chapters
+            .as_ref()
+            .filter(|entry| entry.matches(now))
+            .and_then(|entry| entry.chapters.as_deref())
+            .unwrap_or_default()
+    }
+
+    fn refresh_episode_chapters(&mut self) {
+        let Some(now) = self
+            .frame_now
+            .as_ref()
+            .filter(|now| now.is_episode && now.duration_ms > 0)
+        else {
+            self.episode_chapters = None;
+            return;
+        };
+        if self
+            .episode_chapters
+            .as_ref()
+            .is_some_and(|entry| entry.matches(now))
+        {
+            return;
+        }
+        let Some(id) = now
+            .uri
+            .strip_prefix("spotify:episode:")
+            .filter(|id| !id.is_empty())
+        else {
+            self.episode_chapters = None;
+            return;
+        };
+        let mut entry = EpisodeChapters {
+            uri: now.uri.clone(),
+            duration_ms: now.duration_ms,
+            chapters: None,
+            request: None,
+        };
+        if let Some(episode) = self.known_episode_with_notes(&entry.uri) {
+            entry.chapters = Some(EpisodeChapters::parse(episode, entry.duration_ms));
+        } else if self.is_connected() && !self.offline {
+            self.episode_chapters_generation = self.episode_chapters_generation.wrapping_add(1);
+            let generation = self.episode_chapters_generation;
+            entry.request = Some(generation);
+            self.backend.api(ApiRequest::Episode {
+                id: id.to_string(),
+                lookup: EpisodeLookup::Chapters { generation },
+            });
+        } else {
+            self.episode_chapters = None;
+            return;
+        }
+        self.episode_chapters = Some(entry);
+    }
+
+    fn known_episode_with_notes(&self, uri: &str) -> Option<&Episode> {
+        let remote_episode =
+            self.remote
+                .as_ref()
+                .and_then(|remote| match remote.state.item.as_ref()? {
+                    PlayableItem::Episode(episode) => Some(episode),
+                    PlayableItem::Track(_) => None,
+                });
+        let search_episodes = self
+            .search
+            .results
+            .get()
+            .and_then(|results| results.episodes.as_ref());
+        remote_episode
+            .into_iter()
+            .chain(
+                self.show_pages
+                    .values()
+                    .flat_map(|page| &page.episodes.items),
+            )
+            .chain(
+                self.library
+                    .episodes
+                    .items
+                    .iter()
+                    .map(|saved| &saved.episode),
+            )
+            .chain(search_episodes.into_iter().flat_map(|page| &page.items))
+            .chain(self.home.podcasts.iter().flat_map(|(_, episodes)| episodes))
+            .find(|episode| episode.uri == uri && EpisodeChapters::has_notes(episode))
+    }
+
+    fn fill_cached_episode_chapters(&mut self) {
+        let Some(entry) = self
+            .episode_chapters
+            .as_ref()
+            .filter(|entry| entry.chapters.is_none())
+        else {
+            return;
+        };
+        if let Some(episode) = self.known_episode_with_notes(&entry.uri) {
+            let chapters = EpisodeChapters::parse(episode, entry.duration_ms);
+            if let Some(entry) = &mut self.episode_chapters {
+                entry.chapters = Some(chapters);
+            }
+        }
     }
 
     /// Keep the player bar on the same requested song as the playlist marker
@@ -3936,6 +4072,7 @@ impl App {
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
         self.pending_remote_volume = None;
+        self.episode_chapters = None;
         self.settled_remote_volume = None;
         self.local_transfer_sequence = None;
         self.queue_start_pending = None;
@@ -10143,9 +10280,27 @@ impl App {
                     }
                 }
             }
-            // Only a link asks for an episode; its podcast's page is the
-            // nearest thing to a page for it.
-            ApiResponse::Episode { result, .. } => match result {
+            ApiResponse::Episode {
+                lookup: EpisodeLookup::Chapters { generation },
+                result,
+                ..
+            } => {
+                if let Some(entry) = self.episode_chapters.as_mut()
+                    && entry.request == Some(generation)
+                {
+                    entry.request = None;
+                    if let Ok(episode) = result
+                        && EpisodeChapters::has_notes(&episode)
+                    {
+                        entry.chapters = Some(EpisodeChapters::parse(&episode, entry.duration_ms));
+                    }
+                }
+            }
+            ApiResponse::Episode {
+                lookup: EpisodeLookup::OpenShow,
+                result,
+                ..
+            } => match result {
                 Ok(episode) => match episode.show.filter(|show| !show.id.is_empty()) {
                     Some(show) => self.open(Page::Show(show.id)),
                     None => self.toast_error(gettext(
@@ -10275,6 +10430,7 @@ impl App {
                 self.refresh_queue(true);
             }
         }
+        self.fill_cached_episode_chapters();
     }
 
     /// Shows a volume Spotify pushed for the device playing elsewhere, such
@@ -10450,7 +10606,10 @@ impl App {
             }
             Some("episode") => {
                 self.pending_link = None;
-                self.backend.api(ApiRequest::Episode { id });
+                self.backend.api(ApiRequest::Episode {
+                    id,
+                    lookup: EpisodeLookup::OpenShow,
+                });
             }
             _ => {
                 self.pending_link = None;
@@ -11559,6 +11718,15 @@ impl App {
                 self.backend.player(PlayerCommand::Seek(position_ms));
             }
             Target::Remote(device_id) => {
+                #[cfg(feature = "demo")]
+                if self.offline
+                    && let Some(remote) = &mut self.remote
+                {
+                    remote.state.progress_ms = Some(position_ms);
+                    remote.received_at = Instant::now();
+                    self.pending_remote_position = None;
+                    return;
+                }
                 self.pending_remote_position = Some((position_ms, Instant::now()));
                 self.backend.api(ApiRequest::Remote {
                     action: RemoteAction::Seek,
@@ -20420,6 +20588,72 @@ mod tests {
             0,
             "the playing episode is not sent back to an older saved place"
         );
+    }
+
+    #[test]
+    fn episode_chapter_lookup_only_updates_the_current_request() {
+        let mut app = headless_app();
+        let page = app.page().clone();
+        app.episode_chapters = Some(EpisodeChapters {
+            uri: "spotify:episode:current".into(),
+            duration_ms: 60_000,
+            chapters: None,
+            request: Some(2),
+        });
+        let response = |generation, id: &str| ApiResponse::Episode {
+            id: id.into(),
+            lookup: EpisodeLookup::Chapters { generation },
+            result: Ok(Episode {
+                description: "00:00 Intro00:20 Second story00:40 Final story".into(),
+                html_description: "<p>00:00 Intro<br>00:20 Second story<br>00:40 Final story</p>"
+                    .into(),
+                show: Some(Show {
+                    id: "podcast".into(),
+                    ..Show::default()
+                }),
+                ..Episode::default()
+            }),
+        };
+
+        app.handle_api(response(1, "previous"));
+        let entry = app.episode_chapters.as_ref().unwrap();
+        assert!(entry.chapters.is_none());
+        assert_eq!(entry.request, Some(2));
+
+        app.handle_api(response(2, "current"));
+        let entry = app.episode_chapters.as_ref().unwrap();
+        let chapters = entry.chapters.as_ref().unwrap();
+        assert_eq!(chapters.len(), 3);
+        assert_eq!(chapters[1].start_ms, 20_000);
+        assert_eq!(entry.request, None);
+        assert_eq!(app.page(), &page);
+
+        app.reset_data();
+        app.handle_api(response(2, "current"));
+        assert!(app.episode_chapters.is_none());
+    }
+
+    #[test]
+    fn episode_chapters_can_use_notes_that_arrive_after_playback_starts() {
+        let mut app = headless_app();
+        let uri = "spotify:episode:current";
+        app.episode_chapters = Some(EpisodeChapters {
+            uri: uri.into(),
+            duration_ms: 60_000,
+            chapters: None,
+            request: None,
+        });
+        app.library.episodes.items.push(SavedEpisode {
+            episode: Episode {
+                uri: uri.into(),
+                description: "00:00 Intro\n00:20 Second story\n00:40 Final story".into(),
+                ..Episode::default()
+            },
+            ..SavedEpisode::default()
+        });
+        app.fill_cached_episode_chapters();
+        let entry = app.episode_chapters.as_ref().unwrap();
+        assert_eq!(entry.chapters.as_ref().unwrap()[2].start_ms, 40_000);
     }
 
     /// A started episode resumes where Spotify left it; a finished or
