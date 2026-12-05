@@ -189,16 +189,7 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32, top_
         // does not show as a grey bar there and the buttons stay clear.
         super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius, 1.0, false);
         if top_room > 0.0 {
-            let strip = Rect::from_min_size(
-                plate.min + vec2(radius * 0.3, radius * 0.3),
-                vec2(plate.width() - radius * 0.6, top_room + 12.0),
-            );
-            super::widgets::paint_vertical_gradient(
-                ui,
-                strip,
-                Color32::from_black_alpha(190),
-                Color32::TRANSPARENT,
-            );
+            top_shade(ui, plate, radius, top_room + 12.0);
         }
         return;
     }
@@ -236,6 +227,39 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32, top_
     // It keeps moving, so the panel redraws while it is open.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+/// A shade over the top of `plate`, darkest at its upper edge and gone
+/// `height` lower, that follows the rounded top corners of radius `radius`.
+fn top_shade(ui: &egui::Ui, plate: Rect, radius: f32, height: f32) {
+    const ROWS: usize = 24;
+    const DARKEST: f32 = 190.0;
+    let radius = radius.clamp(0.0, plate.width() / 2.0).min(height);
+    let mut mesh = egui::Mesh::default();
+    for row in 0..=ROWS {
+        let share = row as f32 / ROWS as f32;
+        let down = share * height;
+        // How far in the plate's edge is at this depth, round the corner.
+        let inset = if down < radius {
+            radius
+                - (radius * radius - (radius - down) * (radius - down))
+                    .max(0.0)
+                    .sqrt()
+        } else {
+            0.0
+        };
+        let fade = (1.0 - share) * (1.0 - share) * (3.0 - 2.0 * (1.0 - share));
+        let colour = Color32::from_black_alpha((DARKEST * fade) as u8);
+        let y = plate.top() + down;
+        mesh.colored_vertex(pos2(plate.left() + inset, y), colour);
+        mesh.colored_vertex(pos2(plate.right() - inset, y), colour);
+        if row > 0 {
+            let at = (row * 2) as u32;
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at + 1, at);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 /// A rounded rectangle filled with a square picture that covers it, turned
