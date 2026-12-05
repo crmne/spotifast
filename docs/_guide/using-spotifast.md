@@ -152,6 +152,11 @@ The selected song appears in the player immediately, including while local
 playback reconnects. The full playlist remains the playback source, even
 when only its first page is loaded.
 
+Click a column heading to sort by it, again to reverse it, and once more to
+return to the list's own order. **Title** goes on to sort by artist (the
+heading reads **Artist**) before returning: artist A–Z, then Z–A, with each
+artist's songs grouped by album and then title.
+
 Double-click a song to start at that row. Sorting the table plays its chosen
 order when Shuffle is off. Shuffle chooses a random starting song unless you
 choose a specific row. To resume the current song at its paused position,
