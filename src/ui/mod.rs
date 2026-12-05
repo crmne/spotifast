@@ -7,6 +7,7 @@ pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
+mod holiday_lights;
 mod holiday_snow;
 pub mod home;
 mod keys;

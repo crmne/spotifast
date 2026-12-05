@@ -170,10 +170,8 @@ const PANEL_BACKGROUND_ALPHA: f32 = 0.92;
 /// negative the other way), how much larger than the panel it is drawn so it
 /// has room to move, how far it drifts, where its drift starts, and how much
 /// of the backdrop's opacity it has.
-const PANEL_BACKGROUND_LAYERS: [(f32, f32, f32, f32, f32); 2] = [
-    (0.16, 1.25, 0.07, 0.0, 1.0),
-    (-0.11, 1.6, 0.08, 2.0, 0.55),
-];
+const PANEL_BACKGROUND_LAYERS: [(f32, f32, f32, f32, f32); 2] =
+    [(0.16, 1.25, 0.07, 0.0, 1.0), (-0.11, 1.6, 0.08, 2.0, 0.55)];
 /// How much of the panel's height is left empty above the first line, so
 /// the song starts without a wide blank.
 const PANEL_TOP_ROOM: f32 = 0.26;
@@ -200,7 +198,10 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
     let time = ui.input(|input| input.time) as f32;
     let painter = ui.painter().with_clip_rect(plate.expand(1.0));
     let alpha = PANEL_BACKGROUND_ALPHA.clamp(0.0, 1.0);
-    let covers = from.into_iter().map(|from| (from, 1.0)).chain([(to, progress)]);
+    let covers = from
+        .into_iter()
+        .map(|from| (from, 1.0))
+        .chain([(to, progress)]);
     for (cover, opacity) in covers {
         for (turn, zoom, drift, phase, share) in PANEL_BACKGROUND_LAYERS {
             paint_background(
@@ -236,7 +237,10 @@ fn paint_background(
     for (corner, start) in [
         (pos2(rect.right() - radius, rect.top() + radius), -FRAC_PI_2),
         (pos2(rect.right() - radius, rect.bottom() - radius), 0.0),
-        (pos2(rect.left() + radius, rect.bottom() - radius), FRAC_PI_2),
+        (
+            pos2(rect.left() + radius, rect.bottom() - radius),
+            FRAC_PI_2,
+        ),
         (pos2(rect.left() + radius, rect.top() + radius), PI),
     ] {
         for step in 0..=6 {
@@ -263,11 +267,11 @@ fn paint_background(
     };
     let mut mesh = egui::epaint::Mesh::with_texture(texture);
     mesh.vertices.push(vertex(centre));
-    mesh.vertices.extend(outline.iter().map(|point| vertex(*point)));
+    mesh.vertices
+        .extend(outline.iter().map(|point| vertex(*point)));
     let count = outline.len() as u32;
     for index in 0..count {
-        mesh.indices
-            .extend([0, 1 + index, 1 + (index + 1) % count]);
+        mesh.indices.extend([0, 1 + index, 1 + (index + 1) % count]);
     }
     painter.add(egui::Shape::mesh(mesh));
 }
@@ -508,8 +512,8 @@ fn line_progress(lyrics: &crate::lyrics::Lyrics, index: usize, position_ms: u32)
 
 /// The position the lyrics follow: the song's, moved by the setting.
 fn lyric_position(app: &App, position_ms: u32) -> u32 {
-    (i64::from(position_ms) + i64::from(app.settings.lyrics_offset_ms)).clamp(0, i64::from(u32::MAX))
-        as u32
+    (i64::from(position_ms) + i64::from(app.settings.lyrics_offset_ms))
+        .clamp(0, i64::from(u32::MAX)) as u32
 }
 
 /// A piece of a line that lights up as one: a word, or one character of a
@@ -531,10 +535,11 @@ struct Unit {
 /// takes time.
 fn wide_weight(c: char) -> f32 {
     match c {
-        'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゎ' | 'ャ' | 'ュ' | 'ョ' | 'ァ'
-        | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ヮ' => 0.4,
+        'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ゎ' | 'ャ' | 'ュ' | 'ョ'
+        | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ヮ' => 0.4,
         'っ' | 'ッ' => 0.6,
-        '、' | '。' | '，' | '．' | '！' | '？' | '・' | '「' | '」' | '『' | '』' | '（' | '）' => 0.2,
+        '、' | '。' | '，' | '．' | '！' | '？' | '・' | '「' | '」' | '『' | '』' | '（'
+        | '）' => 0.2,
         _ => 1.0,
     }
 }
@@ -546,10 +551,46 @@ fn word_weight(word: &str) -> f32 {
     for c in word.chars() {
         let vowel = matches!(
             c.to_lowercase().next().unwrap_or(c),
-            'a' | 'e' | 'i' | 'o' | 'u' | 'y'
-                | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'è' | 'é' | 'ê' | 'ë' | 'ì' | 'í' | 'î'
-                | 'ï' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ù' | 'ú' | 'û' | 'ü' | 'ý' | 'ÿ'
-                | 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я'
+            'a' | 'e'
+                | 'i'
+                | 'o'
+                | 'u'
+                | 'y'
+                | 'à'
+                | 'á'
+                | 'â'
+                | 'ã'
+                | 'ä'
+                | 'å'
+                | 'è'
+                | 'é'
+                | 'ê'
+                | 'ë'
+                | 'ì'
+                | 'í'
+                | 'î'
+                | 'ï'
+                | 'ò'
+                | 'ó'
+                | 'ô'
+                | 'õ'
+                | 'ö'
+                | 'ù'
+                | 'ú'
+                | 'û'
+                | 'ü'
+                | 'ý'
+                | 'ÿ'
+                | 'а'
+                | 'е'
+                | 'ё'
+                | 'и'
+                | 'о'
+                | 'у'
+                | 'ы'
+                | 'э'
+                | 'ю'
+                | 'я'
         );
         if vowel && !in_group {
             groups += 1;
@@ -558,7 +599,11 @@ fn word_weight(word: &str) -> f32 {
     }
     if groups == 0 {
         // No vowels: a word of consonants, a number or a mark.
-        if word.chars().any(char::is_alphanumeric) { 1.0 } else { 0.2 }
+        if word.chars().any(char::is_alphanumeric) {
+            1.0
+        } else {
+            0.2
+        }
     } else {
         groups as f32
     }
@@ -1183,6 +1228,13 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         ui.set_min_width(ui.available_width());
         contents(app, ui);
         panel_controls(app, ui, plate, window_controls.lyrics_top);
+        if app.settings.holiday_decor {
+            super::holiday_lights::string(
+                ui,
+                plate,
+                plate.top() + window_controls.lyrics_top + 8.0,
+            );
+        }
     });
     let current_width = response.response.rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0
@@ -1352,12 +1404,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                                 continue;
                             }
                             let id = egui::Id::new("lyric-dots").with((&now.uri, number));
-                            let Some(row) = interlude_row(ui, &palette, id, *wait, position, line.opposite)
+                            let Some(row) =
+                                interlude_row(ui, &palette, id, *wait, position, line.opposite)
                             else {
                                 continue;
                             };
                             if follow && !opening && spot == Some(Spot::Interlude(number)) {
-                                let animation = crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
+                                let animation =
+                                    crate::motion::scroll(ui.ctx(), LINE_SCROLL_SECONDS);
                                 let place = row.place.translate(vec2(0.0, -closing));
                                 show_sung_line(ui, place, PANEL_SUNG_AT, Some(animation));
                             }
@@ -1470,7 +1524,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                                 glow,
                                 progress,
                                 blur,
-                                (!line.words.is_empty()).then_some((line.words.as_slice(), position)),
+                                (!line.words.is_empty())
+                                    .then_some((line.words.as_slice(), position)),
                                 side,
                                 egui::Id::new("lyric-word").with(index),
                                 sense,
@@ -1585,8 +1640,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     // Words without timing can only be followed by the clock: sit
                     // at the part of the text the song is probably at.
                     if app.lyrics_following && !lyrics.synced && now.duration_ms > 0 {
-                        let fraction =
-                            (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
+                        let fraction = (f64::from(now.position_ms) / f64::from(now.duration_ms))
+                            .clamp(0.0, 1.0);
                         let content = ui.min_rect();
                         let y = content.top() + content.height() * fraction as f32;
                         ui.scroll_to_rect(
@@ -1670,7 +1725,13 @@ fn round_icon(
     } else {
         palette.secondary
     };
-    theme::paint_icon(ui, icon, rect, rect.width() * 0.5, tint.gamma_multiply(fade));
+    theme::paint_icon(
+        ui,
+        icon,
+        rect,
+        rect.width() * 0.5,
+        tint.gamma_multiply(fade),
+    );
     response
 }
 
@@ -1692,8 +1753,15 @@ fn panel_controls(app: &mut App, ui: &mut egui::Ui, plate: Rect, top_room: f32) 
     let close = Rect::from_min_size(pos2(plate.right() - MARGIN - SIZE, top), vec2(SIZE, SIZE));
     let expand = close.translate(vec2(-SIZE - 8.0, 0.0));
     let live = fade > 0.5;
-    let closing = round_icon(ui, egui::Id::new("lyrics-close"), close, Icon::X, &palette, fade)
-        .on_hover_text(gettext(app.locale, "Close").to_string());
+    let closing = round_icon(
+        ui,
+        egui::Id::new("lyrics-close"),
+        close,
+        Icon::X,
+        &palette,
+        fade,
+    )
+    .on_hover_text(gettext(app.locale, "Close").to_string());
     let widening = round_icon(
         ui,
         egui::Id::new("lyrics-expand"),
@@ -2485,9 +2553,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             .find(|at| *at > position)
     {
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(u64::from(
-                next - position,
-            )));
+            .request_repaint_after(std::time::Duration::from_millis(u64::from(next - position)));
     }
 }
 
