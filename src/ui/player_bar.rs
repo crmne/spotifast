@@ -107,12 +107,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // is sized to its content and centred on the bar's midline.
             now_playing_block(app, ui, left, now.as_ref());
 
-            let holidays = app.settings.holiday_decor;
-            if holidays {
-                holiday_garland(ui, rect.expand2(vec2(16.0, 0.0)));
-            }
             transport(app, ui, now.as_ref(), center);
-            if holidays {
+            if app.settings.holiday_decor {
                 holiday_tree(ui, rect, center, side);
             }
 
@@ -439,62 +435,6 @@ pub(super) fn holiday_season(ctx: &egui::Context) -> bool {
     let season = today.month() == 12 || (today.month() == 1 && today.day() <= 15);
     ctx.data_mut(|data| data.insert_temp(id, (now, season)));
     season
-}
-
-/// A string of lights hung along the top of the player bar in swags, in the
-/// holiday season. The bulbs twinkle slowly; the bar is redrawn ten times a
-/// second for that, and only while the window is the one in use.
-fn holiday_garland(ui: &egui::Ui, bar: Rect) {
-    const SWAG: f32 = 190.0;
-    const SAG: f32 = 15.0;
-    const SPACING: f32 = 24.0;
-    const COLOURS: [(u8, u8, u8); 4] = [
-        (235, 64, 52),
-        (255, 200, 60),
-        (70, 200, 110),
-        (70, 150, 240),
-    ];
-    if !holiday_season(ui.ctx()) || bar.width() < 480.0 || !ui.is_rect_visible(bar) {
-        return;
-    }
-    let time = ui.input(|input| input.time) as f32;
-    let painter = ui.painter().with_clip_rect(bar);
-    let swags = (bar.width() / SWAG).round().max(1.0) as usize;
-    let each = bar.width() / swags as f32;
-    let wire = Color32::from_rgb(28, 58, 36);
-    let mut bulb = 0usize;
-    for swag in 0..swags {
-        let left = bar.left() + each * swag as f32;
-        let at = |along: f32| {
-            let x = left + each * along;
-            pos2(x, bar.top() + 1.0 + SAG * 4.0 * along * (1.0 - along))
-        };
-        let wire_points: Vec<egui::Pos2> = (0..=24).map(|step| at(step as f32 / 24.0)).collect();
-        painter.add(egui::Shape::line(wire_points, egui::Stroke::new(1.5, wire)));
-        let bulbs = (each / SPACING).round().max(2.0) as usize;
-        for step in 1..bulbs {
-            let place = at(step as f32 / bulbs as f32) + vec2(0.0, 4.0);
-            let (r, g, b) = COLOURS[bulb % COLOURS.len()];
-            let shine = 0.65 + 0.35 * (time * 1.6 + bulb as f32 * 1.7).sin();
-            let lit = |channel: u8| (f32::from(channel) * shine) as u8;
-            painter.circle_filled(
-                place,
-                8.0,
-                Color32::from_rgba_unmultiplied(r, g, b, (26.0 * shine) as u8),
-            );
-            painter.circle_filled(place, 3.4, Color32::from_rgb(lit(r), lit(g), lit(b)));
-            painter.circle_filled(
-                place + vec2(-1.0, -1.0),
-                1.0,
-                Color32::from_white_alpha((120.0 * shine) as u8),
-            );
-            bulb += 1;
-        }
-    }
-    if ui.input(|input| input.focused) {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
-    }
 }
 
 /// A Christmas tree in the empty place of the player bar between the
