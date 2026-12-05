@@ -1,21 +1,25 @@
-//! A string of warm lights down the right edge of the lyrics panel in the
-//! holiday season, and the soft glow they and the sidebar's branches give.
-//! It is only painted, so clicks go through it.
+//! A string of small warm lights all round the lyrics panel in the holiday
+//! season, and the soft glow they and the sidebar's branches give. It is only
+//! painted, so clicks go through it.
 
 use egui::{Color32, Pos2, Rect, Shape, Stroke, pos2, vec2};
 
-/// Where the string is held up, from one point to the next.
-const HANGS_EVERY: f32 = 150.0;
-/// How far the string droops sideways between those points.
-const DROOP: f32 = 11.0;
+/// How far the string hangs down along the top edge.
+const SAG: f32 = 9.0;
 /// How far apart the bulbs are along the string.
-const BULB_EVERY: f32 = 24.0;
-/// Red, orange and amber, in turn.
-const COLOURS: [[u8; 3]; 4] = [
-    [255, 70, 50],
-    [255, 150, 40],
-    [255, 195, 70],
-    [255, 105, 45],
+const BULB_EVERY: f32 = 27.0;
+/// How far a bulb hangs inside the string.
+const HANG: f32 = 3.0;
+/// The bulbs, mostly warm yellow with some orange and red.
+const COLOURS: [[u8; 3]; 8] = [
+    [255, 215, 120],
+    [255, 225, 140],
+    [255, 150, 50],
+    [255, 220, 130],
+    [255, 70, 60],
+    [255, 215, 120],
+    [255, 160, 60],
+    [255, 75, 65],
 ];
 
 /// A soft light around a point: bright in the middle and fading smoothly to
@@ -56,55 +60,122 @@ pub(super) fn glow_dot(
     painter.add(Shape::mesh(mesh));
 }
 
-/// The string's sideways place at height `y`, for a string that starts at `top`.
-fn droop(y: f32, top: f32) -> f32 {
-    let along = ((y - top) / HANGS_EVERY).rem_euclid(1.0);
-    -DROOP * (std::f32::consts::PI * along).sin()
+/// A quarter turn round a corner, from angle `from`, in turns of a circle.
+fn arc(points: &mut Vec<Pos2>, centre: Pos2, from: f32, radius: f32) {
+    for step in 0..=6 {
+        let angle = from + step as f32 / 6.0 * std::f32::consts::FRAC_PI_2;
+        points.push(centre + vec2(angle.cos(), angle.sin()) * radius);
+    }
 }
 
-/// Paints the string down the right edge of `plate`, from `top` to its foot.
-pub fn string(ui: &egui::Ui, plate: Rect, top: f32) {
-    if !super::player_bar::holiday_season(ui.ctx()) {
-        return;
+/// The string's path round `plate`, clockwise from the top left: along the
+/// top it sags a little, then down the right side, along the bottom and up the
+/// left side, with round corners of `radius`.
+fn path(plate: Rect, top: f32, radius: f32) -> Vec<Pos2> {
+    const STEP: f32 = 3.0;
+    let (left, right) = (plate.left() + 2.0, plate.right() - 2.0);
+    let (top, bottom) = (top, plate.bottom() - 2.0);
+    let radius = radius.min((right - left) / 2.0).min((bottom - top) / 2.0);
+    let mut points = Vec::new();
+    let length = right - left - 2.0 * radius;
+    let across = (length / STEP).ceil().max(1.0) as usize;
+    let mut top_edge = Vec::new();
+    for step in 0..=across {
+        let share = step as f32 / across as f32;
+        top_edge.push(pos2(
+            left + radius + share * length,
+            top + SAG * (std::f32::consts::PI * share).sin(),
+        ));
     }
-    let edge = plate.right() - 7.0;
-    let foot = plate.bottom() - 10.0;
-    if foot - top < 60.0 {
+    points.extend(top_edge);
+    arc(
+        &mut points,
+        pos2(right - radius, top + radius),
+        -std::f32::consts::FRAC_PI_2,
+        radius,
+    );
+    let down = ((bottom - top - 2.0 * radius) / STEP).ceil().max(1.0) as usize;
+    for step in 1..down {
+        let share = step as f32 / down as f32;
+        points.push(pos2(
+            right,
+            top + radius + share * (bottom - top - 2.0 * radius),
+        ));
+    }
+    arc(
+        &mut points,
+        pos2(right - radius, bottom - radius),
+        0.0,
+        radius,
+    );
+    for step in 1..across {
+        let share = step as f32 / across as f32;
+        points.push(pos2(right - radius - share * length, bottom));
+    }
+    arc(
+        &mut points,
+        pos2(left + radius, bottom - radius),
+        std::f32::consts::FRAC_PI_2,
+        radius,
+    );
+    for step in 1..down {
+        let share = step as f32 / down as f32;
+        points.push(pos2(
+            left,
+            bottom - radius - share * (bottom - top - 2.0 * radius),
+        ));
+    }
+    arc(
+        &mut points,
+        pos2(left + radius, top + radius),
+        std::f32::consts::PI,
+        radius,
+    );
+    points
+}
+
+/// Paints the string round `plate`, from `top` down.
+pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
+    if !super::player_bar::holiday_season(ui.ctx()) || plate.bottom() - top < 80.0 {
         return;
     }
     let time = ui.input(|input| input.time) as f32;
-    let painter = ui.painter().with_clip_rect(plate);
-    let mut wire = Vec::new();
-    let mut y = top;
-    while y <= foot {
-        wire.push(pos2(edge + droop(y, top), y));
-        y += 4.0;
-    }
-    painter.add(Shape::line(
-        wire,
-        Stroke::new(1.2, Color32::from_rgb(70, 60, 52)),
-    ));
+    let painter = ui.painter().with_clip_rect(plate.expand(2.0));
+    let points = path(plate, top, radius);
+    let wire = Color32::from_rgba_unmultiplied(214, 196, 150, 200);
+    painter.add(Shape::line(points.clone(), Stroke::new(1.0, wire)));
+    let centre = plate.center();
     let mut index = 0usize;
-    let mut y = top + 10.0;
-    while y < foot {
-        let spot = pos2(edge + droop(y, top), y);
+    let mut until_next = BULB_EVERY / 2.0;
+    for pair in points.windows(2) {
+        let piece = pair[1] - pair[0];
+        until_next -= piece.length();
+        if until_next > 0.0 {
+            continue;
+        }
+        until_next += BULB_EVERY;
+        let on_wire = pair[1];
+        let inward = (centre - on_wire).normalized();
+        let spot = on_wire + inward * HANG;
         let rgb = COLOURS[index % COLOURS.len()];
-        let shine = 0.65 + 0.35 * (time * 1.7 + index as f32 * 1.9).sin();
-        glow_dot(&painter, spot, 15.0, rgb, 0.6 * shine);
+        let shine = 0.7 + 0.3 * (time * 1.6 + index as f32 * 2.1).sin();
+        glow_dot(&painter, spot, 9.0, rgb, 0.55 * shine);
+        painter.line_segment([on_wire, spot], Stroke::new(1.0, wire));
         let [r, g, b] = rgb;
-        painter.circle_filled(spot, 2.8, Color32::from_rgb(r / 2, g / 2, b / 2));
+        let lit = |share: f32| {
+            Color32::from_rgb(
+                (r as f32 * share) as u8,
+                (g as f32 * share) as u8,
+                (b as f32 * share) as u8,
+            )
+        };
+        painter.circle_filled(spot, 1.9, lit(0.7 + 0.3 * shine));
         painter.circle_filled(
             spot,
-            2.2,
-            Color32::from_rgb(
-                (r as f32 * (0.6 + 0.4 * shine)) as u8,
-                (g as f32 * (0.6 + 0.4 * shine)) as u8,
-                (b as f32 * (0.6 + 0.4 * shine)) as u8,
-            ),
+            0.8,
+            Color32::from_white_alpha((120.0 + 100.0 * shine) as u8),
         );
-        painter.circle_filled(spot - vec2(0.6, 0.6), 0.9, Color32::from_white_alpha(170));
         index += 1;
-        y += BULB_EVERY;
     }
     // The snow asks for a redraw many times a second, and it is on with these.
 }

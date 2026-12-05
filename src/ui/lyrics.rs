@@ -1232,7 +1232,8 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             super::holiday_lights::string(
                 ui,
                 plate,
-                plate.top() + window_controls.lyrics_top + 8.0,
+                plate.top() + window_controls.lyrics_top + 3.0,
+                radius,
             );
         }
     });
