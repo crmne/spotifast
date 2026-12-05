@@ -70,7 +70,7 @@ pub(super) fn glow_dot(
 }
 
 /// A number from 0 to 1 that stays the same for bulb `index` and `salt`.
-fn chance(index: usize, salt: u32) -> f32 {
+pub(super) fn chance(index: usize, salt: u32) -> f32 {
     let x = (index as u32)
         .wrapping_mul(2_654_435_761)
         .wrapping_add(salt.wrapping_mul(40_503));

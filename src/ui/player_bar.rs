@@ -9,6 +9,7 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
+use super::holiday_lights::chance;
 use super::widgets::{PlaylistChecks, SliderEvent, thin_slider};
 
 /// How much of the playing art's tint the bar's fill carries.
@@ -480,6 +481,47 @@ fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
         include_bytes!("../../assets/holiday/tree.png"),
     )
     .paint_at(ui, rect);
+    red_lights(ui, rect);
+}
+
+/// Red lights scattered over the tree. Each one swells and dims on its own
+/// beat, so the whole tree seems to blink.
+fn red_lights(ui: &egui::Ui, tree: Rect) {
+    const LIGHTS: usize = 26;
+    const FRAME_MS: u64 = 33;
+    let time = ui.input(|input| input.time) as f32;
+    let painter = ui.painter();
+    for light in 0..LIGHTS {
+        // Down the tree, and across it no wider than the branches are there.
+        let down = 0.12 + 0.76 * (light as f32 + 0.5 * chance(light, 1)) / LIGHTS as f32;
+        let half = 0.04 + 0.4 * (down - 0.05);
+        let across = (chance(light, 2) * 2.0 - 1.0) * half * 0.9;
+        let centre = pos2(
+            tree.left() + tree.width() * (0.5 + across),
+            tree.top() + tree.height() * down,
+        );
+        let beat = 0.9 + chance(light, 3) * 1.8;
+        let phase = chance(light, 4) * std::f32::consts::TAU;
+        let level = 0.5 + 0.5 * (time * beat + phase).sin();
+        let strength = 0.35 + 0.65 * level;
+        let size = tree.height() * 0.035;
+        super::holiday_lights::glow_dot(
+            painter,
+            centre,
+            size * 2.4,
+            [255, 40, 30],
+            strength * 0.55,
+        );
+        painter.circle_filled(
+            centre,
+            size * (0.3 + 0.12 * level),
+            Color32::from_rgb(255, 150 + (level * 60.0) as u8, 130),
+        );
+    }
+    if ui.input(|input| input.focused) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(FRAME_MS));
+    }
 }
 
 fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option<&NowPlaying>) {
