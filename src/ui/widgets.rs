@@ -2253,7 +2253,8 @@ fn track_row_contents(
             }
             // A liked heart stays green under the pointer.
             let (icon, color, hover) = if saved == Some(true) {
-                (Icon::HeartFilled, palette.accent, palette.accent_hover)
+                let (color, hover) = super::liked_heart(child.ctx(), &palette);
+                (Icon::HeartFilled, color, hover)
             } else {
                 (Icon::Heart, palette.secondary, palette.text)
             };

@@ -52,6 +52,19 @@ pub(crate) fn holiday_decor_on(ctx: &egui::Context) -> bool {
         && player_bar::holiday_season(ctx)
 }
 
+/// The colour of a liked heart and the one it takes under the pointer: the
+/// accent, and red in the holiday season.
+pub(crate) fn liked_heart(ctx: &egui::Context, palette: &theme::Palette) -> (Color32, Color32) {
+    if holiday_decor_on(ctx) {
+        (
+            Color32::from_rgb(0xe8, 0x30, 0x40),
+            Color32::from_rgb(0xff, 0x5a, 0x66),
+        )
+    } else {
+        (palette.accent, palette.accent_hover)
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
