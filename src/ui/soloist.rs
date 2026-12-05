@@ -866,7 +866,7 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
             gettext(locale, "Spotify access"),
             gettext(
                 locale,
-                "Made for you, listening activity and Spotify lyrics.",
+                "Made for you, radio, an artist's popular songs, play counts, listening activity and Spotify lyrics.",
             ),
         )
         .when(enabled),

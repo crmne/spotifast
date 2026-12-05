@@ -786,15 +786,17 @@ menu for a new mix. **Save as playlist** creates a private playlist named
 after the radio with the songs on the page.
 
 Radio comes from Spotify's playback service, so it needs playback on this
-computer to be set up; the page can then play on any device.
+computer to be set up; the page can then play on any device. Choose
+**Settings → Playback on this computer → Authorize**, or with Soloist
+selected, **Settings → Spotify Soloist → Spotify access → Authorize**.
 
 ## Play counts
 
 Album pages have a **Plays** column, and an artist's popular songs show
 how often each was played, as Spotify counts them. The counts come from
 Spotify's playback service, so they need playback on this computer to be
-set up. Without it, or when Spotify does not answer, the lists leave the
-counts out. The column needs a window wide enough for it. Click the
+set up (see [Radio](#radio) for where to authorize it). Without it, or when
+Spotify does not answer, the lists leave the counts out. The column needs a window wide enough for it. Click the
 **Plays** heading to sort the album's songs from most to least played, again
 for least to most, and a third time to return to album order. Songs without a
 count sort last.

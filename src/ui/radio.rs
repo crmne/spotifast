@@ -99,15 +99,18 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
                 app.local_playback,
                 LocalPlayback::Unavailable | LocalPlayback::Failed(_)
             ) {
-                widgets::error_row(
-                    ui,
-                    app,
-                    &gettext(
+                let message = if app.settings.soloist_enabled {
+                    gettext(
+                        locale,
+                        "Radio comes from Spotify's playback session. Authorize Spotify access in Settings under Spotify Soloist.",
+                    )
+                } else {
+                    gettext(
                         locale,
                         "Radio comes from playback on this computer. Turn it on in Settings.",
-                    ),
-                    None,
-                );
+                    )
+                };
+                widgets::error_note(ui, app, &message);
             } else {
                 widgets::skeleton_rows(ui, &app.palette, app.locale, 8);
             }

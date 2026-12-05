@@ -3697,7 +3697,7 @@ impl App {
                         .artist_pages
                         .iter()
                         .filter(|(_, page)| {
-                            page.top_tracks_without_session
+                            (page.top_tracks_without_session || page.top_tracks_quota)
                                 && matches!(page.top_tracks, Loadable::Failed(_))
                         })
                         .map(|(id, _)| id.clone())
@@ -9955,6 +9955,7 @@ impl App {
                     self.request_artist_top_tracks(&id);
                     return;
                 }
+                let local_ready = self.local_ready;
                 if let Ok(tracks) = &result {
                     let uris: Vec<String> = tracks.iter().map(|track| track.uri.clone()).collect();
                     self.request_contains(uris);
@@ -9963,6 +9964,9 @@ impl App {
                     if result.is_ok() {
                         page.top_tracks_without_session = false;
                     }
+                    page.top_tracks_quota = result.as_ref().is_err_and(|error| {
+                        !local_ready && matches!(error, crate::api::ApiError::QuotaExhausted)
+                    });
                     page.top_tracks = match result {
                         Ok(tracks) => Loadable::Loaded(tracks),
                         Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
@@ -16015,6 +16019,24 @@ fn friendly_api_error(locale: Locale, error: &crate::api::ApiError) -> String {
     }
 }
 
+/// What a Popular read that spent the Web API quota should say, from the
+/// player chosen now, so switching players never leaves stale guidance.
+pub(crate) fn artist_top_tracks_playback_hint(locale: Locale, soloist: bool) -> String {
+    if soloist {
+        gettext(
+            locale,
+            "Popular songs need Spotify's playback session. Authorize Spotify access in Settings under Spotify Soloist.",
+        )
+        .into_owned()
+    } else {
+        gettext(
+            locale,
+            "Popular songs need playback on this computer. Turn it on in Settings.",
+        )
+        .into_owned()
+    }
+}
+
 /// What the engine is told to play. A single song goes as a context of
 /// its own rather than a list of one: Spotify resolves a track's URI as a
 /// context, and a context with a URI is what librespot's autoplay carries
@@ -16229,6 +16251,66 @@ mod tests {
                 app.backend.shutdown();
             }
         }
+    }
+
+    #[test]
+    fn popular_tracks_name_the_setting_that_avoids_the_spent_web_api_quota() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.artist_pages
+            .insert("artist".into(), ArtistPage::default());
+        app.request_artist_top_tracks("artist");
+        app.handle_api(ApiResponse::ArtistTopTracks {
+            id: "artist".into(),
+            generation: app.artist_pages["artist"].top_tracks_generation,
+            result: Err(crate::api::ApiError::QuotaExhausted),
+        });
+        assert!(
+            app.artist_pages["artist"].top_tracks_quota,
+            "the spent quota needs a playback session"
+        );
+        // The guidance follows the player chosen now, not the one at failure,
+        // so switching players never leaves it pointing at the other setting.
+        app.settings.soloist_enabled = true;
+        assert!(
+            crate::app::artist_top_tracks_playback_hint(app.locale, true)
+                .contains("Spotify access in Settings under Spotify Soloist")
+        );
+        app.settings.soloist_enabled = false;
+        assert!(
+            crate::app::artist_top_tracks_playback_hint(app.locale, false)
+                .contains("playback on this computer")
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn popular_tracks_retry_a_quota_failure_when_the_session_becomes_ready() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.artist_pages
+            .insert("artist".into(), ArtistPage::default());
+        app.request_artist_top_tracks("artist");
+        app.handle_api(ApiResponse::ArtistTopTracks {
+            id: "artist".into(),
+            generation: app.artist_pages["artist"].top_tracks_generation,
+            result: Err(crate::api::ApiError::QuotaExhausted),
+        });
+        assert!(app.artist_pages["artist"].top_tracks_quota);
+        // The request may have started with a session that then went away, so
+        // the quota failure alone must still ask for a session retry.
+        app.artist_pages
+            .get_mut("artist")
+            .unwrap()
+            .top_tracks_without_session = false;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "device".into(),
+        });
+        assert!(
+            app.artist_pages["artist"].top_tracks.is_loading(),
+            "the ready session retries the quota failure"
+        );
+        app.backend.shutdown();
     }
 
     #[test]

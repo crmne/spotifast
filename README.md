@@ -64,8 +64,9 @@ steps, and ends with choosing the named device in Spotify, with the built-in
 player available as a quiet alternative below the card. If Soloist stops later,
 a banner over the app says so while Spotifast restarts it, and offers **Try
 again** if that does not work. **Settings → Spotify Soloist → Spotify access**
-connects the separate Spotify session for Made for you, listening activity and
-Spotify lyrics without changing players.
+connects the separate Spotify session for Made for you, radio, an artist's
+popular songs, play counts, listening activity and Spotify lyrics without
+changing players.
 
 ## Your music, on your desktop
 
