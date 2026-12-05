@@ -578,6 +578,8 @@ Since 0.8.0, clicking or double-clicking the Windows tray icon shows
 and raises Spotifast. Use **Show or hide Spotifast** in the tray menu to hide
 it again.
 
+A middle click on the Windows tray icon plays the next song.
+
 Closing to the tray removes the window and its preview. Reopening the main
 window or switching to the Winamp window creates its controls again. Media
 keys and the system's now-playing controls continue working while the window
