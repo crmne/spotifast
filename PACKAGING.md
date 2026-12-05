@@ -30,7 +30,7 @@ Linux desktop assets beside its binaries and packages the signed macOS
 desktop hooks.
 
 ```sh
-gem install native-packages --version 0.11.0
+gem install native-packages --version 0.14.1
 native-packages validate
 native-packages doctor --target linux-amd64 --target linux-arm64
 native-packages build --release v1.2.3 --target linux-amd64 --target linux-arm64
@@ -103,7 +103,7 @@ Homebrew automation needs `PUBLISH_HOMEBREW=true` and
 The macOS and Windows targets and the Flatpak build step remain responsible
 for their native artifacts. Additional nFPM formats require suitable platform
 inputs and dependencies; adding a format does not port the application.
-See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.11.0)
+See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.14.1)
 for commands and supported formats.
 
 The manual **Flatpak from release** workflow can rebuild a missing Flatpak from
@@ -185,7 +185,7 @@ secrets, which the job exposes as environment variables:
 A complete set enables notarization automatically. An incomplete set fails;
 no values retain local builds without Developer ID signing. Application inputs
 and the user's normal keychains remain unchanged. See the shared
-[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.11.0/docs/apple-notarization.md).
+[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.14.1/docs/apple-notarization.md).
 
 After preparing `dist/macos-input` on a Mac, test packaging without publishing:
 
@@ -208,7 +208,7 @@ checksum. Each
 signature is SHA-256 Authenticode with Microsoft's RFC 3161 timestamp,
 checked to be `Valid` and PlentyLabs' before the Windows job uploads the
 release's Windows downloads (see native-packages'
-[Windows code signing](https://github.com/crmne/native-packages/blob/v0.11.0/docs/_guides/windows-signing.md)).
+[Windows code signing](https://github.com/crmne/native-packages/blob/v0.14.1/docs/_guides/windows-signing.md)).
 The account, `plentylabs` in West Europe, is shared by Carmine's Windows apps
 and managed in `crmne/terraform` (`azure/signing.tf`, its README's "Code
 signing").

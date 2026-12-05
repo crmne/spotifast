@@ -1,8 +1,8 @@
-# Shared CLI: gem install native-packages --version 0.11.0
+# Shared CLI: gem install native-packages --version 0.14.1
 ---
 schema: 1
 tool:
-  version: 0.11.0
+  version: 0.14.1
   nfpm: 2.47.0
 # Ubuntu 24.04 and Debian 13 use the ALSA t64 package name. Override ELF
 # inference as well as the explicit dependencies below.
