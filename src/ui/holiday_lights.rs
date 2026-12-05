@@ -178,8 +178,8 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
     let time = ui.input(|input| input.time) as f32;
     let painter = ui.painter().with_clip_rect(plate.expand(2.0));
     let points = path(plate, top, radius);
-    let wire = Color32::from_rgba_unmultiplied(222, 204, 158, 235);
-    painter.add(Shape::line(points.clone(), Stroke::new(1.2, wire)));
+    let wire = Color32::from_rgba_unmultiplied(222, 204, 158, 170);
+    painter.add(Shape::line(points.clone(), Stroke::new(1.0, wire)));
     let centre = plate.center();
     let mut index = 0usize;
     let mut until_next = BULB_EVERY / 2.0;
@@ -201,15 +201,15 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
         let spot = socket + along * (BULB / 2.0);
         let rgb = COLOURS[index % COLOURS.len()];
         let shine = 0.7 + 0.3 * (time * 1.6 + index as f32 * 2.1).sin();
-        glow_dot(&painter, spot, 14.0, rgb, 0.55 * shine);
+        // A wide soft bloom and a tight bright one, so the bulb reads as a light.
+        glow_dot(&painter, spot, 22.0, rgb, 0.32 * shine);
+        glow_dot(&painter, spot, 10.0, rgb, 0.7 * shine);
         painter.line_segment([on_wire, socket], Stroke::new(2.4, SOCKET_COLOUR));
         let [r, g, b] = rgb;
+        // Lit through: its colour, washed towards white.
         let lit = |share: f32| {
-            Color32::from_rgb(
-                (r as f32 * share) as u8,
-                (g as f32 * share) as u8,
-                (b as f32 * share) as u8,
-            )
+            let mix = |channel: u8| (channel as f32 * 0.55 + 255.0 * 0.45) * share;
+            Color32::from_rgb(mix(r) as u8, mix(g) as u8, mix(b) as u8)
         };
         // A bulb is longer than it is wide, a little pointed at its tip.
         let outline: Vec<Pos2> = (0..12)
