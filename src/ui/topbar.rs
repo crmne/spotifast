@@ -60,7 +60,7 @@ fn santa_hat(ui: &egui::Ui, centre: egui::Pos2) {
     const BAND: (f32, f32) = (0.37, 0.53);
     // Where that middle goes: on the avatar's upper edge, so that the hat
     // sits on the head and leaves the face clear.
-    let on_avatar = centre + vec2(0.0, -13.0);
+    let on_avatar = centre + vec2(3.0, -13.0);
     let size = vec2(WIDTH, WIDTH * ASPECT);
     let rect = egui::Rect::from_min_size(on_avatar - vec2(BAND.0 * size.x, BAND.1 * size.y), size);
     egui::Image::from_bytes(
