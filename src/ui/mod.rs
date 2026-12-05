@@ -406,12 +406,6 @@ pub(crate) fn glass(app: &App, color: Color32) -> Color32 {
 /// The blurred cover of the playing song across the whole window, under
 /// every panel. The panels are painted after it, and thinned by [`glass`].
 fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
-    if app.settings.holiday_decor && player_bar::holiday_season(ui.ctx()) && app.palette.dark {
-        // In the holiday season the winter scene takes the cover's place.
-        let rect = ui.ctx().viewport_rect();
-        holiday_scene::paint(ui, rect, rect, 0.0);
-        return;
-    }
     let fade_id = Id::new("window-backdrop-fade");
     if !app.settings.glass_backdrop || !app.palette.dark {
         // Off: let go of the blurred cover and the fade's textures.
