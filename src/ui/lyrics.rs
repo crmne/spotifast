@@ -183,6 +183,10 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
     if PANEL_BACKGROUND_ALPHA <= 0.0 || !app.palette.dark {
         return;
     }
+    if app.settings.holiday_decor && super::player_bar::holiday_season(ui.ctx()) {
+        winter_village(ui, plate, radius);
+        return;
+    }
     let art = app
         .now_playing()
         .and_then(|now| now.art_small.or(now.art_url));
@@ -217,6 +221,39 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
     // It keeps moving, so the panel redraws while it is open.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+/// In the holiday season, a snowy village at night under the lyrics instead of
+/// the cover: the picture covers the plate, shows the part with the houses and
+/// is dimmed so that the words stay easy to read.
+fn winter_village(ui: &egui::Ui, plate: Rect, radius: f32) {
+    // The picture's width over its height, and where across it the plate looks.
+    const ASPECT: f32 = 1336.0 / 1100.0;
+    const FOCUS: f32 = 0.7;
+    if plate.width() < 1.0 || plate.height() < 1.0 {
+        return;
+    }
+    let wanted = plate.width() / plate.height();
+    let (across, down) = if wanted < ASPECT {
+        (wanted / ASPECT, 1.0)
+    } else {
+        (1.0, ASPECT / wanted)
+    };
+    let left = (FOCUS - across / 2.0).clamp(0.0, 1.0 - across);
+    let top = (1.0 - down) / 2.0;
+    egui::Image::from_bytes(
+        "bytes://holiday-village.jpg",
+        include_bytes!("../../assets/holiday/village.jpg"),
+    )
+    .uv(Rect::from_min_max(
+        pos2(left, top),
+        pos2(left + across, top + down),
+    ))
+    .corner_radius(egui::CornerRadius::same(
+        radius.round().clamp(0.0, 255.0) as u8
+    ))
+    .tint(Color32::from_rgb(110, 114, 128))
+    .paint_at(ui, plate);
 }
 
 /// A rounded rectangle filled with a square picture that covers it, turned
