@@ -29,7 +29,7 @@ libraries:
 nfpm:
   name: spotifast
   maintainer: Carmine Paolino <carmine@paolino.me>
-  homepage: https://github.com/crmne/spotifast
+  homepage: https://spotifast.rocks
   description: A native Spotify client
   license: MIT
   contents:
