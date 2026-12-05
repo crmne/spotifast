@@ -9,8 +9,9 @@ const ASPECT: f32 = 2000.0 / 1120.0;
 
 /// Paints the part of the picture that lies under `part`, in a window of the
 /// size `window`, with corners `radius` wide. The picture covers the window,
-/// and is toned dark so that what is on it stays easy to read.
-pub fn paint(ui: &egui::Ui, window: Rect, part: Rect, radius: f32) {
+/// and is toned dark so that what is on it stays easy to read. `opacity`, from
+/// 0 to 1, lets it fade in.
+pub fn paint(ui: &egui::Ui, window: Rect, part: Rect, radius: f32, opacity: f32) {
     if window.width() < 1.0 || window.height() < 1.0 || part.width() < 1.0 || part.height() < 1.0 {
         return;
     }
@@ -35,12 +36,12 @@ pub fn paint(ui: &egui::Ui, window: Rect, part: Rect, radius: f32) {
     )
     .uv(uv)
     .corner_radius(CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8))
-    .tint(Color32::from_rgb(150, 155, 170))
+    .tint(Color32::from_rgb(150, 155, 170).gamma_multiply(opacity))
     .paint_at(ui, part);
     // A dark tone over it, so that the words on the picture stay easy to read.
     ui.painter().rect_filled(
         part,
         CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8),
-        Color32::from_black_alpha(125),
+        Color32::from_black_alpha((125.0 * opacity) as u8),
     );
 }

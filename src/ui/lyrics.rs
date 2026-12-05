@@ -186,7 +186,7 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32) {
     }
     if app.settings.holiday_decor && super::player_bar::holiday_season(ui.ctx()) {
         // The part of the winter scene that lies under the panel.
-        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius);
+        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius, 1.0);
         return;
     }
     let art = app

@@ -928,6 +928,8 @@ pub struct LyricsBackdrop {
     texture: Option<egui::TextureHandle>,
     /// Whether `texture` has no see-through pixel.
     opaque: bool,
+    /// How bright `texture` is on average, from 0 to 1.
+    luma: f32,
 }
 
 /// How long a backdrop whose artwork failed to download waits to ask again.
@@ -971,6 +973,7 @@ impl LyricsBackdrop {
                 uri: uri.map(str::to_owned),
                 texture: self.texture.take().filter(|_| uri.is_some()),
                 opaque: self.opaque,
+                luma: self.luma,
                 ..Default::default()
             };
         }
@@ -1003,6 +1006,9 @@ impl LyricsBackdrop {
                     self.opaque = image
                         .as_ref()
                         .is_some_and(|image| image.pixels.iter().all(|pixel| pixel.a() == 255));
+                    if let Some(image) = &image {
+                        self.luma = mean_luma(image);
+                    }
                     self.texture = image.map(|image| {
                         ctx.load_texture("lyrics-backdrop", image, egui::TextureOptions::LINEAR)
                     });
@@ -1025,6 +1031,11 @@ impl LyricsBackdrop {
     /// whatever is painted behind it through them.
     pub fn is_opaque(&self) -> bool {
         self.opaque
+    }
+
+    /// How bright the backdrop last handed out is on average, from 0 to 1.
+    pub fn mean_luma(&self) -> f32 {
+        self.luma
     }
 }
 
@@ -1196,6 +1207,21 @@ fn grade(image: &mut egui::ColorImage, look: BackdropLook) {
         return;
     }
     // A bright cover is darkened as a whole, so its shapes and colours stay.
+    let mean = mean_luma(image);
+    if mean > look.ceiling {
+        let scale = look.ceiling / mean;
+        for pixel in &mut image.pixels {
+            let dim = |channel: u8| (f32::from(channel) * scale + 0.5) as u8;
+            *pixel = egui::Color32::from_rgb(dim(pixel.r()), dim(pixel.g()), dim(pixel.b()));
+        }
+    }
+}
+
+/// How bright `image` is on average, from 0 to 1.
+fn mean_luma(image: &egui::ColorImage) -> f32 {
+    if image.pixels.is_empty() {
+        return 0.0;
+    }
     let total: f32 = image
         .pixels
         .iter()
@@ -1205,14 +1231,7 @@ fn grade(image: &mut egui::ColorImage, look: BackdropLook) {
                 + 0.114 * f32::from(pixel.b())
         })
         .sum();
-    let mean = total / image.pixels.len() as f32 / 255.0;
-    if mean > look.ceiling {
-        let scale = look.ceiling / mean;
-        for pixel in &mut image.pixels {
-            let dim = |channel: u8| (f32::from(channel) * scale + 0.5) as u8;
-            *pixel = egui::Color32::from_rgb(dim(pixel.r()), dim(pixel.g()), dim(pixel.b()));
-        }
-    }
+    total / image.pixels.len() as f32 / 255.0
 }
 
 fn blurred_background(bytes: &[u8], sigma: f32) -> Option<egui::ColorImage> {

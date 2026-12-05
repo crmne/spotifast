@@ -336,7 +336,7 @@ fn backdrop_look(app: &App, calm: bool) -> crate::images::BackdropLook {
         contrast: percent(app.settings.glass_contrast, 10),
         brightness: percent(app.settings.glass_brightness, 10),
         // In the holiday season a bright cover is not let make the window bright.
-        ceiling: if calm { 0.2 } else { 1.0 },
+        ceiling: if calm { BACKDROP_CEILING } else { 1.0 },
     }
 }
 
@@ -476,7 +476,21 @@ fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
     } else {
         paint(&fade.to, full);
     }
+    // A bright cover leaves the window to the winter scene, which fades in
+    // and out as the songs change.
+    let bright = calm && app.window_backdrop.mean_luma() >= BACKDROP_CEILING - 0.01;
+    let scene = ui
+        .ctx()
+        .animate_bool_with_time(Id::new("window-winter-scene"), bright, 0.8);
+    if scene > 0.0 {
+        holiday_scene::paint(ui, rect, rect, 0.0, scene);
+    }
 }
+
+/// How bright the window's backdrop may be on average in the holiday season.
+/// A cover that is brighter than this is not shown, and the winter scene
+/// takes the window instead.
+const BACKDROP_CEILING: f32 = 0.2;
 
 /// How long the new cover takes to come up over the old one.
 const BACKDROP_FADE_SECS: f64 = 0.8;
