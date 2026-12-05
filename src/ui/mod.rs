@@ -7,6 +7,7 @@ pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
+mod holiday_snow;
 pub mod home;
 mod keys;
 pub mod library;
@@ -119,6 +120,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             friends::side_panel(app, ui);
         }
         central(app, ui);
+    }
+    if app.settings.holiday_decor {
+        holiday_snow::fall(ui, ui.max_rect());
     }
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
