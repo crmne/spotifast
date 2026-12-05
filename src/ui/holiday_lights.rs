@@ -11,11 +11,11 @@ const WANDER: f32 = 3.0;
 /// How far in from the edge of the panel the string is held.
 const INSET: f32 = 6.0;
 /// How far apart the bulbs are along the string.
-const BULB_EVERY: f32 = 46.0;
+const BULB_EVERY: f32 = 42.0;
 /// The short holder a bulb is on, and how long and wide the bulb is.
-const SOCKET: f32 = 3.0;
-const BULB: f32 = 6.5;
-const BULB_WIDTH: f32 = 4.2;
+const SOCKET: f32 = 4.0;
+const BULB: f32 = 10.0;
+const BULB_WIDTH: f32 = 6.5;
 const SOCKET_COLOUR: Color32 = Color32::from_rgb(96, 82, 60);
 /// How far a bulb may be turned from hanging straight in, either way.
 const MAX_TURN: f32 = 1.3;
@@ -178,8 +178,8 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
     let time = ui.input(|input| input.time) as f32;
     let painter = ui.painter().with_clip_rect(plate.expand(2.0));
     let points = path(plate, top, radius);
-    let wire = Color32::from_rgba_unmultiplied(214, 196, 150, 200);
-    painter.add(Shape::line(points.clone(), Stroke::new(1.0, wire)));
+    let wire = Color32::from_rgba_unmultiplied(222, 204, 158, 235);
+    painter.add(Shape::line(points.clone(), Stroke::new(1.2, wire)));
     let centre = plate.center();
     let mut index = 0usize;
     let mut until_next = BULB_EVERY / 2.0;
@@ -201,8 +201,8 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
         let spot = socket + along * (BULB / 2.0);
         let rgb = COLOURS[index % COLOURS.len()];
         let shine = 0.7 + 0.3 * (time * 1.6 + index as f32 * 2.1).sin();
-        glow_dot(&painter, spot, 8.0, rgb, 0.45 * shine);
-        painter.line_segment([on_wire, socket], Stroke::new(2.0, SOCKET_COLOUR));
+        glow_dot(&painter, spot, 14.0, rgb, 0.55 * shine);
+        painter.line_segment([on_wire, socket], Stroke::new(2.4, SOCKET_COLOUR));
         let [r, g, b] = rgb;
         let lit = |share: f32| {
             Color32::from_rgb(
@@ -222,12 +222,12 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
             .collect();
         painter.add(Shape::convex_polygon(
             outline,
-            lit(0.7 + 0.3 * shine),
+            lit(0.85 + 0.15 * shine),
             Stroke::NONE,
         ));
         painter.circle_filled(
-            spot - along * 0.8 + across * 0.5,
-            0.8,
+            spot - along * 1.2 + across * 0.8,
+            1.4,
             Color32::from_white_alpha((120.0 + 100.0 * shine) as u8),
         );
         index += 1;
