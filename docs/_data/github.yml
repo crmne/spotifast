@@ -1,0 +1,4 @@
+# Shown in the home page's star button until GitHub's API answers, and
+# instead of it when the API is rate-limited. Update with each release.
+stars: 11262
+as_of: 2026-12-05
