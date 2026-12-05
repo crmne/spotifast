@@ -184,11 +184,22 @@ fn panel_background(app: &mut App, ui: &egui::Ui, plate: Rect, radius: f32, top_
         return;
     }
     if app.settings.holiday_decor && super::player_bar::holiday_season(ui.ctx()) {
-        // The part of the winter scene that lies under the panel, below the
-        // window buttons, which keep the panel's own colour as the strip over
-        // the other panels does.
-        let scene = Rect::from_min_max(pos2(plate.left(), plate.top() + top_room), plate.max);
-        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), scene, radius, 1.0, false);
+        // The part of the winter scene that lies under the panel. Over the
+        // window buttons it darkens towards the top, so that the picture
+        // does not show as a grey bar there and the buttons stay clear.
+        super::holiday_scene::paint(ui, ui.ctx().viewport_rect(), plate, radius, 1.0, false);
+        if top_room > 0.0 {
+            let strip = Rect::from_min_size(
+                plate.min + vec2(radius * 0.3, radius * 0.3),
+                vec2(plate.width() - radius * 0.6, top_room + 12.0),
+            );
+            super::widgets::paint_vertical_gradient(
+                ui,
+                strip,
+                Color32::from_black_alpha(190),
+                Color32::TRANSPARENT,
+            );
+        }
         return;
     }
     let art = app
