@@ -115,6 +115,63 @@ pub fn fall(ui: &egui::Ui, area: Rect) {
     }
 }
 
+/// How thick the snow on an edge is at its thinnest and at its thickest.
+const CAP_THIN: f32 = 3.0;
+const CAP_THICK: f32 = 9.0;
+
+/// How thick the snow is `across` the edge from its left end, in a lumpy way
+/// that stays the same for the same place.
+fn cap_thickness(across: f32) -> f32 {
+    let lumps = 0.5
+        + 0.28 * (across / 23.0).sin()
+        + 0.14 * (across / 9.0 + 1.3).sin()
+        + 0.08 * (across / 4.7 + 0.4).sin();
+    CAP_THIN + (CAP_THICK - CAP_THIN) * lumps.clamp(0.0, 1.0)
+}
+
+/// Snow lying along the top edge of `plate`, round its corners of `radius`,
+/// with a lumpy lower edge. It is only painted.
+pub fn cap(ui: &egui::Ui, plate: Rect, radius: f32) {
+    if !super::holiday_decor_on(ui.ctx()) || plate.width() < 40.0 {
+        return;
+    }
+    const STEP: f32 = 2.0;
+    let radius = radius.clamp(0.0, plate.width() / 2.0);
+    let steps = (plate.width() / STEP).ceil() as usize;
+    let mut mesh = egui::Mesh::default();
+    let (top_colour, foot_colour) = (
+        Color32::from_rgba_unmultiplied(250, 252, 255, 245),
+        Color32::from_rgba_unmultiplied(205, 220, 244, 235),
+    );
+    for step in 0..=steps {
+        let across = (step as f32 * STEP).min(plate.width());
+        let x = plate.left() + across;
+        // How far down the plate's own edge is here, round the corners.
+        let from_end = across.min(plate.width() - across);
+        let drop = if from_end < radius {
+            radius
+                - (radius * radius - (radius - from_end) * (radius - from_end))
+                    .max(0.0)
+                    .sqrt()
+        } else {
+            0.0
+        };
+        // The snow is thinner over the corners, where it has little to rest on.
+        let corner = (from_end / radius.max(1.0)).clamp(0.35, 1.0);
+        let edge = plate.top() + drop;
+        mesh.colored_vertex(pos2(x, edge - 1.0), top_colour);
+        mesh.colored_vertex(pos2(x, edge + cap_thickness(across) * corner), foot_colour);
+        if step > 0 {
+            let at = (step * 2) as u32;
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at + 1, at);
+        }
+    }
+    ui.painter()
+        .with_clip_rect(plate.expand(2.0))
+        .add(egui::Shape::mesh(mesh));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
