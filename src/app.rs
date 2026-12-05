@@ -47,6 +47,7 @@ const REMOTE_FRESH: Duration = Duration::from_secs(60);
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
+const CHAPTER_LOOKUP_RETRY: Duration = Duration::from_secs(60);
 /// How long a suspend or the end of the session waits for pending file
 /// writes. fastframe-power holds the system back for 1.5 s before a
 /// suspend (3 s at the end of a session), so a longer wait would only
@@ -283,6 +284,7 @@ struct EpisodeChapters {
     duration_ms: u32,
     chapters: Option<Vec<Chapter>>,
     request: Option<u64>,
+    lookup_at: Option<Instant>,
     // Playback polls can repeat the same notes even while a richer copy is pending.
     rejected_notes: Vec<(String, String)>,
 }
@@ -2526,13 +2528,6 @@ impl App {
             self.episode_chapters = None;
             return;
         };
-        if self
-            .episode_chapters
-            .as_ref()
-            .is_some_and(|entry| entry.matches(now))
-        {
-            return;
-        }
         let Some(id) = now
             .uri
             .strip_prefix("spotify:episode:")
@@ -2541,16 +2536,27 @@ impl App {
             self.episode_chapters = None;
             return;
         };
-        let mut entry = EpisodeChapters {
-            uri: now.uri.clone(),
-            duration_ms: now.duration_ms,
-            ..EpisodeChapters::default()
-        };
-        if !self.try_cached_episode_notes(&mut entry) {
-            if !self.is_connected() || self.offline {
-                self.episode_chapters = None;
-                return;
+        let checked_at = Instant::now();
+        let mut entry = match self.episode_chapters.take() {
+            Some(entry) if entry.matches(now) => entry,
+            _ => {
+                let mut entry = EpisodeChapters {
+                    uri: now.uri.clone(),
+                    duration_ms: now.duration_ms,
+                    ..EpisodeChapters::default()
+                };
+                if self.try_cached_episode_notes(&mut entry) {
+                    entry.lookup_at = Some(checked_at);
+                }
+                entry
             }
+        };
+        if entry.lookup_at.is_some_and(|at| checked_at >= at)
+            && self.is_connected()
+            && !self.offline
+            && self.network_reachable
+        {
+            entry.lookup_at = None;
             self.episode_chapters_generation = self.episode_chapters_generation.wrapping_add(1);
             let generation = self.episode_chapters_generation;
             entry.request = Some(generation);
@@ -2562,7 +2568,7 @@ impl App {
         self.episode_chapters = Some(entry);
     }
 
-    /// Tries the cached descriptions and returns whether any notes were available.
+    /// Tries the cached descriptions and returns whether a detail lookup could supply missing HTML.
     fn try_cached_episode_notes(&self, entry: &mut EpisodeChapters) -> bool {
         let remote_episode =
             self.remote
@@ -2593,25 +2599,25 @@ impl App {
             .chain(search_episodes.into_iter().flat_map(|page| &page.items))
             .chain(self.home.podcasts.iter().flat_map(|(_, episodes)| episodes));
 
-        let mut has_notes = false;
+        let mut has_html = false;
         for episode in cached_episodes {
             if episode.uri == entry.uri && EpisodeChapters::has_notes(episode) {
-                has_notes = true;
+                has_html |= !episode.html_description.trim().is_empty();
                 entry.try_notes(episode);
                 if entry.chapters.is_some() {
-                    break;
+                    return false;
                 }
             }
         }
-        has_notes
+        !has_html
     }
 
     fn fill_cached_episode_chapters(&mut self) {
         let Some(mut entry) = self.episode_chapters.take() else {
             return;
         };
-        if entry.chapters.is_none() {
-            self.try_cached_episode_notes(&mut entry);
+        if entry.chapters.is_none() && !self.try_cached_episode_notes(&mut entry) {
+            entry.lookup_at = None;
         }
         self.episode_chapters = Some(entry);
     }
@@ -6784,6 +6790,7 @@ impl App {
         }
         if !home.podcasts_answered && home.podcasts.is_empty() {
             home.podcasts = cached.podcasts;
+            self.fill_cached_episode_chapters();
         }
         if matches!(self.page(), Page::TopSongs) {
             let idx = self.home.top_period.index();
@@ -10312,10 +10319,14 @@ impl App {
                     && entry.request == Some(generation)
                 {
                     entry.request = None;
-                    if let Ok(episode) = result
-                        && EpisodeChapters::has_notes(&episode)
-                    {
-                        entry.try_notes(&episode);
+                    match result {
+                        Ok(episode) if EpisodeChapters::has_notes(&episode) => {
+                            entry.try_notes(&episode);
+                        }
+                        Err(error) if error.is_network() && entry.chapters.is_none() => {
+                            entry.lookup_at = Some(Instant::now() + CHAPTER_LOOKUP_RETRY);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -20680,6 +20691,7 @@ mod tests {
 
     const CHAPTER_NOTES_HTML: &str =
         "<p>00:00 Intro<br>00:20 Second story<br>00:40 Final story</p>";
+    const CHAPTER_NOTES_PLAIN: &str = "00:00 Intro\n00:20 Second story\n00:40 Final story";
 
     fn episode_with_flattened_chapter_notes() -> Episode {
         Episode {
@@ -20698,6 +20710,148 @@ mod tests {
                 ..PlaybackState::default()
             })),
         });
+    }
+
+    fn signed_in_chapter_app(episode: Episode) -> App {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "chapter-test".into(),
+        };
+        report_playing_episode(&mut app, episode);
+        app
+    }
+
+    fn chapter_lookup_response(
+        generation: u64,
+        result: crate::backend::ApiResult<Episode>,
+    ) -> ApiResponse {
+        ApiResponse::Episode {
+            id: "current".into(),
+            lookup: EpisodeLookup::Chapters { generation },
+            result,
+        }
+    }
+
+    #[test]
+    fn chapter_lookup_fills_missing_html_after_a_cached_parse_fails() {
+        let mut episode = episode_with_flattened_chapter_notes();
+        let mut app = signed_in_chapter_app(episode.clone());
+
+        app.refresh_frame_now();
+        let generation = app
+            .episode_chapters
+            .as_ref()
+            .and_then(|entry| entry.request)
+            .expect("a detail request for the missing HTML");
+        app.refresh_frame_now();
+        assert_eq!(app.episode_chapters_generation, generation);
+
+        episode.html_description = CHAPTER_NOTES_HTML.into();
+        app.handle_api(chapter_lookup_response(generation, Ok(episode)));
+        app.refresh_frame_now();
+        let now = app.now_playing().expect("the current episode");
+        assert_eq!(app.current_episode_chapters(&now).len(), 3);
+        assert_eq!(app.episode_chapters_generation, generation);
+    }
+
+    #[test]
+    fn chapter_lookup_uses_available_html_and_avoids_offline_requests() {
+        for (plain, html, offline, expected_chapters) in [
+            (Some(CHAPTER_NOTES_PLAIN), "", false, 3),
+            (None, CHAPTER_NOTES_HTML, false, 3),
+            (None, "<p>Show notes without chapters.</p>", false, 0),
+            (None, "", true, 0),
+        ] {
+            let mut episode = episode_with_flattened_chapter_notes();
+            if let Some(plain) = plain {
+                episode.description = plain.into();
+            }
+            episode.html_description = html.into();
+            let mut app = signed_in_chapter_app(episode);
+            app.offline = offline;
+            app.refresh_frame_now();
+
+            let now = app.now_playing().expect("the current episode");
+            assert_eq!(app.current_episode_chapters(&now).len(), expected_chapters);
+            assert_eq!(app.episode_chapters_generation, 0);
+            if offline {
+                app.offline = false;
+                app.refresh_frame_now();
+                assert_eq!(app.episode_chapters_generation, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn chapter_lookup_uses_home_notes_restored_offline() {
+        let mut episode = episode_with_flattened_chapter_notes();
+        episode.description.clear();
+        let mut app = signed_in_chapter_app(episode.clone());
+        app.offline = true;
+        app.refresh_frame_now();
+        let now = app.now_playing().expect("the current episode");
+        assert!(app.current_episode_chapters(&now).is_empty());
+
+        episode.description = CHAPTER_NOTES_PLAIN.into();
+        app.restore_home(HomeSnapshot {
+            podcasts: vec![(Show::default(), vec![episode])],
+            ..HomeSnapshot::default()
+        });
+        app.refresh_frame_now();
+
+        let now = app.now_playing().expect("the current episode");
+        assert_eq!(app.current_episode_chapters(&now).len(), 3);
+        assert_eq!(app.episode_chapters_generation, 0);
+    }
+
+    #[test]
+    fn chapter_lookup_retries_network_errors_and_stops_after_an_empty_success() {
+        let episode = episode_with_flattened_chapter_notes();
+        let mut app = signed_in_chapter_app(episode.clone());
+        app.refresh_frame_now();
+        let first = app.episode_chapters.as_ref().unwrap().request.unwrap();
+
+        let failed_at = Instant::now();
+        app.handle_api(chapter_lookup_response(
+            first,
+            Err(crate::api::ApiError::Network("connection reset".into())),
+        ));
+        let entry = app.episode_chapters.as_ref().unwrap();
+        assert_eq!(entry.request, None);
+        assert!(entry.lookup_at.unwrap() >= failed_at + CHAPTER_LOOKUP_RETRY);
+        app.refresh_frame_now();
+        assert_eq!(app.episode_chapters_generation, first);
+
+        app.episode_chapters.as_mut().unwrap().lookup_at = Some(Instant::now());
+        for (offline, reachable) in [(true, true), (false, false)] {
+            app.offline = offline;
+            app.network_reachable = reachable;
+            app.refresh_frame_now();
+            assert_eq!(app.episode_chapters_generation, first);
+        }
+        app.network_reachable = true;
+        app.refresh_frame_now();
+        let second = app.episode_chapters.as_ref().unwrap().request.unwrap();
+        assert_ne!(second, first);
+
+        app.handle_api(chapter_lookup_response(
+            first,
+            Ok(Episode {
+                html_description: CHAPTER_NOTES_HTML.into(),
+                ..episode.clone()
+            }),
+        ));
+        let entry = app.episode_chapters.as_ref().unwrap();
+        assert_eq!(entry.request, Some(second));
+        assert!(entry.chapters.is_none());
+
+        app.handle_api(chapter_lookup_response(second, Ok(episode)));
+        app.refresh_frame_now();
+        let entry = app.episode_chapters.as_ref().unwrap();
+        assert!(entry.chapters.is_none());
+        assert_eq!(entry.request, None);
+        assert_eq!(entry.lookup_at, None);
+        assert_eq!(app.episode_chapters_generation, second);
     }
 
     #[test]

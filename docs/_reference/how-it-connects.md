@@ -483,9 +483,10 @@ remaining shows for that refresh; the shelf keeps what it showed before.
 The main player reads chapter timestamps from the current episode's description.
 It tries descriptions already loaded with playback, a podcast page, saved
 episodes, search, or Home until it finds valid chapters. New notes can supply
-chapters after playback starts. If no description is available, the app asks the
-Web API for the episode in the background. The standard seek bar is available
-while chapter timestamps are missing.
+chapters after playback starts. When cached notes lack HTML and yield no
+chapters, the app asks the Web API for episode details in the background. A
+network failure can be retried after one minute while the same episode stays
+current. The standard seek bar is available while chapter timestamps are missing.
 
 ## Album queueing
 
