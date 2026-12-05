@@ -2245,11 +2245,8 @@ fn track_row_contents(
                     .max_rect(heart_rect)
                     .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
             );
-            // In the holiday season a liked heart too shows only when the
-            // pointer is on the track.
-            let only_on_hover = saved != Some(true) || super::holiday_decor_on(child.ctx());
             if !hovered
-                && only_on_hover
+                && saved != Some(true)
                 && !child.memory(|memory| memory.has_focus(child.next_auto_id()))
             {
                 child.set_opacity(0.0);
