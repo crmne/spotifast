@@ -2,7 +2,7 @@
 //! season, and the soft glow they and the sidebar's branches give. It is only
 //! painted, so clicks go through it.
 
-use egui::{Color32, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 /// How far the string hangs down along the top edge.
 const SAG: f32 = 18.0;
@@ -12,8 +12,13 @@ const WANDER: f32 = 3.0;
 const INSET: f32 = 6.0;
 /// How far apart the bulbs are along the string.
 const BULB_EVERY: f32 = 46.0;
-/// How far a bulb hangs inside the string.
-const HANG: f32 = 3.0;
+/// The short holder a bulb is on, and how long and wide the bulb is.
+const SOCKET: f32 = 3.0;
+const BULB: f32 = 6.5;
+const BULB_WIDTH: f32 = 4.2;
+const SOCKET_COLOUR: Color32 = Color32::from_rgb(96, 82, 60);
+/// How far a bulb may be turned from hanging straight in, either way.
+const MAX_TURN: f32 = 1.3;
 /// The bulbs, mostly warm yellow with some orange and red.
 const COLOURS: [[u8; 3]; 8] = [
     [255, 215, 120],
@@ -62,6 +67,22 @@ pub(super) fn glow_dot(
         mesh.add_triangle(inner, outer_next, inner_next);
     }
     painter.add(Shape::mesh(mesh));
+}
+
+/// A number from 0 to 1 that stays the same for bulb `index` and `salt`.
+fn chance(index: usize, salt: u32) -> f32 {
+    let x = (index as u32)
+        .wrapping_mul(2_654_435_761)
+        .wrapping_add(salt.wrapping_mul(40_503));
+    ((x >> 8) & 0xFFFF) as f32 / 65_535.0
+}
+
+/// `v` turned by `angle`.
+fn rotate(v: Vec2, angle: f32) -> Vec2 {
+    vec2(
+        v.x * angle.cos() - v.y * angle.sin(),
+        v.x * angle.sin() + v.y * angle.cos(),
+    )
 }
 
 /// A gentle wandering from 0 to 0 over `share` from 0 to 1, with `waves` ups
@@ -171,12 +192,17 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
         // Not quite even, as they are hung by hand.
         until_next += BULB_EVERY * (0.8 + 0.4 * ((index * 7 % 10) as f32 / 10.0));
         let on_wire = pair[1];
+        // Each bulb hangs its own way, but never away from the panel's inside.
         let inward = (centre - on_wire).normalized();
-        let spot = on_wire + inward * HANG;
+        let turn = (chance(index, 1) - 0.5) * 2.0 * MAX_TURN;
+        let along = rotate(inward, turn);
+        let across = vec2(-along.y, along.x);
+        let socket = on_wire + along * SOCKET;
+        let spot = socket + along * (BULB / 2.0);
         let rgb = COLOURS[index % COLOURS.len()];
         let shine = 0.7 + 0.3 * (time * 1.6 + index as f32 * 2.1).sin();
         glow_dot(&painter, spot, 8.0, rgb, 0.45 * shine);
-        painter.line_segment([on_wire, spot], Stroke::new(1.0, wire));
+        painter.line_segment([on_wire, socket], Stroke::new(2.0, SOCKET_COLOUR));
         let [r, g, b] = rgb;
         let lit = |share: f32| {
             Color32::from_rgb(
@@ -185,9 +211,22 @@ pub fn string(ui: &egui::Ui, plate: Rect, top: f32, radius: f32) {
                 (b as f32 * share) as u8,
             )
         };
-        painter.circle_filled(spot, 1.8, lit(0.7 + 0.3 * shine));
+        // A bulb is longer than it is wide, a little pointed at its tip.
+        let outline: Vec<Pos2> = (0..12)
+            .map(|step| {
+                let angle = step as f32 / 12.0 * std::f32::consts::TAU;
+                let (long, wide) = (angle.cos(), angle.sin());
+                let tip = 1.0 - 0.18 * long.max(0.0);
+                spot + along * long * BULB / 2.0 + across * wide * BULB_WIDTH / 2.0 * tip
+            })
+            .collect();
+        painter.add(Shape::convex_polygon(
+            outline,
+            lit(0.7 + 0.3 * shine),
+            Stroke::NONE,
+        ));
         painter.circle_filled(
-            spot,
+            spot - along * 0.8 + across * 0.5,
             0.8,
             Color32::from_white_alpha((120.0 + 100.0 * shine) as u8),
         );
