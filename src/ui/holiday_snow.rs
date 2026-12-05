@@ -1,13 +1,18 @@
 //! Snow falling over the whole window in the holiday season. It is only
 //! painted, above everything but the pop-ups, so clicks go through it.
 
-use egui::{Color32, Id, LayerId, Order, Rect, pos2};
+use egui::{Color32, Id, LayerId, Order, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 
-/// How many flakes are in the air at once.
-const FLAKES: u32 = 90;
+/// How many flakes are in the air at once: the first ones are snowflakes with
+/// six arms, the rest are specks of snow.
+const FLAKES: u32 = 80;
+const CRYSTALS: u32 = 26;
 /// How often the window is redrawn while it is in use, so the snow moves
 /// smoothly.
 const FRAME_MS: u64 = 33;
+
+/// How far above and below the window a flake goes before it comes round.
+const MARGIN: f32 = 14.0;
 
 /// A number from 0 to 1 that stays the same for `index` and `salt`.
 fn unit(index: u32, salt: u32) -> f32 {
@@ -22,20 +27,64 @@ fn unit(index: u32, salt: u32) -> f32 {
 
 /// Where flake `index` is `time` seconds in, how big it is and how bright, in
 /// an area of this size. Bigger flakes are nearer, so they fall faster.
-fn flake(index: u32, time: f32, area: Rect) -> (egui::Pos2, f32, f32) {
+fn flake(index: u32, time: f32, area: Rect) -> (Pos2, f32, f32) {
     let near = unit(index, 1);
-    let radius = 1.0 + near * near * 2.4;
-    let speed = 18.0 + near * 42.0;
+    let (radius, speed) = if index < CRYSTALS {
+        (4.0 + near * near * 5.0, 14.0 + near * 26.0)
+    } else {
+        (1.0 + near * near * 2.0, 18.0 + near * 42.0)
+    };
     let sway = 8.0 + unit(index, 2) * 18.0;
     let pace = 0.3 + unit(index, 3) * 0.6;
     let phase = unit(index, 4) * std::f32::consts::TAU;
     // The whole way down, with a little room above and below.
-    let cycle = area.height() + 24.0;
+    let cycle = area.height() + 2.0 * MARGIN;
     let fallen = (time * speed + unit(index, 5) * cycle).rem_euclid(cycle);
     let x = area.left() + unit(index, 6) * area.width() + (time * pace + phase).sin() * sway;
-    let y = area.top() - 12.0 + fallen;
+    let y = area.top() - MARGIN + fallen;
     let alpha = 0.3 + 0.5 * unit(index, 7);
     (pos2(x, y), radius, alpha)
+}
+
+/// A snowflake: six arms, each with a pair of small branches, slowly turning.
+fn snowflake(
+    painter: &egui::Painter,
+    centre: Pos2,
+    radius: f32,
+    alpha: f32,
+    time: f32,
+    index: u32,
+) {
+    let turn = (unit(index, 8) - 0.5) * 0.8;
+    let spin = unit(index, 9) * std::f32::consts::TAU + time * turn;
+    let rotate = |v: Vec2, angle: f32| {
+        vec2(
+            v.x * angle.cos() - v.y * angle.sin(),
+            v.x * angle.sin() + v.y * angle.cos(),
+        )
+    };
+    let tint = |share: f32| {
+        Color32::from_rgba_unmultiplied(
+            235,
+            242,
+            255,
+            ((alpha + 0.15).min(1.0) * share * 255.0) as u8,
+        )
+    };
+    let stroke = Stroke::new(1.0 + radius * 0.06, tint(1.0));
+    painter.circle_filled(centre, radius * 1.2, tint(0.07));
+    for arm in 0..6 {
+        let direction = rotate(
+            vec2(1.0, 0.0),
+            spin + arm as f32 * std::f32::consts::TAU / 6.0,
+        );
+        painter.line_segment([centre, centre + direction * radius], stroke);
+        let fork = centre + direction * radius * 0.55;
+        for side in [-1.0, 1.0] {
+            let branch = rotate(direction, side * std::f32::consts::FRAC_PI_3);
+            painter.line_segment([fork, fork + branch * radius * 0.38], stroke);
+        }
+    }
 }
 
 /// Paints the snow over `area`.
@@ -53,8 +102,12 @@ pub fn fall(ui: &egui::Ui, area: Rect) {
         let tint = |share: f32| {
             Color32::from_rgba_unmultiplied(235, 242, 255, (alpha * share * 255.0) as u8)
         };
-        painter.circle_filled(centre, radius * 2.2, tint(0.18));
-        painter.circle_filled(centre, radius, tint(1.0));
+        if index < CRYSTALS {
+            snowflake(&painter, centre, radius, alpha, time, index);
+        } else {
+            painter.circle_filled(centre, radius * 2.2, tint(0.18));
+            painter.circle_filled(centre, radius, tint(1.0));
+        }
     }
     if ui.input(|input| input.focused) {
         ui.ctx()
@@ -74,8 +127,8 @@ mod tests {
             for step in 0..40 {
                 let (centre, radius, alpha) = flake(index, step as f32 * 0.05, area);
                 assert!((-30.0..=area.width() + 30.0).contains(&centre.x));
-                assert!((-12.0..=area.height() + 12.0).contains(&centre.y));
-                assert!((1.0..=3.5).contains(&radius));
+                assert!((-MARGIN..=area.height() + MARGIN).contains(&centre.y));
+                assert!((1.0..=9.0).contains(&radius));
                 assert!((0.0..=1.0).contains(&alpha));
                 if let Some(before) = last {
                     // Down, unless it has come round to the top again.
