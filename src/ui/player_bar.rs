@@ -114,6 +114,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));
             let mut right_ui = ui.new_child(
                 UiBuilder::new()
+                    .id(ui.id().with("player-bar-extras"))
                     .max_rect(right_band)
                     .layout(Layout::right_to_left(Align::Center)),
             );
@@ -1007,6 +1008,9 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
             app.actions.push(Action::SetLyricsFullscreen(!inside));
         }
+    } else {
+        // Keep the following controls' IDs when Skip chapter crowds this button out.
+        ui.skip_ahead_auto_ids(1);
     }
     let controls = ui.add_enabled_ui(adjustable, |ui| {
         match thin_slider(

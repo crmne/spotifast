@@ -2320,12 +2320,18 @@ mod tests {
         events: Vec<egui::Event>,
         height: f32,
     ) -> egui::accesskit::TreeUpdate {
+        accessible_frame_size(ctx, app, events, egui::vec2(1280.0, height))
+    }
+
+    fn accessible_frame_size(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        size: egui::Vec2,
+    ) -> egui::accesskit::TreeUpdate {
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, height),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -4881,6 +4887,53 @@ mod tests {
         remote.state.progress_ms = Some(0);
         assert!(!has_skip_button(&accessible_frame(&ctx, &mut app, vec![])));
         app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn player_bar_extras_keep_focus_when_skip_chapter_changes_visibility() {
+        use egui::accesskit::{Action, Role, TreeUpdate};
+
+        let has_button = |tree: &TreeUpdate, label| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+        };
+        // At the narrower width, showing Skip chapter also hides full screen.
+        for (width, full_screen_with_skip) in [(1280.0, true), (820.0, false)] {
+            let (ctx, mut app) = accessible_app(&format!("skip-chapter-focus-{width}"));
+            apply_flags(&mut app, None, Some("podcast-chapters"));
+            let render = |app: &mut App, events| {
+                accessible_frame_size(&ctx, app, events, egui::vec2(width, 800.0))
+            };
+            app.remote.as_mut().unwrap().state.progress_ms = Some(5_180_000);
+            render(&mut app, vec![]);
+            let mut tree = render(&mut app, vec![]);
+            assert!(!has_button(&tree, "Skip chapter"));
+            assert!(has_button(&tree, "Full screen lyrics"));
+
+            for label in ["Connect to a device", "Queue", "Mute"] {
+                let control = accessible_node(&tree, label, Role::Button);
+                let focused = render(
+                    &mut app,
+                    vec![accessible_action(control, Action::Focus, None)],
+                );
+                assert_eq!(focused.focus, control);
+
+                for (position, can_skip) in [(0, true), (5_180_000, false)] {
+                    app.remote.as_mut().unwrap().state.progress_ms = Some(position);
+                    tree = render(&mut app, vec![]);
+                    assert_eq!(has_button(&tree, "Skip chapter"), can_skip);
+                    assert_eq!(
+                        has_button(&tree, "Full screen lyrics"),
+                        !can_skip || full_screen_with_skip,
+                    );
+                    assert_eq!(accessible_node(&tree, label, Role::Button), control);
+                    assert_eq!(tree.focus, control, "{label} lost focus at width {width}");
+                }
+            }
+            app.backend.shutdown();
+        }
     }
 
     #[test]
