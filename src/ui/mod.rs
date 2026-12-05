@@ -270,6 +270,21 @@ where
     }
 }
 
+/// The colour of a page's wash in the holiday season: as it is when it is dark
+/// enough, and darkened, keeping its hue, when a bright cover makes it bright.
+fn calmed(colour: Color32) -> Color32 {
+    // How bright a wash may be, on a scale from 0 to 1.
+    const BRIGHTEST: f32 = 0.2;
+    let [r, g, b, a] = colour.to_array();
+    let luma = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
+    if luma <= BRIGHTEST {
+        return colour;
+    }
+    let scale = BRIGHTEST / luma;
+    let dim = |channel: u8| (f32::from(channel) * scale + 0.5) as u8;
+    Color32::from_rgba_unmultiplied(dim(r), dim(g), dim(b), a)
+}
+
 fn page_tint(app: &mut App) -> Option<Color32> {
     let page = app.page().clone();
     let image = match &page {
@@ -581,7 +596,10 @@ pub(crate) fn rounding_points(app: &App) -> f32 {
 
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let tint = page_tint(app);
+    let mut tint = page_tint(app);
+    if app.settings.holiday_decor && player_bar::holiday_season(ui.ctx()) && app.palette.dark {
+        tint = tint.map(calmed);
+    }
     egui::CentralPanel::default()
         .frame(
             Frame::new()
