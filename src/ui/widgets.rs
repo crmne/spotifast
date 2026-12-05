@@ -115,10 +115,6 @@ pub(super) fn paint_cover_with_thumbnail(
         let icon_size = (rect.width() * 0.42).clamp(12.0, 64.0);
         theme::paint_icon(ui, fallback, rect, icon_size, palette.dim);
     }
-    // Snow settles on the large covers, not on the small thumbnails.
-    if rect.width() >= 100.0 {
-        super::holiday_snow::cap(ui, rect, radius);
-    }
 }
 
 /// A cover to paint: its artwork, where it goes, and its corners.
@@ -3587,7 +3583,6 @@ pub fn search_field(
         palette.surface
     };
     ui.painter().rect_filled(rect, height / 2.0, fill);
-    super::holiday_snow::cap(ui, rect, height / 2.0);
     if has_focus {
         ui.painter().rect_stroke(
             rect,
