@@ -5,11 +5,11 @@
 use egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 /// How far the string hangs down between its hooks along the very top.
-const SAG: f32 = 9.0;
-/// How far the string stays from the caption buttons, and how long it takes
-/// to step down below them.
+const SAG: f32 = 15.0;
+/// About how far apart the hooks it hangs from are.
+const HOOKS_APART: f32 = 120.0;
+/// How far the string stays from the caption buttons.
 const BUTTONS_ROOM: f32 = 8.0;
-const STEP_DOWN: f32 = 80.0;
 /// How far the string wanders sideways along the other edges.
 const WANDER: f32 = 3.0;
 /// How far in from the edge of the panel the string is held.
@@ -121,17 +121,22 @@ fn path(plate: Rect, high: f32, top: f32, buttons_left: f32, radius: f32) -> Vec
     let (first, last) = (left + radius, right - radius);
     let length = last - first;
     let across = (length / STEP).ceil().max(1.0) as usize;
-    // Where the string leaves the top to step down, and where it is down.
-    let down_at = buttons_left.clamp(first + 20.0, last);
-    let down_from = (down_at - STEP_DOWN).max(first + 20.0).min(down_at);
-    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    // The string hangs from hooks along the top and sags between them; the
+    // last hook is lower, by the buttons, so the string comes down there.
+    let end = buttons_left.clamp(first + 40.0, last);
+    let swags = ((end - first) / HOOKS_APART).round().max(1.0) as usize;
+    let hook_y = |hook: usize| if hook == swags { top } else { high };
     for step in 0..=across {
         let x = first + step as f32 / across as f32 * length;
-        let y = if x < down_from {
-            let share = (x - first) / (down_from - first);
-            high + SAG * (std::f32::consts::PI * share).sin() + 1.5 * sway(share, 1.5, 0.7)
-        } else if x < down_at {
-            high + (top - high) * smooth((x - down_from) / (down_at - down_from))
+        let y = if x < end {
+            let place = (x - first) / (end - first) * swags as f32;
+            let hook = (place.floor() as usize).min(swags - 1);
+            let share = place - hook as f32;
+            // Each swag hangs by its own amount.
+            let sag = SAG * (0.75 + 0.5 * chance(hook, 9));
+            let (from, to) = (hook_y(hook), hook_y(hook + 1));
+            // Hung loosely, the string is a deep round curve, steeper at the hooks.
+            from + (to - from) * share + sag * (4.0 * share * (1.0 - share)).powf(0.8)
         } else {
             top
         };
