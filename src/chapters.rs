@@ -11,14 +11,13 @@ pub(crate) fn parse(description: &str, duration_ms: u32) -> Vec<Chapter> {
         return Vec::new();
     }
 
-    let text = description_text(description);
-    inline_entries(&text)
+    inline_entries(description)
         .and_then(|entries| validate(&entries, duration_ms))
-        .or_else(|| line_chapters(&text, duration_ms))
+        .or_else(|| line_chapters(description, duration_ms))
         .unwrap_or_default()
 }
 
-fn description_text(description: &str) -> String {
+pub(crate) fn parse_html(description: &str, duration_ms: u32) -> Vec<Chapter> {
     let mut with_breaks = String::with_capacity(description.len());
     for part in description.split_inclusive('>') {
         with_breaks.push_str(part);
@@ -36,7 +35,10 @@ fn description_text(description: &str) -> String {
             }
         }
     }
-    strip_html(&with_breaks)
+    let with_spaces = ["&nbsp;", "&#160;", "&#xa0;", "&#xA0;", "&#Xa0;", "&#XA0;"]
+        .into_iter()
+        .fold(with_breaks, |text, entity| text.replace(entity, "\u{a0}"));
+    parse(&strip_html(&with_spaces), duration_ms)
 }
 
 fn line_chapters(text: &str, duration_ms: u32) -> Option<Vec<Chapter>> {
@@ -179,14 +181,34 @@ mod tests {
     }
 
     #[test]
+    fn preserves_literal_angle_brackets_in_plain_chapter_titles() {
+        let notes = "0:00 Intro <3\n0:20 A > B\n0:40 Final story";
+        let chapters = parse(notes, 60_000);
+        let titles: Vec<_> = chapters
+            .iter()
+            .map(|chapter| chapter.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Intro <3", "A > B", "Final story"]);
+    }
+
+    #[test]
+    fn parses_html_nonbreaking_spaces_after_chapter_timestamps() {
+        let notes = "<p>0:00&nbsp;Intro<br>00:20&#160;Second story<br>00:40&#xA0;Final story</p>";
+        let chapters = parse_html(notes, 60_000);
+        let offsets: Vec<_> = chapters.iter().map(|chapter| chapter.start_ms).collect();
+        assert_eq!(offsets, [0, 20_000, 40_000]);
+        assert_eq!(chapters[0].title, "Intro");
+    }
+
+    #[test]
     fn parses_html_blocks_and_entities() {
         let notes = "<p>Watch the discussion</p><ol><li>0:00 Intro</li><li>(00:35) Questions &amp; answers</li><li>00:59 Last topic</li></ol>";
-        let chapters = parse(notes, 120_000);
+        let chapters = parse_html(notes, 120_000);
         assert_eq!(chapters.len(), 3);
         assert_eq!(chapters[1].title, "Questions & answers");
         assert_eq!(chapters[2].start_ms, 59_000);
         assert_eq!(
-            parse(
+            parse_html(
                 "<p>0:00 Intro<BR />00:35 Questions &amp; answers<br>00:59 Last topic</p>",
                 120_000
             ),
