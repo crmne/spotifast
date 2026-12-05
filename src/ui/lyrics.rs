@@ -394,6 +394,11 @@ fn interlude_row(
     Some(row)
 }
 
+/// How far the light round a dot reaches, in dot radii, and how bright it is
+/// at the dot, from 0 to 1.
+const DOT_GLOW_REACH: f32 = 3.2;
+const DOT_GLOW_STRENGTH: f32 = 0.45;
+
 /// Draws the three dots at one side of `place`, the group `size` times its
 /// full size about its middle.
 fn paint_dots(
@@ -416,9 +421,21 @@ fn paint_dots(
     let middle = pos2(x, place.center().y);
     for (index, pose) in poses.into_iter().enumerate() {
         let away = vec2((index as f32 - 1.0) * spacing, pose.lift * LINE_SIZE);
+        let centre = middle + away * size;
+        let reach = radius * pose.scale * size;
+        // A soft light round the dot, as round the words being sung: it
+        // comes with the dot's own brightness.
+        let [r, g, b, _] = palette.text.to_array();
+        super::holiday_lights::glow_dot(
+            painter,
+            centre,
+            reach * DOT_GLOW_REACH,
+            [r, g, b],
+            DOT_GLOW_STRENGTH * pose.opacity * fade,
+        );
         painter.circle_filled(
-            middle + away * size,
-            radius * pose.scale * size,
+            centre,
+            reach,
             palette.text.gamma_multiply(0.85 * pose.opacity * fade),
         );
     }
