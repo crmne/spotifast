@@ -208,6 +208,15 @@ every 5 seconds, so an order changed in another Spotify app appears without a
 restart. A return sooner than that reads once the 5 seconds have passed. This
 read uses no Web API quota.
 
+Sorting a playlist's table needs every row before the order is final, and
+filtering one may need every row before its matches turn up. While
+local playback is signed in as the same account, the rows after those already
+loaded are read over the playback session 500 at a time, two requests per page
+(the rows, then their songs' details), the account's own playlists included,
+which otherwise page through the personal app 50 at a time. A page the session
+cannot read, or does not answer within 30 seconds, takes the usual route.
+These reads use no Web API quota.
+
 Since 0.9.0, a playlist-folder and invitation-permission read requested
 before local playback connects waits for that connection instead of being lost.
 Sign-out discards the waiting read and any result from the previous session.
@@ -374,6 +383,17 @@ dropped connection, a read that takes longer than 30 seconds, or a page whose
 song details Spotify did not supply in full, hands the read to the Web API
 instead of caching rows without songs. A song Spotify no longer has, or
 withholds for legal reasons, is an empty row, as the Web API shows it.
+Once Spotify has named the account's country, a song read over the session
+says whether the account may play it, as the Web API's `is_playable` does: it
+plays when it is released, and the song's country restrictions on the
+account's catalogue allow it. This is the judgement librespot's player makes
+before playing. A withheld song that Spotify links to another release of the
+same recording stays unknown, since librespot refuses it and Spotify's own
+players may not. Session rows carry the song's ISRC, so a song liked on
+another release still shows as liked. When a bulk page times out on the
+session, that page and the bulk pages of the next five minutes go straight
+to the Web API, skipping both session reads, instead of waiting on the
+session again.
 
 While a shared grant is signed in, the playlist list and fallback Made for you
 searches go through it even when a personal app is set up, because a personal

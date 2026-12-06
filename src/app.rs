@@ -6788,6 +6788,7 @@ impl App {
                             id: id.clone(),
                             offset: 0,
                             generation,
+                            bulk: false,
                         });
                     }
                     // Disk progress is adopted only if Spotify's snapshot
@@ -7324,6 +7325,7 @@ impl App {
                     self.load_playlist_items_at(&id, 0);
                     return;
                 }
+                let bulk = self.wants_whole_playlist(&id);
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
                     let list = &mut page.items;
                     if let Some(offset) = list
@@ -7336,6 +7338,7 @@ impl App {
                             id,
                             offset,
                             generation: page.generation,
+                            bulk,
                         });
                     }
                 }
@@ -7428,6 +7431,7 @@ impl App {
                         id,
                         offset,
                         generation: page.generation,
+                        bulk: false,
                     });
                 }
             }
@@ -7481,6 +7485,17 @@ impl App {
         self.load_more(page);
     }
 
+    /// Whether a playlist's table waits on every row: a sort is not final,
+    /// and a filter may not have found its songs, until the last row is in.
+    fn wants_whole_playlist(&self, id: &str) -> bool {
+        self.table_sorts
+            .contains_key(&Page::Playlist(id.to_string()))
+            || self
+                .playlist_pages
+                .get(id)
+                .is_some_and(|page| !page.filter.trim().is_empty())
+    }
+
     fn load_playlist_items_at(&mut self, id: &str, offset: u32) {
         let generation = {
             let Some(page) = self.playlist_pages.get_mut(id) else {
@@ -7505,10 +7520,12 @@ impl App {
             page.generation
         };
         self.clear_picked_rows();
+        let bulk = self.wants_whole_playlist(id);
         self.backend.api(ApiRequest::PlaylistItems {
             id: id.to_string(),
             offset,
             generation,
+            bulk,
         });
     }
 
@@ -7567,6 +7584,7 @@ impl App {
                         id: id.clone(),
                         offset: 0,
                         generation: playlist.generation,
+                        bulk: false,
                     });
                     return;
                 }
@@ -31982,6 +32000,49 @@ mod tests {
             app.backend.take_playlist_add_requests().as_slice(),
             [ApiRequest::AddToPlaylist { position: None, .. }]
         ));
+    }
+
+    /// A sorted or filtered table needs every row before its order is
+    /// final or its matches are found, so it asks for bulk pages; a plain
+    /// one keeps the small pages that show the next rows soonest.
+    #[test]
+    fn only_a_sorted_or_filtered_playlist_asks_for_bulk_pages() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let page = Page::Playlist("long".into());
+        app.playlist_pages.insert(
+            "long".into(),
+            PlaylistPage {
+                items: PagedList {
+                    items: vec![cached_playlist_row("spotify:track:first")],
+                    total: Some(2000),
+                    next_offset: Some(1),
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.load_more(page.clone());
+        assert_eq!(app.backend.take_playlist_item_bulk(), [false]);
+
+        app.playlist_pages.get_mut("long").unwrap().items.loading = false;
+        app.table_sorts.insert(
+            page.clone(),
+            TableSort {
+                column: SortColumn::Added,
+                ascending: false,
+            },
+        );
+        app.load_more(page.clone());
+        assert_eq!(app.backend.take_playlist_item_bulk(), [true]);
+
+        app.table_sorts.remove(&page);
+        let playlist = app.playlist_pages.get_mut("long").unwrap();
+        playlist.items.loading = false;
+        playlist.filter = "late song".into();
+        app.load_more(page);
+        assert_eq!(app.backend.take_playlist_item_bulk(), [true]);
     }
 
     #[test]
