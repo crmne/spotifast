@@ -9,8 +9,8 @@ use egui::Color32;
 
 use crate::api::PlayRequest;
 use crate::api::models::{
-    Album, Artist, ArtistRef, Device, PlayableItem, PlaybackState, Playlist, PlaylistItem, Queue,
-    Show, Track, TrackCount, User, UserRef, pick_image,
+    Album, Artist, ArtistRef, BlendMember, Device, PlayableItem, PlaybackState, Playlist,
+    PlaylistItem, Queue, Show, Track, TrackCount, User, UserRef, pick_image,
 };
 use crate::backend::{
     ApiRequest, ApiResponse, AuthStatus, Backend, Command, Event, LocalPlayback, LyricsRequest,
@@ -2749,6 +2749,21 @@ impl App {
         }
     }
 
+    /// Records the names and pictures a Blend's header carries, so its
+    /// Added by column needs no profile lookup. A member the header names
+    /// is no longer waiting on a failed lookup; an image alone names nobody.
+    fn learn_blend_members(&mut self, members: &[BlendMember]) {
+        for member in members {
+            if let Some(name) = member.name.as_deref().filter(|name| !name.is_empty()) {
+                self.user_name_failures.remove(&member.id);
+                self.set_user_name(member.id.clone(), Some(name.to_string()));
+            }
+            if let Some(image) = member.image.clone() {
+                self.set_user_image(member.id.clone(), Some(image));
+            }
+        }
+    }
+
     pub fn any_play_pending(&self) -> bool {
         self.pending_fresh() && !self.pending_play_keys.is_empty()
     }
@@ -3300,6 +3315,7 @@ impl App {
                     self.audiobook_shows.extend(uris);
                 }
                 Event::PlaylistHeader(header) => {
+                    self.learn_blend_members(&header.blend_members);
                     self.playlist_headers.insert(header.id.clone(), *header);
                     self.fill_blank_playlists();
                 }
@@ -9207,6 +9223,7 @@ impl App {
                     return;
                 }
                 if let Ok(playlist) = &mut result {
+                    self.learn_blend_members(&playlist.blend_members);
                     // A header read over the streaming session lacks what
                     // the Web API gave: the account's own name, and the
                     // library list's public flag, owner name, and cover.
@@ -18496,7 +18513,176 @@ mod tests {
         );
     }
 
-    /// Following, unfollowing or editing a playlist reads the library's
+    /// A Blend's header carries each member's name and picture, so the
+    /// Added by column names them at once instead of reading their
+    /// profiles.
+    #[test]
+    fn a_blend_header_names_its_members_without_lookups() {
+        use crate::api::models::BlendMember;
+
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.handle_backend_events(vec![Event::UserNameFailed { id: "dave".into() }]);
+        assert!(app.user_name_failures.contains_key("dave"));
+        app.handle_backend_events(vec![Event::PlaylistHeader(Box::new(Playlist {
+            id: "blend".into(),
+            blend_members: vec![
+                BlendMember {
+                    id: "alice".into(),
+                    name: Some("Alice".into()),
+                    image: Some("https://i.scdn.co/image/a".into()),
+                },
+                BlendMember {
+                    id: "bob".into(),
+                    name: Some("Bob".into()),
+                    image: None,
+                },
+                BlendMember {
+                    id: "carol".into(),
+                    name: None,
+                    image: Some("https://i.scdn.co/image/c".into()),
+                },
+                BlendMember {
+                    id: "dave".into(),
+                    name: Some("Dave".into()),
+                    image: None,
+                },
+                BlendMember {
+                    id: "erin".into(),
+                    name: Some(String::new()),
+                    image: None,
+                },
+            ],
+            ..Playlist::default()
+        }))]);
+        assert_eq!(
+            app.user_names.get("alice"),
+            Some(&Some("Alice".to_string()))
+        );
+        assert_eq!(
+            app.user_images.get("alice").and_then(Option::as_deref),
+            Some("https://i.scdn.co/image/a")
+        );
+        assert_eq!(app.user_names.get("bob"), Some(&Some("Bob".to_string())));
+        assert!(
+            !app.user_images.contains_key("bob"),
+            "no picture is not a picture that found nothing"
+        );
+        assert!(
+            !app.user_names.contains_key("carol"),
+            "an image alone does not name anyone"
+        );
+        assert_eq!(
+            app.user_images.get("carol").and_then(Option::as_deref),
+            Some("https://i.scdn.co/image/c")
+        );
+        assert!(
+            !app.user_names.contains_key("erin"),
+            "an empty name does not name anyone"
+        );
+        assert!(
+            !app.user_name_failures.contains_key("dave"),
+            "a supplied name ends the failed lookup"
+        );
+        let revision = app.user_names_revision;
+        app.request_user_names(vec!["alice".into(), "bob".into(), "carol".into()]);
+        assert_eq!(
+            app.user_names_revision, revision,
+            "known members are not looked up again"
+        );
+        assert_eq!(
+            app.user_names.get("carol"),
+            Some(&None),
+            "a member with no name is still looked up"
+        );
+    }
+
+    /// A Blend opened from a link arrives as a playlist response, not a
+    /// header event, and names its members the same way.
+    #[test]
+    fn an_opened_blend_names_its_members_without_lookups() {
+        use crate::api::models::BlendMember;
+
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.playlist_pages.insert(
+            "blend".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        app.handle_api(ApiResponse::Playlist {
+            id: "blend".into(),
+            generation: 1,
+            result: Ok(Playlist {
+                id: "blend".into(),
+                blend_members: vec![
+                    BlendMember {
+                        id: "alice".into(),
+                        name: Some("Alice".into()),
+                        image: Some("https://i.scdn.co/image/a".into()),
+                    },
+                    BlendMember {
+                        id: "bob".into(),
+                        name: Some("Bob".into()),
+                        image: None,
+                    },
+                ],
+                ..Playlist::default()
+            }),
+        });
+        assert_eq!(
+            app.user_names.get("alice"),
+            Some(&Some("Alice".to_string()))
+        );
+        assert_eq!(
+            app.user_images.get("alice").and_then(Option::as_deref),
+            Some("https://i.scdn.co/image/a")
+        );
+        assert_eq!(app.user_names.get("bob"), Some(&Some("Bob".to_string())));
+    }
+
+    /// A playlist answer from an older generation is not taken, so it
+    /// cannot name Blend members over the page that is now showing.
+    #[test]
+    fn a_stale_playlist_answer_does_not_name_blend_members() {
+        use crate::api::models::BlendMember;
+
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.playlist_pages.insert(
+            "blend".into(),
+            PlaylistPage {
+                generation: 2,
+                ..Default::default()
+            },
+        );
+        let answer = |generation, id: &str, name: &str| ApiResponse::Playlist {
+            id: "blend".into(),
+            generation,
+            result: Ok(Playlist {
+                id: "blend".into(),
+                blend_members: vec![BlendMember {
+                    id: id.into(),
+                    name: Some(name.into()),
+                    image: None,
+                }],
+                ..Playlist::default()
+            }),
+        };
+        app.handle_api(answer(1, "alice", "Alice"));
+        assert!(
+            !app.user_names.contains_key("alice"),
+            "an old answer is not taken"
+        );
+        app.handle_api(answer(2, "bob", "Bob"));
+        assert_eq!(
+            app.user_names.get("bob"),
+            Some(&Some("Bob".to_string())),
+            "the current answer is taken"
+        );
+    }
     /// playlists again from the top, while the list shown stays. A later
     /// page asked for before that belongs to the old list: taking it made
     /// that page the whole list, and the pages it led on to ran beside the
