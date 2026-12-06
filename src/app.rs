@@ -5966,40 +5966,46 @@ impl App {
     }
 
     fn handle_tray(&mut self) {
-        use fastframe_tray::Event;
         let Some(events) = self.tray.as_ref().map(fastframe_tray::Tray::events) else {
             return;
         };
         for event in events {
-            let action = match event {
-                Event::Show => Action::ShowWindow,
-                Event::Toggle | Event::Menu(TRAY_SHOW) => {
-                    if self.window_hidden {
-                        Action::ShowWindow
-                    } else {
-                        Action::HideWindow
-                    }
-                }
-                Event::Menu(TRAY_MAIN_WINDOW) => {
-                    if !self.settings.winamp_window {
-                        Action::ShowWindow
-                    } else if self.window_hidden {
-                        // Closed to the tray: the next window is the main one.
-                        self.settings.winamp_window = false;
-                        self.settings_dirty = true;
-                        Action::ShowWindow
-                    } else {
-                        Action::ToggleWinampWindow
-                    }
-                }
-                Event::Menu(TRAY_PLAY_PAUSE) => Action::TogglePlay,
-                Event::Menu(TRAY_NEXT) => Action::Next,
-                Event::Menu(TRAY_PREVIOUS) => Action::Previous,
-                Event::Menu(TRAY_QUIT) => Action::Quit,
-                Event::Menu(_) => continue,
-            };
-            self.actions.push(action);
+            self.handle_tray_event(event);
         }
+    }
+
+    fn handle_tray_event(&mut self, event: fastframe_tray::Event) {
+        use fastframe_tray::Event;
+        let action = match event {
+            Event::Show => Action::ShowWindow,
+            // Windows: a middle click on the tray icon skips ahead (#1490).
+            Event::MiddleClick => Action::Next,
+            Event::Toggle | Event::Menu(TRAY_SHOW) => {
+                if self.window_hidden {
+                    Action::ShowWindow
+                } else {
+                    Action::HideWindow
+                }
+            }
+            Event::Menu(TRAY_MAIN_WINDOW) => {
+                if !self.settings.winamp_window {
+                    Action::ShowWindow
+                } else if self.window_hidden {
+                    // Closed to the tray: the next window is the main one.
+                    self.settings.winamp_window = false;
+                    self.settings_dirty = true;
+                    Action::ShowWindow
+                } else {
+                    Action::ToggleWinampWindow
+                }
+            }
+            Event::Menu(TRAY_PLAY_PAUSE) => Action::TogglePlay,
+            Event::Menu(TRAY_NEXT) => Action::Next,
+            Event::Menu(TRAY_PREVIOUS) => Action::Previous,
+            Event::Menu(TRAY_QUIT) => Action::Quit,
+            Event::Menu(_) => return,
+        };
+        self.actions.push(action);
     }
 
     /// The Dock menu's playback items, read with or without a window.
@@ -26386,6 +26392,15 @@ mod tests {
         app.quit_requested = true;
         app.note_close_request(true, true);
         assert_eq!(app.closed(), Closed::Quit, "Quit from the tray wins");
+    }
+
+    /// A middle click on the Windows tray icon skips to the next song, as the
+    /// tray menu's Next does (#1490).
+    #[test]
+    fn a_middle_click_on_the_tray_icon_plays_the_next_song() {
+        let mut app = headless_app();
+        app.handle_tray_event(fastframe_tray::Event::MiddleClick);
+        assert!(matches!(app.actions.as_slice(), [Action::Next]));
     }
 
     /// A SIGTERM quits the way the Quit command does, so the shutdown stops
