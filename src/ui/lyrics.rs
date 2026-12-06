@@ -418,10 +418,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
 
 pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(theme::Palette::dark().window))
+        .frame(Frame::new())
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            background(app, ui, rect);
             // The empty space is the backdrop's switch, as the player bar's
             // is its visualizer's. Everything drawn after this takes its own
             // clicks, and a drag is no click.
@@ -449,6 +448,64 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
             content.add_space(16.0);
             fullscreen_contents(app, &mut content);
         });
+}
+
+/// The backdrop of full screen lyrics, under the whole window so that the
+/// player bar can slide away over it (see `bar_reveal`).
+pub fn fullscreen_backdrop(app: &mut App, ui: &mut egui::Ui) {
+    let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, 0.0, theme::Palette::dark().window);
+    // A child, so that the dark palette stays with the backdrop and the
+    // window's own room is not taken.
+    let mut backdrop = ui.new_child(UiBuilder::new().max_rect(rect));
+    background(app, &mut backdrop, rect);
+}
+
+/// How long the player bar stays up in full screen after the last sign of
+/// life from the person, and how long it takes to slide away or back.
+const BAR_IDLE_SECONDS: f64 = 3.0;
+const BAR_SLIDE_SECONDS: f32 = 0.35;
+
+/// Whether the player bar should be up: something happened within the idle
+/// time, or the person is holding on to it.
+fn bar_wanted(now: f64, last_active: f64, held: bool) -> bool {
+    held || now - last_active < BAR_IDLE_SECONDS
+}
+
+/// How far up the player bar is in full screen lyrics, 0 to 1. With no
+/// movement of the pointer, no click and no key for a few seconds it slides
+/// away, leaving a thin line of playback progress; any sign of life brings
+/// it back. It stays up under the pointer and while a menu or a drag is open.
+pub fn bar_reveal(ctx: &egui::Context) -> f32 {
+    let id = egui::Id::new("lyrics-bar-last-active");
+    let (now, active, pointer, down) = ctx.input(|input| {
+        (
+            input.time,
+            !input.events.is_empty() || input.pointer.delta() != egui::Vec2::ZERO,
+            input.pointer.hover_pos(),
+            input.pointer.any_down(),
+        )
+    });
+    let mut last = ctx.data(|data| data.get_temp::<f64>(id)).unwrap_or(now);
+    if active {
+        last = now;
+    }
+    ctx.data_mut(|data| data.insert_temp(id, last));
+    let bar_top = ctx.viewport_rect().bottom() - theme::PLAYER_BAR_HEIGHT;
+    let held = down || ctx.memory(|memory| memory.any_popup_open()) || pointer.is_some_and(|p| p.y >= bar_top);
+    let wanted = bar_wanted(now, last, held);
+    if wanted && !held {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+            (last + BAR_IDLE_SECONDS - now).max(0.0) + 0.02,
+        ));
+    }
+    let shown = ctx.animate_bool_with_time(
+        egui::Id::new("lyrics-bar-shown"),
+        wanted,
+        crate::motion::seconds(ctx, BAR_SLIDE_SECONDS),
+    );
+    egui::emath::easing::cubic_in_out(shown)
 }
 
 /// The widest the lyrics get beside the cover, so lines stay easy to read.

@@ -44,18 +44,46 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    show_revealed(app, ui, 1.0);
+}
+
+/// The height of the line that stays when the bar has slid away.
+const HIDDEN_LINE_HEIGHT: f32 = 2.0;
+
+/// The bar, `reveal` of the way up from its hidden line: 1 is the bar as
+/// ever, 0 leaves only a thin line of playback progress along the bottom.
+/// The bar keeps its room either way, so what sits above it never moves; it
+/// slides down out of that room.
+pub fn show_revealed(app: &mut App, ui: &mut egui::Ui, reveal: f32) {
     let palette = app.palette;
     let fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
+    let sliding = reveal < 1.0;
+    let panel_fill = if sliding { Color32::TRANSPARENT } else { fill };
     egui::Panel::bottom("player-bar")
         .exact_size(theme::PLAYER_BAR_HEIGHT)
         .resizable(false)
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(fill)
+                .fill(panel_fill)
                 .inner_margin(Margin::symmetric(16, 0)),
         )
         .show(ui, |ui| {
+            let panel = ui.max_rect().expand2(vec2(16.0, 0.0));
+            let slide = slide_offset(reveal);
+            let mut slid;
+            let ui = if sliding {
+                // The whole bar, fill included, moves down together and is
+                // cut off by the room it was given.
+                let moved = ui.max_rect().translate(vec2(0.0, slide));
+                slid = ui.new_child(UiBuilder::new().max_rect(moved));
+                slid.set_clip_rect(panel);
+                slid.painter()
+                    .rect_filled(moved.expand2(vec2(16.0, 0.0)), 0.0, fill);
+                &mut slid
+            } else {
+                ui
+            };
             let rect = ui.max_rect();
             let now = app.now_playing();
             // The whole bar, margins included, behind everything else.
@@ -117,7 +145,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             let transport_right = center.center().x + transport_width() / 2.0;
             extras(app, &mut right_ui, now.as_ref(), transport_right);
+            if sliding {
+                hidden_line(app, ui, panel, reveal);
+            }
         });
+}
+
+/// How far down a bar at `reveal` has slid: all but its hidden line's height
+/// at 0, not at all at 1.
+fn slide_offset(reveal: f32) -> f32 {
+    (1.0 - reveal.clamp(0.0, 1.0)) * (theme::PLAYER_BAR_HEIGHT - HIDDEN_LINE_HEIGHT)
+}
+
+/// The line that stays along the bottom of the window once the bar has slid
+/// away: how far into the song it is, fading out as the bar comes back.
+fn hidden_line(app: &App, ui: &egui::Ui, panel: Rect, reveal: f32) {
+    let fraction = app
+        .now_playing()
+        .filter(|now| now.duration_ms > 0)
+        .map_or(0.0, |now| {
+            (now.position_ms as f32 / now.duration_ms as f32).clamp(0.0, 1.0)
+        });
+    let alpha = 1.0 - reveal.clamp(0.0, 1.0);
+    let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(panel);
+    let line = Rect::from_min_max(
+        pos2(panel.left(), panel.bottom() - HIDDEN_LINE_HEIGHT),
+        pos2(panel.right(), panel.bottom()),
+    );
+    painter.rect_filled(line, 0.0, app.palette.outline.gamma_multiply(alpha));
+    let done = Rect::from_min_max(
+        line.min,
+        pos2(line.left() + line.width() * fraction, line.bottom()),
+    );
+    painter.rect_filled(done, 0.0, app.palette.accent.gamma_multiply(alpha));
 }
 
 /// Draws the chosen spectrum or waveform of the song playing on this
