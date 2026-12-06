@@ -1407,6 +1407,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     app.tint_for(now.art_small.or(now.art_url).as_deref());
                 }
             }
+            "player-bar-playing-pending" => {
+                play_here(app);
+                app.local.playback = crate::player::Playback::Playing;
+                app.demo_hold_play();
+            }
             // The sign-in card and the card while the session connects.
             "signed-out" => {
                 app.auth = AuthStatus::SignedOut;
