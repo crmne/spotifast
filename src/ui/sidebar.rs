@@ -936,7 +936,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         super::SIDEBAR_MIN_WIDTH..=600.0
     };
-    let resizable = !narrow;
+    let resizable = !compact;
     let fit = super::yielding_panel(
         ui.ctx(),
         "sidebar",
@@ -1488,7 +1488,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 
     let mut focus_search = false;
 
-    let sort = selected_sort(app, filter);
+    let mut sort = selected_sort(app, filter);
     if compact {
         // One header row and nothing else: the library controls live behind
         // the kebab, which sits at the sidebar's right edge.
@@ -1504,6 +1504,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             });
         });
         filter = menu.filter;
+        sort = menu.sort;
         show_search = menu.show_search;
         focus_search = menu.focus_search;
     } else {
@@ -4814,6 +4815,136 @@ mod ordering_tests {
         for entry in &entries {
             assert_eq!(entry.menu_key(), entry.ordering_key());
         }
+        app.backend.shutdown();
+    }
+
+    /// Compact search borrows the listener's width, but keeps the resize
+    /// handle off because compact mode never saves a dragged width back.
+    #[test]
+    fn compact_search_keeps_the_resize_handle_disabled() {
+        let drag_edge = |ctx: &egui::Context, app: &mut App, from_x: f32, to_x: f32| {
+            let start = pos2(from_x, 400.0);
+            let end = pos2(to_x, 400.0);
+            sidebar_frame(ctx, app, vec![egui::Event::PointerMoved(start)]);
+            sidebar_frame(
+                ctx,
+                app,
+                vec![egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            sidebar_frame(ctx, app, vec![egui::Event::PointerMoved(end)]);
+            sidebar_frame(
+                ctx,
+                app,
+                vec![egui::Event::PointerButton {
+                    pos: end,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            egui::containers::panel::PanelState::load(ctx, egui::Id::new("sidebar"))
+                .expect("the sidebar panel")
+                .size()
+                .x
+        };
+
+        let (ctx, mut app) = accessible_app("compact-search-no-resize");
+        app.settings.sidebar_width = 380.0;
+        app.settings.sidebar_compact = true;
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-show-search"), true));
+        sidebar_frame(&ctx, &mut app, vec![]);
+        sidebar_frame(&ctx, &mut app, vec![]);
+
+        let after_compact_drag = drag_edge(&ctx, &mut app, 380.0, 460.0);
+        assert!(
+            (after_compact_drag - 380.0).abs() < 1.0,
+            "compact search must not be resizable, got width {after_compact_drag}"
+        );
+        assert_eq!(app.settings.sidebar_width, 380.0);
+
+        // The same drag resizes the sidebar once compact mode is off, proving
+        // the drag hits the panel's resize handle.
+        app.settings.sidebar_compact = false;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let after_normal_drag = drag_edge(&ctx, &mut app, 380.0, 460.0);
+        assert!(
+            (after_normal_drag - 460.0).abs() < 2.0,
+            "normal mode should still resize on drag, got width {after_normal_drag}"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Switching shelves from the compact header menu carries the newly
+    /// selected shelf's sort into the rest of that very frame, rather than
+    /// rendering one frame under the previous shelf's sort.
+    #[test]
+    fn switching_shelf_in_compact_menu_uses_its_sort_in_the_same_frame() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("compact-menu-shelf-sort");
+        app.settings.sidebar_compact = true;
+        app.settings.liked_songs_pinned = false;
+        let (first_name, second_name, second_uri, first_uri) = match &app.library.playlists {
+            Loadable::Loaded(list) => (
+                list[0].name.clone(),
+                list[1].name.clone(),
+                list[1].uri.clone(),
+                list[0].uri.clone(),
+            ),
+            _ => panic!("demo populates playlists"),
+        };
+        // Albums uses Library order, while Playlists uses RecentlyPlayed with
+        // the second playlist ahead of the first.
+        app.settings
+            .library_sort
+            .insert(Filter::Albums, LibrarySort::Library);
+        app.settings
+            .library_sort
+            .insert(Filter::Playlists, LibrarySort::RecentlyPlayed);
+        app.recent_contexts = vec![second_uri, first_uri];
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-filter"), Filter::Albums));
+
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let options = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Library options")
+            })
+            .map(|(id, _)| *id)
+            .expect("the compact header menu button");
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(options, AccessibleAction::Click)],
+        );
+        let (_, tree) = sidebar_frame(&ctx, &mut app, vec![]);
+        let playlists = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Playlists"))
+            .map(|(id, _)| *id)
+            .expect("the Playlists entry in the compact menu");
+
+        // The very frame that clicks Playlists must draw it in Playlists'
+        // RecentlyPlayed order (second_name above first_name).
+        let (_, tree) = sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(playlists, AccessibleAction::Click)],
+        );
+        let first_y = node_bounds(&tree, &first_name).top();
+        let second_y = node_bounds(&tree, &second_name).top();
+        assert!(
+            second_y < first_y,
+            "switching to Playlists must use its RecentlyPlayed sort in the same frame: \
+             {second_name} at y={second_y}, {first_name} at y={first_y}"
+        );
         app.backend.shutdown();
     }
 }
