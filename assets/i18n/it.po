@@ -4370,6 +4370,10 @@ msgstr "Molto alta"
 msgid "Lossless"
 msgstr "Senza perdita"
 
+#: src/ui/keys.rs:365
+msgid "Quick search: play a song"
+msgstr "Ricerca rapida: riproduci un brano"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Altrimenti si installa al prossimo avvio di Spotifast."
 

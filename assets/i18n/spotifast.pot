@@ -4155,3 +4155,7 @@ msgstr ""
 #: src/ui/soloist.rs:1006
 msgid "Lossless"
 msgstr ""
+
+#: src/ui/keys.rs:365
+msgid "Quick search: play a song"
+msgstr ""

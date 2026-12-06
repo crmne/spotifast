@@ -4335,6 +4335,10 @@ msgstr "最高音質"
 msgid "Lossless"
 msgstr "ロスレス"
 
+#: src/ui/keys.rs:365
+msgid "Quick search: play a song"
+msgstr "クイック検索：曲を再生"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""
 #~ "今再起動しない場合は、次に Spotifast を起動したときにインストールされま"

@@ -4329,6 +4329,10 @@ msgstr "Mycket hög"
 msgid "Lossless"
 msgstr "Förlustfri"
 
+#: src/ui/keys.rs:365
+msgid "Quick search: play a song"
+msgstr "Snabbsök: spela en låt"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Annars installeras den nästa gång Spotifast startar."
 
