@@ -11930,6 +11930,21 @@ impl App {
         let Some(timer) = self.sleep_timer.take() else {
             return;
         };
+        // A remote restart can take longer than the visual seek hold. Do not
+        // let an older snapshot end the timer before a newer observation arrives.
+        let awaiting_restart = matches!(timer, SleepTimer::Track { .. })
+            && playback.as_ref().is_some_and(|state| !state.local)
+            && self.pending_remote_position.is_some_and(|(position, at)| {
+                position == 0
+                    && self
+                        .remote
+                        .as_ref()
+                        .is_some_and(|remote| remote.received_at <= at)
+            });
+        if awaiting_restart {
+            self.sleep_timer = Some(timer);
+            return;
+        }
         let sequence = playback
             .as_ref()
             .filter(|state| {
@@ -17118,11 +17133,50 @@ mod tests {
             Some(0)
         );
         assert_eq!(app.now_playing().unwrap().position_ms, 0);
-        app.tick_sleep_timer(Instant::now() + Duration::from_secs(1));
+        let restart_at = Instant::now() - OPTIMISTIC_HOLD - Duration::from_secs(1);
+        app.pending_remote_position = Some((0, restart_at));
+        app.remote.as_mut().unwrap().received_at = restart_at - Duration::from_secs(1);
+        app.tick_sleep_timer(Instant::now());
         assert!(
             app.sleep_timer.is_some(),
-            "a stale remote position must not end the timer"
+            "an old remote snapshot must not end the timer after the hold expires"
         );
+        assert!(app.optimistic_playing.is_none());
+        let remote = app.remote.as_mut().unwrap();
+        remote.received_at = Instant::now();
+        remote.state.progress_ms = Some(1_000);
+        app.tick_sleep_timer(Instant::now());
+        assert!(matches!(
+            app.sleep_timer,
+            Some(SleepTimer::Track { end: Some(_), .. })
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_ignores_stale_remote_restart_while_playing_locally() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.local.position_ms = 180_000;
+        let at = Instant::now() - OPTIMISTIC_HOLD - Duration::from_secs(1);
+        app.pending_remote_position = Some((0, at));
+        app.remote = Some(RemoteSnapshot {
+            state: Default::default(),
+            received_at: at - Duration::from_secs(1),
+        });
+        app.sleep_timer = Some(SleepTimer::Track {
+            uri: "spotify:track:sleep".into(),
+            sequence: None,
+            end: Some(Instant::now()),
+        });
+        app.tick_sleep_timer(Instant::now());
+        assert!(app.sleep_timer.is_none());
+        assert!(app.optimistic_playing.is_some_and(|(playing, _)| !playing));
         app.backend.shutdown();
     }
 
