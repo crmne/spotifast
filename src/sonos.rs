@@ -202,7 +202,7 @@ pub fn command_body(
         RemoteAction::Previous => json!({ "endpoint": "skip_prev" }),
         RemoteAction::Seek => json!({ "endpoint": "seek_to", "value": position_ms }),
         RemoteAction::Shuffle => json!({ "endpoint": "set_shuffling_context", "value": flag }),
-        RemoteAction::Repeat => json!({
+        RemoteAction::Repeat { .. } => json!({
             "endpoint": "set_options",
             "repeating_context": repeat != "off",
             "repeating_track": repeat == "track",

@@ -324,13 +324,13 @@ fn commands(request: &ApiRequest, autoplay: bool) -> Option<Vec<Value>> {
         RemoteAction::Seek => json!({"command":"seek", "position_ms":position_ms}),
         RemoteAction::Volume { .. } => json!({"command":"set_volume", "volume":percent.min(&100)}),
         RemoteAction::Shuffle => json!({"command":"set_shuffle", "enabled":flag}),
-        RemoteAction::Repeat if repeat == "track" => {
+        RemoteAction::Repeat { .. } if repeat == "track" => {
             return Some(vec![
                 json!({"command":"set_repeat_context", "enabled":false}),
                 json!({"command":"set_repeat_track", "enabled":true}),
             ]);
         }
-        RemoteAction::Repeat => {
+        RemoteAction::Repeat { .. } => {
             return Some(vec![
                 json!({"command":"set_repeat_track", "enabled":repeat == "track"}),
                 json!({"command":"set_repeat_context", "enabled":repeat == "context"}),
@@ -743,7 +743,7 @@ mod tests {
     }
     #[test]
     fn repeat_track_does_not_also_enable_context_repeat() {
-        let mut request = remote(RemoteAction::Repeat);
+        let mut request = remote(RemoteAction::Repeat { request: 0 });
         if let ApiRequest::Remote { repeat, .. } = &mut request {
             *repeat = "track".into();
         }

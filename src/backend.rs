@@ -174,7 +174,10 @@ pub enum RemoteAction {
         request: u64,
     },
     Shuffle,
-    Repeat,
+    /// Numbered like Volume, so a late failure drops only its own choice.
+    Repeat {
+        request: u64,
+    },
 }
 
 /// Which of the two readers of the recently-played endpoint an answer
@@ -6249,7 +6252,7 @@ async fn handle(
                 RemoteAction::Seek => routed!(seek(position_ms, device)),
                 RemoteAction::Volume { .. } => routed!(set_volume(percent, device)),
                 RemoteAction::Shuffle => routed!(set_shuffle(flag, device)),
-                RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
+                RemoteAction::Repeat { .. } => routed!(set_repeat(&repeat, device)),
             };
             ApiResponse::Remote { action, result }
         }

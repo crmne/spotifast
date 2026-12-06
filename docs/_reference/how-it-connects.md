@@ -576,16 +576,22 @@ shuffle follows. If shuffle is refused again, the start keeps playing in order.
 
 Previous on another device shows where it lands before the device answers
 when the destination is known: the song before, the last of the previous
-tracks the latest Connect cluster push listed for the playing song. A second
-quick Previous steps back again from the song shown, and a quick Previous
-after Next can use the song that Next left, even before a new Connect push.
-Three seconds into a song, Previous restarts it: the app sends a seek to its
-start rather than a Previous, because a device given Previous applies its own
-rule and a Sonos always steps back. This computer's player restarts the same
-way. When the earlier song is unknown, the first Connect push identifying the
-new song can update the display before the next Web API poll. Previous
-history crosses the delimiter at a context boundary. Spotifast reuses cached
-details and requests the previous song's details when they are missing.
+tracks the latest Connect cluster push listed for the playing song. A
+receiver that leaves queued songs out of that list can go to another song
+than the one shown; its next answer corrects the display. A second quick
+Previous steps back again from the song shown, and a quick Previous after
+Next can use the song that Next left, even before a new Connect push. Three
+seconds into a song, Previous restarts it: the app sends a seek to its start
+rather than a Previous, because a device given Previous applies its own rule
+and a Sonos always steps back. This computer's player restarts the same way.
+When the earlier song is unknown, the first Connect push identifying the new
+song can update the display before the next Web API poll. Previous history
+crosses the delimiter at a context boundary. Spotifast reuses cached details
+and requests the previous song's details when they are missing.
+
+Repeat on another device shows the mode just chosen for up to six seconds,
+while answers from before the change still report the old one. A change
+made from another client in that time shows once the hold ends.
 
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their
