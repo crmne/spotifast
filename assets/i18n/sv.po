@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-06 18:11+0100\n"
+"POT-Creation-Date: 2026-12-06 20:37+0100\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Swedish\n"
@@ -28,13 +28,13 @@ msgstr "Pausa {name}"
 msgid "Play {name}"
 msgstr "Spela {name}"
 
-#: src/ui/sidebar.rs:302 src/app.rs:4422 src/app.rs:28123
+#: src/ui/sidebar.rs:302 src/app.rs:4433 src/app.rs:28363
 #: src/ui/collection.rs:2333 src/ui/collection.rs:2562
 msgid "Playlist"
 msgstr "Spellista"
 
 #: src/ui/sidebar.rs:312 src/ui/friends.rs:304 src/ui/widgets.rs:1011
-#: src/app.rs:4396 src/app.rs:28128 src/ui/collection.rs:2555 src/ui/home.rs:93
+#: src/app.rs:4407 src/app.rs:28368 src/ui/collection.rs:2555 src/ui/home.rs:93
 #: src/ui/keys.rs:376 src/ui/winamp/playlist.rs:658
 msgid "Liked Songs"
 msgstr "Gillade låtar"
@@ -79,7 +79,7 @@ msgstr "Spellista • {owner}"
 msgid "Home"
 msgstr "Hem"
 
-#: src/ui/sidebar.rs:1054 src/app.rs:10062 src/ui/keys.rs:355
+#: src/ui/sidebar.rs:1054 src/app.rs:10215 src/ui/keys.rs:355
 msgid "Search"
 msgstr "Sök"
 
@@ -111,7 +111,7 @@ msgstr "Sök i biblioteket"
 msgid "Library"
 msgstr "Bibliotek"
 
-#: src/ui/sidebar.rs:1176 src/app.rs:10036 src/model.rs:813
+#: src/ui/sidebar.rs:1176 src/app.rs:10189 src/model.rs:813
 #: src/ui/search.rs:668
 msgid "Playlists"
 msgstr "Spellistor"
@@ -144,7 +144,7 @@ msgstr "Av dig"
 msgid "Search in Your Library"
 msgstr "Sök i ditt bibliotek"
 
-#: src/ui/sidebar.rs:1372 src/ui/widgets.rs:1447 src/app.rs:4457
+#: src/ui/sidebar.rs:1372 src/ui/widgets.rs:1469 src/app.rs:4468
 #: src/ui/artist.rs:267 src/ui/artist.rs:462 src/ui/home.rs:791
 #: src/ui/library.rs:101 src/ui/search.rs:159 src/ui/search.rs:491
 #: src/ui/winamp/playlist.rs:751
@@ -157,7 +157,7 @@ msgstr "Artist"
 msgid "Podcast • {publisher}"
 msgstr "Podd • {publisher}"
 
-#: src/ui/sidebar.rs:1465 src/app.rs:11375
+#: src/ui/sidebar.rs:1465 src/app.rs:11545
 msgid "Nothing here yet."
 msgstr "Här finns inget än."
 
@@ -169,7 +169,7 @@ msgstr "Inga träffar."
 msgid "Sort by recently played"
 msgstr "Sortera efter nyligen spelade"
 
-#: src/ui/sidebar.rs:2117 src/ui/player_bar.rs:827 src/ui/widgets.rs:1489
+#: src/ui/sidebar.rs:2117 src/ui/player_bar.rs:829 src/ui/widgets.rs:1501
 #: src/ui/artist.rs:544 src/ui/collection.rs:373 src/ui/local_files.rs:102
 #: src/ui/new_releases.rs:117 src/ui/prerelease.rs:365 src/ui/search.rs:408
 #: src/ui/show.rs:390
@@ -228,24 +228,24 @@ msgstr "{name}, mapp, hopfälld"
 msgid "{name}, folder, expanded"
 msgstr "{name}, mapp, expanderad"
 
-#: src/ui/player_bar.rs:81
+#: src/ui/player_bar.rs:88
 msgid "Click to change the visualizer"
 msgstr "Klicka för att byta visualisering"
 
-#: src/ui/player_bar.rs:440 src/ui/lyrics.rs:220 src/ui/lyrics.rs:959
+#: src/ui/player_bar.rs:447 src/ui/lyrics.rs:220 src/ui/lyrics.rs:959
 msgid "Nothing playing"
 msgstr "Inget spelas"
 
-#: src/ui/player_bar.rs:446 src/app.rs:11793
+#: src/ui/player_bar.rs:453 src/app.rs:11963
 msgid "Pick a song, album, or playlist"
 msgstr "Välj en låt, ett album eller en spellista"
 
-#: src/ui/player_bar.rs:608 src/ui/widgets.rs:789
+#: src/ui/player_bar.rs:615 src/ui/widgets.rs:789
 msgid "Add to playlist"
 msgstr "Lägg till i spellista"
 
-#: src/ui/player_bar.rs:615 src/ui/widgets.rs:751 src/ui/widgets.rs:1254
-#: src/ui/widgets.rs:2280
+#: src/ui/player_bar.rs:622 src/ui/widgets.rs:751 src/ui/widgets.rs:1254
+#: src/ui/widgets.rs:2292
 msgid "Save to Liked Songs"
 msgstr "Spara i Gillade låtar"
 
@@ -253,127 +253,127 @@ msgstr "Spara i Gillade låtar"
 msgid "Done"
 msgstr "Klar"
 
-#: src/ui/player_bar.rs:767 src/ui/player_bar.rs:774 src/ui/collection.rs:427
+#: src/ui/player_bar.rs:769 src/ui/player_bar.rs:776 src/ui/collection.rs:427
 #: src/ui/new_releases.rs:146
 msgid "Shuffle"
 msgstr "Blanda"
 
-#: src/ui/player_bar.rs:788
+#: src/ui/player_bar.rs:790
 msgid "Previous"
 msgstr "Föregående"
 
-#: src/ui/player_bar.rs:803 src/ui/lyrics.rs:577 src/ui/widgets.rs:3104
-#: src/ui/widgets.rs:3178 src/ui/widgets.rs:3206 src/app.rs:16272
+#: src/ui/player_bar.rs:805 src/ui/lyrics.rs:577 src/ui/widgets.rs:3116
+#: src/ui/widgets.rs:3190 src/ui/widgets.rs:3218 src/app.rs:16502
 #: src/ui/collection.rs:1004
 msgid "Loading…"
 msgstr "Läser in…"
 
-#: src/ui/player_bar.rs:825 src/ui/friends.rs:208 src/ui/collection.rs:371
+#: src/ui/player_bar.rs:827 src/ui/friends.rs:208 src/ui/collection.rs:371
 msgid "Pause"
 msgstr "Pausa"
 
-#: src/ui/player_bar.rs:843
+#: src/ui/player_bar.rs:845
 msgid "Next"
 msgstr "Nästa"
 
-#: src/ui/player_bar.rs:851
+#: src/ui/player_bar.rs:853
 msgid "Repeat"
 msgstr "Upprepa"
 
-#: src/ui/player_bar.rs:855
+#: src/ui/player_bar.rs:857
 msgid "Repeat one"
 msgstr "Upprepa en låt"
 
-#: src/ui/player_bar.rs:860
+#: src/ui/player_bar.rs:862
 msgid "Repeat off"
 msgstr "Stäng av upprepning"
 
-#: src/ui/player_bar.rs:921
+#: src/ui/player_bar.rs:923
 msgid "Playback position (%)"
 msgstr "Uppspelningsposition (%)"
 
-#: src/ui/player_bar.rs:975 src/ui/lyrics.rs:891
+#: src/ui/player_bar.rs:977 src/ui/lyrics.rs:891
 msgid "Leave full screen (Esc)"
 msgstr "Lämna helskärm (Esc)"
 
-#: src/ui/player_bar.rs:977 src/ui/lyrics.rs:179 src/ui/keys.rs:306
+#: src/ui/player_bar.rs:979 src/ui/lyrics.rs:179 src/ui/keys.rs:306
 msgid "Full screen lyrics"
 msgstr "Låttext i helskärm"
 
-#: src/ui/player_bar.rs:988
+#: src/ui/player_bar.rs:990
 msgid "Volume (%)"
 msgstr "Volym (%)"
 
-#: src/ui/player_bar.rs:1018
+#: src/ui/player_bar.rs:1020
 msgid "Unmute"
 msgstr "Slå på ljudet"
 
-#: src/ui/player_bar.rs:1020
+#: src/ui/player_bar.rs:1022
 msgid "Mute"
 msgstr "Stäng av ljudet"
 
-#: src/ui/player_bar.rs:1036
+#: src/ui/player_bar.rs:1038
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Volymen på den här enheten kan inte ändras från Spotifast"
 
-#: src/ui/player_bar.rs:1056 src/ui/devices.rs:401
+#: src/ui/player_bar.rs:1058 src/ui/devices.rs:401
 msgid "Connect to a device"
 msgstr "Anslut till en enhet"
 
-#: src/ui/player_bar.rs:1075 src/ui/queue.rs:23 src/ui/queue.rs:79
+#: src/ui/player_bar.rs:1077 src/ui/queue.rs:23 src/ui/queue.rs:79
 #: src/ui/queue.rs:228
 msgid "Queue"
 msgstr "Kö"
 
-#: src/ui/player_bar.rs:1101 src/ui/lyrics.rs:156 src/ui/lyrics.rs:880
+#: src/ui/player_bar.rs:1103 src/ui/lyrics.rs:156 src/ui/lyrics.rs:880
 msgid "Lyrics"
 msgstr "Låttext"
 
-#: src/ui/player_bar.rs:1121 src/ui/friends.rs:53
+#: src/ui/player_bar.rs:1123 src/ui/friends.rs:53
 msgid "Listening activity"
 msgstr "Lyssningsaktivitet"
 
-#: src/ui/player_bar.rs:1171
+#: src/ui/player_bar.rs:1173
 msgid "Format"
 msgstr "Format"
 
-#: src/ui/player_bar.rs:1173
+#: src/ui/player_bar.rs:1175
 msgid "lossless"
 msgstr "förlustfri"
 
-#: src/ui/player_bar.rs:1179
+#: src/ui/player_bar.rs:1181
 msgid "Bit depth"
 msgstr "Bitdjup"
 
-#: src/ui/player_bar.rs:1183
+#: src/ui/player_bar.rs:1185
 msgid "Sample rate"
 msgstr "Samplingsfrekvens"
 
-#: src/ui/player_bar.rs:1189
+#: src/ui/player_bar.rs:1191
 msgid "Bitrate"
 msgstr "Bithastighet"
 
-#: src/ui/player_bar.rs:1196
+#: src/ui/player_bar.rs:1198
 msgid "Quality tier"
 msgstr "Kvalitetsnivå"
 
-#: src/ui/player_bar.rs:1203
+#: src/ui/player_bar.rs:1205
 msgid "Decoded as"
 msgstr "Avkodat som"
 
-#: src/ui/player_bar.rs:1208
+#: src/ui/player_bar.rs:1210
 msgid "Output"
 msgstr "Utgång"
 
-#: src/ui/player_bar.rs:1211 src/ui/settings.rs:1488
+#: src/ui/player_bar.rs:1213 src/ui/settings.rs:1488
 msgid "Off"
 msgstr "Av"
 
-#: src/ui/player_bar.rs:1213
+#: src/ui/player_bar.rs:1215
 msgid "On"
 msgstr "På"
 
-#: src/ui/player_bar.rs:1218
+#: src/ui/player_bar.rs:1220
 msgid "Normalization"
 msgstr "Normalisering"
 
@@ -420,7 +420,7 @@ msgstr "Härnäst"
 msgid "Next up"
 msgstr "Sedan"
 
-#: src/ui/queue.rs:625 src/ui/queue.rs:658 src/ui/widgets.rs:3240
+#: src/ui/queue.rs:625 src/ui/queue.rs:658 src/ui/widgets.rs:3252
 #: src/ui/collection.rs:1383 src/ui/prerelease.rs:283
 msgid "Retry"
 msgstr "Försök igen"
@@ -520,11 +520,11 @@ msgstr "Lyssnar nu"
 msgid "Play next"
 msgstr "Spela härnäst"
 
-#: src/ui/widgets.rs:732 src/ui/widgets.rs:1223 src/ui/widgets.rs:1511
+#: src/ui/widgets.rs:732 src/ui/widgets.rs:1223 src/ui/widgets.rs:1523
 msgid "Add to queue"
 msgstr "Lägg till i kön"
 
-#: src/ui/widgets.rs:748 src/ui/widgets.rs:1251 src/ui/widgets.rs:2278
+#: src/ui/widgets.rs:748 src/ui/widgets.rs:1251 src/ui/widgets.rs:2290
 msgid "Remove from Liked Songs"
 msgstr "Ta bort från Gillade låtar"
 
@@ -564,106 +564,106 @@ msgstr "Flytta upp"
 msgid "Move down"
 msgstr "Flytta ned"
 
-#: src/ui/widgets.rs:1341
+#: src/ui/widgets.rs:1345
 msgid "Show in this playlist"
 msgstr "Visa i den här spellistan"
 
-#: src/ui/widgets.rs:1343
+#: src/ui/widgets.rs:1347
 msgid "Hide in this playlist"
 msgstr "Dölj i den här spellistan"
 
-#: src/ui/widgets.rs:1360
+#: src/ui/widgets.rs:1364
 msgid "Go to song radio"
 msgstr "Gå till låtradio"
 
-#: src/ui/widgets.rs:1377 src/ui/widgets.rs:1384
+#: src/ui/widgets.rs:1381 src/ui/widgets.rs:1388
 msgid "Go to artist"
 msgstr "Gå till artist"
 
-#: src/ui/widgets.rs:1402
+#: src/ui/widgets.rs:1406
 msgid "Go to album"
 msgstr "Gå till album"
 
-#: src/ui/widgets.rs:1415
+#: src/ui/widgets.rs:1419
 msgid "Go to podcast"
 msgstr "Gå till podd"
 
-#: src/ui/widgets.rs:1427 src/ui/widgets.rs:1574 src/ui/prerelease.rs:267
+#: src/ui/widgets.rs:1431 src/ui/widgets.rs:1586 src/ui/prerelease.rs:267
 msgid "Copy link"
 msgstr "Kopiera länk"
 
-#: src/ui/widgets.rs:1440
-msgid "Copy details"
-msgstr "Kopiera information"
-
-#: src/ui/widgets.rs:1444
-msgid "Song title"
-msgstr "Låttitel"
-
-#: src/ui/widgets.rs:1456
-msgid "Artist and song title"
-msgstr "Artist och låttitel"
-
-#: src/ui/widgets.rs:1470 src/ui/widgets.rs:1582 src/ui/prerelease.rs:271
+#: src/ui/widgets.rs:1442 src/ui/widgets.rs:1594 src/ui/prerelease.rs:271
 msgid "Open in Spotify"
 msgstr "Öppna i Spotify"
 
-#: src/ui/widgets.rs:1501
+#: src/ui/widgets.rs:1462
+msgid "Copy details"
+msgstr "Kopiera information"
+
+#: src/ui/widgets.rs:1466
+msgid "Song title"
+msgstr "Låttitel"
+
+#: src/ui/widgets.rs:1478
+msgid "Artist and song title"
+msgstr "Artist och låttitel"
+
+#: src/ui/widgets.rs:1513
 msgid "Shuffle play"
 msgstr "Spela blandat"
 
-#: src/ui/widgets.rs:1521
+#: src/ui/widgets.rs:1533
 msgctxt "artist"
 msgid "Unfollow"
 msgstr "Sluta följa"
 
-#: src/ui/widgets.rs:1522 src/ui/artist.rs:560
+#: src/ui/widgets.rs:1534 src/ui/artist.rs:560
 msgctxt "artist"
 msgid "Follow"
 msgstr "Följ"
 
-#: src/ui/widgets.rs:1523 src/ui/collection.rs:2383 src/ui/collection.rs:2406
+#: src/ui/widgets.rs:1535 src/ui/collection.rs:2383 src/ui/collection.rs:2406
 #: src/ui/show.rs:242
 msgid "Remove from Your Library"
 msgstr "Ta bort från Ditt bibliotek"
 
-#: src/ui/widgets.rs:1524 src/ui/collection.rs:2382
+#: src/ui/widgets.rs:1536 src/ui/collection.rs:2382
 msgid "Add to Your Library"
 msgstr "Lägg till i Ditt bibliotek"
 
-#: src/ui/widgets.rs:1534 src/ui/dialogs.rs:458
+#: src/ui/widgets.rs:1546 src/ui/dialogs.rs:458
 msgid "Edit details"
 msgstr "Redigera information"
 
-#: src/ui/widgets.rs:1548 src/ui/dialogs.rs:94
+#: src/ui/widgets.rs:1560 src/ui/dialogs.rs:94
 msgid "Delete"
 msgstr "Radera"
 
-#: src/ui/widgets.rs:1559
+#: src/ui/widgets.rs:1571
 msgid "Go to playlist radio"
 msgstr "Gå till spellisteradio"
 
-#: src/ui/widgets.rs:1560
+#: src/ui/widgets.rs:1572
 msgid "Go to album radio"
 msgstr "Gå till albumradio"
 
-#: src/ui/widgets.rs:1561
+#: src/ui/widgets.rs:1573
 msgid "Go to artist radio"
 msgstr "Gå till artistradio"
 
 #. Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
-#: src/ui/widgets.rs:1789
+#: src/ui/widgets.rs:1801
 #, rust-format
 msgid "Play {title}, {subtitle}"
 msgstr "Spela {title}, {subtitle}"
 
-#: src/ui/widgets.rs:2325 src/ui/artist.rs:574 src/ui/collection.rs:476
+#: src/ui/widgets.rs:2337 src/ui/artist.rs:574 src/ui/collection.rs:476
 #: src/ui/show.rs:260 src/ui/show.rs:468
 msgid "More"
 msgstr "Mer"
 
 #. Translators: The label beside the pointer while songs are dragged. {name} is the first song's name and {count} how many more songs are dragged with it.
-#: src/ui/widgets.rs:2477
+#: src/ui/widgets.rs:2489
 #, rust-format
 msgid "{name} + {count} more"
 msgid_plural "{name} + {count} more"
@@ -671,95 +671,95 @@ msgstr[0] "{name} + {count} till"
 msgstr[1] "{name} + {count} till"
 
 #. Translators: {column} is a column heading of a song list, such as Title.
-#: src/ui/widgets.rs:2595
+#: src/ui/widgets.rs:2607
 #, rust-format
 msgid "Sort by {column}"
 msgstr "Sortera efter {column}"
 
-#: src/ui/widgets.rs:2645
+#: src/ui/widgets.rs:2657
 msgid "Sort by playlist order"
 msgstr "Sortera efter spellistans ordning"
 
-#: src/ui/widgets.rs:2680
+#: src/ui/widgets.rs:2692
 msgid "Original order, reversed"
 msgstr "Ursprunglig ordning, omvänd"
 
-#: src/ui/widgets.rs:2693
+#: src/ui/widgets.rs:2705
 msgctxt "column heading"
 msgid "TITLE"
 msgstr "TITEL"
 
-#: src/ui/widgets.rs:2722
+#: src/ui/widgets.rs:2734
 msgctxt "column heading"
 msgid "ALBUM"
 msgstr "ALBUM"
 
-#: src/ui/widgets.rs:2731
+#: src/ui/widgets.rs:2743
 msgctxt "column heading"
 msgid "ADDED BY"
 msgstr "TILLAGD AV"
 
-#: src/ui/widgets.rs:2740
+#: src/ui/widgets.rs:2752
 msgctxt "column heading"
 msgid "DATE ADDED"
 msgstr "DATUM TILLAGD"
 
-#: src/ui/widgets.rs:2749
+#: src/ui/widgets.rs:2761
 msgctxt "column heading"
 msgid "PLAYS"
 msgstr "SPELNINGAR"
 
-#: src/ui/widgets.rs:2770 src/ui/widgets.rs:2800
+#: src/ui/widgets.rs:2782 src/ui/widgets.rs:2812
 msgid "Sort by duration"
 msgstr "Sortera efter längd"
 
-#: src/ui/widgets.rs:3217 src/app.rs:16544 src/app.rs:16558
+#: src/ui/widgets.rs:3229 src/app.rs:16774 src/app.rs:16788
 msgid "Network connection error. Check your connection."
 msgstr "Nätverksanslutningsfel. Kontrollera din anslutning."
 
-#: src/ui/widgets.rs:3539
+#: src/ui/widgets.rs:3551
 msgid "Cut"
 msgstr "Klipp ut"
 
-#: src/ui/widgets.rs:3544 src/ui/widgets.rs:4027
+#: src/ui/widgets.rs:3556 src/ui/widgets.rs:4039
 msgid "Copy"
 msgstr "Kopiera"
 
-#: src/ui/widgets.rs:3549
+#: src/ui/widgets.rs:3561
 msgid "Paste"
 msgstr "Klistra in"
 
-#: src/ui/widgets.rs:3566
+#: src/ui/widgets.rs:3578
 msgid "Select all"
 msgstr "Markera allt"
 
-#: src/ui/widgets.rs:3673
+#: src/ui/widgets.rs:3685
 msgid "Clear"
 msgstr "Rensa"
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
-#: src/ui/widgets.rs:3718
+#: src/ui/widgets.rs:3730
 #, rust-format
 msgid "Built with love by {name}"
 msgstr "Byggd med kärlek av {name}"
 
-#: src/ui/widgets.rs:3878
+#: src/ui/widgets.rs:3890
 msgid "Host"
 msgstr "Värd"
 
-#: src/ui/widgets.rs:3895
+#: src/ui/widgets.rs:3907
 msgid "Port"
 msgstr "Port"
 
-#: src/ui/widgets.rs:3913
+#: src/ui/widgets.rs:3925
 msgid "Username"
 msgstr "Användarnamn"
 
-#: src/ui/widgets.rs:3924
+#: src/ui/widgets.rs:3936
 msgid "Password"
 msgstr "Lösenord"
 
-#: src/ui/widgets.rs:3942
+#: src/ui/widgets.rs:3954
 msgid ""
 "Proxy login applies to Web requests. Local playback uses this proxy only "
 "without a login."
@@ -767,7 +767,7 @@ msgstr ""
 "Proxyinloggningen gäller webbförfrågningar. Lokal uppspelning använder bara "
 "proxyn om ingen inloggning anges."
 
-#: src/ui/widgets.rs:3946
+#: src/ui/widgets.rs:3958
 msgid ""
 "Spotify hostnames are resolved by the proxy. Local playback connects "
 "directly."
@@ -775,71 +775,71 @@ msgstr ""
 "Spotifys värdnamn slås upp av proxyn. Lokal uppspelning ansluter direkt."
 
 #. Translators: shown on the Copy button for a moment after it copied.
-#: src/ui/widgets.rs:4029 src/app.rs:14176
+#: src/ui/widgets.rs:4041 src/app.rs:14405
 msgid "Copied"
 msgstr "Kopierat"
 
-#: src/app.rs:1267
+#: src/app.rs:1269
 msgid "Restoring proxy settings"
 msgstr "Återställer proxyinställningar"
 
-#: src/app.rs:1877
+#: src/app.rs:1881
 msgid "Couldn't change how Spotifast starts with your computer."
 msgstr "Det gick inte att ändra hur Spotifast startar med datorn."
 
-#: src/app.rs:2192 src/ui/soloist.rs:891
+#: src/app.rs:2196 src/ui/soloist.rs:891
 msgid "Starting Soloist…"
 msgstr "Startar Soloist…"
 
-#: src/app.rs:2193
+#: src/app.rs:2197
 msgid "Downloading Soloist from Spotify…"
 msgstr "Hämtar Soloist från Spotify…"
 
-#: src/app.rs:2194 src/ui/soloist.rs:657 src/ui/soloist.rs:890
+#: src/app.rs:2198 src/ui/soloist.rs:657 src/ui/soloist.rs:890
 msgid "Verifying Soloist…"
 msgstr "Verifierar Soloist…"
 
-#: src/app.rs:2196 src/ui/settings.rs:435 src/ui/settings.rs:723
+#: src/app.rs:2200 src/ui/settings.rs:435 src/ui/settings.rs:723
 #: src/ui/login.rs:273
 msgid "Connecting to Spotify…"
 msgstr "Ansluter till Spotify…"
 
 #. Translators: {size} includes its unit, such as 12.5 MB.
-#: src/app.rs:3112
+#: src/app.rs:3108
 #, rust-format
 msgid "Cleared {size} of audio"
 msgstr "Rensade {size} ljuddata"
 
 #. Translators: Files in the audio cache that Spotifast did not put there, such as .DS_Store. They were not deleted.
-#: src/app.rs:3122
+#: src/app.rs:3118
 #, rust-format
 msgid "{count} unrecognized file was left in place."
 msgid_plural "{count} unrecognized files were left in place."
 msgstr[0] "{count} okänd fil lämnades kvar."
 msgstr[1] "{count} okända filer lämnades kvar."
 
-#: src/app.rs:3135
+#: src/app.rs:3131
 msgid "Playback is reconnecting. Try again once it is ready."
 msgstr "Uppspelningen återansluter. Försök igen när den är redo."
 
-#: src/app.rs:3140
+#: src/app.rs:3136
 msgid "The audio cache folder is a symbolic link."
 msgstr "Ljudcachemappen är en symbolisk länk."
 
 #. Translators: {error} describes a filesystem or playback error.
-#: src/app.rs:3147
+#: src/app.rs:3143
 #, rust-format
 msgid "Couldn't clear audio cache: {error}"
 msgstr "Kunde inte rensa ljudcachen: {error}"
 
 #. Translators: {name} is the name of a speaker or other playback device.
-#: src/app.rs:3239
+#: src/app.rs:3240
 #, rust-format
 msgid "{name} is ready"
 msgstr "{name} är redo"
 
 #. Translators: {error} is a sentence saying why the proxy password could not be stored.
-#: src/app.rs:3290
+#: src/app.rs:3291
 #, rust-format
 msgid ""
 "{error} The original settings file is kept intact; changed preferences are "
@@ -849,22 +849,22 @@ msgstr ""
 "inställningar sparas inte än."
 
 #. Translators: {version} is a version number such as 1.4.0.
-#: src/app.rs:3476
+#: src/app.rs:3477
 #, rust-format
 msgid "Spotifast {version} is available"
 msgstr "Spotifast {version} finns tillgänglig"
 
-#: src/app.rs:3487
+#: src/app.rs:3488
 msgid "Spotifast is up to date"
 msgstr "Spotifast är uppdaterat"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:3495
+#: src/app.rs:3496
 #, rust-format
 msgid "Couldn't check for updates: {error}"
 msgstr "Kunde inte söka efter uppdateringar: {error}"
 
-#: src/app.rs:3569
+#: src/app.rs:3570
 msgid ""
 "Soloist could not download its renewal. It will retry tomorrow; the current "
 "build is still installed."
@@ -872,7 +872,7 @@ msgstr ""
 "Soloist kunde inte hämta den nya versionen. Ett nytt försök görs i morgon; "
 "den nuvarande versionen är fortfarande installerad."
 
-#: src/app.rs:3570
+#: src/app.rs:3571
 msgid ""
 "Spotify's new Soloist build kept crashing on this computer, so Spotifast "
 "went back to the previous one."
@@ -880,7 +880,7 @@ msgstr ""
 "Spotifys nya version av Soloist kraschade hela tiden på den här datorn, så "
 "Spotifast gick tillbaka till den förra."
 
-#: src/app.rs:3581
+#: src/app.rs:3582
 msgid ""
 "Soloist will use this key until Spotifast quits, but can't save it: no "
 "Secret portal backend answered. Enable one, such as GNOME Keyring or "
@@ -890,7 +890,7 @@ msgstr ""
 "spara den: ingen bakände för Secret-portalen svarade. Aktivera en, till "
 "exempel GNOME Keyring eller KWallet, för att behålla nyckeln."
 
-#: src/app.rs:3583
+#: src/app.rs:3584
 msgid ""
 "Soloist will use this key until Spotifast quits, but can't save it: the "
 "system credential store is unavailable. Unlock or enable it to keep the key."
@@ -899,43 +899,43 @@ msgstr ""
 "spara den: systemets lagring för inloggningsuppgifter är inte tillgänglig. "
 "Lås upp eller aktivera den för att behålla nyckeln."
 
-#: src/app.rs:3866
+#: src/app.rs:3877
 #, rust-format
 msgid "Spotify connection: {error}"
 msgstr "Spotify-anslutning: {error}"
 
-#: src/app.rs:3868
+#: src/app.rs:3879
 #, rust-format
 msgid "Local playback: {error}"
 msgstr "Lokal uppspelning: {error}"
 
-#: src/app.rs:3876
+#: src/app.rs:3887
 msgid "Opening your browser to connect Spotify"
 msgstr "Öppnar webbläsaren för att ansluta Spotify"
 
-#: src/app.rs:3878
+#: src/app.rs:3889
 msgid "Opening your browser to set up local playback"
 msgstr "Öppnar webbläsaren för att konfigurera lokal uppspelning"
 
-#: src/app.rs:4284
+#: src/app.rs:4295
 msgid "Spotify audio disconnected. Reconnecting local playback"
 msgstr "Spotify-ljudet kopplades från. Återansluter lokal uppspelning"
 
-#: src/app.rs:4404 src/app/radio.rs:191 src/ui/radio.rs:35 src/ui/radio.rs:77
+#: src/app.rs:4415 src/app/radio.rs:191 src/ui/radio.rs:35 src/ui/radio.rs:77
 msgid "Radio"
 msgstr "Radio"
 
-#: src/app.rs:4438 src/api/models.rs:299 src/ui/artist.rs:379
+#: src/app.rs:4449 src/api/models.rs:299 src/ui/artist.rs:379
 #: src/ui/prerelease.rs:78
 msgid "Album"
 msgstr "Album"
 
-#: src/app.rs:4476 src/ui/show.rs:189
+#: src/app.rs:4487 src/ui/show.rs:189
 msgid "Podcast"
 msgstr "Podd"
 
 #. Translators: {count} is the number of visualizer presets added.
-#: src/app.rs:5178
+#: src/app.rs:5195
 #, rust-format
 msgid "Added {count} MilkDrop preset"
 msgid_plural "Added {count} MilkDrop presets"
@@ -943,37 +943,37 @@ msgstr[0] "{count} MilkDrop-förinställning tillagd"
 msgstr[1] "{count} MilkDrop-förinställningar tillagda"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:5199
+#: src/app.rs:5216
 #, rust-format
 msgid "Couldn't fetch presets: {error}"
 msgstr "Kunde inte hämta förinställningar: {error}"
 
-#: src/app.rs:5292
+#: src/app.rs:5309
 msgid "Downloading MilkDrop preset packs"
 msgstr "Laddar ned MilkDrop-förinställningspaket"
 
 #. Translators: {folder} is a folder path and {error} is an error message.
-#: src/app.rs:5493
+#: src/app.rs:5510
 #, rust-format
 msgid "Couldn't open {folder}: {error}"
 msgstr "Kunde inte öppna {folder}: {error}"
 
 #. Translators: {skin} is the name of a Winamp skin.
-#: src/app.rs:5785
+#: src/app.rs:5802
 #, rust-format
 msgid "Added {skin} skin"
 msgstr "Skin {skin} tillagd"
 
-#: src/app.rs:5889
+#: src/app.rs:5906
 msgid "Proxy applied. Restarting local playback."
 msgstr "Proxyn tillämpades. Startar om lokal uppspelning."
 
-#: src/app.rs:5891
+#: src/app.rs:5908
 msgid "Proxy settings applied"
 msgstr "Proxyinställningar tillämpade"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:5898
+#: src/app.rs:5915
 #, rust-format
 msgid ""
 "Proxy could not be applied: {error}. Previous connection settings are still "
@@ -982,205 +982,205 @@ msgstr ""
 "Proxyn kunde inte tillämpas: {error}. De tidigare anslutningsinställningarna "
 "används fortfarande."
 
-#: src/app.rs:7510
+#: src/app.rs:7527
 msgid ""
 "Spotify hasn't confirmed your playlist changes yet. Try refreshing again."
 msgstr ""
 "Spotify har inte bekräftat ändringarna i din spellista än. Försök uppdatera "
 "igen."
 
-#: src/app.rs:8017
+#: src/app.rs:8074
 msgid "Queue cleared"
 msgstr "Kön rensad"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
-#: src/app.rs:8047 src/app.rs:28113
+#: src/app.rs:8104 src/app.rs:28353
 #, rust-format
 msgid "Queue {date}"
 msgstr "Kö {date}"
 
-#: src/app.rs:8709 src/ui/login.rs:185
+#: src/app.rs:8766 src/ui/login.rs:185
 msgid "Your Spotify sign-in expired. Please sign in again."
 msgstr "Din Spotify-inloggning har gått ut. Logga in igen."
 
 #. Translators: {error} is an error message.
-#: src/app.rs:8716
+#: src/app.rs:8773
 #, rust-format
 msgid "Couldn't load your profile: {error}"
 msgstr "Kunde inte läsa in din profil: {error}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:8781
+#: src/app.rs:8838
 #, rust-format
 msgid "Couldn't list devices: {error}"
 msgstr "Kunde inte lista enheter: {error}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:9279
+#: src/app.rs:9432
 #, rust-format
 msgid "Couldn't load more playlists: {error}"
 msgstr "Kunde inte läsa in fler spellistor: {error}"
 
 #. Translators: {name} is a playlist name.
-#: src/app.rs:9527
+#: src/app.rs:9680
 #, rust-format
 msgid "Created {name}"
 msgstr "Skapade {name}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:9553
+#: src/app.rs:9706
 #, rust-format
 msgid "Couldn't create the playlist: {error}"
 msgstr "Kunde inte skapa spellistan: {error}"
 
-#: src/app.rs:9607
+#: src/app.rs:9760
 msgid "Playlist cover updated"
 msgstr "Spellistans omslag uppdaterat"
 
-#: src/app.rs:9616
+#: src/app.rs:9769
 msgid "Playlist updated"
 msgstr "Spellistan uppdaterad"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:9626 src/app.rs:9745
+#: src/app.rs:9779 src/app.rs:9898
 #, rust-format
 msgid "Couldn't update the playlist: {error}"
 msgstr "Kunde inte uppdatera spellistan: {error}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:9701
+#: src/app.rs:9854
 #, rust-format
 msgid "Playlist change failed: {error}"
 msgstr "Ändringen av spellistan misslyckades: {error}"
 
-#: src/app.rs:9729
+#: src/app.rs:9882
 msgid "Added to Your Library"
 msgstr "Tillagt i Ditt bibliotek"
 
-#: src/app.rs:9731 src/app.rs:9940
+#: src/app.rs:9884 src/app.rs:10093
 msgid "Removed from Your Library"
 msgstr "Borttaget från Ditt bibliotek"
 
-#: src/app.rs:9933
+#: src/app.rs:10086
 msgid "Added to Liked Songs"
 msgstr "Tillagd i Gillade låtar"
 
-#: src/app.rs:9935
+#: src/app.rs:10088
 msgid "Removed from Liked Songs"
 msgstr "Borttagen från Gillade låtar"
 
-#: src/app.rs:9937
+#: src/app.rs:10090
 msgid "Following artist"
 msgstr "Följer artisten"
 
-#: src/app.rs:9938
+#: src/app.rs:10091
 msgid "Unfollowed artist"
 msgstr "Slutade följa artisten"
 
-#: src/app.rs:9939
+#: src/app.rs:10092
 msgid "Saved to Your Library"
 msgstr "Sparat i Ditt bibliotek"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:9954
+#: src/app.rs:10107
 #, rust-format
 msgid "Couldn't update your library: {error}"
 msgstr "Kunde inte uppdatera ditt bibliotek: {error}"
 
 #. Translators: {query} is the words someone searched for.
-#: src/app.rs:10006
+#: src/app.rs:10159
 #, rust-format
 msgid "Nothing on Spotify matches “{query}”"
 msgstr "Inget på Spotify matchar ”{query}”"
 
 #. Translators: {query} is the words someone searched for; {error} is an error message.
-#: src/app.rs:10014
+#: src/app.rs:10167
 #, rust-format
 msgid "Couldn't search for “{query}”: {error}"
 msgstr "Kunde inte söka efter ”{query}”: {error}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:10290
+#: src/app.rs:10443
 #, rust-format
 msgid "Cannot open this song: {error}"
 msgstr "Kan inte öppna den här låten: {error}"
 
-#: src/app.rs:10304
+#: src/app.rs:10457
 msgid "This episode's podcast is not on Spotify"
 msgstr "Podden för det här avsnittet finns inte på Spotify"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:10309
+#: src/app.rs:10462
 #, rust-format
 msgid "Cannot open this episode: {error}"
 msgstr "Kan inte öppna det här avsnittet: {error}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:10382
+#: src/app.rs:10535
 #, rust-format
 msgid "Couldn't switch device: {error}"
 msgstr "Kunde inte byta enhet: {error}"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:10393 src/app.rs:10417
+#: src/app.rs:10546 src/app.rs:10570
 #, rust-format
 msgid "Couldn't add to queue: {error}"
 msgstr "Kunde inte lägga till i kön: {error}"
 
-#: src/app.rs:10588
+#: src/app.rs:10741
 msgid "This song's album is not on Spotify"
 msgstr "Albumet för den här låten finns inte på Spotify"
 
-#: src/app.rs:10605
+#: src/app.rs:10758
 msgid "Spotifast cannot open this kind of Spotify link"
 msgstr "Spotifast kan inte öppna den här typen av Spotify-länk"
 
-#: src/app.rs:10853
+#: src/app.rs:11006
 msgid "Nothing is playing. Pick something first"
 msgstr "Inget spelas. Välj något först"
 
-#: src/app.rs:11205 src/app.rs:13572
+#: src/app.rs:11351 src/app.rs:11515 src/app.rs:13801
 msgid "Choose this computer to play an available local file"
 msgstr "Välj den här datorn för att spela en tillgänglig lokal fil"
 
-#: src/app.rs:11340
+#: src/app.rs:11502
 msgid "Choose a device, or enable playback on this computer"
 msgstr "Välj en enhet eller aktivera uppspelning på den här datorn"
 
-#: src/app.rs:11372 src/ui/collection.rs:1002
+#: src/app.rs:11542 src/ui/collection.rs:1002
 msgid "You're offline. Reconnect to load more songs."
 msgstr "Du är offline. Anslut igen för att läsa in fler låtar."
 
-#: src/app.rs:11776 src/app.rs:11781
+#: src/app.rs:11946 src/app.rs:11951
 msgid "Pick something to play"
 msgstr "Välj något att spela"
 
 #. Translators: {name} is an album name.
-#: src/app.rs:12263
+#: src/app.rs:12434
 #, rust-format
 msgid "Loading {name} to queue…"
 msgstr "Lägger till {name} i kön…"
 
-#: src/app.rs:12282
+#: src/app.rs:12453
 msgid "Playback device changed. Add the album to queue again"
 msgstr "Uppspelningsenheten ändrades. Lägg till albumet i kön igen"
 
-#: src/app.rs:12291 src/app.rs:12309 src/app.rs:12318
+#: src/app.rs:12462 src/app.rs:12480 src/app.rs:12489
 msgid "Couldn't load the album's songs in order. Try again"
 msgstr "Kunde inte läsa in albumets låtar i ordning. Försök igen"
 
 #. Translators: {name} is an album name and {error} is an error message.
-#: src/app.rs:12298
+#: src/app.rs:12469
 #, rust-format
 msgid "Couldn't add {name} to queue: {error}"
 msgstr "Kunde inte lägga till {name} i kön: {error}"
 
-#: src/app.rs:12356
+#: src/app.rs:12527
 msgid "This album has no playable songs to queue"
 msgstr "Albumet har inga spelbara låtar att lägga i kön"
 
 #. Translators: {count} is a number of songs and {name} is an album name.
-#: src/app.rs:12365
+#: src/app.rs:12536
 #, rust-format
 msgid "{count} song from {name} added to queue"
 msgid_plural "{count} songs from {name} added to queue"
@@ -1188,7 +1188,7 @@ msgstr[0] "{count} låt från {name} har lagts till i kön"
 msgstr[1] "{count} låtar från {name} har lagts till i kön"
 
 #. Translators: {count} is a number of songs.
-#: src/app.rs:12414
+#: src/app.rs:12585
 #, rust-format
 msgid "{count} song added to queue"
 msgid_plural "{count} songs added to queue"
@@ -1196,45 +1196,45 @@ msgstr[0] "{count} låt har lagts till i kön"
 msgstr[1] "{count} låtar har lagts till i kön"
 
 #. Translators: {name} is a song, episode, album, or playlist name.
-#: src/app.rs:12455
+#: src/app.rs:12626
 #, rust-format
 msgid "{name} added to queue"
 msgstr "{name} har lagts till i kön"
 
-#: src/app.rs:13065
+#: src/app.rs:13294
 msgid "Local files cannot be added to Spotify playlists"
 msgstr "Lokala filer kan inte läggas till i Spotify-spellistor"
 
-#: src/app.rs:13210
+#: src/app.rs:13439
 msgid "The clipboard has no Spotify song links"
 msgstr "Urklippet innehåller inga länkar till Spotify-låtar"
 
 #. Translators: {count} is the number of pasted links that failed.
-#: src/app.rs:13291
+#: src/app.rs:13520
 #, rust-format
 msgid "{count} pasted link could not be added"
 msgid_plural "{count} pasted links could not be added"
 msgstr[0] "{count} inklistrad länk kunde inte läggas till"
 msgstr[1] "{count} inklistrade länkar kunde inte läggas till"
 
-#: src/app.rs:14108
+#: src/app.rs:14337
 msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
 msgstr ""
 "Spotify låter inte appar ta bort en spellistas beskrivning, så den behölls"
 
-#: src/app.rs:14170 src/app.rs:14189
+#: src/app.rs:14399 src/app.rs:14418
 msgid "Link copied"
 msgstr "Länken kopierad"
 
 #. Translators: {count} is a number of song links, always more than one.
-#: src/app.rs:14193
+#: src/app.rs:14422
 #, rust-format
 msgid "{count} link copied"
 msgid_plural "{count} links copied"
 msgstr[0] "{count} länk kopierad"
 msgstr[1] "{count} länkar kopierade"
 
-#: src/app.rs:14497
+#: src/app.rs:14726
 msgid ""
 "Spotify doesn't let apps reorder your playlists, so this order is saved on "
 "this computer"
@@ -1242,88 +1242,88 @@ msgstr ""
 "Spotify låter inte appar ändra ordningen på dina spellistor, så den här "
 "ordningen sparas på den här datorn"
 
-#: src/app.rs:14673
+#: src/app.rs:14903
 msgid "Restarting local playback"
 msgstr "Startar om lokal uppspelning"
 
-#: src/app.rs:14709
+#: src/app.rs:14939
 msgid "Local playback needs Spotify Premium"
 msgstr "Lokal uppspelning kräver Spotify Premium"
 
-#: src/app.rs:14761
+#: src/app.rs:14991
 msgid "Play history cleared"
 msgstr "Uppspelningshistoriken rensad"
 
 #. Translators: {size} is a size in megabytes, such as 12.5.
-#: src/app.rs:14780
+#: src/app.rs:15010
 #, rust-format
 msgid "Cleared {size} MB of artwork"
 msgstr "Rensade {size} MB omslagsbilder"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:14786
+#: src/app.rs:15016
 #, rust-format
 msgid "Couldn't clear artwork: {error}"
 msgstr "Kunde inte rensa omslagsbilder: {error}"
 
 #. Translators: {name} is the name of a visualizer preset pack.
-#: src/app.rs:15103
+#: src/app.rs:15333
 #, rust-format
 msgid "Downloading {name} presets"
 msgstr "Laddar ned förinställningar från {name}"
 
-#: src/app.rs:15189
+#: src/app.rs:15419
 msgid "The update is installed. Restart your computer to finish it."
 msgstr "Uppdateringen är installerad. Starta om datorn för att slutföra den."
 
-#: src/app.rs:16425
+#: src/app.rs:16655
 msgid "Couldn't start playback"
 msgstr "Kunde inte starta uppspelningen"
 
-#: src/app.rs:16426
+#: src/app.rs:16656
 msgid "Couldn't pause"
 msgstr "Kunde inte pausa"
 
-#: src/app.rs:16427
+#: src/app.rs:16657
 msgid "Couldn't skip"
 msgstr "Kunde inte hoppa framåt"
 
-#: src/app.rs:16428
+#: src/app.rs:16658
 msgid "Couldn't go back"
 msgstr "Kunde inte gå tillbaka"
 
-#: src/app.rs:16429
+#: src/app.rs:16659
 msgid "Couldn't seek"
 msgstr "Kunde inte spola"
 
-#: src/app.rs:16430
+#: src/app.rs:16660
 msgid "Couldn't change the volume"
 msgstr "Kunde inte ändra volymen"
 
-#: src/app.rs:16431
+#: src/app.rs:16661
 msgid "Couldn't change shuffle"
 msgstr "Kunde inte ändra blandning"
 
-#: src/app.rs:16432
+#: src/app.rs:16662
 msgid "Couldn't change repeat"
 msgstr "Kunde inte ändra upprepning"
 
-#: src/app.rs:16481
+#: src/app.rs:16711
 msgid ""
 "Spotify is rate limiting requests or having an outage; try again in a moment."
 msgstr ""
 "Spotify begränsar antalet förfrågningar eller har ett avbrott. Försök igen "
 "om en stund."
 
-#: src/app.rs:16484
+#: src/app.rs:16714
 msgid "Choose a device from the devices menu first."
 msgstr "Välj först en enhet i enhetsmenyn."
 
-#: src/app.rs:16528 src/ui/mod.rs:444
+#: src/app.rs:16758 src/ui/mod.rs:444
 msgid "Spotify won't let this computer play this song right now."
 msgstr "Spotify låter inte den här datorn spela den här låten just nu."
 
-#: src/app.rs:16535
+#: src/app.rs:16765
 msgid ""
 "No audio output device was found. Connect or enable one, then press play "
 "again."
@@ -1331,19 +1331,19 @@ msgstr ""
 "Ingen ljudutgång hittades. Anslut eller aktivera en och tryck sedan på Spela "
 "igen."
 
-#: src/app.rs:16549
+#: src/app.rs:16779
 msgid ""
 "Spotify doesn't make this playlist's songs available to third-party apps."
 msgstr ""
 "Spotify gör inte den här spellistans låtar tillgängliga för tredjepartsappar."
 
-#: src/app.rs:16763
+#: src/app.rs:17003
 msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
 msgstr ""
 "Spotify-inloggningen har gått ut. Logga in igen och försök sedan ladda upp "
 "omslaget igen."
 
-#: src/app.rs:16768
+#: src/app.rs:17008
 msgid ""
 "Spotify refused this cover. Check that you own the playlist, then sign in "
 "again to grant image upload permission. If you use your own Client ID, "
@@ -1353,19 +1353,19 @@ msgstr ""
 "sedan in igen för att ge behörighet att ladda upp bilder. Om du använder "
 "ditt eget Client ID, auktorisera det också igen i Inställningar."
 
-#: src/app.rs:16772
+#: src/app.rs:17012
 msgid "Spotify rejected the image size. Choose a smaller image."
 msgstr "Spotify avvisade bildens storlek. Välj en mindre bild."
 
 #. Translators: {error} is an error message.
-#: src/app.rs:16775
+#: src/app.rs:17015
 #, rust-format
 msgid "Couldn't upload the cover: {error}. Try again."
 msgstr "Kunde inte ladda upp omslaget: {error}. Försök igen."
 
 #. Translators: Keep {track} unchanged. It is the name of the song,
 #. playlist, album, or artist the radio is based on, not translated.
-#: src/app.rs:28133 src/app/radio.rs:38
+#: src/app.rs:28373 src/app/radio.rs:38
 #, rust-format
 msgid "{track} Radio"
 msgstr "{track}-radio"
@@ -2966,7 +2966,7 @@ msgstr "Stäng av blandning"
 msgid "Save as playlist"
 msgstr "Spara som spellista"
 
-#: src/ui/collection.rs:516 src/ui/local_files.rs:119
+#: src/ui/collection.rs:516 src/ui/local_files.rs:123
 msgid "Filter"
 msgstr "Filtrera"
 
@@ -3526,11 +3526,11 @@ msgstr[1] "{count} lokala filer"
 msgid "Select This computer in the device picker to play local files."
 msgstr "Välj ”Den här datorn” i enhetsväljaren för att spela lokala filer."
 
-#: src/ui/local_files.rs:133
+#: src/ui/local_files.rs:137
 msgid "No local files found"
 msgstr "Inga lokala filer hittades"
 
-#: src/ui/local_files.rs:136
+#: src/ui/local_files.rs:140
 msgid "Subfolders are included. Rescan after changing files."
 msgstr "Undermappar ingår. Skanna om efter att du har ändrat filer."
 

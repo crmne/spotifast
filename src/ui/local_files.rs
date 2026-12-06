@@ -107,7 +107,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         {
             app.actions.push(Action::PlayUris {
                 uris: uris.to_vec(),
-                index: 0,
+                index: if app.playing_context_shuffle() && !uris.is_empty() {
+                    rand::random_range(0..uris.len()) as u32
+                } else {
+                    0
+                },
             });
         }
         widgets::search_field(

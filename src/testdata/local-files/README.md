@@ -1,4 +1,4 @@
-These FLAC files contain two seconds of generated silence with test tags,
-at 44.1 and 48 kHz in stereo and mono. The scanner tests check that every
-format supported by the pinned playback decoder is indexed. They contain
-no recorded music. Generated with FFmpeg anullsrc, -t 2 -c:a flac.
+The FLAC fixtures contain two seconds of generated silence with test tags:
+mono 44.1 kHz, stereo 44.1 kHz, and stereo 48 kHz. The tagged MP3 fixture
+contains two seconds of stereo silence at 44.1 kHz. They contain no
+recorded music. Generated with FFmpeg's `anullsrc` using FLAC or libmp3lame.

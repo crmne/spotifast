@@ -18,6 +18,13 @@ const TINT_FADE_SECONDS: f32 = 0.45;
 const TINT_SESSION_ID: &str = "player-bar-tint-session";
 /// The playlist checklist a liked song's heart opens.
 const LIKED_POPUP_ID: &str = "player-bar-liked-playlists";
+
+fn forget_playlist_checks(ui: &mut egui::Ui, popup_id: egui::Id) {
+    ui.data_mut(|data| {
+        data.remove::<String>(popup_id.with("query"));
+        data.remove::<PlaylistChecks>(popup_id.with("checks"));
+    });
+}
 /// How strongly the visualizer shows through behind the controls: the
 /// spectrum's bars fade from their foot to their top, with a glow around
 /// them, a brighter cap above, and a pulse along the foot with the bass.
@@ -628,13 +635,6 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         let popup_id = egui::Id::new(LIKED_POPUP_ID);
         let query_id = popup_id.with("query");
         let checks_id = popup_id.with("checks");
-        // What the menu holds while open, dropped once it closes.
-        let forget = |ui: &mut egui::Ui| {
-            ui.data_mut(|data| {
-                data.remove::<String>(query_id);
-                data.remove::<PlaylistChecks>(checks_id);
-            });
-        };
         // A liked song's heart opens a checklist of Liked Songs and the
         // playlists, as Spotify's phone app does: checks change nothing
         // until Done, and a click outside drops them. The first click on a
@@ -642,7 +642,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         match song.as_ref().filter(|_| saved) {
             None => {
                 egui::Popup::close_id(ui.ctx(), popup_id);
-                forget(ui);
+                forget_playlist_checks(ui, popup_id);
                 if response.clicked() {
                     app.actions.push(Action::ToggleSaved(now.uri.clone()));
                 }
@@ -695,12 +695,14 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                         }
                     });
                 if shown.is_none() {
-                    forget(ui);
+                    forget_playlist_checks(ui, popup_id);
                 }
             }
         }
     } else if now.uri.starts_with("spotify:local:") {
-        egui::Popup::close_id(ui.ctx(), egui::Id::new(LIKED_POPUP_ID));
+        let popup_id = egui::Id::new(LIKED_POPUP_ID);
+        egui::Popup::close_id(ui.ctx(), popup_id);
+        forget_playlist_checks(ui, popup_id);
     }
 }
 

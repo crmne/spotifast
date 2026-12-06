@@ -1617,7 +1617,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     .collect();
                 app.settings.local_files_folder = Some("/home/you/Music".into());
                 app.local_files = Some(("/home/you/Music".into(), std::sync::Arc::new(uris)));
-                app.local_library = Loadable::Loaded(std::sync::Arc::new(items));
+                app.set_local_library(Loadable::Loaded(std::sync::Arc::new(items)));
                 app.local_files_scanning = false;
                 app.local_files_error = None;
                 app.local_files_revision = app.local_files_revision.wrapping_add(1);
@@ -1637,13 +1637,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         );
                     }
                     "local-library-empty" => {
-                        app.local_library = Loadable::Loaded(std::sync::Arc::new(Vec::new()));
+                        app.set_local_library(Loadable::Loaded(std::sync::Arc::new(Vec::new())));
                         if let Some((_, files)) = &mut app.local_files {
                             *files = Default::default();
                         }
                     }
                     "local-library-scanning" => {
-                        app.local_library = Loadable::Loading;
+                        app.set_local_library(Loadable::Loading);
                         app.local_files_scanning = true;
                     }
                     "local-library-error" => {

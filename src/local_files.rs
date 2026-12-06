@@ -2,10 +2,13 @@
 //! Directory traversal is iterative, skips links, and fails on incomplete reads.
 
 use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use librespot_core::SpotifyUri;
+use symphonia::core::io::MediaSource;
 
 use crate::api::models::{Album, ArtistRef, PlayableItem, Track};
 
@@ -78,20 +81,24 @@ fn audio_uri(path: &Path) -> Result<Option<SpotifyUri>, String> {
         codecs::DecoderOptions, io::MediaSourceStream, meta::StandardTagKey, probe::Hint,
     };
 
-    let file = std::fs::File::open(path)
+    let file = ScanSource::open(path)
         .map_err(|error| format!("Cannot read local file {}: {error}", path.display()))?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
         hint.with_extension(extension);
     }
-    let Ok(mut probed) = symphonia::default::get_probe().format(
-        &hint,
-        source,
-        &Default::default(),
-        &Default::default(),
-    ) else {
-        return Ok(None);
+    let mut probed = match probe_result(
+        path,
+        symphonia::default::get_probe().format(
+            &hint,
+            source,
+            &Default::default(),
+            &Default::default(),
+        ),
+    )? {
+        Some(probed) => probed,
+        None => return Ok(None),
     };
     let Some(track) = probed.format.default_track() else {
         return Ok(None);
@@ -153,6 +160,115 @@ fn audio_uri(path: &Path) -> Result<Option<SpotifyUri>, String> {
         track_title: component(StandardTagKey::TrackTitle),
         duration,
     }))
+}
+
+fn probe_result<T>(
+    path: &Path,
+    result: symphonia::core::errors::Result<T>,
+) -> Result<Option<T>, String> {
+    match result {
+        Ok(probed) => Ok(Some(probed)),
+        Err(symphonia::core::errors::Error::IoError(error))
+            if error.kind() != io::ErrorKind::UnexpectedEof =>
+        {
+            Err(format!(
+                "Cannot read local file {}: {error}",
+                path.display()
+            ))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// Keep the same audio read budget as the built-in player's index. Seeking
+/// itself costs no bytes, and tagged cover art does not eat the audio budget.
+const SCAN_AUDIO_BYTES: u64 = 2 * 1024 * 1024;
+
+struct ScanSource {
+    file: File,
+    length: u64,
+    remaining: u64,
+}
+
+impl ScanSource {
+    fn open(path: &Path) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let length = file.metadata()?.len();
+        let tags = leading_metadata_size(&mut file, length)?;
+        file.rewind()?;
+        Ok(Self {
+            file,
+            length,
+            remaining: tags.saturating_add(SCAN_AUDIO_BYTES),
+        })
+    }
+}
+
+impl Read for ScanSource {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let allowed = (buffer.len() as u64).min(self.remaining) as usize;
+        let count = self.file.read(&mut buffer[..allowed])?;
+        self.remaining -= count as u64;
+        Ok(count)
+    }
+}
+
+impl Seek for ScanSource {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        self.file.seek(position)
+    }
+}
+
+impl MediaSource for ScanSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.length)
+    }
+}
+
+/// Count leading ID3v2 tags and FLAC metadata blocks using their headers.
+fn leading_metadata_size(file: &mut File, length: u64) -> io::Result<u64> {
+    let mut offset = 0;
+    let mut header = [0; 10];
+    while length.saturating_sub(offset) >= header.len() as u64 {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut header)?;
+        if !header.starts_with(b"ID3") || header[6..].iter().any(|byte| *byte >= 128) {
+            break;
+        }
+        let size = header[6..]
+            .iter()
+            .fold(0, |size, byte| size * 128 + u64::from(*byte));
+        let footer = if header[3] == 4 && header[5] & 16 != 0 {
+            10
+        } else {
+            0
+        };
+        offset += 10 + size + footer;
+    }
+
+    if length.saturating_sub(offset) < 4 {
+        return Ok(offset.min(length));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut block = [0; 4];
+    file.read_exact(&mut block)?;
+    if &block != b"fLaC" {
+        return Ok(offset);
+    }
+    offset += 4;
+    while length.saturating_sub(offset) >= 4 {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut block)?;
+        offset += 4 + u64::from(u32::from_be_bytes([0, block[1], block[2], block[3]]));
+        if block[0] & 128 != 0 {
+            break;
+        }
+    }
+    Ok(offset.min(length))
 }
 
 /// Deduplicate by playback URI and sort rows by title, artist and URI so
@@ -313,7 +429,7 @@ mod tests {
             assert_eq!(audio_uri(path).unwrap().as_ref(), Some(expected));
             checked += 1;
         }
-        assert_eq!(checked, 4);
+        assert_eq!(checked, 5);
     }
 
     /// A directory link to an ancestor cannot recurse or duplicate a song.
@@ -358,7 +474,7 @@ mod tests {
         );
         assert!(found.uris.contains_key(item.uri()));
         assert_eq!(found.uris.len(), found.tracks.len());
-        assert_eq!(found.tracks.len(), 3);
+        assert_eq!(found.tracks.len(), 4);
         assert_eq!(
             found.uris[item.uri()].file_name().unwrap(),
             "stereo-44100.flac"
@@ -374,6 +490,71 @@ mod tests {
                 .tracks
                 .iter()
                 .any(|item| item.name() == "Unsupported Channels")
+        );
+    }
+
+    #[test]
+    fn scans_tagged_mp3_with_the_players_uri() {
+        let source = Source::new();
+        let path = source.0.join("song.mp3");
+        std::fs::write(
+            &path,
+            include_bytes!("testdata/local-files/stereo-44100.mp3"),
+        )
+        .unwrap();
+        let folders = [source.0.clone()];
+        let library = scan(&folders).unwrap();
+        let [item] = library.tracks.as_slice() else {
+            panic!("expected the tagged MP3 in the index");
+        };
+        assert_eq!(item.name(), "Cafe + Test");
+        assert_eq!(
+            item.uri(),
+            "spotify:local:Fixture+Artist:Fixture+Album:Cafe+%2B+Test:2"
+        );
+        assert_eq!(library.uris.get(item.uri()), Some(&path));
+        let lookup = librespot_playback::local_file::create_local_file_lookup(&folders);
+        assert!(
+            lookup
+                .iter()
+                .any(|(uri, file)| uri.to_uri() == item.uri() && file == &path)
+        );
+    }
+
+    #[test]
+    fn scan_source_bounds_reads_even_after_seeking() {
+        let source = Source::new();
+        let path = source.0.join("unrecognised.mp3");
+        File::create(&path)
+            .unwrap()
+            .set_len(3 * SCAN_AUDIO_BYTES)
+            .unwrap();
+        let mut reader = ScanSource::open(&path).unwrap();
+        io::copy(
+            &mut reader.by_ref().take(SCAN_AUDIO_BYTES / 2),
+            &mut io::sink(),
+        )
+        .unwrap();
+        reader.seek(SeekFrom::Start(SCAN_AUDIO_BYTES)).unwrap();
+        assert_eq!(
+            io::copy(&mut reader, &mut io::sink()).unwrap(),
+            SCAN_AUDIO_BYTES / 2
+        );
+        assert!(audio_uri(&path).unwrap().is_none());
+    }
+
+    #[test]
+    fn probing_reports_io_errors_except_end_of_file() {
+        let path = Path::new("problem.mp3");
+        let error = |kind| symphonia::core::errors::Error::IoError(io::Error::from(kind));
+        assert!(
+            probe_result::<()>(path, Err(error(io::ErrorKind::PermissionDenied)))
+                .unwrap_err()
+                .contains("problem.mp3")
+        );
+        assert_eq!(
+            probe_result::<()>(path, Err(error(io::ErrorKind::UnexpectedEof))),
+            Ok(None)
         );
     }
 

@@ -878,6 +878,8 @@ pub struct App {
     pub local_files_error: Option<String>,
     pub local_files_revision: u64,
     local_files_generation: u64,
+    local_item_indexes: HashMap<String, usize>,
+    local_engine_restarting: bool,
     /// Requested shuffle mode, applied to every context until changed.
     shuffle_wanted: bool,
     /// The repeat mode saved by the last run, which the first local load
@@ -1586,6 +1588,8 @@ impl App {
             local_files_error: None,
             local_files_revision: 0,
             local_files_generation: 0,
+            local_item_indexes: HashMap::new(),
+            local_engine_restarting: false,
             shuffle_wanted: session.shuffle_on,
             repeat_wanted: RepeatMode::from_api(&session.repeat),
             shuffle_set_at: None,
@@ -2206,15 +2210,7 @@ impl App {
         }
         match self.target() {
             Target::Local => true,
-            Target::Remote(None) => {
-                matches!(
-                    self.local_playback,
-                    LocalPlayback::Connecting
-                        | LocalPlayback::Authorizing
-                        | LocalPlayback::WaitingForNetwork
-                ) || (self.settings.playback_authorized
-                    && matches!(self.auth, AuthStatus::Starting | AuthStatus::Connecting))
-            }
+            Target::Remote(None) => self.local_ready || self.local_player_coming(),
             Target::Remote(Some(_)) => false,
         }
     }
@@ -3181,20 +3177,25 @@ impl App {
                                 .local_files_folders()
                                 .first()
                                 .map(|folder| (folder.clone(), Arc::clone(&library.uris)));
-                            self.local_library = Loadable::Loaded(Arc::clone(&library.tracks));
+                            self.set_local_library(Loadable::Loaded(Arc::clone(&library.tracks)));
                             self.local_files_error = None;
+                            self.prune_unavailable_local_queue();
                             self.cancel_queued_local_play();
                             self.replay_queued_play();
+                            if self.now_playing_live().is_some_and(|now| {
+                                now.local && self.resume_track.as_deref() == Some(now.uri.as_str())
+                            }) {
+                                self.restore_saved_queue();
+                            }
                         }
                         Err(error) => {
                             self.local_files_error = Some(error.clone());
                             self.cancel_queued_local_play();
                             if self.local_library.get().is_none() {
-                                self.local_library = Loadable::Failed(error);
+                                self.set_local_library(Loadable::Failed(error));
                             }
                         }
                     }
-                    self.restore_saved_queue();
                 }
                 Event::PlaylistCoverChosen {
                     id,
@@ -3776,6 +3777,7 @@ impl App {
                 self.premium_notice_shown = false;
                 self.local = LocalState::default();
                 self.local_ready = false;
+                self.local_engine_restarting = false;
                 self.local_device_id = None;
                 self.local_playback = LocalPlayback::Unavailable;
                 self.remote = None;
@@ -3800,6 +3802,12 @@ impl App {
 
     /// Retries the Home shelf when local playback becomes ready after Home.
     fn handle_playback(&mut self, status: LocalPlayback) {
+        if matches!(
+            status,
+            LocalPlayback::Ready { .. } | LocalPlayback::Unavailable | LocalPlayback::Failed(_)
+        ) {
+            self.local_engine_restarting = false;
+        }
         match &status {
             LocalPlayback::Ready { device_id } => {
                 self.local_device_id = Some(device_id.clone());
@@ -3849,16 +3857,19 @@ impl App {
                     }
                 }
                 self.replay_queued_play();
+                if self.uses_local_queue_snapshot() {
+                    self.refresh_queue(true);
+                }
             }
             LocalPlayback::Unavailable => {
                 self.local_ready = false;
                 self.local_device_id = None;
+                self.cancel_held_local_play();
             }
             LocalPlayback::Failed(message) => {
                 self.local_ready = false;
                 if self.queued_play.take().is_some() {
-                    self.clear_play_pending();
-                    self.intent_track = None;
+                    self.clear_local_play_intent();
                 }
                 self.toast_error(
                     // Translators: {error} is an error message from the playback engine.
@@ -4760,6 +4771,12 @@ impl App {
             return;
         }
         for uri in std::mem::take(&mut self.resume_queue) {
+            if uri.starts_with(LOCAL_URI_PREFIX)
+                && self.local_files.is_some()
+                && !self.local_file_available(&uri)
+            {
+                continue;
+            }
             self.manual_queue.push(uri.clone());
             self.backend.player(PlayerCommand::AddToQueue(uri));
         }
@@ -7760,9 +7777,33 @@ impl App {
         }
         self.queue_fetched_at = Some(Instant::now());
         self.queue_seq += 1;
-        self.backend.api(ApiRequest::Queue {
-            seq: self.queue_seq,
+        self.backend.api(if self.uses_local_queue_snapshot() {
+            ApiRequest::LocalQueue {
+                seq: self.queue_seq,
+            }
+        } else {
+            ApiRequest::Queue {
+                seq: self.queue_seq,
+            }
         });
+    }
+
+    fn uses_local_queue_snapshot(&self) -> bool {
+        self.queue_locally_reorderable()
+            && (self.settings.local_files_folder.is_some()
+                || self
+                    .local
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.uri.starts_with(LOCAL_URI_PREFIX))
+                || self
+                    .manual_queue
+                    .iter()
+                    .any(|uri| uri.starts_with(LOCAL_URI_PREFIX))
+                || self
+                    .local_list
+                    .as_ref()
+                    .is_some_and(|list| list.iter().any(|uri| uri.starts_with(LOCAL_URI_PREFIX))))
     }
 
     /// A chosen row of Next up plays at once, and the rows above it go
@@ -7789,7 +7830,7 @@ impl App {
             if uris.is_empty() {
                 return;
             }
-            let (uris, index) = cap_uris(&uris, index as u32);
+            let (uris, index) = play_list_uris(&uris, index as u32);
             self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
             return;
         }
@@ -7816,6 +7857,22 @@ impl App {
             self.refresh_queue(true);
             return;
         };
+        if local
+            && self.settings.local_files_folder.is_some()
+            && (self.queue_reorder_pending.is_some()
+                || !self.pending_queue_adds.is_empty()
+                || !queue
+                    .queue
+                    .iter()
+                    .take(self.manual_queue.len())
+                    .map(PlayableItem::uri)
+                    .eq(self.manual_queue.iter().map(String::as_str)))
+        {
+            // Wait for the engine to confirm the displayed order before
+            // consuming rows by position.
+            self.refresh_queue(true);
+            return;
+        }
         let skips = position + 1;
         let mut items: Vec<_> = queue.queue.drain(..=position).collect();
         let chosen = items.pop().expect("the chosen row was just drained");
@@ -8885,12 +8942,101 @@ impl App {
                     Err(error) => log::debug!("playback state unavailable: {error}"),
                 }
             }
+            ApiResponse::LocalQueue { seq, snapshot } => {
+                if seq != self.queue_seq || !self.queue_locally_reorderable() {
+                    return;
+                }
+                let Some((mut queue, manual)) = snapshot else {
+                    if self.queue_stale_retries < QUEUE_STALE_RETRIES {
+                        self.queue_stale_retries += 1;
+                        self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                    }
+                    return;
+                };
+                let writing_queue = self
+                    .pending_queue_batches
+                    .values()
+                    .any(|target| *target == Target::Local);
+                let waiting_for_entries = self.pending_queue_adds.iter().any(|addition| {
+                    addition.at.elapsed() < PLAYBACK_HOLD
+                        && queue.queue[..manual]
+                            .get(addition.manual_index)
+                            .is_none_or(|row| row.uri() != addition.item.uri())
+                });
+                if writing_queue
+                    || self.queue_fetch_is_stale(&queue)
+                    || (waiting_for_entries && self.queue_stale_retries < QUEUE_STALE_RETRIES)
+                {
+                    self.queue_stale_retries = self.queue_stale_retries.saturating_add(1);
+                    self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                    return;
+                }
+                if self.local_files.is_some()
+                    && self.local_files_error.is_none()
+                    && !self.local_files_scanning
+                    && !self.local_engine_restarting
+                {
+                    let mut removed = false;
+                    for (index, row) in queue.queue.iter().take(manual).enumerate().rev() {
+                        if row.uri().starts_with(LOCAL_URI_PREFIX)
+                            && !self.local_file_available(row.uri())
+                        {
+                            self.backend.player(PlayerCommand::RemoveNextTrack {
+                                index,
+                                uri: row.uri().to_string(),
+                            });
+                            removed = true;
+                        }
+                    }
+                    if removed {
+                        self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                        return;
+                    }
+                }
+                self.queue_stale_retries = 0;
+                self.queue_cleared = None;
+                self.queue_shuffle_pending = None;
+                self.queue_reorder_pending = None;
+                self.queue_removed = None;
+                for row in queue.currently_playing.iter_mut().chain(&mut queue.queue) {
+                    if row.name().is_empty() {
+                        *row = self.optimistic_queue_item(row.uri(), row.name());
+                    }
+                }
+                let confirmed: Vec<_> = queue.queue[..manual]
+                    .iter()
+                    .map(|row| row.uri().to_string())
+                    .collect();
+                if self.manual_queue != confirmed {
+                    self.manual_queue = confirmed;
+                    self.session_dirty = true;
+                }
+                self.pending_queue_adds.clear();
+                self.request_contains(
+                    queue
+                        .queue
+                        .iter()
+                        .map(|row| row.uri().to_string())
+                        .collect(),
+                );
+                self.queue = Loadable::Loaded(queue);
+            }
             ApiResponse::Queue { seq, mut result } => {
                 if seq != self.queue_seq {
                     // A newer request supersedes this response.
                     return;
                 }
                 let local_rows = self.local_queue_rows();
+                // A fetched local order is evidence of an older engine
+                // state. Check it before replacing local occurrences.
+                let stale_reorder = self.queue_reorder_pending.is_some()
+                    && result.as_ref().is_ok_and(|fetched| {
+                        fetched
+                            .queue
+                            .iter()
+                            .any(|row| row.uri().starts_with(LOCAL_URI_PREFIX))
+                            && self.queue_fetch_is_stale(fetched)
+                    });
                 if let Ok(fetched) = &mut result {
                     if let Some(local_rows) = &local_rows {
                         Self::restore_local_queue_rows(fetched, &self.manual_queue, local_rows);
@@ -8904,6 +9050,7 @@ impl App {
                     .values()
                     .any(|target| *target == self.target());
                 if writing_queue
+                    || stale_reorder
                     || result
                         .as_ref()
                         .is_ok_and(|fetched| self.queue_fetch_is_stale(fetched))
@@ -8928,6 +9075,12 @@ impl App {
                     // Pending cloud additions may have supplied an anchor
                     // that was absent from Spotify's answer.
                     Self::restore_local_queue_rows(queue, &self.manual_queue, local_rows);
+                }
+                if local_rows.as_ref().is_some_and(|rows| !rows.is_empty()) {
+                    let prefix = self.queued_rows_len();
+                    if prefix == self.manual_queue.len() {
+                        self.show_manual_queue_order(prefix);
+                    }
                 }
                 if let Some(queue) = self.queue.get() {
                     let uris: Vec<String> = queue
@@ -11163,13 +11316,15 @@ impl App {
 
     /// Whether this computer's player is still connecting.
     fn local_player_coming(&self) -> bool {
-        matches!(
-            self.local_playback,
-            LocalPlayback::Connecting
-                | LocalPlayback::Authorizing
-                | LocalPlayback::WaitingForNetwork
-        ) || (self.settings.playback_authorized
-            && matches!(self.auth, AuthStatus::Starting | AuthStatus::Connecting))
+        self.local_engine_restarting
+            || matches!(
+                self.local_playback,
+                LocalPlayback::Connecting
+                    | LocalPlayback::Authorizing
+                    | LocalPlayback::WaitingForNetwork
+            )
+            || (self.settings.playback_authorized
+                && matches!(self.auth, AuthStatus::Starting | AuthStatus::Connecting))
     }
 
     /// Validates every local URI before playback or optimistic state changes.
@@ -11178,10 +11333,7 @@ impl App {
         if self.local_files_scanning
             && self.can_play_local_files()
             && request
-                .uris
-                .iter()
-                .chain(request.offset_uri.iter())
-                .chain(request.context_uri.iter())
+                .track_uris()
                 .any(|uri| uri.starts_with(LOCAL_URI_PREFIX) && !self.local_file_available(uri))
         {
             self.shuffle_wanted |= shuffle_first;
@@ -11190,16 +11342,10 @@ impl App {
         }
         // Files on this computer cannot be handed to another Connect device.
         // Reject before changing any optimistic playback or queue state.
-        if request
-            .uris
-            .iter()
-            .chain(request.offset_uri.iter())
-            .chain(request.context_uri.iter())
-            .any(|uri| {
-                uri.starts_with("spotify:local:")
-                    && (!self.can_play_local_files() || !self.local_file_available(uri))
-            })
-        {
+        if request.track_uris().any(|uri| {
+            uri.starts_with("spotify:local:")
+                && (!self.can_play_local_files() || !self.local_file_available(uri))
+        }) {
             self.toast_error(gettext(
                 self.locale,
                 "Choose this computer to play an available local file",
@@ -11217,14 +11363,21 @@ impl App {
             self.clear_play_pending();
             return;
         }
-        if self.wait_for_liked_songs(&request, shuffle_first)
-            || !self.local_play_request_allowed(&request, shuffle_first)
-        {
+        if self.wait_for_liked_songs(&request, shuffle_first) {
+            return;
+        }
+        if !self.local_play_request_allowed(&request, shuffle_first) {
+            if self.queued_play.is_none() && self.queue_start_pending == Some(Target::Local) {
+                self.clear_local_play_intent();
+            }
             return;
         }
         // Shuffle applies across contexts until disabled. A selected row still
         // starts first; otherwise choose a random starting track.
         let mut request = request;
+        let has_local_file = request
+            .track_uris()
+            .any(|uri| uri.starts_with(LOCAL_URI_PREFIX));
         self.queue_shuffle_pending = None;
         if shuffle_first {
             self.shuffle_wanted = true;
@@ -11298,14 +11451,23 @@ impl App {
             shuffle: shuffle.then_some(true),
             at: Instant::now(),
         });
-        self.queue_start_pending = Some(self.target());
+        // A request for a file belongs to this computer, including when a
+        // remote snapshot without a device ID still holds the old session.
+        let target = match self.target() {
+            Target::Remote(None) if has_local_file => Target::Local,
+            target => target,
+        };
+        self.queue_start_pending = Some(target.clone());
         // Held for Soloist, never handed to the built-in player meanwhile.
         if self.soloist_waiting() {
             self.queued_play = Some(request);
             return;
         }
-        match self.target() {
-            Target::Local if !self.local.connected => {
+        match target {
+            Target::Local
+                if !self.local.connected
+                    || (has_local_file && (!self.local_ready || self.local_engine_restarting)) =>
+            {
                 // Hold the request while the local engine reconnects.
                 self.queued_play = Some(request);
             }
@@ -11346,6 +11508,14 @@ impl App {
             // playing, which a Sonos is.
             Target::Remote(device_id) => {
                 self.queued_play = None;
+                if has_local_file {
+                    self.clear_local_play_intent();
+                    self.toast_error(gettext(
+                        self.locale,
+                        "Choose this computer to play an available local file",
+                    ));
+                    return;
+                }
                 // Soloist cannot load Liked Songs as a context: Spotify
                 // answers its lookup of the collection with 404, and it
                 // stops. Hand it the loaded songs as a list instead.
@@ -12157,7 +12327,8 @@ impl App {
             self.settled_remote_volume = None;
         }
         if Some(device_id.as_str()) == self.local_device_id.as_deref() {
-            let remote_source = matches!(self.target(), Target::Remote(Some(_)));
+            let remote_source = self.remote_elsewhere().is_some()
+                || matches!(self.target(), Target::Remote(Some(_)));
             self.selected_device = None;
             self.show_devices = false;
             if !self.local.is_active() {
@@ -12835,7 +13006,7 @@ impl App {
             .map(|folder| folder.to_string_lossy().into_owned());
         self.settings_dirty = true;
         self.local_files = None;
-        self.local_library = Loadable::NotLoaded;
+        self.set_local_library(Loadable::NotLoaded);
         self.local_files_revision = self.local_files_revision.wrapping_add(1);
         self.scan_local_library();
         self.actions.push(Action::RestartEngine);
@@ -12890,12 +13061,12 @@ impl App {
         self.local_files_scanning = !folders.is_empty();
         if folders.is_empty() {
             self.local_files = None;
-            self.local_library = Loadable::Loaded(Arc::new(Vec::new()));
+            self.set_local_library(Loadable::Loaded(Arc::new(Vec::new())));
             self.cancel_queued_local_play();
             return;
         }
         if self.local_library.get().is_none() {
-            self.local_library = Loadable::Loading;
+            self.set_local_library(Loadable::Loading);
         }
         self.backend.send(Command::ScanLocalLibrary {
             folders,
@@ -12908,17 +13079,76 @@ impl App {
     fn cancel_queued_local_play(&mut self) {
         if self.queued_play.as_ref().is_some_and(|request| {
             request
-                .uris
-                .iter()
-                .chain(request.offset_uri.iter())
-                .chain(request.context_uri.iter())
+                .track_uris()
                 .any(|uri| uri.starts_with(LOCAL_URI_PREFIX) && !self.local_file_available(uri))
         }) {
             self.queued_play = None;
-            self.queue_start_pending = None;
-            self.clear_play_pending();
-            self.intent_track = None;
+            self.clear_local_play_intent();
         }
+    }
+
+    fn cancel_held_local_play(&mut self) {
+        if self.queued_play.as_ref().is_some_and(|request| {
+            request
+                .track_uris()
+                .any(|uri| uri.starts_with(LOCAL_URI_PREFIX))
+        }) {
+            self.queued_play = None;
+            self.clear_local_play_intent();
+        }
+    }
+
+    /// Do this only after a complete scan. A failed scan cannot tell us
+    /// which files are gone, and a pending scan could still find them.
+    fn prune_unavailable_local_queue(&mut self) {
+        let is_missing =
+            |uri: &str| uri.starts_with(LOCAL_URI_PREFIX) && !self.local_file_available(uri);
+        let missing: HashSet<_> = self
+            .manual_queue
+            .iter()
+            .chain(&self.resume_queue)
+            .filter(|uri| is_missing(uri))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.resume_queue.retain(|uri| !missing.contains(uri));
+        let queued_len = self.queued_rows_len();
+        for index in (0..self.manual_queue.len()).rev() {
+            if missing.contains(&self.manual_queue[index]) {
+                self.remove_manual_queue_row(index);
+            }
+        }
+        if let Loadable::Loaded(queue) = &mut self.queue {
+            let mut index = 0;
+            queue.queue.retain(|row| {
+                let keep = index >= queued_len || !missing.contains(row.uri());
+                index += 1;
+                keep
+            });
+        }
+        if self.queue_locally_reorderable() {
+            self.refresh_queue(true);
+        }
+        self.session_dirty = true;
+    }
+
+    fn clear_local_play_intent(&mut self) {
+        self.queue_start_pending = None;
+        self.clear_play_pending();
+        self.intent_track = None;
+        self.assumed_context = None;
+    }
+
+    pub(crate) fn set_local_library(&mut self, library: Loadable<Arc<Vec<PlayableItem>>>) {
+        self.local_item_indexes = library
+            .get()
+            .into_iter()
+            .flat_map(|items| items.iter().enumerate())
+            .map(|(index, item)| (item.uri().to_string(), index))
+            .collect();
+        self.local_library = library;
     }
 
     /// Finds local display metadata after normalizing the URI as the player does.
@@ -12926,20 +13156,19 @@ impl App {
         if !uri.starts_with("spotify:local:") {
             return None;
         }
-        let key = local_file_key(uri);
-        self.local_library
-            .get()?
-            .iter()
-            .find(|item| item.uri() == key)
+        let index = self
+            .local_item_indexes
+            .get(uri)
+            .or_else(|| self.local_item_indexes.get(&local_file_key(uri)))?;
+        self.local_library.get()?.get(*index)
     }
 
     /// Whether the current folder scan found a playable file for this local URI.
     fn local_file_available(&self, uri: &str) -> bool {
-        uri.starts_with("spotify:local:")
-            && self
-                .local_files
-                .as_ref()
-                .is_some_and(|(_, uris)| uris.contains_key(&local_file_key(uri)))
+        uri.starts_with(LOCAL_URI_PREFIX)
+            && self.local_files.as_ref().is_some_and(|(_, uris)| {
+                uris.contains_key(uri) || uris.contains_key(&local_file_key(uri))
+            })
     }
 
     /// Whether `item` can start playback here: a local file only when the
@@ -13539,7 +13768,7 @@ impl App {
                 if uris.is_empty() {
                     return;
                 }
-                let (uris, index) = cap_uris(&uris, index);
+                let (uris, index) = play_list_uris(&uris, index);
                 let request = PlayRequest::tracks(uris).starting_at_index(index);
                 self.play_request(request, false);
             }
@@ -13607,7 +13836,7 @@ impl App {
                                 .position(|held| *held == uri)
                                 .map_or(index, |position| position as u32)
                         };
-                        let (uris, index) = cap_uris(uris.as_ref(), index);
+                        let (uris, index) = play_list_uris(&uris, index);
                         let request = PlayRequest::tracks(uris).starting_at_index(index);
                         self.play_request(request, false);
                     }
@@ -14661,6 +14890,7 @@ impl App {
             }
             Action::RestartEngine => {
                 self.save_settings();
+                self.local_engine_restarting |= self.local_ready || self.local_player_coming();
                 let config = engine_config(
                     &self.dirs,
                     &self.settings,
@@ -16704,6 +16934,16 @@ fn autoplay_seed(
 
 /// The most songs a plain track list hands the player.
 const MAX_PLAYED_URIS: usize = 500;
+
+/// The built-in engine owns local lists and can advance through the whole
+/// context. The shared cap still applies to cloud and mixed lists.
+fn play_list_uris(uris: &[String], index: u32) -> (Vec<String>, u32) {
+    if uris.iter().all(|uri| uri.starts_with(LOCAL_URI_PREFIX)) {
+        (uris.to_vec(), index)
+    } else {
+        cap_uris(uris, index)
+    }
+}
 
 /// Caps large track lists at 500 items starting from the selected row.
 fn cap_uris(uris: &[String], index: u32) -> (Vec<String>, u32) {
@@ -33903,7 +34143,7 @@ mod tests {
                 "offline rescan must deliver its result"
             );
             if succeeds {
-                assert_eq!(app.local_library.get().unwrap().len(), 3);
+                assert_eq!(app.local_library.get().unwrap().len(), 4);
                 assert!(app.local_files_error.is_none());
             } else {
                 assert!(
@@ -33956,6 +34196,83 @@ mod tests {
             ..Default::default()
         });
         (app, item)
+    }
+
+    #[test]
+    fn local_library_header_and_row_play_keep_tracks_past_five_hundred() {
+        let (mut app, _) = indexed_local_app();
+        let uris: Vec<_> = (0..604)
+            .map(|index| format!("spotify:local:Artist:Album:Track+{index}:180"))
+            .collect();
+        let (_, lookup) = app.local_files.as_mut().unwrap();
+        Arc::make_mut(lookup).extend(
+            uris.iter()
+                .map(|uri| (uri.clone(), "/music/recording.flac".into())),
+        );
+        for (index, action) in [
+            (
+                0,
+                Action::PlayUris {
+                    uris: uris.clone(),
+                    index: 0,
+                },
+            ),
+            (
+                101,
+                Action::PlayFromRow {
+                    context: RowContext::Uris(uris.clone().into()),
+                    uri: uris[101].clone(),
+                    index: 101,
+                },
+            ),
+        ] {
+            app.apply(action, &egui::Context::default());
+            assert!(matches!(app.backend.take_player_commands().as_slice(),
+                [PlayerCommand::Load(load)] if load.uris == uris && load.offset_index == Some(index)));
+        }
+    }
+
+    #[test]
+    fn connecting_engine_plays_held_file_locally_with_an_idless_remote_snapshot() {
+        let (mut app, item) = indexed_local_app();
+        app.local_ready = false;
+        app.local.connected = false;
+        app.local.playback = Playback::Stopped;
+        app.local_playback = LocalPlayback::Connecting;
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(queued_song("spotify:track:remote")),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert_eq!(app.target(), Target::Remote(None));
+        app.play_request(PlayRequest::tracks(vec![item.uri().into()]), false);
+        assert!(app.queued_play.is_some());
+        assert!(app.backend.take_player_commands().is_empty());
+        app.local.connected = true;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(app.queued_play.is_none());
+        assert!(matches!(app.backend.take_player_commands().as_slice(),
+            [PlayerCommand::Load(load)] if load.uris == [item.uri()]));
+        assert!(app.backend.take_remote_play_requests().is_empty());
+    }
+
+    #[test]
+    fn a_local_play_waits_for_an_engine_restart_requested_by_the_app() {
+        let (mut app, item) = indexed_local_app();
+        app.apply(Action::RestartEngine, &egui::Context::default());
+        app.play_request(PlayRequest::tracks(vec![item.uri().into()]), false);
+        assert!(app.queued_play.is_some());
+        assert!(app.backend.take_player_commands().is_empty());
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "local".into(),
+        });
+        assert!(matches!(app.backend.take_player_commands().as_slice(),
+            [PlayerCommand::Load(load)] if load.uris == [item.uri()]));
     }
 
     #[test]
@@ -34326,6 +34643,114 @@ mod tests {
         });
         assert_eq!(queue_uris(&app).1, [cloud_b, item.uri(), context, cloud_a]);
         assert_eq!(app.queued_rows_len(), 2);
+        app.play_queue_item(1, item.uri().to_string());
+        assert!(app.backend.take_player_commands().is_empty());
+    }
+
+    #[test]
+    fn local_queue_waits_for_the_engine_order_after_a_reorder() {
+        let (mut app, item) = indexed_local_app();
+        let current = "spotify:track:current";
+        let cloud = "spotify:track:cloud";
+        let context = "spotify:track:context";
+        app.manual_queue = vec![item.uri().into(), cloud.into()];
+        app.queue = loaded_queue(current, &[item.uri(), cloud, context]);
+        app.queue_reorder_pending = Some(Instant::now());
+
+        for next in [[cloud, item.uri(), context], [item.uri(), cloud, context]] {
+            let snapshot = Queue::from_player_uris(Some(current), next.map(String::from));
+            app.handle_api(ApiResponse::LocalQueue {
+                seq: app.queue_seq,
+                snapshot: Some((snapshot, 2)),
+            });
+            assert_eq!(queue_uris(&app).1, [item.uri(), cloud, context]);
+            assert_eq!(app.queue_reorder_pending.is_some(), next[0] == cloud);
+        }
+    }
+
+    #[test]
+    fn local_queue_keeps_an_optimistic_cloud_row_at_its_manual_position() {
+        let (mut app, item) = indexed_local_app();
+        let current = "spotify:track:current";
+        let first = "spotify:track:first";
+        let last = "spotify:track:last";
+        let context = "spotify:track:context";
+        let expected = [first, item.uri(), last, context];
+        app.manual_queue = expected[..3].iter().map(|uri| uri.to_string()).collect();
+        app.queue = loaded_queue(current, &expected);
+        app.pending_queue_adds.push(PendingQueueAdd {
+            item: queued_song(first),
+            at: Instant::now(),
+            manual_index: 0,
+            write: None,
+        });
+        for (next, count) in [(&expected[1..], 2), (&expected[..], 3)] {
+            let snapshot =
+                Queue::from_player_uris(Some(current), next.iter().map(|uri| uri.to_string()));
+            app.handle_api(ApiResponse::LocalQueue {
+                seq: app.queue_seq,
+                snapshot: Some((snapshot, count)),
+            });
+            assert_eq!(queue_uris(&app).1, expected);
+            assert_eq!(app.pending_queue_adds.is_empty(), count == 3);
+        }
+    }
+
+    #[test]
+    fn a_successful_rescan_prunes_only_missing_local_queue_occurrences() {
+        let (mut app, item) = indexed_local_app();
+        let current = "spotify:track:current";
+        let cloud = "spotify:track:cloud";
+        let missing = "spotify:local:Artist:Album:Removed:180";
+        let before = [missing, item.uri(), missing, cloud, item.uri()];
+        app.queue = loaded_queue(current, &[]);
+        for uri in before {
+            app.show_queued_song(uri, uri);
+        }
+        app.handle_backend_events(vec![Event::LocalLibrary {
+            generation: app.local_files_generation,
+            result: Err("source disconnected".into()),
+        }]);
+        assert_eq!(app.manual_queue, before);
+        assert_eq!(app.pending_queue_adds.len(), before.len());
+
+        let library = crate::local_files::Library {
+            tracks: app.local_library.get().unwrap().clone(),
+            uris: app.local_files.as_ref().unwrap().1.clone(),
+        };
+        app.handle_backend_events(vec![Event::LocalLibrary {
+            generation: app.local_files_generation,
+            result: Ok(Arc::new(library)),
+        }]);
+        let expected = [item.uri(), cloud, item.uri()];
+        assert_eq!(app.manual_queue, expected);
+        assert_eq!(queue_uris(&app).1, expected);
+        for (index, addition) in app.pending_queue_adds.iter().enumerate() {
+            assert_eq!(addition.manual_index, index);
+            assert_eq!(addition.item.uri(), expected[index]);
+        }
+
+        // The engine may still have the old rows after reconnecting.
+        app.pending_queue_adds.clear();
+        let snapshot = Queue::from_player_uris(Some(current), before.map(String::from));
+        app.handle_api(ApiResponse::LocalQueue {
+            seq: app.queue_seq,
+            snapshot: Some((snapshot, before.len())),
+        });
+        assert_eq!(
+            app.backend.take_player_commands(),
+            [
+                PlayerCommand::RemoveNextTrack {
+                    index: 2,
+                    uri: missing.into()
+                },
+                PlayerCommand::RemoveNextTrack {
+                    index: 0,
+                    uri: missing.into()
+                },
+            ]
+        );
+        assert_eq!(app.manual_queue, expected);
     }
 
     #[test]
@@ -34475,7 +34900,7 @@ mod tests {
             state: PlaybackState {
                 item: Some(queued_song(remote_current)),
                 device: Some(crate::api::models::Device {
-                    id: Some("phone".into()),
+                    id: None,
                     is_active: true,
                     ..Default::default()
                 }),
@@ -34483,6 +34908,8 @@ mod tests {
             },
             received_at: Instant::now(),
         });
+        app.selected_device = None;
+        assert_eq!(app.target(), Target::Remote(None));
         app.on_now_playing_changed();
         app.backend.take_player_commands();
         app.transfer("this-computer".into());
@@ -34777,6 +35204,36 @@ mod tests {
         assert!(app.queued_play.is_none());
         assert!(app.backend.take_player_commands().is_empty());
         assert!(app.backend.take_queue_requests().is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+    }
+
+    #[test]
+    fn a_scan_during_resume_keeps_the_saved_queue_until_its_song_starts() {
+        let (mut app, item) = indexed_local_app();
+        let remembered = "spotify:track:remembered";
+        let saved = ["spotify:track:first", item.uri()];
+        app.resume_track = Some(remembered.into());
+        app.resume_queue = saved.map(String::from).to_vec();
+        let library = crate::local_files::Library {
+            tracks: app.local_library.get().unwrap().clone(),
+            uris: app.local_files.as_ref().unwrap().1.clone(),
+        };
+        app.handle_backend_events(vec![Event::LocalLibrary {
+            generation: app.local_files_generation,
+            result: Ok(Arc::new(library)),
+        }]);
+        assert_eq!(app.resume_queue, saved);
+        assert!(app.backend.take_player_commands().is_empty());
+        app.handle_local(LocalState {
+            track: Some(crate::player::LocalTrack {
+                uri: remembered.into(),
+                ..Default::default()
+            }),
+            track_sequence: app.local.track_sequence + 1,
+            ..app.local.clone()
+        });
+        assert_eq!(app.backend.take_queued_tracks(), saved);
+        assert!(app.resume_queue.is_empty());
     }
 
     /// A saved mixed queue restores independently of indexing, without duplicates.

@@ -226,6 +226,14 @@ pub struct PlayRequest {
 }
 
 impl PlayRequest {
+    pub(crate) fn track_uris(&self) -> impl Iterator<Item = &str> {
+        self.uris
+            .iter()
+            .chain(&self.offset_uri)
+            .chain(&self.context_uri)
+            .map(String::as_str)
+    }
+
     pub fn context(uri: impl Into<String>) -> Self {
         Self {
             context_uri: Some(uri.into()),

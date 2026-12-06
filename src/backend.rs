@@ -192,6 +192,9 @@ pub enum ApiRequest {
     Queue {
         seq: u64,
     },
+    LocalQueue {
+        seq: u64,
+    },
     RecentlyPlayed {
         /// Request owner. Home and Recents use separate generation counters,
         /// so generation alone cannot route the response.
@@ -456,6 +459,10 @@ pub enum ApiResponse {
     Queue {
         seq: u64,
         result: ApiResult<Queue>,
+    },
+    LocalQueue {
+        seq: u64,
+        snapshot: Option<(Queue, usize)>,
     },
     RecentlyPlayed {
         who: RecentsFor,
@@ -5302,6 +5309,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::Devices
         | ApiRequest::PlaybackState { .. }
         | ApiRequest::Queue { .. }
+        | ApiRequest::LocalQueue { .. }
         | ApiRequest::Remote { .. }
         | ApiRequest::Transfer { .. }
         | ApiRequest::ShufflePlay { .. }
@@ -5675,6 +5683,19 @@ async fn handle(
     background_session: &tokio::sync::Semaphore,
     request: ApiRequest,
 ) -> (ApiResponse, Vec<ApiSource>) {
+    if let ApiRequest::LocalQueue { seq } = request {
+        let mut snapshot = engine
+            .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
+            .and_then(Engine::queue_snapshot);
+        if let (Some((queue, _)), Some(engine)) = (&mut snapshot, engine) {
+            let _ = tokio::time::timeout(
+                SESSION_READ_TIMEOUT,
+                session_reads::fill_details(engine.session(), queue),
+            )
+            .await;
+        }
+        return (ApiResponse::LocalQueue { seq, snapshot }, Vec::new());
+    }
     if let ApiRequest::MadeForYou { generation, force } = request {
         let shelves = match engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
@@ -5853,6 +5874,7 @@ async fn handle(
             seq,
             result: routed!(queue()),
         },
+        ApiRequest::LocalQueue { .. } => unreachable!("read directly from the engine"),
         ApiRequest::RecentlyPlayed {
             who,
             generation,

@@ -252,8 +252,9 @@ with AAC audio are not enabled in this build.
 Files the playback decoder cannot open are omitted from the list.
 WebM and video files are unsupported. The list uses the same URI metadata
 as librespot playback, so songs with identical artist, album, title and
-length appear once. Nested symbolic links are skipped. An unreadable subfolder
-fails the scan and keeps the previous list instead of publishing partial results.
+length appear once. Nested symbolic links are skipped. An unreadable
+subfolder fails the scan. A failed rescan keeps the last complete list for
+the same folder. Choosing a different folder clears the old list.
 Files stay on your computer.
 
 Choose **Rescan** after adding files or changing their tags. Folder changes

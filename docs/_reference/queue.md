@@ -18,15 +18,13 @@ playing from somewhere Spotify reports.
 These are the rules the app follows. The queue tests in `src/app.rs`
 check every one of them.
 
-The Library's **Local Files** page plays the indexed songs in its displayed
-order. Local-file **Add to queue** and **Play next** mix them with Spotify songs
-in **Playing next** while this computer is the active player, including when
-paused. An available local file follows the same queue rules whether it comes
-from this page or a playlist; remote-device selections queue only Spotify songs.
-Local files only play on this computer;
-they cannot be sent to another Connect device or added to a Spotify playlist
-from Spotifast. Playback still needs Spotify Premium and playback on this
-computer to be set up. See [Local files](/using-spotifast/#local-files).
+The Library's **Local Files** page plays the full displayed list in order
+with Shuffle off. **Add to queue** and **Play next** mix local and Spotify
+songs in **Playing next** while the built-in player is active, including
+when paused. This also applies to local files in playlists. A successful
+rescan removes manually queued files that are no longer in the index.
+Local playback needs Spotify Premium and playback on this computer to
+be set up. See [Local files](/using-spotifast/#local-files).
 
 Starting and resuming are separate actions. With Shuffle off, a playlist's
 **Play** button starts at its first available song in the selected order.
@@ -106,7 +104,7 @@ not consume a queue row or restore an older queue saved on this computer.
    device's queue.
 
    A local file from a playlist queues like any other song, but only while
-   this computer is the active player and the local files folder holds it:
+   the built-in player is active and the local files folder holds it:
    Spotify's queue refuses local files, so this computer's player queues
    them itself. Otherwise **Add to queue** and **Play next** are disabled
    for it, and a selection queues its other songs.
