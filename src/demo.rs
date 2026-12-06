@@ -10683,6 +10683,8 @@ mod tests {
 
     /// Double-clicking a playable Library row plays its context, in both the
     /// normal and compact sidebar modes. The first click still opens the page.
+    /// A compact row draws no title, so its row is found in the
+    /// screen-reader tree there instead of by its painted name.
     #[test]
     fn double_clicking_a_sidebar_row_plays_its_context() {
         for compact in [false, true] {
@@ -10691,7 +10693,24 @@ mod tests {
             let view = crate::ui::sidebar::show;
             view_frame(&ctx, &mut app, vec![], view);
             let painted = view_frame(&ctx, &mut app, vec![], view);
-            let name = sidebar_text(&painted, "Sunday morning").center();
+            let name = if compact {
+                let tree = accessible_frame(&ctx, &mut app, vec![]);
+                let bounds = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Button
+                            && node.label() == Some("Sunday morning")
+                    })
+                    .and_then(|(_, node)| node.bounds())
+                    .expect("the Sunday morning row");
+                egui::pos2(
+                    ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                    ((bounds.y0 + bounds.y1) / 2.0) as f32,
+                )
+            } else {
+                sidebar_text(&painted, "Sunday morning").center()
+            };
             app.actions.clear();
             let [first, second] = double_click(name);
             view_frame(&ctx, &mut app, first, view);
@@ -12760,7 +12779,12 @@ mod tests {
                 .1
                 .bounds()
                 .unwrap();
-            let pos = egui::pos2(100.0, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+            // A compact sidebar is only as wide as its covers, so the drag
+            // starts inside the row rather than at a fixed point.
+            let pos = egui::pos2(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
             accessible_frame(
                 &ctx,
                 &mut app,
@@ -12784,7 +12808,7 @@ mod tests {
                 &ctx,
                 &mut app,
                 vec![egui::Event::PointerMoved(egui::pos2(
-                    112.0,
+                    pos.x + 12.0,
                     800.0 - crate::theme::PLAYER_BAR_HEIGHT - 14.0,
                 ))],
             );
