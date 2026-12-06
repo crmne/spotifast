@@ -3422,14 +3422,8 @@ pub fn thin_slider(
         let fill = if active { palette.accent } else { palette.text };
         ui.painter().rect_filled(filled, 2.0, fill);
         if active {
-            let (radius, color) = match kind {
-                ThinSliderKind::Seek => ((width / 24.0).clamp(3.5, 6.0), palette.text),
-                ThinSliderKind::Volume if palette.dark => (6.0, Color32::WHITE),
-                // On the light theme's pale bar a white circle would vanish.
-                ThinSliderKind::Volume => (6.0, palette.text),
-            };
             ui.painter()
-                .circle_filled(pos2(filled.right(), bar.center().y), radius, color);
+                .circle_filled(pos2(filled.right(), bar.center().y), 6.0, palette.text);
         }
     }
     event
@@ -4534,7 +4528,7 @@ mod tests {
     }
 
     #[test]
-    fn volume_thumb_is_a_twelve_point_circle_white_on_dark() {
+    fn slider_thumbs_are_solid_twelve_point_circles() {
         for palette in [Palette::dark(), Palette::light()] {
             for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
                 let ctx = egui::Context::default();
@@ -4567,12 +4561,7 @@ mod tests {
                 assert!(frame(None).is_empty());
                 let rect = ctx.read_response(id).unwrap().rect;
                 let thumbs = frame(Some(rect.center()));
-                let expected = match kind {
-                    ThinSliderKind::Seek => ((92.0f32 / 24.0).clamp(3.5, 6.0), palette.text),
-                    ThinSliderKind::Volume if palette.dark => (6.0, Color32::WHITE),
-                    ThinSliderKind::Volume => (6.0, palette.text),
-                };
-                assert_eq!(thumbs, vec![expected], "dark: {}", palette.dark);
+                assert_eq!(thumbs, vec![(6.0, palette.text)], "dark: {}", palette.dark);
             }
         }
     }
