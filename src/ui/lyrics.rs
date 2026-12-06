@@ -1280,7 +1280,9 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     // The same song line can move by several rows when the queue changes
     // the wrap width. Reposition it before presenting the new layout: the
     // line being sung stays where it was last drawn, even part way through
-    // a scroll, and the next pass lets it glide to where it belongs.
+    // a scroll, and the next pass lets it glide to where it belongs. Its
+    // middle is kept, as that is what rests at the sung position, so a
+    // line that rewraps onto fewer rows does not hop.
     let realign = following && layout_changed;
     let sung_id = ui.make_persistent_id(("fullscreen-lyrics-sung", &now.uri));
     let refollow_id = ui.make_persistent_id("fullscreen-lyrics-refollow");
@@ -1291,7 +1293,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
         .filter(|(line, _)| {
             realign && active == Some(*line) && app.lyrics_line_shown == Some(active)
         })
-        .map(|(_, top)| top);
+        .map(|(_, middle)| middle);
     let refollow = ui
         .data_mut(|data| data.remove_temp::<bool>(refollow_id))
         .unwrap_or(false);
@@ -1429,7 +1431,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
             ui.add_space(below.max(60.0));
         });
     if let (Some(line), Some(rect)) = (active, sung) {
-        ui.data_mut(|data| data.insert_temp(sung_id, (line, rect.top())));
+        ui.data_mut(|data| data.insert_temp(sung_id, (line, rect.center().y)));
     }
     if realign {
         // Keep the new offset and cancel any line-scroll animation that
@@ -1439,7 +1441,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
         if let Some(was) = anchor {
             if let Some(rect) = sung {
                 let most = (output.content_size.y - output.inner_rect.height()).max(0.0);
-                offset.y = (offset.y + rect.top() - was).clamp(0.0, most);
+                offset.y = (offset.y + rect.center().y - was).clamp(0.0, most);
             }
             ui.data_mut(|data| data.insert_temp(refollow_id, true));
         }
