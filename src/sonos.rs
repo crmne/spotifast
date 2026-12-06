@@ -12,7 +12,7 @@
 //! its ZeroConf endpoint (`/spotifyzc` on port 1400) and offered from there.
 //! It asks for an OAuth authorization code rather than librespot's login
 //! blob. If Spotify cannot find an idle player, the existing session exchanges
-//! its token for a Sonos authorization code before retrying the transfer. Only
+//! its token for a Sonos authorization code before retrying the request. Only
 //! that code goes to the receiver; the access token stays with Spotify.
 
 use std::collections::{HashMap, HashSet};
@@ -34,6 +34,8 @@ const ZEROCONF_PATH: &str = "/spotifyzc";
 /// The audience used by Sonos's Spotify integration, never supplied by the LAN.
 const SONOS_CLIENT_ID: &str = "9b377073ea334637b1406f329ce005de";
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a Sonos transfer or playback command may take, waking included.
+pub(crate) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A Sonos player known by its Spotify Connect device id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +63,8 @@ struct Known {
 pub struct Controller {
     known: Mutex<Known>,
     queue_writes: tokio::sync::Mutex<()>,
+    /// Keeps a second request from waking a speaker again while it wakes.
+    connection: tokio::sync::Mutex<()>,
 }
 
 impl Controller {
@@ -166,6 +170,10 @@ impl Controller {
             None if playing.is_some() => self.restricted_target(playing),
             _ => self.restricted_target(device),
         }
+    }
+
+    pub(crate) async fn connection_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.connection.lock().await
     }
 }
 
@@ -454,6 +462,7 @@ where
 async fn transfer_with_activation<T, TF, A, AF>(
     mut transfer: T,
     activation: Option<A>,
+    has_context: bool,
 ) -> Result<(), crate::api::client::ApiError>
 where
     T: FnMut(bool) -> TF,
@@ -474,30 +483,74 @@ where
         }
         Err(_) => {}
     }
-    tokio::time::timeout(ACTIVATION_TIMEOUT, activation.unwrap()())
+    log::info!("Waking idle Sonos for a connection");
+    wake(activation.unwrap()()).await?;
+    if !has_context {
+        // The receiver accepted the account. There is no live playback to
+        // move, so keep it selected for the first command.
+        return Ok(());
+    }
+    retry_missing(&mut transfer, true).await.map_err(failure)
+}
+
+async fn wake(
+    activation: impl std::future::Future<Output = Result<()>>,
+) -> Result<(), crate::api::client::ApiError> {
+    tokio::time::timeout(ACTIVATION_TIMEOUT, activation)
         .await
         .map_err(|_| {
             failure(
                 "Sonos activation timed out. Start the speaker in Spotify once, then try again.",
             )
         })?
-        .map_err(|error| failure(format!("{error:#}")))?;
-    // addUser can finish before Spotify publishes the newly signed-in device.
-    // Retain the session source too when there is no active source to transfer.
+        .map_err(|error| failure(format!("{error:#}")))
+}
+
+/// addUser can finish before Spotify publishes the newly signed-in device,
+/// so an explicit 404 is retried. A transfer also retains the session source
+/// for when there is no active source to transfer from.
+async fn retry_missing<F, Fut>(
+    mut send: F,
+    try_session_source: bool,
+) -> Result<(), librespot_core::Error>
+where
+    F: FnMut(bool) -> Fut,
+    Fut: std::future::Future<Output = Result<(), librespot_core::Error>>,
+{
     for attempt in 0..5 {
-        let result = match transfer(false).await {
-            Err(error) if missing_device(&error) => transfer(true).await,
+        let result = match send(false).await {
+            Err(error) if try_session_source && missing_device(&error) => send(true).await,
             result => result,
         };
         match result {
-            Ok(()) => return Ok(()),
             Err(error) if missing_device(&error) && attempt < 4 => {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
-            Err(error) => return Err(failure(error)),
+            result => return result,
         }
     }
     unreachable!()
+}
+
+/// Sends a playback command, and when Spotify cannot find the device, wakes
+/// it once and sends the same command again.
+async fn playback_with_activation<F, Fut, A, AF>(
+    mut send: F,
+    activation: A,
+) -> Result<(), crate::api::client::ApiError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), librespot_core::Error>>,
+    A: FnOnce() -> AF,
+    AF: std::future::Future<Output = Result<()>>,
+{
+    match send().await {
+        Err(error) if missing_device(&error) => {
+            wake(activation()).await?;
+            retry_missing(|_| send(), false).await.map_err(failure)
+        }
+        result => result.map_err(failure),
+    }
 }
 
 /// Sends a player command to a restricted device over the session.
@@ -506,6 +559,14 @@ pub async fn command(
     to: &str,
     body: &Value,
 ) -> Result<(), crate::api::client::ApiError> {
+    send_command(session, to, body).await.map_err(failure)
+}
+
+async fn send_command(
+    session: &Session,
+    to: &str,
+    body: &Value,
+) -> Result<(), librespot_core::Error> {
     let path = format!(
         "/connect-state/v1/player/command/from/{}/to/{to}",
         session.device_id()
@@ -520,7 +581,6 @@ pub async fn command(
         )
         .await
         .map(drop)
-        .map_err(failure)
 }
 
 /// Sets a restricted device's volume over the session.
@@ -547,34 +607,90 @@ pub async fn set_volume(
         .map_err(failure)
 }
 
+async fn transfer_once(
+    session: &Session,
+    to: &str,
+    from_session: bool,
+) -> Result<(), librespot_core::Error> {
+    // `to` as the source too means "from whichever device is active".
+    let from = if from_session {
+        session.device_id()
+    } else {
+        to
+    };
+    session.spclient().transfer(from, to, None).await.map(drop)
+}
+
+/// What a playback command does when Spotify cannot find the Sonos it is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wake {
+    /// Nothing: pausing or seeking a sleeping speaker has nothing to act on.
+    No,
+    /// Wakes it and sends the command again.
+    Yes,
+    /// Wakes it, moves there what another device plays, then sends the
+    /// command again.
+    TakingPlayback,
+}
+
 impl Controller {
+    /// Wakes a LAN-discovered Sonos and repeats the original transport
+    /// request after a missing-device reply, as `wake` allows. A command
+    /// for a speaker waits for any wake in progress, so it lands after the
+    /// command that started it.
+    pub(crate) async fn playback_command(
+        &self,
+        session: &Session,
+        to: &str,
+        body: &Value,
+        wake: Wake,
+    ) -> Result<(), crate::api::client::ApiError> {
+        let Some(speaker) = self.speaker(to) else {
+            return command(session, to, body).await;
+        };
+        tokio::time::timeout(TRANSFER_TIMEOUT, async {
+            let _turn = self.connection_turn().await;
+            if wake == Wake::No {
+                return command(session, to, body).await;
+            }
+            playback_with_activation(
+                || send_command(session, to, body),
+                || async {
+                    log::info!("Waking idle Sonos for a playback command");
+                    activate(session, &speaker).await?;
+                    if wake == Wake::TakingPlayback {
+                        retry_missing(
+                            |from_session| transfer_once(session, to, from_session),
+                            true,
+                        )
+                        .await
+                        .context("Sonos could not take over the current playback")?;
+                    }
+                    Ok(())
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_or_else(|_| Err(failure("Sonos did not finish connecting")))
+    }
+
     /// Moves playback to a restricted device through Spotify Connect.
+    /// `has_context` says whether any device plays, so there is playback
+    /// to move once an idle Sonos is awake.
     pub async fn transfer(
         &self,
         session: &Session,
         to: &str,
+        has_context: bool,
     ) -> Result<(), crate::api::client::ApiError> {
         let speaker = self.speaker(to);
         transfer_with_activation(
-            |from_session| async move {
-                // `to` as the source too means "from whichever device is active".
-                session
-                    .spclient()
-                    .transfer(
-                        if from_session {
-                            session.device_id()
-                        } else {
-                            to
-                        },
-                        to,
-                        None,
-                    )
-                    .await
-                    .map(drop)
-            },
+            |from_session| transfer_once(session, to, from_session),
             speaker
                 .as_ref()
                 .map(|speaker| || activate(session, speaker)),
+            has_context,
         )
         .await
     }
@@ -750,6 +866,7 @@ mod tests {
                     calls.borrow_mut().push("activate");
                     std::future::ready(Ok(()))
                 }),
+                true,
             )
             .await;
             assert_eq!(*calls.borrow(), expected);
@@ -771,6 +888,7 @@ mod tests {
                 std::future::ready(Err(not_found()))
             },
             Some(|| std::future::ready(Err(anyhow::anyhow!("activation refused")))),
+            true,
         )
         .await;
         assert_eq!(transfers, 2);
@@ -795,6 +913,7 @@ mod tests {
                 }))
             },
             Some(|| std::future::ready(Ok(()))),
+            true,
         )
         .await;
         assert_eq!(transfers, 3);
@@ -814,6 +933,7 @@ mod tests {
                 activations += 1;
                 std::future::ready(Ok(()))
             }),
+            true,
         )
         .await;
         assert_eq!(transfers, 12);
@@ -834,10 +954,105 @@ mod tests {
                 })
             },
             Some(|| std::future::ready(Ok(()))),
+            true,
         )
         .await
         .unwrap();
         assert_eq!(sources, [false, true, false, true]);
+    }
+
+    #[tokio::test]
+    async fn connecting_with_no_playback_keeps_the_activated_receiver_selected() {
+        let mut transfers = 0;
+        transfer_with_activation(
+            |_| {
+                transfers += 1;
+                std::future::ready(Err(not_found()))
+            },
+            Some(|| std::future::ready(Ok(()))),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(transfers, 2);
+    }
+
+    #[tokio::test]
+    async fn the_first_play_next_or_previous_is_retried_after_waking() {
+        use std::cell::RefCell;
+
+        let play = PlayRequest::context("spotify:playlist:mix").starting_at_uri("spotify:track:a");
+        for (action, play) in [
+            (RemoteAction::Play, Some(&play)),
+            (RemoteAction::Play, None),
+            (RemoteAction::Next, None),
+            (RemoteAction::Previous, None),
+            (RemoteAction::Seek, None),
+        ] {
+            let body = command_body(action, play, 0, false, "").unwrap();
+            let sent = RefCell::new(Vec::new());
+            playback_with_activation(
+                || {
+                    let mut sent = sent.borrow_mut();
+                    sent.push(body.clone());
+                    std::future::ready(if sent.len() == 1 {
+                        Err(not_found())
+                    } else {
+                        Ok(())
+                    })
+                },
+                || {
+                    sent.borrow_mut().push(json!("wake"));
+                    std::future::ready(Ok(()))
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(sent.into_inner(), [body.clone(), json!("wake"), body]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_active_receiver_or_an_unrelated_error_leaves_activation_unused() {
+        for status in [None, Some(http::StatusCode::FORBIDDEN)] {
+            let mut attempts = 0;
+            let result = playback_with_activation(
+                || {
+                    attempts += 1;
+                    std::future::ready(match status {
+                        Some(status) => Err(HttpClientError::StatusCode(status).into()),
+                        None => Ok(()),
+                    })
+                },
+                || async { panic!("Only a missing device should be activated") },
+            )
+            .await;
+            assert_eq!(attempts, 1);
+            assert_eq!(result.is_ok(), status.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_playback_command_keeps_retrying_while_the_woken_device_is_missing() {
+        let mut attempts = 0;
+        let mut wakes = 0;
+        let result = playback_with_activation(
+            || {
+                attempts += 1;
+                std::future::ready(if attempts < 4 {
+                    Err(not_found())
+                } else {
+                    Ok(())
+                })
+            },
+            || {
+                wakes += 1;
+                std::future::ready(Ok(()))
+            },
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!((attempts, wakes), (4, 1));
     }
 
     async fn mock_receiver(

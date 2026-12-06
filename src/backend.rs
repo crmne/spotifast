@@ -687,6 +687,9 @@ pub enum ApiResponse {
         device_id: String,
         result: ApiResult<()>,
     },
+    /// A command for a Sonos still waiting to reach it, dropped because the
+    /// listener chose a device since.
+    SonosControlCancelled(RemoteAction),
     QueueAdded {
         label: String,
         result: ApiResult<()>,
@@ -820,6 +823,9 @@ pub enum Command {
         config: ProxyConfig,
     },
     Player(PlayerCommand),
+    /// The listener stays on this computer: a transfer to another device
+    /// still on its way, and Sonos commands waiting behind it, are dropped.
+    CancelRemoteTransfer,
     Api(ApiRequest),
     ApiFinished {
         generation: u64,
@@ -1951,6 +1957,9 @@ struct Worker {
     proxy_revision: u64,
     authorization_attempt: u64,
     session: watch::Sender<u64>,
+    /// Signalled on each device choice, which supersedes Sonos commands
+    /// still waiting for a speaker to wake.
+    device_choice: watch::Sender<()>,
     engine_config: EngineConfig,
     /// The resolved proxy handed to the current or in-flight engine connection.
     engine_proxy: Option<reqwest::Url>,
@@ -1994,6 +2003,9 @@ struct Worker {
     /// Cached audio is being cleared on the disk worker.
     audio_cache_clearing: bool,
     search_tasks: Vec<tokio::task::AbortHandle>,
+    /// The transfer to another device still on its way, which a newer
+    /// device choice cancels.
+    transfer_task: Option<tokio::task::AbortHandle>,
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
@@ -2089,6 +2101,7 @@ impl Worker {
             proxy_revision: 0,
             authorization_attempt: 0,
             session: watch::channel(0).0,
+            device_choice: watch::channel(()).0,
             dirs,
             engine_config,
             engine_proxy: None,
@@ -2116,6 +2129,7 @@ impl Worker {
             engine_busy: false,
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
+            transfer_task: None,
             engine_restart_pending: false,
             signed_in: false,
             premium: None,
@@ -2559,6 +2573,9 @@ impl Worker {
                     if matches!(&command, PlayerCommand::Load(_)) {
                         self.resume = None;
                     }
+                    if command == PlayerCommand::Transfer {
+                        self.cancel_remote_transfer();
+                    }
                     match &self.engine {
                         // Until the new session picks the song up, it has
                         // nothing to pause: the player does it (#268).
@@ -2592,11 +2609,19 @@ impl Worker {
                     let task = self.dispatch(request);
                     self.search_tasks.push(task);
                 }
+                Command::CancelRemoteTransfer => self.cancel_remote_transfer(),
                 Command::Api(request) => {
                     if let ApiRequest::PlaybackState { seq } = &request {
                         self.connect.poll_sent(*seq, self.cluster_playing());
                     }
-                    self.dispatch(request);
+                    let transfer = matches!(request, ApiRequest::Transfer { .. });
+                    if transfer {
+                        self.cancel_remote_transfer();
+                    }
+                    let task = self.dispatch(request);
+                    if transfer {
+                        self.transfer_task = Some(task);
+                    }
                 }
                 Command::ApiFinished {
                     generation,
@@ -5169,6 +5194,13 @@ impl Worker {
     }
 
     /// Cancel requests on sign-out and report completion under their original generation.
+    fn cancel_remote_transfer(&mut self) {
+        self.device_choice.send_replace(());
+        if let Some(task) = self.transfer_task.take() {
+            task.abort();
+        }
+    }
+
     fn dispatch(&self, request: ApiRequest) -> tokio::task::AbortHandle {
         let soloist = self
             .soloist
@@ -5200,9 +5232,27 @@ impl Worker {
         let commands = self.commands.clone();
         let mut session = self.session.subscribe();
         let generation = *session.borrow_and_update();
+        let mut device_choice = self.device_choice.subscribe();
+        let sonos_action = match &request {
+            ApiRequest::Remote { action, .. } if !matches!(action, RemoteAction::Volume { .. }) => {
+                Some(*action)
+            }
+            ApiRequest::ShufflePlay { .. } => Some(RemoteAction::Play),
+            _ => None,
+        }
+        .filter(|_| {
+            let active = engine.as_ref().and_then(|engine| engine.active_device());
+            connect
+                .command_target(command_device(&request).flatten(), active.as_deref())
+                .is_some_and(|id| connect.speaker(&id).is_some())
+        });
         tokio::spawn(async move {
             let (response, expired) = tokio::select! {
+                biased;
                 _ = session.changed() => return,
+                _ = device_choice.changed(), if sonos_action.is_some() => {
+                    (ApiResponse::SonosControlCancelled(sonos_action.unwrap()), Vec::new())
+                }
                 result = async {
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
@@ -6377,7 +6427,23 @@ async fn over_connect(
                 *flag,
                 repeat,
             ) {
-                Some(body) => crate::sonos::command(session, &to, &body).await,
+                Some(body) => {
+                    // Only starting or skipping wakes a Sonos. Resuming or
+                    // skipping there first moves what another device plays.
+                    let wake = match action {
+                        RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
+                            if play.is_none()
+                                && playing.as_deref().is_some_and(|id| id != to.as_str()) =>
+                        {
+                            crate::sonos::Wake::TakingPlayback
+                        }
+                        RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous => {
+                            crate::sonos::Wake::Yes
+                        }
+                        _ => crate::sonos::Wake::No,
+                    };
+                    connect.playback_command(session, &to, &body, wake).await
+                }
                 None => crate::sonos::set_volume(session, &to, *percent).await,
             };
             ApiResponse::Remote {
@@ -6389,11 +6455,24 @@ async fn over_connect(
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
-            let result = shuffle_then_play(shuffle, start, |body| {
+            let steps = shuffle_then_play(shuffle, start, |body| {
                 let to = &to;
-                async move { crate::sonos::command(session, to, &body).await }
-            })
-            .await;
+                async move {
+                    connect
+                        .playback_command(session, to, &body, crate::sonos::Wake::Yes)
+                        .await
+                }
+            });
+            // Both steps share one deadline, as one press of the button.
+            let result = if connect.speaker(&to).is_some() {
+                tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, steps)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(ApiError::Network("Sonos did not finish connecting".into()))
+                    })
+            } else {
+                steps.await
+            };
             ApiResponse::Remote {
                 action: RemoteAction::Play,
                 result,
@@ -6401,8 +6480,28 @@ async fn over_connect(
         }
         ApiRequest::Transfer { device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
+            let known_sonos = connect.speaker(device_id).is_some();
+            let move_playback = async {
+                let _turn = if known_sonos {
+                    Some(connect.connection_turn().await)
+                } else {
+                    None
+                };
+                connect
+                    .transfer(session, device_id, playing.is_some())
+                    .await
+            };
+            let result = if known_sonos {
+                tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, move_playback)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(ApiError::Network("Sonos did not finish connecting".into()))
+                    })
+            } else {
+                move_playback.await
+            };
             ApiResponse::Transferred {
-                result: connect.transfer(session, device_id).await,
+                result,
                 device_id: device_id.clone(),
             }
         }
@@ -10488,6 +10587,59 @@ mod tests {
             &mut recoveries,
             &mut total,
             start + STALL_TOTAL_WINDOW
+        ));
+    }
+
+    /// Going back to this computer drops a transfer to a speaker still on
+    /// its way, so a speaker that wakes late cannot take playback after all.
+    #[test]
+    fn staying_on_this_computer_cancels_the_speaker_transfer() {
+        let (runtime, mut worker, _events) = super::authorization_tests::worker("cancel-transfer");
+        let task = runtime.spawn(std::future::pending::<()>());
+        worker.transfer_task = Some(task.abort_handle());
+        let mut pending_control = worker.device_choice.subscribe();
+
+        worker.cancel_remote_transfer();
+
+        assert!(runtime.block_on(pending_control.changed()).is_ok());
+        assert!(runtime.block_on(task).unwrap_err().is_cancelled());
+        assert!(worker.transfer_task.is_none());
+    }
+
+    /// A Next still waiting for a Sonos to wake is dropped once the listener
+    /// chooses a device, instead of reaching the speaker afterwards.
+    #[test]
+    fn a_device_choice_drops_a_command_waiting_for_a_sonos() {
+        let (runtime, mut worker, _events) = super::authorization_tests::worker("sonos-choice");
+        let (commands, mut finished) = mpsc::unbounded_channel();
+        worker.commands = commands;
+        worker.connect.remember(&[crate::zeroconf::Receiver {
+            name: "Sonos".into(),
+            device_id: Some("speaker".into()),
+            address: "127.0.0.1".parse().unwrap(),
+            port: 1400,
+            path: "/spotifyzc".into(),
+            cast: false,
+        }]);
+        let _entered = runtime.enter();
+        worker.dispatch(ApiRequest::Remote {
+            action: RemoteAction::Next,
+            device_id: Some("speaker".into()),
+            play: None,
+            position_ms: 0,
+            percent: 0,
+            flag: false,
+            repeat: String::new(),
+        });
+
+        worker.cancel_remote_transfer();
+
+        let Some(Command::ApiFinished { response, .. }) = runtime.block_on(finished.recv()) else {
+            panic!("the command finishes");
+        };
+        assert!(matches!(
+            *response,
+            ApiResponse::SonosControlCancelled(RemoteAction::Next)
         ));
     }
 
