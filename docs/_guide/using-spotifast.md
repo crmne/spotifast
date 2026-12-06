@@ -296,6 +296,8 @@ Sonos among them, report the old level for a few seconds after a change, so
 for six seconds the slider keeps your level over such a report. If the volume
 request fails, an error appears and the slider returns to the reported level.
 The seek slider previews on press and seeks on release.
+Hovering ahead of the filled part of the seek or volume bar shades it gray up
+to the pointer, to show where a click lands; nothing changes until you click.
 
 The default local output smooths volume and mute changes over 30 ms. Explicit
 track changes and play/pause/stop use nominal 50 ms fades. Stopping can shorten
