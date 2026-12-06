@@ -1392,37 +1392,58 @@ fn marquee(app: &mut App, view: &mut View, now: Option<&NowPlaying>) {
     }
 }
 
+/// How many of the screen's own pixels `skin_pixels` skin pixels cover at
+/// `unit` points each: the size to draw text for a bar that thin, so it is
+/// drawn there rather than shrunk into it.
+fn screen_pixels(ctx: &egui::Context, skin_pixels: u32, unit: f32) -> u32 {
+    (skin_pixels as f32 * unit * ctx.pixels_per_point()).round() as u32
+}
+
+/// Where a line drawn for a bar's height on the screen sits in the bar: one
+/// texel to a screen pixel, its ink centred top to bottom on a whole pixel.
+/// Gives the points a texel covers and the top of the ink.
+fn ink_placement(ctx: &egui::Context, bar: egui::Rect, ink_height: u32) -> (f32, f32) {
+    let pixels_per_point = ctx.pixels_per_point();
+    let spare = ((bar.height() * pixels_per_point - ink_height as f32) / 2.0).round();
+    (1.0 / pixels_per_point, bar.top() + spare / pixels_per_point)
+}
+
 /// A still line of text drawn from the pixel face, for skin areas whose
-/// bitmap font cannot say it: scaled to the area's height, cut at its
-/// edge, tinted in the playlist's colour.
+/// bitmap font cannot say it: drawn at the area's height on the screen,
+/// cut at its edge, tinted in the playlist's colour.
 fn pixel_line(app: &mut App, view: &mut View, text: &str, area: Area) {
     let ctx = view.ui.ctx().clone();
-    let line = app.winamp.playlist_text.line(&ctx, text);
+    let screen_height = screen_pixels(&ctx, area.height, view.unit);
+    let line = app
+        .winamp
+        .playlist_text
+        .line_for_height(&ctx, text, screen_height);
     let (texture, width, height) = (line.texture.id(), line.width, line.height);
     let (ink_top, ink_height) = (line.ink_top, line.ink_height);
     if width == 0 || ink_height == 0 {
         return;
     }
-    let unit = view.unit;
-    // Scale the ink, not the face's padded line, so the glyphs fill the bar.
-    let scale = (area.height as f32 * unit) / ink_height as f32;
-    let drawn = (width as f32 * scale).min(area.width as f32 * unit);
     let rect = view.rect(area);
+    let (texel, top) = ink_placement(&ctx, rect, ink_height);
+    let drawn = (width as f32 * texel).min(rect.width());
     let colour = view.skin.playlist.normal;
     let tint = Color32::from_rgb(colour[0], colour[1], colour[2]);
-    let image = egui::Rect::from_min_size(rect.min, vec2(drawn, area.height as f32 * unit));
+    let image = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), top),
+        vec2(drawn, ink_height as f32 * texel),
+    );
     let uv = egui::Rect::from_min_max(
         egui::pos2(0.0, ink_top as f32 / height as f32),
         egui::pos2(
-            drawn / (width as f32 * scale),
+            drawn / (width as f32 * texel),
             (ink_top + ink_height) as f32 / height as f32,
         ),
     );
     view.ui.painter().image(texture, image, uv, tint);
 }
 
-/// The marquee drawn from the pixel face: the strip is rendered once,
-/// scaled to the marquee's height, and a window of it shown, wrapping
+/// The marquee drawn from the pixel face: the strip is rendered once at
+/// the marquee's height on the screen, and a window of it shown, wrapping
 /// through the gap the way the character marquee does.
 fn marquee_pixels(app: &mut App, view: &mut View, text: &str, offset: usize) {
     let area = layout::MARQUEE;
@@ -1433,17 +1454,20 @@ fn marquee_pixels(app: &mut App, view: &mut View, text: &str, offset: usize) {
         text.to_string()
     };
     let ctx = view.ui.ctx().clone();
-    let line = app.winamp.playlist_text.line(&ctx, &strip);
+    let screen_height = screen_pixels(&ctx, area.height, view.unit);
+    let line = app
+        .winamp
+        .playlist_text
+        .line_for_height(&ctx, &strip, screen_height);
     let (texture, width, height) = (line.texture.id(), line.width, line.height);
     let (ink_top, ink_height) = (line.ink_top, line.ink_height);
     if width == 0 || ink_height == 0 {
         return;
     }
     let unit = view.unit;
-    // Scale the ink, not the face's padded line, so the glyphs fill the bar.
-    let scale = (area.height as f32 * unit) / ink_height as f32;
-    let strip_width = width as f32 * scale;
     let rect = view.rect(area);
+    let (texel, top) = ink_placement(&ctx, rect, ink_height);
+    let strip_width = width as f32 * texel;
     let painter = view.ui.painter_at(rect.intersect(view.ui.clip_rect()));
     let colour = view.skin.playlist.normal;
     let tint = Color32::from_rgb(colour[0], colour[1], colour[2]);
@@ -1462,8 +1486,8 @@ fn marquee_pixels(app: &mut App, view: &mut View, text: &str, offset: usize) {
             break;
         }
         let image = egui::Rect::from_min_size(
-            egui::pos2(left, rect.top()),
-            vec2(strip_width, area.height as f32 * unit),
+            egui::pos2(left, top),
+            vec2(strip_width, ink_height as f32 * texel),
         );
         painter.image(texture, image, uv, tint);
         if !scrolling {

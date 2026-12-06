@@ -1795,7 +1795,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.actions.push(Action::Next);
             }
             // Use the built-in skin for deterministic screenshots.
-            "winamp" | "winamp-bars" | "winamp-scope" | "winamp-turkish" => {
+            "winamp" | "winamp-bars" | "winamp-scope" | "winamp-turkish" | "winamp-japanese" => {
                 app.settings.winamp_window = true;
                 app.settings.skin = None;
                 // Two screen pixels per skin pixel, whatever the display, so
@@ -1809,6 +1809,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     track.name = "Tokyo Manifesto".into();
                     track.duration_ms = 265_000;
                     track.artists[0].name = "Cihangir Eryıldız".into();
+                }
+                if surface == "winamp-japanese"
+                    && let Some(remote) = &mut app.remote
+                    && let Some(PlayableItem::Track(track)) = &mut remote.state.item
+                {
+                    // The skin font has no kana or kanji, so the marquee is
+                    // drawn from the pixel face at the bar's height (#104).
+                    track.name = "夜明けの街角".into();
+                    track.duration_ms = 265_000;
+                    track.artists[0].name = "星野 透".into();
                 }
                 if matches!(surface, "winamp-bars" | "winamp-scope") {
                     app.settings.vis = if surface == "winamp-bars" {
