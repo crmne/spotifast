@@ -1046,6 +1046,12 @@ msgstr "Podden för det här avsnittet finns inte på Spotify"
 msgid "Cannot open this episode: {error}"
 msgstr "Kan inte öppna det här avsnittet: {error}"
 
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr ""
+"Spotify begränsar antalet förfrågningar eller har ett avbrott. Försök igen "
+"om en stund."
+
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
 msgstr "Välj först en enhet i enhetsmenyn."
