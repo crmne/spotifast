@@ -1696,6 +1696,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }));
             }
             "shortcuts" => app.dialog = Some(Dialog::Shortcuts),
+            // The command palette. `palette=QUERY` opens it with that text
+            // already typed, for captures of a filtered list; a capture
+            // cannot type into the field by itself.
+            surface if surface == "palette" || surface.starts_with("palette=") => {
+                app.dialog = Some(Dialog::Palette);
+                let query = surface["palette".len()..].strip_prefix('=').unwrap_or("");
+                crate::ui::palette::demo_query(query);
+            }
             "premium" => app.dialog = Some(Dialog::PremiumNeeded),
             "edit" => {
                 app.dialog = Some(Dialog::EditPlaylist {
