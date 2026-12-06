@@ -864,7 +864,7 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
         )
         .when(enabled),
         RowText::new(
-            gettext(locale, "Lower quality on slow connections"),
+            gettext(locale, "Auto adjust quality"),
             gettext(
                 locale,
                 "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer.",
@@ -982,7 +982,7 @@ pub(super) fn settings(
         }
     });
     filtered_row(ui, &palette, needle, section, &rows[DOWNGRADE], |ui| {
-        let name = gettext(locale, "Lower quality on slow connections");
+        let name = gettext(locale, "Auto adjust quality");
         if super::widgets::switch(
             ui,
             &palette,

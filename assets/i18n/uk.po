@@ -4875,8 +4875,8 @@ msgstr "Без втрат"
 #~ msgstr "Spotify не дозволяє застосункам видаляти з черги окрему пісню."
 
 #: src/ui/soloist.rs:867 src/ui/soloist.rs:985
-msgid "Lower quality on slow connections"
-msgstr "Знижувати якість на повільному з'єднанні"
+msgid "Auto adjust quality"
+msgstr "Автоматично налаштовувати якість"
 
 #: src/ui/soloist.rs:870
 msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."

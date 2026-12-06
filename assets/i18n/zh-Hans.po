@@ -4639,8 +4639,8 @@ msgstr "无损"
 #~ msgstr "减少歌词动画"
 
 #: src/ui/soloist.rs:867 src/ui/soloist.rs:985
-msgid "Lower quality on slow connections"
-msgstr "网络较慢时降低音质"
+msgid "Auto adjust quality"
+msgstr "自动调整音质"
 
 #: src/ui/soloist.rs:870
 msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."

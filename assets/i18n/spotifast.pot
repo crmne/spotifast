@@ -4153,7 +4153,7 @@ msgid "Lossless"
 msgstr ""
 
 #: src/ui/soloist.rs:867 src/ui/soloist.rs:985
-msgid "Lower quality on slow connections"
+msgid "Auto adjust quality"
 msgstr ""
 
 #: src/ui/soloist.rs:870
