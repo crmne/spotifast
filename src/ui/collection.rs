@@ -4899,6 +4899,59 @@ mod tests {
         assert!(table.app.actions.is_empty());
     }
 
+    /// A title sort follows the interface language, so a language change
+    /// reorders the rows and the songs played from them, and drops a
+    /// selection made by position so Delete cannot reach a moved song.
+    #[test]
+    fn a_language_change_reorders_a_title_sort_and_drops_its_selection() {
+        // #given an editable playlist sorted by title in English, a song picked
+        let mut table = KeyboardTable::new();
+        table.editable = true;
+        table.items = ["Nube", "Ñandú", "Omega"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let track = crate::api::models::Track {
+                    name: name.into(),
+                    uri: format!("spotify:track:{index}"),
+                    ..Default::default()
+                };
+                (PlayableItem::Track(track), None, None)
+            })
+            .collect();
+        let page = Page::Playlist("test".into());
+        table.app.table_sorts.insert(
+            page.clone(),
+            TableSort {
+                column: SortColumn::Title,
+                ascending: true,
+            },
+        );
+        let view = |table: &KeyboardTable| {
+            let id = egui::Id::new("table-view-cache").with(&page);
+            let entry = table
+                .ctx
+                .data(|d| d.get_temp::<std::sync::Arc<TableCache>>(id))
+                .expect("table view");
+            let uris = entry.view_uris.as_deref().map(<[String]>::to_vec);
+            (entry.visible.to_vec(), uris)
+        };
+        let uris = |order: [usize; 3]| Some(order.map(|i| format!("spotify:track:{i}")).to_vec());
+        table.focus_song("Ñandú");
+        table.key(egui::Key::ArrowDown);
+        assert!(table.app.picked_rows(&page).is_some());
+        assert_eq!(view(&table), (vec![1, 0, 2], uris([1, 0, 2])));
+
+        // #when the interface switches to Spanish and Delete is pressed
+        table.app.locale = Locale::Spanish;
+        table.key(egui::Key::Delete);
+
+        // #then Ñ sorts after N, for playback too, and nothing is removed
+        assert_eq!(view(&table), (vec![0, 1, 2], uris([0, 1, 2])));
+        assert!(table.app.picked_rows(&page).is_none());
+        assert!(table.app.actions.is_empty());
+    }
+
     #[test]
     fn delete_leaves_the_playlist_alone_while_a_row_menu_is_open() {
         let mut table = KeyboardTable::new();
