@@ -30074,7 +30074,10 @@ mod tests {
             result: Ok(()),
         });
         assert!(!waiting(&app));
-        assert!(app.intent_track.is_some(), "d is shown until polls confirm it");
+        assert!(
+            app.intent_track.is_some(),
+            "d is shown until polls confirm it"
+        );
         app.backend.shutdown();
     }
 
