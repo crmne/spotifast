@@ -249,7 +249,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     let locale = app.locale;
     let open_id = ui.make_persistent_id("audio-output-open");
     let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
-    super::widgets::menu_separator(ui, &palette);
+    super::widgets::picker_separator(ui, &palette);
     let system_default = gettext(locale, "System default").into_owned();
     let label = gettext(locale, "Audio output");
     let current = app.settings.audio_device.clone();
@@ -261,8 +261,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
         .as_deref()
         .map(|saved| saved_output_name(saved, listed).to_string());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.as_ref()));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
@@ -348,7 +347,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
                     for (choice, name, selected) in choices {
-                        if super::widgets::menu_item(
+                        if super::widgets::picker_item(
                             ui,
                             &palette,
                             Some(if selected { Icon::Check } else { Icon::Speaker }),
@@ -380,14 +379,14 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
     let palette = app.palette;
     let locale = app.locale;
     let button = ctx
-        .data(|data| data.get_temp::<Rect>(egui::Id::new(BUTTON_RECT_ID)))
+        .data(|data| data.get_temp::<Rect>(egui::Id::unique(BUTTON_RECT_ID)))
         .unwrap_or_else(|| Rect::from_min_size(pos2(400.0, 400.0), vec2(0.0, 0.0)));
     let width = 320.0;
     let position = pos2(
         (button.right() - width).max(8.0),
         (button.top() - 12.0).max(8.0),
     );
-    let area = egui::Area::new(egui::Id::new("devices-popup"))
+    let area = egui::Area::new(egui::Id::unique("devices-popup"))
         .order(egui::Order::Foreground)
         .fixed_pos(position)
         .pivot(egui::Align2::LEFT_BOTTOM)
@@ -499,8 +498,8 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                 let max_height = (position.y - ctx.content_rect().top() - 62.0).clamp(52.0, 416.0);
                 crate::autoscroll::show(
                     ui,
+                    "connect-device-list",
                     egui::ScrollArea::vertical()
-                        .id_salt("connect-device-list")
                         // Grow past the Area's remembered height when discovery
                         // adds devices. Short lists still shrink to their contents.
                         .min_scrolled_height(max_height)
@@ -548,7 +547,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                                     Sense::click(),
                                 );
                                 response.widget_info(|| {
-                                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                                    egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
                                 });
                                 if response.hovered() {
                                     ui.painter().rect_filled(

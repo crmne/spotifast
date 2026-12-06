@@ -53,8 +53,16 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 const SUSPEND_FLUSH_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How old the saved resume point may grow while music plays.
 const SESSION_REFRESH: Duration = Duration::from_secs(30);
-/// The longest the app sleeps in the tray with nothing due.
-const HEADLESS_SLEEP: Duration = Duration::from_secs(2);
+/// How long a change to the settings or the session waits to be saved, so
+/// that a burst of changes is written once.
+const SAVE_SETTLE: Duration = Duration::from_secs(2);
+/// How often artwork and pages that are no longer shown are let go.
+const EVICT_EVERY: Duration = Duration::from_secs(20);
+/// How soon a timer that was due but did not run is tried again.
+const OVERDUE_RETRY: Duration = Duration::from_secs(4);
+/// How far past a timer in `tick` its pass is asked for: more than the
+/// 1/60 s egui takes off a delayed repaint, so the pass finds it due.
+const PASS_SLACK: Duration = Duration::from_millis(30);
 /// How long a playlist list Spotify turned away waits before it is asked
 /// for again.
 const PLAYLISTS_RETRY: Duration = Duration::from_secs(60);
@@ -75,9 +83,8 @@ const TOAST_DEDUPE: Duration = Duration::from_secs(3);
 /// Spotify's answer after a cooldown describes the request it turned away,
 /// not the device list read a minute earlier.
 const DEVICE_FAILURE_FRESH: Duration = Duration::from_secs(30);
-/// Match other interface animations. egui subtracts the predicted frame time
-/// from delayed repaints, so 33 ms drives roughly one frame per 16 ms.
-const TOAST_FRAME: Duration = Duration::from_millis(33);
+/// Match other interface animations: one frame at 60 Hz.
+const TOAST_FRAME: Duration = Duration::from_millis(16);
 const OPTIMISTIC_HOLD: Duration = Duration::from_millis(2500);
 /// How long a cover whose colour could not be read waits to be asked again,
 /// doubling after each failure, and how many times it is read in all.
@@ -829,6 +836,13 @@ pub struct App {
     /// Full screen lyrics stepped aside for MilkDrop alone. Not remembered.
     immersive: Option<Immersive>,
     last_eviction: Instant,
+    /// A pass ran since the last eviction, so the next one may let go of
+    /// something: it is due `EVICT_EVERY` after the last. With nothing
+    /// shown since, an idle app is not woken to evict again.
+    eviction_owed: bool,
+    /// The menu bar's picks a test makes, in place of the shared queue.
+    #[cfg(test)]
+    menu_picks: Vec<crate::mac_menu::MenuCommand>,
     /// Playback snapshot for the current frame, built once per redraw.
     frame_now: Option<NowPlaying>,
     pub sign_in_url: Option<String>,
@@ -1075,7 +1089,7 @@ impl fastframe_shell::Resident for App {
         } else if self.tray_wait.is_some() {
             // Look for the panel each tick until it shows the item or the
             // wait ends.
-            Headless::Wait
+            Headless::WaitFor(fastframe_shell::HEADLESS_TICK)
         } else {
             self.headless_wait()
         }
@@ -1548,6 +1562,9 @@ impl App {
             keep_skin: false,
             immersive: None,
             last_eviction: Instant::now(),
+            eviction_owed: false,
+            #[cfg(test)]
+            menu_picks: Vec::new(),
             frame_now: None,
             sign_in_url: None,
             web_app: None,
@@ -5013,10 +5030,13 @@ impl App {
             }
         }
 
-        if self.last_eviction.elapsed() > Duration::from_secs(20) {
+        if self.last_eviction.elapsed() > EVICT_EVERY {
             self.last_eviction = now;
+            self.eviction_owed = false;
             self.backend.art().evict(ctx);
             self.evict_stale_pages();
+        } else {
+            self.eviction_owed = true;
         }
         self.sync_skin(ctx);
         self.retry_lyrics_when_due(Instant::now());
@@ -5026,7 +5046,7 @@ impl App {
         if let Some(at) = self.retry_user_names_when_due(Instant::now()) {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
-        if self.settings_dirty && self.last_settings_save.elapsed() > Duration::from_secs(2) {
+        if self.settings_dirty && self.last_settings_save.elapsed() > SAVE_SETTLE {
             self.save_settings();
         }
         // The resume point moves while music plays, and nothing else marks the
@@ -5037,7 +5057,7 @@ impl App {
         {
             self.session_dirty = true;
         }
-        if self.session_dirty && self.last_session_save.elapsed() > Duration::from_secs(2) {
+        if self.session_dirty && self.last_session_save.elapsed() > SAVE_SETTLE {
             self.save_session();
         }
     }
@@ -5847,11 +5867,10 @@ impl App {
             .clone()
             .into_iter()
             .chain(self.settings.theme_pair.filenames());
-        self.custom_themes.start(
-            self.dirs.config.join("themes"),
-            selected,
-            &fastframe_theme::Waker::new(move || waker.wake()),
-        );
+        self.custom_themes
+            .start(self.dirs.config.join("themes"), selected, move || {
+                waker.wake()
+            });
     }
 
     /// Adds the desktop's palettes (Omarchy on Linux) for a normal launch.
@@ -6004,7 +6023,7 @@ impl App {
                 Event::Menu(TRAY_NEXT) => Action::Next,
                 Event::Menu(TRAY_PREVIOUS) => Action::Previous,
                 Event::Menu(TRAY_QUIT) => Action::Quit,
-                Event::Menu(_) => continue,
+                Event::Menu(_) | _ => continue,
             };
             self.actions.push(action);
         }
@@ -6021,6 +6040,87 @@ impl App {
                 MenuCommand::Previous => self.actions.push(Action::Previous),
                 _ => {}
             }
+        }
+    }
+
+    /// The menu bar's picks, read with or without a window, so an item
+    /// chosen while Spotifast runs in the tray is not held until a window
+    /// opens. Without a window, the items that go somewhere in it (a page,
+    /// a panel, a dialog) open it, and editing, which belongs to a text
+    /// field, has nothing to act on.
+    fn handle_app_menu(&mut self, ctx: &egui::Context) {
+        use crate::mac_menu::MenuCommand;
+        // Tests hand each app its own picks: the menu's queue is shared by
+        // every test running at once.
+        #[cfg(not(test))]
+        let commands = crate::mac_menu::drain_commands();
+        #[cfg(test)]
+        let commands = std::mem::take(&mut self.menu_picks);
+        for command in commands {
+            let (action, in_window) = match command {
+                MenuCommand::PlayPause => (Action::TogglePlay, false),
+                MenuCommand::Next => (Action::Next, false),
+                MenuCommand::Previous => (Action::Previous, false),
+                MenuCommand::SeekForward => (Action::SeekBy(10_000), false),
+                MenuCommand::SeekBackward => (Action::SeekBy(-10_000), false),
+                MenuCommand::ToggleShuffle => (Action::ToggleShuffle, false),
+                MenuCommand::CycleRepeat => (Action::CycleRepeat, false),
+                MenuCommand::VolumeUp => (Action::VolumeBy(5), false),
+                MenuCommand::VolumeDown => (Action::VolumeBy(-5), false),
+                MenuCommand::ToggleMute => (Action::ToggleMute, false),
+                MenuCommand::CheckForUpdates => (Action::CheckForUpdates, false),
+                MenuCommand::OpenRepo => (
+                    Action::OpenUrl("https://github.com/crmne/spotifast".into()),
+                    false,
+                ),
+                MenuCommand::Home => (Action::Open(Page::Home), true),
+                MenuCommand::Search => (Action::FocusSearch, true),
+                MenuCommand::LikedSongs => (Action::Open(Page::LikedSongs), true),
+                MenuCommand::Sidebar => (Action::ToggleSidebar, true),
+                MenuCommand::Queue => (Action::ToggleQueuePanel, true),
+                MenuCommand::Settings => (Action::Open(Page::Settings), true),
+                MenuCommand::Shortcuts => (Action::ShowDialog(Dialog::Shortcuts), true),
+                MenuCommand::Back => (Action::Back, true),
+                MenuCommand::Forward => (Action::Forward, true),
+                // Editing goes through egui, which owns the text field and
+                // the clipboard.
+                MenuCommand::Cut
+                | MenuCommand::Copy
+                | MenuCommand::Paste
+                | MenuCommand::SelectAll
+                    if self.window_hidden =>
+                {
+                    continue;
+                }
+                MenuCommand::Cut => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestCut);
+                    continue;
+                }
+                MenuCommand::Copy => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestCopy);
+                    continue;
+                }
+                MenuCommand::Paste => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    continue;
+                }
+                MenuCommand::SelectAll => {
+                    ctx.input_mut(|input| {
+                        input.events.push(egui::Event::Key {
+                            key: egui::Key::A,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::COMMAND,
+                        });
+                    });
+                    continue;
+                }
+            };
+            if in_window && self.window_hidden {
+                self.actions.push(Action::ShowWindow);
+            }
+            self.actions.push(action);
         }
     }
 
@@ -6127,6 +6227,7 @@ impl App {
                 }
                 MediaCommand::Raise => Some(Action::ShowWindow),
                 MediaCommand::Quit => Some(Action::Quit),
+                _ => None,
             };
             if let Some(action) = action {
                 self.actions.push(action);
@@ -13951,7 +14052,7 @@ impl App {
                 crate::ui::settings::clear_search(ctx);
                 ctx.data_mut(|data| {
                     data.insert_temp(
-                        egui::Id::new(crate::ui::settings::PERSONAL_APP_FOCUS_ID),
+                        egui::Id::unique(crate::ui::settings::PERSONAL_APP_FOCUS_ID),
                         true,
                     );
                 });
@@ -15080,6 +15181,7 @@ impl App {
         self.sync_power(ctx);
         self.sync_motion(ctx);
         self.handle_tray();
+        self.handle_app_menu(ctx);
         #[cfg(target_os = "macos")]
         self.handle_dock_menu();
         #[cfg(target_os = "macos")]
@@ -15160,7 +15262,7 @@ impl App {
             let inner = viewport.inner_rect?.size();
             (!placed).then_some(inner)
         });
-        let id = egui::Id::new("refit-undersized-window");
+        let id = egui::Id::unique("refit-undersized-window");
         let Some(inner) = refit else {
             return;
         };
@@ -15292,7 +15394,7 @@ impl App {
                     self.files.flush(SUSPEND_FLUSH_TIMEOUT);
                     ack.done();
                 }
-                Event::Resumed => {}
+                Event::Resumed | _ => {}
             }
         }
     }
@@ -15336,6 +15438,9 @@ impl App {
         let polling = self
             .is_connected()
             .then(|| self.connected_repaint_interval());
+        let timers = self
+            .tick_deadline()
+            .map(|due| due.saturating_duration_since(Instant::now()) + PASS_SLACK);
         let pushed = self
             .remote_push_due()
             .map(|due| due.saturating_duration_since(Instant::now()));
@@ -15349,29 +15454,71 @@ impl App {
                     SOLOIST_DEVICE_RETRY.saturating_sub(at.elapsed())
                 })
             });
-        [playing, pending, polling, pushed, soloist]
+        [playing, pending, polling, timers, pushed, soloist]
             .into_iter()
             .flatten()
             .min()
     }
 
-    /// How long the headless loop may sleep after this tick: until the next
-    /// pass is due, and never longer than `HEADLESS_SLEEP`, which keeps the
-    /// timers in `tick` (saving, eviction, update checks) running. MilkDrop's
-    /// window outlives the main one and is polled every tick. Tray clicks,
-    /// media keys and backend events wake the loop at once.
+    /// The earliest of the timers `tick` runs on its own, rather than on a
+    /// wake of their own: saving, eviction, the update check and a planned
+    /// recheck of playback. `None` when none is waiting, so an app in the
+    /// tray sleeps until something happens. Each condition matches the one
+    /// in `tick`.
+    fn tick_deadline(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let mut deadlines: Vec<Instant> = Vec::new();
+        if self.settings_dirty {
+            deadlines.push(self.last_settings_save + SAVE_SETTLE);
+        }
+        if self.session_dirty {
+            deadlines.push(self.last_session_save + SAVE_SETTLE);
+        }
+        if self.now_playing().is_some_and(|now| now.playing) {
+            deadlines.push(self.last_session_save + SESSION_REFRESH);
+        }
+        if self.eviction_owed {
+            deadlines.push(self.last_eviction + EVICT_EVERY);
+        }
+        // A check or a download on its way wakes the app when it answers.
+        if self.settings.check_for_updates
+            && !self.offline
+            && !self.downloads_wait()
+            && !self.update_checking
+            && matches!(
+                self.update_download,
+                crate::updates::DownloadState::Idle | crate::updates::DownloadState::Failed(_)
+            )
+        {
+            deadlines.push(
+                self.last_update_check
+                    .map_or(now, |at| at + crate::updates::CHECK_INTERVAL),
+            );
+        }
+        if self.is_connected() && !self.offline {
+            deadlines.extend(self.remote_recheck_at);
+        }
+        // A timer still due after the pass that should have run it could
+        // not start (no route to Spotify yet, say): try again shortly
+        // rather than spin.
+        deadlines
+            .into_iter()
+            .map(|due| if due <= now { now + OVERDUE_RETRY } else { due })
+            .min()
+    }
+
+    /// How long the headless loop may sleep after this tick. The shell
+    /// sleeps until the soonest repaint the tick asked for, and
+    /// `schedule_next_pass` asks for the next pass, the timers in `tick`
+    /// among them. MilkDrop's window outlives the main one and is polled
+    /// every tick. Tray clicks, menu picks, media keys and backend events
+    /// wake the loop at once.
     fn headless_wait(&self) -> fastframe_shell::Headless {
         use fastframe_shell::{HEADLESS_TICK, Headless};
         if self.settings.milkdrop_open {
-            return Headless::Wait;
-        }
-        let wait = self
-            .next_pass()
-            .map_or(HEADLESS_SLEEP, |due| due.min(HEADLESS_SLEEP));
-        if wait <= HEADLESS_TICK {
-            Headless::Wait
+            Headless::WaitFor(HEADLESS_TICK)
         } else {
-            Headless::WaitFor(wait)
+            Headless::Wait
         }
     }
 
@@ -15484,8 +15631,9 @@ impl App {
         // Only schedule a fast repaint while the card is actively expanded or
         // animating. Hover and state-change callbacks already call notch::wake()
         // which triggers a repaint via the waker, so idle frames are not needed.
+        // One frame at 60 Hz.
         if enabled && active {
-            _ctx.request_repaint_after(std::time::Duration::from_millis(33));
+            _ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 
@@ -16793,7 +16941,7 @@ mod tests {
                 .unwrap_or_default()
         }
         let panel = |ctx: &egui::Context, id: &str| {
-            egui::containers::panel::PanelState::load(ctx, egui::Id::new(id))
+            egui::containers::panel::PanelState::load(ctx, crate::ui::root_panel_id(id))
                 .unwrap()
                 .size()
                 .x
@@ -17162,7 +17310,7 @@ mod tests {
             draw(&mut app, vec![]);
             draw(&mut app, vec![]);
             let anchor = if skinned {
-                ctx.read_response(egui::Id::new(("playlist-row", 0_usize)))
+                ctx.read_response(egui::Id::unique(("playlist-row", 0_usize)))
                     .unwrap()
                     .rect
                     .center()
@@ -17255,6 +17403,7 @@ mod tests {
                     delta: egui::vec2(0.0, -3.0),
                     phase: egui::TouchPhase::Move,
                     modifiers: egui::Modifiers::SHIFT,
+                    source: egui::MouseWheelSource::Unknown,
                 });
             }
             let mut output = ctx.run_ui(input, |ui| {
@@ -17271,7 +17420,7 @@ mod tests {
                     );
                     ui.allocate_space(egui::vec2(100.0, 1200.0));
                 });
-                page_offset = page.state.offset.y;
+                page_offset = page.state.clamped_offset().y;
             });
             output.textures_delta.clear();
             if frame == 0 {
@@ -18093,7 +18242,7 @@ mod tests {
             output.textures_delta.clear();
         };
         let stored_width = |ctx: &egui::Context| {
-            egui::containers::panel::PanelState::load(ctx, egui::Id::new("queue-panel"))
+            egui::containers::panel::PanelState::load(ctx, crate::ui::root_panel_id("queue-panel"))
                 .map(|state| state.outer_rect.width())
                 .unwrap_or(0.0)
         };
@@ -25657,10 +25806,13 @@ mod tests {
             );
             output.textures_delta.clear();
         }
-        let width = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("friends-panel"))
-            .unwrap()
-            .size()
-            .x;
+        let width = egui::containers::panel::PanelState::load(
+            &ctx,
+            crate::ui::root_panel_id("friends-panel"),
+        )
+        .unwrap()
+        .size()
+        .x;
         assert!(
             width <= crate::theme::SIDE_PANEL_MIN_WIDTH + 1.0,
             "the panel grew to {width}"
@@ -26431,27 +26583,117 @@ mod tests {
         );
     }
 
-    /// In the tray the app sleeps as long as nothing is due: until the next
-    /// progress update while music plays, and a short tick while a play is
-    /// pending or MilkDrop's window is open.
+    /// In the tray the app sleeps until the pass it asked for: the next
+    /// progress update while music plays, or the first of the timers `tick`
+    /// runs (a save, an eviction owed, the update check), each asked for as
+    /// a repaint the shell honours. Nothing due means no wake at all; a
+    /// timer that could not start is tried again in 4 s, never in a spin.
+    /// MilkDrop's window is polled every tick.
     #[test]
-    fn the_tray_sleeps_until_something_is_due() {
-        use fastframe_shell::Headless;
+    fn the_tray_sleeps_until_its_next_timer() {
+        use fastframe_shell::{HEADLESS_TICK, Headless};
         let mut app = headless_app();
-        assert_eq!(app.headless_wait(), Headless::WaitFor(HEADLESS_SLEEP));
+        app.settings.check_for_updates = false;
+        app.settings_dirty = false;
+        app.session_dirty = false;
+        app.eviction_owed = false;
+        assert_eq!(app.next_pass(), None, "nothing due: no wake at all");
+        assert_eq!(app.headless_wait(), Headless::Wait);
+        let near = |app: &App, want: Duration| {
+            let pass = app.next_pass().expect("a pass is due");
+            assert!(
+                pass <= want + PASS_SLACK && pass + Duration::from_millis(500) >= want,
+                "{pass:?} for {want:?}"
+            );
+        };
+        app.settings_dirty = true;
+        app.last_settings_save = Instant::now();
+        near(&app, SAVE_SETTLE);
+        app.settings_dirty = false;
+        app.session_dirty = true;
+        app.last_session_save = Instant::now();
+        near(&app, SAVE_SETTLE);
+        app.session_dirty = false;
+        app.eviction_owed = true;
+        app.last_eviction = Instant::now();
+        near(&app, EVICT_EVERY);
+        app.eviction_owed = false;
+        app.settings.check_for_updates = true;
+        app.last_update_check = None;
+        near(&app, OVERDUE_RETRY);
+        app.update_checking = true;
+        assert_eq!(app.next_pass(), None, "a check on its way wakes the app");
+        app.update_checking = false;
+        app.settings.check_for_updates = false;
 
         app.local.track = Some(crate::player::LocalTrack {
             uri: "spotify:track:a".into(),
             ..Default::default()
         });
         app.local.playback = Playback::Playing;
-        assert_eq!(
-            app.headless_wait(),
-            Headless::WaitFor(Duration::from_millis(250))
-        );
+        assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
+        assert_eq!(app.headless_wait(), Headless::Wait);
 
         app.settings.milkdrop_open = true;
-        assert_eq!(app.headless_wait(), Headless::Wait);
+        assert_eq!(app.headless_wait(), Headless::WaitFor(HEADLESS_TICK));
+    }
+
+    /// A headless tick asks the shell for its next pass as a repaint, the
+    /// way the shell reads it: a pending save is due in about two seconds,
+    /// not at the shell's 30 second cap.
+    #[test]
+    fn a_headless_tick_asks_for_its_next_timer() {
+        use fastframe_shell::{Headless, Resident};
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        Resident::window_gone(&mut app);
+        app.settings.check_for_updates = false;
+        app.settings_dirty = true;
+        app.last_settings_save = Instant::now();
+        // The first ticks settle what a new context asks for once.
+        let mut repaint = Duration::ZERO;
+        for _ in 0..3 {
+            ctx.begin_pass(egui::RawInput::default());
+            assert_eq!(app.headless_frame(&ctx), Headless::Wait);
+            let mut output = ctx.end_pass();
+            output.textures_delta.clear();
+            repaint = output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        }
+        assert!(
+            repaint <= SAVE_SETTLE + PASS_SLACK && repaint > Duration::from_secs(1),
+            "{repaint:?}"
+        );
+    }
+
+    /// A menu-bar pick made while Spotifast runs in the tray is applied by
+    /// the headless tick, not held until a window opens: playback items act
+    /// at once, an item that goes somewhere in the window opens it there,
+    /// and editing, with no text field to act on, is dropped.
+    #[test]
+    fn the_tray_applies_menu_bar_picks() {
+        use crate::mac_menu::MenuCommand;
+        use fastframe_shell::{Headless, Resident};
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        Resident::window_gone(&mut app);
+        app.actions.clear();
+        app.menu_picks = vec![MenuCommand::Copy, MenuCommand::Settings];
+        app.handle_app_menu(&ctx);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::ShowWindow, Action::Open(Page::Settings)]
+        ));
+        app.actions.clear();
+        app.menu_picks = vec![MenuCommand::Settings];
+        ctx.begin_pass(egui::RawInput::default());
+        let answer = app.headless_frame(&ctx);
+        ctx.end_pass().textures_delta.clear();
+        assert!(app.menu_picks.is_empty(), "the tick read it");
+        assert_eq!(answer, Headless::Show);
+        assert!(matches!(app.page(), Page::Settings));
     }
 
     /// Quit wins over everything, a switch between the main window and the
@@ -26474,8 +26716,8 @@ mod tests {
         assert!(app.window_hidden && !app.hide_intent);
         assert_eq!(
             app.headless_frame(&ctx),
-            Headless::WaitFor(HEADLESS_SLEEP),
-            "nothing due: a long sleep that a wake cuts short"
+            Headless::Wait,
+            "a sleep until the next pass asked for, which a wake cuts short"
         );
         app.wants_show = true;
         assert_eq!(app.headless_frame(&ctx), Headless::Show);
@@ -35825,7 +36067,7 @@ mod tests {
                     app.library.liked.revision += 1;
                     if let Some(filter) = filter {
                         ctx.data_mut(|data| {
-                            data.insert_temp(egui::Id::new("liked-filter"), filter.to_string())
+                            data.insert_temp(egui::Id::unique("liked-filter"), filter.to_string())
                         });
                     }
                 } else {

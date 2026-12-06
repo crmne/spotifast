@@ -465,8 +465,8 @@ mod tests {
             Modifiers::CTRL | Modifiers::COMMAND
         };
         let ctx = egui::Context::default();
-        let field = egui::Id::new("keys-test-field");
-        let row = egui::Id::new("keys-test-row");
+        let field = egui::Id::unique("keys-test-field");
+        let row = egui::Id::unique("keys-test-row");
         let mut text = String::from("find this song");
         let end = text.chars().count();
         // Shortcuts first, then the page, as `ui::show` draws a frame.
@@ -898,7 +898,7 @@ mod tests {
                         ui.allocate_space(egui::vec2(400.0, content_height));
                         scroll_page(ui);
                     });
-                    offset = scroll.state.offset.y;
+                    offset = scroll.state.clamped_offset().y;
                     height = scroll.inner_rect.height();
                 },
             );
@@ -1105,7 +1105,7 @@ mod tests {
     #[test]
     fn page_keys_yield_to_text_fields_popups_and_disabled_views() {
         let mut page = PageHarness::new();
-        let field = egui::Id::new("page-scroll-field");
+        let field = egui::Id::unique("page-scroll-field");
         let mut text = String::from("find this song");
         let mut tall_with_field = |ui: &mut egui::Ui, enabled: bool| {
             if !enabled {
@@ -1135,7 +1135,7 @@ mod tests {
         );
 
         page.ctx.memory_mut(|memory| memory.surrender_focus(field));
-        let popup = egui::Id::new("page-scroll-popup");
+        let popup = egui::Id::unique("page-scroll-popup");
         egui::Popup::open_id(&page.ctx, popup);
         let (offset, _, _) = page.frame(
             2000.0,

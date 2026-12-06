@@ -118,7 +118,7 @@ fn unit(app: &App, ctx: &egui::Context) -> f32 {
     let pixels_per_point = ctx.pixels_per_point();
     let natural = WinampState::scale(&app.settings, pixels_per_point, &app.winamp.skin) as f32
         / pixels_per_point;
-    let id = Id::new(("winamp-unit", ctx.viewport_id()));
+    let id = Id::unique(("winamp-unit", ctx.viewport_id()));
     let (position, now) = ctx.input(|input| {
         let position = input.viewport().outer_rect.map(|rect| rect.min);
         (position, input.time)
@@ -224,7 +224,7 @@ fn fit_window(ctx: &egui::Context, wanted: Vec2) {
     }
     // Retry a rejected size at most once per second; a new one goes at once,
     // or a corner being dragged would move in steps of a second.
-    let asked = Id::new("winamp-fit-asked");
+    let asked = Id::unique("winamp-fit-asked");
     let last: Option<(f64, Vec2)> = ctx.data(|data| data.get_temp(asked));
     let now = ctx.input(|input| input.time);
     if last.is_some_and(|(last, size)| size == wanted && now - last < 1.0) {
@@ -360,7 +360,7 @@ impl View<'_> {
 
     fn interact(&mut self, area: Area, id: &str, sense: Sense) -> Response {
         let rect = self.rect(area);
-        self.ui.interact(rect, Id::new(("winamp", id)), sense)
+        self.ui.interact(rect, Id::unique(("winamp", id)), sense)
     }
 
     /// A button drawn pressed while the pointer holds it down.
@@ -389,7 +389,7 @@ impl View<'_> {
     /// position as a fraction of the thumb's travel.
     fn slider(&mut self, area: Area, id: &str, thumb: u32) -> (Response, SliderEvent) {
         let response = self.interact(area, id, Sense::click_and_drag());
-        let memory = Id::new(("winamp-slider", id));
+        let memory = Id::unique(("winamp-slider", id));
         let dragging = self.ui.data(|data| data.get_temp::<f32>(memory));
         let travel = (area.width - thumb) as f32;
         // egui hands a press near a widget to the closest one, so a click
@@ -397,7 +397,7 @@ impl View<'_> {
         // beside it, clamped to its far left (#804). A slider only moves
         // for a press on its own track.
         let rect = self.rect(area);
-        let grabbed = Id::new(("winamp-slider-grabbed", id));
+        let grabbed = Id::unique(("winamp-slider-grabbed", id));
         if response.drag_started() {
             let on_track = self
                 .ui
@@ -973,6 +973,8 @@ pub(super) fn menu<R>(
     popup.style(style).show(|ui| {
         crate::autoscroll::show(
             ui,
+            // egui's own salt for a scroll area that names none.
+            "scroll_area",
             egui::ScrollArea::vertical().max_height(menu_limit(ui)),
             egui::Vec2b::new(false, true),
             contents,

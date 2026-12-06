@@ -11,6 +11,10 @@ use crate::i18n::{Locale, gettext, ngettext, pgettext};
 use crate::model::{Action, Dialog, DragEntry, DragTrack, Page, RowContext, RowPick};
 use crate::theme::{self, Icon, Palette};
 use crate::util;
+use egui::emath::GuiRounding as _;
+use fastframe_ui::{MenuItem, MenuUi};
+
+use super::line::{Flow, Line};
 
 pub const CARD_WIDTH: f32 = 172.0;
 /// The cover inside a card, within its 12 point padding.
@@ -205,7 +209,7 @@ pub fn playing_cover(
     rect: Rect,
     radius: f32,
 ) {
-    let id = egui::Id::new(("playing-cover", key));
+    let id = egui::Id::unique(("playing-cover", key));
     let now = ui.input(|input| input.time);
     let shown = ui.ctx().data(|data| data.get_temp::<ShownCover>(id));
     let previous = stand_in(shown.as_ref(), url, now);
@@ -402,7 +406,7 @@ pub fn virtual_wrapped_cards(
             let start = row * cards_per_row;
             let end = (start + cards_per_row).min(count);
             for index in start..end {
-                ui.scope_builder(UiBuilder::new().id(grid_id.with(index)), |ui| {
+                ui.scope_builder(UiBuilder::new().scope_id(grid_id.with(index)), |ui| {
                     card(ui, index);
                 });
             }
@@ -424,19 +428,84 @@ pub fn load_more_when_near_end(ui: &Ui, app: &mut App, page: Page, can_load: boo
     }
 }
 
-/// One entry in a popup menu. Closes the menu when chosen.
-pub fn menu_item(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
+/// One entry in a popup menu: a fastframe-ui menu row. Closes the menu
+/// when chosen.
+pub fn menu_item(ui: &mut MenuUi<'_>, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
     menu_item_enabled(ui, palette, icon, label, true)
 }
 
 pub fn menu_item_enabled(
-    ui: &mut Ui,
+    ui: &mut MenuUi<'_>,
     palette: &Palette,
     icon: Option<Icon>,
     label: &str,
     enabled: bool,
 ) -> bool {
-    menu_item_response(ui, palette, icon, label, enabled, false).1
+    let mut item = MenuItem::new(label).disabled(!enabled);
+    if let Some(icon) = icon {
+        item = item.icon(icon.image(palette.secondary, 16.0));
+    }
+    ui.add(item).clicked() && enabled
+}
+
+/// One entry in a popup menu that opens a child submenu.
+pub fn menu_submenu<R>(
+    ui: &mut MenuUi<'_>,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    add_contents: impl FnOnce(&mut MenuUi<'_>) -> R,
+) -> Option<R> {
+    let mut item = MenuItem::new(label);
+    if let Some(icon) = icon {
+        item = item.icon(icon.image(palette.secondary, 16.0));
+    }
+    ui.submenu(item, add_contents).inner
+}
+
+pub fn menu_separator(ui: &mut MenuUi<'_>, _palette: &Palette) {
+    ui.separator();
+}
+
+/// Draws `add` in a fastframe-ui menu that is already open, for tests
+/// that read or click a menu's rows without opening it from a control.
+#[cfg(any(test, feature = "demo"))]
+pub fn open_menu<R>(ui: &mut Ui, add: impl FnOnce(&mut MenuUi<'_>) -> R) -> Option<R> {
+    let trigger = ui.allocate_response(vec2(1.0, 1.0), Sense::click());
+    fastframe_ui::Menu::new()
+        .id(egui::Id::unique("spotifast-test-menu"))
+        .default_open(true)
+        .show(&trigger, add)
+}
+
+/// A submenu that holds a field to type in, with its contents in the
+/// submenu's own `Ui`: a click inside it focuses the field or scrolls its
+/// list instead of closing the menu.
+fn menu_submenu_with_field<R>(
+    ui: &mut MenuUi<'_>,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    menu_submenu(ui, palette, icon, label, |menu| add_contents(menu.ui()))
+}
+
+/// A row of a list drawn inside a menu but outside fastframe-ui's rows
+/// (the playlist picker's scrolling, filterable list), in the menu's
+/// geometry. Closes the menu when chosen.
+pub fn picker_item(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
+    menu_item_response(ui, palette, icon, label, true, false).1
+}
+
+/// The line between groups of [`picker_item`]s.
+pub fn picker_separator(ui: &mut Ui, palette: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range().shrink(6.0),
+        rect.center().y,
+        Stroke::new(1.0, palette.outline),
+    );
 }
 
 /// A menu item that may be highlighted as the keyboard's choice, as the
@@ -500,7 +569,7 @@ fn menu_item_response(
     }
     response.widget_info(|| {
         let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled && ui.is_enabled(), label);
+            egui::WidgetInfo::labeled(egui::Role::Button, enabled && ui.is_enabled(), label);
         if highlighted {
             info.selected = Some(true);
         }
@@ -517,149 +586,8 @@ fn menu_item_response(
     (response, clicked)
 }
 
-/// One entry in a popup menu that opens a child submenu.
-pub fn menu_submenu<R>(
-    ui: &mut Ui,
-    palette: &Palette,
-    icon: Option<Icon>,
-    label: &str,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<egui::InnerResponse<R>> {
-    submenu(ui, palette, icon, label, None, add_contents)
-}
-
-/// A submenu that holds a field to type in. A click inside it focuses the
-/// field or scrolls its list instead of closing the menu; its entries still
-/// close the menu when chosen.
-fn menu_submenu_with_field<R>(
-    ui: &mut Ui,
-    palette: &Palette,
-    icon: Option<Icon>,
-    label: &str,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<egui::InnerResponse<R>> {
-    submenu(
-        ui,
-        palette,
-        icon,
-        label,
-        Some(egui::PopupCloseBehavior::CloseOnClickOutside),
-        add_contents,
-    )
-}
-
-fn submenu<R>(
-    ui: &mut Ui,
-    palette: &Palette,
-    icon: Option<Icon>,
-    label: &str,
-    close_behavior: Option<egui::PopupCloseBehavior>,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<egui::InnerResponse<R>> {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
-    let is_in_menu = egui::menu::is_in_menu(ui);
-    let submenu_id = egui::menu::SubMenu::id_from_widget_id(response.id);
-    let is_open = if is_in_menu {
-        egui::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(submenu_id))
-    } else {
-        egui::Popup::menu(&response).is_open()
-    };
-
-    if ui.is_rect_visible(rect) {
-        if response.hovered() || is_open {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
-        }
-        let color = palette.text;
-        let mut x = rect.left() + 10.0;
-        if let Some(icon) = icon {
-            let icon_rect =
-                Rect::from_center_size(pos2(x + 8.0, rect.center().y), Vec2::splat(16.0));
-            icon.image(palette.secondary, 16.0).paint_at(ui, icon_rect);
-            x += 26.0;
-        }
-
-        let arrow_galley = crate::bidi::layout(
-            ui.painter(),
-            egui::menu::SubMenuButton::RIGHT_ARROW,
-            theme::regular(11.0),
-            palette.secondary,
-            16.0,
-            1,
-            None,
-        );
-        let arrow_width = arrow_galley.size().x;
-        let arrow_rect = Rect::from_min_max(
-            pos2(
-                rect.right() - 10.0 - arrow_width,
-                rect.center().y - arrow_galley.size().y / 2.0,
-            ),
-            pos2(
-                rect.right() - 10.0,
-                rect.center().y + arrow_galley.size().y / 2.0,
-            ),
-        );
-        ui.painter().galley(
-            crate::bidi::galley_pos(arrow_rect, &arrow_galley),
-            arrow_galley,
-            palette.secondary,
-        );
-
-        let max_text_width = (rect.right() - 10.0 - arrow_width - 6.0 - x).max(0.0);
-        let galley = crate::bidi::layout(
-            ui.painter(),
-            label,
-            theme::regular(13.5),
-            color,
-            max_text_width,
-            1,
-            Some(crate::bidi::ELLIPSIS),
-        );
-        let text_rect = Rect::from_min_max(
-            pos2(x, rect.center().y - galley.size().y / 2.0),
-            pos2(
-                rect.right() - 10.0 - arrow_width - 6.0,
-                rect.center().y + galley.size().y / 2.0,
-            ),
-        );
-        ui.painter()
-            .galley(crate::bidi::galley_pos(text_rect, &galley), galley, color);
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
-    theme::focus_ring(ui, &response);
-    let mut config = egui::menu::MenuConfig::find(ui);
-    if let Some(close_behavior) = close_behavior {
-        config = config.close_behavior(close_behavior);
-    }
-    if is_in_menu {
-        egui::menu::SubMenu::new()
-            .config(config)
-            .show(ui, &response, add_contents)
-    } else {
-        egui::Popup::menu(&response)
-            .close_behavior(config.close_behavior)
-            .style(config.style.clone())
-            .info(
-                egui::UiStackInfo::new(egui::UiKind::Menu)
-                    .with_tag_value(egui::menu::MenuConfig::MENU_CONFIG_TAG, config),
-            )
-            .show(add_contents)
-    }
-}
-
-pub fn menu_separator(ui: &mut Ui, palette: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    ui.painter().hline(
-        rect.x_range().shrink(6.0),
-        rect.center().y,
-        Stroke::new(1.0, palette.outline),
-    );
-}
-
-/// The frame every popup menu uses.
+/// The frame of a popup that is not a menu (the device picker's panel),
+/// in the menus' colours.
 pub fn menu_frame(palette: &Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(palette.overlay)
@@ -678,7 +606,7 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
 ///
 /// Tracks stay in table order rather than selection order.
 pub fn picked_menu(
-    ui: &mut Ui,
+    ui: &mut MenuUi<'_>,
     app: &mut App,
     songs: &[PlayableItem],
     positions: &[u32],
@@ -686,29 +614,20 @@ pub fn picked_menu(
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(220.0);
-    ui.set_max_width(300.0);
+    ui.ui().set_min_width(220.0);
+    ui.ui().set_max_width(300.0);
     let count = songs.len();
     let uris: Vec<String> = songs.iter().map(|item| item.uri().to_string()).collect();
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new(
-                ngettext(
-                    locale,
-                    // Translators: Keep {count} exactly as written. It becomes the number of selected songs.
-                    "{count} song",
-                    "{count} songs",
-                    count as u32,
-                )
-                .replace("{count}", &count.to_string()),
-            )
-            .font(theme::medium(12.0))
-            .color(palette.secondary),
-        );
-    });
-    ui.add_space(4.0);
+    ui.label(
+        ngettext(
+            locale,
+            // Translators: Keep {count} exactly as written. It becomes the number of selected songs.
+            "{count} song",
+            "{count} songs",
+            count as u32,
+        )
+        .replace("{count}", &count.to_string()),
+    );
     menu_separator(ui, &palette);
     // Local files queue only on this computer's player (#1002); the
     // others in the selection still go.
@@ -774,8 +693,8 @@ pub fn picked_menu(
     add_to_playlist_menu(ui, app, songs);
 }
 
-fn add_to_playlist_menu(ui: &mut Ui, app: &mut App, items: &[PlayableItem]) {
-    let query_id = ui.make_persistent_id("add-to-playlist-query");
+fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableItem]) {
+    let query_id = ui.ui().make_persistent_id("add-to-playlist-query");
     let palette = app.palette;
     let opened = menu_submenu_with_field(
         ui,
@@ -797,7 +716,8 @@ fn add_to_playlist_menu(ui: &mut Ui, app: &mut App, items: &[PlayableItem]) {
         },
     );
     if opened.is_none() {
-        ui.data_mut(|data| data.remove::<(u64, String)>(query_id));
+        ui.ui()
+            .data_mut(|data| data.remove::<(u64, String)>(query_id));
     }
 }
 
@@ -966,7 +886,7 @@ pub(crate) fn playlist_picker(
         highlighted = (!query.trim().is_empty()).then_some(0);
     }
     ui.add_space(4.0);
-    if menu_item(
+    if picker_item(
         ui,
         &palette,
         Some(Icon::Plus),
@@ -978,7 +898,7 @@ pub(crate) fn playlist_picker(
             add_uris: items.iter().map(|item| item.uri().to_string()).collect(),
         }));
     }
-    menu_separator(ui, &palette);
+    picker_separator(ui, &palette);
     let needle = query.trim().to_lowercase();
     let matches: Vec<_> = playlists
         .iter()
@@ -1045,8 +965,8 @@ pub(crate) fn playlist_picker(
         .collect();
     crate::autoscroll::show(
         ui,
+        "filtered-playlists",
         egui::ScrollArea::vertical()
-            .id_salt("filtered-playlists")
             .max_height(list_height)
             .min_scrolled_height(list_height),
         egui::Vec2b::new(false, true),
@@ -1151,11 +1071,10 @@ fn picker_row(
     response.widget_info(|| match mark {
         Some(mark) => {
             let checked = mark == Mark::Checked;
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), checked, label)
+            egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), checked, label)
         }
         None => {
-            let mut info =
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label);
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label);
             if highlighted {
                 info.selected = Some(true);
             }
@@ -1172,7 +1091,7 @@ fn picker_row(
 }
 
 pub fn item_menu(
-    ui: &mut Ui,
+    ui: &mut MenuUi<'_>,
     app: &mut App,
     item: &PlayableItem,
     context: Option<&RowContext>,
@@ -1184,7 +1103,7 @@ pub fn item_menu(
 /// [`item_menu`] for a playlist row at `position`, so removing it removes
 /// that copy of a song the list holds more than once.
 fn item_menu_at(
-    ui: &mut Ui,
+    ui: &mut MenuUi<'_>,
     app: &mut App,
     item: &PlayableItem,
     context: Option<&RowContext>,
@@ -1193,8 +1112,8 @@ fn item_menu_at(
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(220.0);
-    ui.set_max_width(300.0);
+    ui.ui().set_min_width(220.0);
+    ui.ui().set_max_width(300.0);
     let uri = item.uri().to_string();
     let label = item.name().to_string();
     // A local file queues only on this computer's player (#1002).
@@ -1372,7 +1291,7 @@ fn item_menu_at(
             } else if artists.len() > 1 {
                 let label = gettext(locale, "Go to artist");
                 menu_submenu(ui, &palette, Some(Icon::User), &label, |ui| {
-                    ui.set_min_width(200.0);
+                    ui.ui().set_min_width(200.0);
                     for artist in &artists {
                         if menu_item(ui, &palette, Some(Icon::User), &artist.name) {
                             app.actions.push(Action::Open(Page::Artist(
@@ -1428,8 +1347,8 @@ fn item_menu_at(
                 Some(Icon::Copy),
                 &gettext(locale, "Copy details"),
                 |ui| {
-                    ui.set_min_width(200.0);
-                    ui.set_max_width(300.0);
+                    ui.ui().set_min_width(200.0);
+                    ui.ui().set_max_width(300.0);
                     if has_title && menu_item(ui, &palette, None, &gettext(locale, "Song title")) {
                         app.actions.push(Action::CopyText(track.name.clone()));
                     }
@@ -1464,7 +1383,7 @@ fn item_menu_at(
 
 /// Menu for a context (playlist, album, artist, show).
 pub fn context_menu_items(
-    ui: &mut Ui,
+    ui: &mut MenuUi<'_>,
     app: &mut App,
     uri: &str,
     name: &str,
@@ -1472,8 +1391,8 @@ pub fn context_menu_items(
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    ui.set_min_width(200.0);
-    ui.set_max_width(300.0);
+    ui.ui().set_min_width(200.0);
+    ui.ui().set_max_width(300.0);
     let kind = util::uri_kind(uri).unwrap_or("");
     if menu_item(ui, &palette, Some(Icon::Play), &gettext(locale, "Play")) {
         app.actions.push(Action::PlayContext {
@@ -1620,35 +1539,35 @@ pub struct TrackRow<'a> {
 
 /// Draw each credited artist separately so its Spotify id remains clickable.
 pub(crate) fn artist_links(
-    ui: &mut Ui,
+    ui: &mut (impl Flow + ?Sized),
     app: &mut App,
     artists: &[ArtistRef],
     font: egui::FontId,
     color: Color32,
 ) -> bool {
-    let spacing = ui.spacing().item_spacing;
+    let spacing = ui.spacing_x();
     let mut clicked = false;
-    ui.spacing_mut().item_spacing.x = 0.0;
+    ui.set_spacing_x(0.0);
     for (index, artist) in artists.iter().enumerate() {
         if index > 0 {
-            theme::text(ui, ", ", font.clone(), color);
+            ui.text(", ", font.clone(), color);
         }
         // egui advances the cursor with the spacing of the widget just
         // drawn. The final artist needs the surrounding gap before the
         // next metadata separator, while commas between artists stay snug.
         if index + 1 == artists.len() {
-            ui.spacing_mut().item_spacing = spacing;
+            ui.set_spacing_x(spacing);
         }
         if let Some(id) = &artist.id {
-            if theme::link(ui, &artist.name, font.clone(), color).clicked() {
+            if ui.link(&artist.name, font.clone(), color).clicked() {
                 app.actions.push(Action::Open(Page::Artist(id.clone())));
                 clicked = true;
             }
         } else {
-            theme::text(ui, &artist.name, font.clone(), color);
+            ui.text(&artist.name, font.clone(), color);
         }
     }
-    ui.spacing_mut().item_spacing = spacing;
+    ui.set_spacing_x(spacing);
     clicked
 }
 
@@ -1738,16 +1657,70 @@ pub(crate) fn track_row_response(
             .map(|number| number.saturating_sub(1))
             .unwrap_or(row.index),
     ));
-    ui.scope_builder(UiBuilder::new().id(id), |ui| {
-        track_row_contents(ui, app, row)
+    track_row_contents(ui, app, row, &mut ScopeIds::new(id))
+}
+
+/// The ids a scope with the id `scope` would hand out, for widgets drawn
+/// straight into its parent: a song row drew into a scope of its own,
+/// and a Ui per row cost more than the row. The row takes its place as
+/// the scope did (one id of the parent's) and its widgets keep the ids
+/// the scope gave them.
+struct ScopeIds {
+    scope: egui::Id,
+    next: u64,
+}
+
+impl ScopeIds {
+    fn new(scope: egui::Id) -> Self {
+        Self {
+            scope,
+            next: scope.value().wrapping_add(1),
+        }
+    }
+
+    /// The scope's next automatic id, as `Ui::next_auto_id`: the row's,
+    /// and those of the title and album cells, which once made child Uis
+    /// and took one each.
+    fn next(&mut self) -> egui::Id {
+        let id = egui::Id::unique(self.next);
+        self.next = self.next.wrapping_add(1);
+        id
+    }
+
+    /// The id of the button the scope's next `new_child` would have held
+    /// first, for a button drawn in its cell without that child: it keeps
+    /// the id it had.
+    fn button_in_child(&mut self) -> egui::Id {
+        egui::Id::unique(self.child().value().wrapping_add(1))
+    }
+
+    /// The id the scope's next `new_child` would have had, for a child Ui
+    /// the row still makes: its widgets keep their ids.
+    fn child(&mut self) -> egui::Id {
+        let id = self.scope.with(egui::IdSalt::new("child")).with(self.next);
+        self.next = self.next.wrapping_add(1);
+        id
+    }
+}
+
+/// A child Ui over `rect` with its content centred, as a cell holds a
+/// button or a spinner; `id`, when given, is the id it had as a child
+/// of a song row's scope.
+fn cell_child(ui: &mut Ui, rect: Rect, id: Option<egui::Id>) -> Ui {
+    let builder = UiBuilder::new()
+        .max_rect(rect)
+        .layout(Layout::centered_and_justified(egui::Direction::LeftToRight));
+    ui.new_child(match id {
+        Some(id) => builder.scope_id(id),
+        None => builder,
     })
-    .inner
 }
 
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
     row: TrackRow<'_>,
+    ids: &mut ScopeIds,
 ) -> (egui::Response, Option<RowPick>) {
     let palette = app.palette;
     let row_height = if row.thin {
@@ -1758,70 +1731,157 @@ fn track_row_contents(
         theme::ROW_HEIGHT
     };
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, row_height), Sense::click_and_drag());
+    // As `allocate_exact_size` in the scope: the parent's one id for the
+    // space, the scope's first for the row.
+    let size = vec2(width, row_height);
+    let (_, space) = ui.allocate_space(size);
+    let mut response = ui.interact(space, ids.next(), Sense::click_and_drag());
+    response.set_intrinsic_size(size);
+    let rect = ui.layout().align_size_within_rect(size, response.rect);
     let rect = rect.translate(vec2(0.0, row.shift));
-    let unavailable = !app.row_playable(row.item);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            ui.is_enabled() && !unavailable,
-            row.picked,
-            gettext(
-                app.locale,
-                // Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
-                "Play {title}, {subtitle}",
-            )
-            .replace("{title}", row.item.name())
-            .replace("{subtitle}", &row.item.subtitle()),
-        )
-    });
+    row_widget_info(ui, app, &row, &response);
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
+    let cols = columns(width, &row);
+    // The cells' child Uis each took one of the list's automatic ids: a
+    // spinner still does, and the Like and More cells' ids stay taken. A row
+    // takes as many whether it shows or not, and whether a spinner shows,
+    // so a widget after the rows keeps its id as they scroll and start.
+    let spinner_slot = cols.number > 0.0 || cols.cover > 0.0;
+    let slots = usize::from(spinner_slot)
+        + usize::from(cols.heart > 0.0 && row.item.is_track())
+        + usize::from(cols.more > 0.0);
     if !ui.is_rect_visible(rect) && !response.has_focus() && !response.clicked() {
+        ui.skip_ahead_auto_ids(slots);
         return (response, None);
     }
     // Start a sidebar drag only after egui's drag threshold.
-    if ui.is_enabled()
-        && row.item.is_track()
-        && response.drag_started_by(egui::PointerButton::Primary)
-    {
-        let items = dragged_items(row.item, row.picked, row.picked_songs);
-        let source_playlist = match row.context {
-            RowContext::Context {
-                editable_playlist: Some((id, _)),
-                ..
-            } => Some(id.clone()),
-            _ => None,
-        };
-        // Keep the source index for moves within an editable playlist, or
-        // within the manually queued section while it can be rewritten.
-        let from = (items.len() == 1)
-            .then(|| match row.context {
-                RowContext::Context {
-                    editable_playlist: Some((id, _)),
-                    ..
-                } => Some((id.clone(), row.index as u32)),
-                RowContext::Queue
-                    if row.index < app.queued_rows_len() && app.queue_locally_reorderable() =>
-                {
-                    Some(("queue".to_string(), row.index as u32))
-                }
-                _ => None,
-            })
-            .flatten();
-        let preview = items.first().unwrap_or(row.item);
-        egui::DragAndDrop::set_payload(
-            ui.ctx(),
-            DragTrack {
-                title: preview.name().to_string(),
-                image: app.item_image(preview, 64),
-                items,
-                from,
-                source_playlist,
-            },
-        );
+    start_row_drag(ui, app, &row, &response);
+    let look = row_look(ui, app, &row, rect, &response);
+    paint_row_fill(ui, &palette, rect, row.picked, look.hovered, true);
+    // The row highlight also shows keyboard focus. Do not add an outline
+    // when a mouse click gives the row focus for arrow-key navigation.
+    // Without a spinner its id stays taken all the same (`slots`), as do
+    // the Like and More cells'.
+    ui.skip_ahead_auto_ids(slots - usize::from(spinner_slot && look.pending));
+    let mut x = rect.left() + 8.0;
+
+    // Number / play.
+    if cols.number > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.number, row_height));
+        let spinner = look.pending.then(|| ids.child());
+        number_cell(ui, app, &row, &look, cell, spinner);
+        x += cols.number;
     }
+    // Cover.
+    if cols.cover > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.cover, row_height));
+        let play = cols.number == 0.0;
+        let spinner = (play && look.pending).then(|| ids.child());
+        cover_cell(ui, app, &row, &look, cell, play, spinner);
+        x += cols.cover;
+    }
+    let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
+    let text_right =
+        rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
+    let title_rect = Rect::from_min_max(
+        pos2(x, rect.top()),
+        pos2((text_right - 12.0).max(x), rect.bottom()),
+    );
+    let id = ids.next();
+    title_cell(ui, id, app, &row, &look, title_rect, cols.added == 0.0);
+    x = text_right;
+
+    // Album.
+    if cols.album > 0.0 {
+        let cell = Rect::from_min_max(
+            pos2(x, rect.top()),
+            pos2(x + cols.album - 12.0, rect.bottom()),
+        );
+        let id = ids.next();
+        album_cell(ui, id, app, &row, &look, cell);
+        x += cols.album;
+    }
+    // Added by.
+    if cols.added_by > 0.0 {
+        let cell = Rect::from_min_max(
+            pos2(x, rect.top()),
+            pos2(x + cols.added_by - 12.0, rect.bottom()),
+        );
+        added_by_cell(ui, &palette, &row, cell);
+        x += cols.added_by;
+    }
+    // Date added.
+    if cols.added > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.added, row_height));
+        added_cell(ui, app, &row, cell);
+        x += cols.added;
+    }
+    // Plays.
+    if cols.plays > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.plays, row_height));
+        plays_cell(ui, app, &row, cell);
+        x += cols.plays;
+    }
+
+    // Heart.
+    if cols.heart > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.heart, row_height));
+        if row.item.is_track() {
+            let id = ids.button_in_child();
+            heart_cell(ui, app, &row, &look, cell, id);
+        }
+        x += cols.heart;
+    }
+
+    // Duration.
+    let duration_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.duration, row_height));
+    duration_cell(ui, &palette, &row, duration_rect);
+    x += cols.duration;
+
+    // More.
+    let menu_id = ids.scope.with(("row-menu", row.index));
+    if cols.more > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.more, row_height));
+        let id = ids.button_in_child();
+        more_cell(ui, app, &row, &look, cell, menu_id, id);
+    }
+
+    // Row interactions. The cell that holds the play control: the number
+    // column when there is one, the cover when there is not.
+    let control = if cols.number > 0.0 {
+        Some(cols.number)
+    } else if cols.cover > 0.0 {
+        Some(cols.cover)
+    } else {
+        None
+    }
+    .map(|width| Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(width, row_height)));
+    let pick = row_clicks(ui, app, &row, &look, &response, control);
+    crate::autoscroll::row(ui, &response);
+    (response, pick)
+}
+
+/// How a song row draws this frame: whether it plays, waits to play or
+/// cannot play, and whether the pointer or the keyboard is on it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowLook {
+    pub unavailable: bool,
+    pub is_current: bool,
+    pub pending: bool,
+    pub playing: bool,
+    pub hovered: bool,
+}
+
+/// What a song row at `rect`, sensing with `response`, shows about playback.
+pub(crate) fn row_look(
+    ui: &Ui,
+    app: &App,
+    row: &TrackRow<'_>,
+    rect: Rect,
+    response: &egui::Response,
+) -> RowLook {
     // A queue row is a position, not the song itself: the same song can
     // sit in the queue while it plays (a repeat wrapping around, a song
     // queued twice), and only the Now playing row is the playing one.
@@ -1833,10 +1893,50 @@ fn track_row_contents(
         && app
             .current_track_uri()
             .is_some_and(|uri| uri == row.item.uri());
-    let pending = played_copy && app.play_pending(row.item.uri());
-    let playing = is_current && app.believed_playing();
-    let hovered = ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus());
-    if row.picked {
+    RowLook {
+        unavailable: !app.row_playable(row.item),
+        is_current,
+        pending: played_copy && app.play_pending(row.item.uri()),
+        playing: is_current && app.believed_playing(),
+        hovered: ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus()),
+    }
+}
+
+/// Names the row for assistive technology: the song it plays.
+pub(crate) fn row_widget_info(ui: &Ui, app: &App, row: &TrackRow<'_>, response: &egui::Response) {
+    let unavailable = !app.row_playable(row.item);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled() && !unavailable,
+            row.picked,
+            row_label(app.locale, row.item),
+        )
+    });
+}
+
+/// What a screen reader calls a song row: the song it plays.
+pub(crate) fn row_label(locale: Locale, item: &PlayableItem) -> String {
+    gettext(
+        locale,
+        // Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
+        "Play {title}, {subtitle}",
+    )
+    .replace("{title}", item.name())
+    .replace("{subtitle}", &item.subtitle())
+}
+
+/// Paints a picked row's fill, and a hovered one's when `hover` asks for
+/// it (a table that paints its own hovered rows does not).
+pub(crate) fn paint_row_fill(
+    ui: &Ui,
+    palette: &Palette,
+    rect: Rect,
+    picked: bool,
+    hovered: bool,
+    hover: bool,
+) {
+    if picked {
         // Keep the existing translucent selection, using a neutral palette
         // color so selecting a song does not mark it as playing.
         ui.painter().rect_filled(
@@ -1846,179 +1946,253 @@ fn track_row_contents(
                 .secondary
                 .gamma_multiply(if hovered { 0.30 } else { 0.20 }),
         );
-    } else if hovered {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(6),
-            palette
-                .surface_hover
-                .gamma_multiply(if palette.dark { 0.7 } else { 1.0 }),
+    } else if hovered && hover {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), row_hover_fill(palette));
+    }
+}
+
+/// A hovered song row's fill.
+pub(crate) fn row_hover_fill(palette: &Palette) -> Color32 {
+    palette
+        .surface_hover
+        .gamma_multiply(if palette.dark { 0.7 } else { 1.0 })
+}
+
+/// Starts dragging the row's song, or the picked songs when the row is
+/// one of them, once the drag passes egui's threshold.
+pub(crate) fn start_row_drag(ui: &Ui, app: &App, row: &TrackRow<'_>, response: &egui::Response) {
+    if ui.is_enabled() {
+        set_row_drag(ui.ctx(), app, row, response);
+    }
+}
+
+/// Puts the row's song, or the picked songs when the row is one of them,
+/// in egui's drag and drop, once `response` starts a drag with the
+/// primary button: what a song row drags, wherever it is drawn.
+pub(crate) fn set_row_drag(
+    ctx: &egui::Context,
+    app: &App,
+    row: &TrackRow<'_>,
+    response: &egui::Response,
+) {
+    if !(row.item.is_track() && response.drag_started_by(egui::PointerButton::Primary)) {
+        return;
+    }
+    let items = dragged_items(row.item, row.picked, row.picked_songs);
+    let source_playlist = match row.context {
+        RowContext::Context {
+            editable_playlist: Some((id, _)),
+            ..
+        } => Some(id.clone()),
+        _ => None,
+    };
+    // Keep the source index for moves within an editable playlist, or
+    // within the manually queued section while it can be rewritten.
+    let from = (items.len() == 1)
+        .then(|| match row.context {
+            RowContext::Context {
+                editable_playlist: Some((id, _)),
+                ..
+            } => Some((id.clone(), row.index as u32)),
+            RowContext::Queue
+                if row.index < app.queued_rows_len() && app.queue_locally_reorderable() =>
+            {
+                Some(("queue".to_string(), row.index as u32))
+            }
+            _ => None,
+        })
+        .flatten();
+    let preview = items.first().unwrap_or(row.item);
+    egui::DragAndDrop::set_payload(
+        ctx,
+        DragTrack {
+            title: preview.name().to_string(),
+            image: app.item_image(preview, 64),
+            items,
+            from,
+            source_playlist,
+        },
+    );
+}
+
+/// The number cell: the row's number, or the play control under the
+/// pointer, the playing bars, or the spinner while it starts.
+/// `spinner` names the spinner's Ui, as `cell_child`.
+pub(crate) fn number_cell(
+    ui: &mut Ui,
+    app: &App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    cell: Rect,
+    spinner: Option<egui::Id>,
+) {
+    let palette = app.palette;
+    if look.pending {
+        let mut child = cell_child(ui, cell, spinner);
+        theme::spinner(&mut child, 16.0, palette.accent);
+    } else if look.hovered && !look.unavailable {
+        let icon = if look.playing {
+            Icon::PauseFilled
+        } else {
+            Icon::PlayFilled
+        };
+        theme::paint_icon(ui, icon, cell, 14.0, palette.text);
+    } else if look.playing {
+        theme::paint_icon(ui, Icon::AudioLines, cell, 16.0, palette.accent);
+    } else {
+        let color = if look.is_current {
+            palette.accent
+        } else {
+            palette.secondary
+        };
+        let label = row.number.unwrap_or(row.index + 1).to_string();
+        ui.painter().text(
+            cell.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            theme::regular(14.0),
+            color,
         );
     }
-    // The row highlight also shows keyboard focus. Do not add an outline
-    // when a mouse click gives the row focus for arrow-key navigation.
-    let cols = columns(width, &row);
-    let painter = ui.painter().clone();
-    let mut x = rect.left() + 8.0;
+}
 
-    // Number / play.
-    if cols.number > 0.0 {
-        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.number, row_height));
-        if pending {
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(cell)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+/// The cover cell, starting at `cell`'s left. Without a number column
+/// (`play`) the cover carries the play control: hover shows it, a click
+/// uses it, and what plays shows there.
+/// A song row's cover, in points.
+pub(crate) const COVER_SIZE: f32 = 40.0;
+
+pub(crate) fn cover_cell(
+    ui: &mut Ui,
+    app: &App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    cell: Rect,
+    play: bool,
+    spinner: Option<egui::Id>,
+) {
+    let palette = app.palette;
+    let size = if row.compact { 36.0 } else { COVER_SIZE };
+    let cover_rect = Rect::from_center_size(
+        pos2(cell.left() + size / 2.0 + 2.0, cell.center().y),
+        Vec2::splat(size),
+    );
+    paint_cover(
+        ui,
+        &palette,
+        app.item_image(row.item, app.art_px(size)).as_deref(),
+        cover_rect,
+        4.0,
+        if row.item.is_track() {
+            Icon::Music
+        } else {
+            Icon::Mic
+        },
+        Some(app.backend.art()),
+    );
+    if play {
+        let painter = ui.painter().clone();
+        let scrim = |alpha: u8| {
+            painter.rect_filled(
+                cover_rect,
+                CornerRadius::same(4),
+                Color32::from_black_alpha(alpha),
             );
-            theme::spinner(&mut child, 16.0, palette.accent);
-        } else if hovered && !unavailable {
-            let icon = if playing {
+        };
+        if look.pending {
+            scrim(140);
+            let mut child = cell_child(ui, cover_rect, spinner);
+            theme::spinner(&mut child, 16.0, Color32::WHITE);
+        } else if look.hovered && !look.unavailable {
+            scrim(140);
+            let icon = if look.playing {
                 Icon::PauseFilled
             } else {
                 Icon::PlayFilled
             };
-            theme::paint_icon(ui, icon, cell, 14.0, palette.text);
-        } else if playing {
-            theme::paint_icon(ui, Icon::AudioLines, cell, 16.0, palette.accent);
-        } else {
-            let color = if is_current {
-                palette.accent
-            } else {
-                palette.secondary
-            };
-            let label = row.number.unwrap_or(row.index + 1).to_string();
-            painter.text(
-                cell.center(),
-                egui::Align2::CENTER_CENTER,
-                label,
-                theme::regular(14.0),
-                color,
-            );
+            theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
+        } else if look.playing {
+            scrim(110);
+            theme::paint_icon(ui, Icon::AudioLines, cover_rect, 16.0, palette.accent);
         }
-        x += cols.number;
     }
-    // Cover.
-    if cols.cover > 0.0 {
-        let size = if row.compact { 36.0 } else { 40.0 };
-        let cover_rect = Rect::from_center_size(
-            pos2(x + size / 2.0 + 2.0, rect.center().y),
-            Vec2::splat(size),
-        );
-        paint_cover(
-            ui,
-            &palette,
-            app.item_image(row.item, app.art_px(size)).as_deref(),
-            cover_rect,
-            4.0,
-            if row.item.is_track() {
-                Icon::Music
-            } else {
-                Icon::Mic
-            },
-            Some(app.backend.art()),
-        );
-        // Without a number column the cover carries the play control:
-        // hover shows it, a click uses it, and what plays shows there.
-        if cols.number == 0.0 {
-            let scrim = |alpha: u8| {
-                painter.rect_filled(
-                    cover_rect,
-                    CornerRadius::same(4),
-                    Color32::from_black_alpha(alpha),
-                );
-            };
-            if pending {
-                scrim(140);
-                let mut child = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(cover_rect)
-                        .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-                );
-                theme::spinner(&mut child, 16.0, Color32::WHITE);
-            } else if hovered && !unavailable {
-                scrim(140);
-                let icon = if playing {
-                    Icon::PauseFilled
-                } else {
-                    Icon::PlayFilled
-                };
-                theme::paint_icon(ui, icon, cover_rect, 16.0, Color32::WHITE);
-            } else if playing {
-                scrim(110);
-                theme::paint_icon(ui, Icon::AudioLines, cover_rect, 16.0, palette.accent);
-            }
-        }
-        x += cols.cover;
-    }
-    let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
-    let text_right =
-        rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
-    let title_rect = Rect::from_min_max(
-        pos2(x, rect.top()),
-        pos2((text_right - 12.0).max(x), rect.bottom()),
-    );
+}
 
-    // Title and artists.
-    let title_color = if unavailable {
+/// The date a song was added, after its artists, where the list has no
+/// column for it.
+fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &str) {
+    line.text(
+        "•",
+        theme::regular(12.0),
+        palette.secondary.gamma_multiply(0.6),
+    );
+    let now = jiff::Timestamp::now();
+    let label = util::format_relative_date(locale, added, now);
+    line.text(&label, theme::regular(12.0), palette.secondary);
+    if util::is_relative_date(added, now) {
+        line.ui()
+            .ctx()
+            .request_repaint_after(std::time::Duration::from_secs(1));
+    }
+}
+
+/// The title cell: the song's name over its artists (one line in a thin
+/// row), and the date it was added when `added` says the list has no
+/// column for it. It draws into `ui` itself, its lines laid out where the
+/// child Uis it once made put them (`Line`): a child per line cost more
+/// than the text in it.
+pub(crate) fn title_cell(
+    ui: &mut Ui,
+    id: egui::Id,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    title_rect: Rect,
+    added: bool,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let row_height = title_rect.height();
+    let title_color = if look.unavailable {
         palette.dim
-    } else if is_current {
+    } else if look.is_current {
         palette.accent
     } else {
         palette.text
     };
-    let subtitle_color = if hovered {
+    let subtitle_color = if look.hovered {
         palette.text
     } else {
         palette.secondary
     };
+    let added = row
+        .added_at
+        .filter(|a| added && !a.starts_with("1970-01-01"));
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(title_rect.intersect(clip));
     if row.thin {
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(title_rect)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        child.set_clip_rect(title_rect.intersect(ui.clip_rect()));
-        child.spacing_mut().item_spacing = vec2(6.0, 0.0);
-        theme::text(
-            &mut child,
-            row.item.name(),
-            theme::medium(14.0),
-            title_color,
-        );
+        let mut line = Line::new(ui, id, title_rect, 6.0);
+        line.text(row.item.name(), theme::medium(14.0), title_color);
         match row.item {
             PlayableItem::Track(track) => {
                 if track.explicit {
-                    explicit_badge(&mut child, &palette);
+                    explicit_badge(&mut line, &palette);
                 }
-                theme::text(
-                    &mut child,
+                line.text(
                     "•",
                     theme::regular(12.0),
                     palette.secondary.gamma_multiply(0.6),
                 );
                 artist_links(
-                    &mut child,
+                    &mut line,
                     app,
                     &track.artists,
                     theme::regular(13.0),
                     subtitle_color,
                 );
-                if let Some(added) = row.added_at.filter(|a| !a.starts_with("1970-01-01"))
-                    && cols.added == 0.0
-                {
-                    let now = jiff::Timestamp::now();
-                    let label = util::format_relative_date(app.locale, added, now);
-                    theme::text(
-                        &mut child,
-                        "•",
-                        theme::regular(12.0),
-                        palette.secondary.gamma_multiply(0.6),
-                    );
-                    theme::text(&mut child, &label, theme::regular(12.0), palette.secondary);
-                    if util::is_relative_date(added, now) {
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_secs(1));
-                    }
+                if let Some(added) = added {
+                    inline_added(&mut line, &palette, locale, added);
                 }
             }
             PlayableItem::Episode(episode) => {
@@ -2028,302 +2202,383 @@ fn track_row_contents(
                     .map(|show| show.name.clone())
                     .unwrap_or_default();
                 if !subtitle.is_empty() {
-                    theme::text(
-                        &mut child,
+                    line.text(
                         "•",
                         theme::regular(12.0),
                         palette.secondary.gamma_multiply(0.6),
                     );
                     let show_id = episode.show.as_ref().map(|show| show.id.clone());
-                    let response =
-                        theme::link(&mut child, subtitle, theme::regular(13.0), subtitle_color);
+                    let response = line.link(&subtitle, theme::regular(13.0), subtitle_color);
                     if response.clicked()
                         && let Some(id) = show_id
                     {
                         app.actions.push(Action::Open(Page::Show(id)));
                     }
                 }
-                if let Some(added) = row.added_at.filter(|a| !a.starts_with("1970-01-01"))
-                    && cols.added == 0.0
-                {
-                    theme::text(
-                        &mut child,
-                        "•",
-                        theme::regular(12.0),
-                        palette.secondary.gamma_multiply(0.6),
-                    );
-                    let now = jiff::Timestamp::now();
-                    let label = util::format_relative_date(app.locale, added, now);
-                    theme::text(&mut child, &label, theme::regular(12.0), palette.secondary);
-                    if util::is_relative_date(added, now) {
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_secs(1));
-                    }
+                if let Some(added) = added {
+                    inline_added(&mut line, &palette, locale, added);
                 }
             }
         }
     } else {
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(title_rect)
-                .layout(Layout::top_down(Align::LEFT)),
-        );
-        child.set_clip_rect(title_rect.intersect(ui.clip_rect()));
-        child.spacing_mut().item_spacing = vec2(6.0, 1.0);
-        child.spacing_mut().interact_size.y = 16.0;
+        // A column, top down from `title_rect`'s top and its padding, of two
+        // `ui.horizontal` lines one point apart, each at least 16 points tall.
+        let width = title_rect.width();
         let vertical_pad = ((row_height - 37.0) / 2.0).max(4.0);
-        child.add_space(vertical_pad);
-        child.horizontal(|ui| {
-            ui.set_max_width(title_rect.width());
-            theme::text(ui, row.item.name(), theme::medium(14.5), title_color);
-        });
-        child.horizontal(|ui| {
-            ui.set_max_width(title_rect.width());
-            match row.item {
-                PlayableItem::Track(track) => {
-                    if track.explicit {
-                        explicit_badge(ui, &palette);
-                    }
-                    artist_links(
-                        ui,
-                        app,
-                        &track.artists,
-                        theme::regular(12.5),
-                        subtitle_color,
-                    );
-                    if let Some(added) = row.added_at.filter(|a| !a.starts_with("1970-01-01"))
-                        && cols.added == 0.0
-                    {
-                        theme::text(
-                            ui,
-                            "•",
-                            theme::regular(12.0),
-                            palette.secondary.gamma_multiply(0.6),
-                        );
-                        let now = jiff::Timestamp::now();
-                        let label = util::format_relative_date(app.locale, added, now);
-                        theme::text(ui, &label, theme::regular(12.0), palette.secondary);
-                        if util::is_relative_date(added, now) {
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_secs(1));
-                        }
-                    }
+        let line_rect = |top: f32| {
+            let column = Rect::from_min_max(
+                pos2(title_rect.left(), top),
+                pos2(title_rect.right(), title_rect.bottom().max(top)),
+            );
+            let size = vec2(column.round_ui().width(), 16.0);
+            let frame = egui::Align2::LEFT_TOP
+                .align_size_within_rect(size, column)
+                .round_ui();
+            egui::Align2::LEFT_TOP
+                .align_size_within_rect(size, frame)
+                .round_ui()
+        };
+        let top = title_rect.top() + vertical_pad.round_ui();
+        let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
+        line.set_max_width(width);
+        line.text(row.item.name(), theme::medium(14.5), title_color);
+        let top = line.bottom() + 1.0;
+        let mut line = Line::new(ui, id.with(1), line_rect(top), 6.0);
+        line.set_max_width(width);
+        match row.item {
+            PlayableItem::Track(track) => {
+                if track.explicit {
+                    explicit_badge(&mut line, &palette);
                 }
-                PlayableItem::Episode(episode) => {
-                    let subtitle = episode
-                        .show
-                        .as_ref()
-                        .map(|show| show.name.clone())
-                        .unwrap_or_default();
-                    let show_id = episode.show.as_ref().map(|show| show.id.clone());
-                    let response = theme::link(ui, subtitle, theme::regular(12.5), subtitle_color);
-                    if response.clicked()
-                        && let Some(id) = show_id
-                    {
-                        app.actions.push(Action::Open(Page::Show(id)));
-                    }
-                    if let Some(added) = row.added_at.filter(|a| !a.starts_with("1970-01-01"))
-                        && cols.added == 0.0
-                    {
-                        theme::text(
-                            ui,
-                            "•",
-                            theme::regular(12.0),
-                            palette.secondary.gamma_multiply(0.6),
-                        );
-                        let now = jiff::Timestamp::now();
-                        let label = util::format_relative_date(app.locale, added, now);
-                        theme::text(ui, &label, theme::regular(12.0), palette.secondary);
-                        if util::is_relative_date(added, now) {
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_secs(1));
-                        }
-                    }
+                artist_links(
+                    &mut line,
+                    app,
+                    &track.artists,
+                    theme::regular(12.5),
+                    subtitle_color,
+                );
+                if let Some(added) = added {
+                    inline_added(&mut line, &palette, locale, added);
                 }
             }
-        });
+            PlayableItem::Episode(episode) => {
+                let subtitle = episode
+                    .show
+                    .as_ref()
+                    .map(|show| show.name.clone())
+                    .unwrap_or_default();
+                let show_id = episode.show.as_ref().map(|show| show.id.clone());
+                let response = line.link(&subtitle, theme::regular(12.5), subtitle_color);
+                if response.clicked()
+                    && let Some(id) = show_id
+                {
+                    app.actions.push(Action::Open(Page::Show(id)));
+                }
+                if let Some(added) = added {
+                    inline_added(&mut line, &palette, locale, added);
+                }
+            }
+        }
     }
-    x = text_right;
+    ui.set_clip_rect(clip);
+}
 
-    // Album.
-    if cols.album > 0.0 {
-        if let PlayableItem::Track(track) = row.item
-            && let Some(album) = &track.album
-        {
-            let album_rect = Rect::from_min_max(
-                pos2(x, rect.top()),
-                pos2(x + cols.album - 12.0, rect.bottom()),
-            );
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(album_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            child.set_clip_rect(album_rect.intersect(ui.clip_rect()));
-            let response = theme::link(
-                &mut child,
-                album.name.clone(),
-                theme::regular(13.0),
-                subtitle_color,
-            );
-            if response.clicked() && !album.id.is_empty() {
-                app.actions
-                    .push(Action::Open(Page::Album(album.id.clone())));
-            }
-        }
-        x += cols.album;
-    }
-    // Added by.
-    if cols.added_by > 0.0 {
-        if let Some(adder) = row.added_by {
-            let cell = Rect::from_min_max(
-                pos2(x, rect.top()),
-                pos2(x + cols.added_by - 12.0, rect.bottom()),
-            );
-            let clipped = painter.with_clip_rect(cell.intersect(ui.clip_rect()));
-            crate::bidi::paint_line(
-                &clipped,
-                cell.left(),
-                cell.right(),
-                cell.center().y,
-                adder,
-                theme::regular(13.0),
-                palette.secondary,
-            );
-        }
-        x += cols.added_by;
-    }
-    // Date added.
-    if cols.added > 0.0 {
-        // Spotify stamps the epoch on dates it never recorded; an empty
-        // cell is truer than January 1970.
-        if let Some(added) = row
-            .added_at
-            .filter(|added| !added.starts_with("1970-01-01"))
-        {
-            let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.added, row_height));
-            let now = jiff::Timestamp::now();
-            let label = util::format_relative_date(app.locale, added, now);
-            painter.text(
-                pos2(cell.left(), cell.center().y),
-                egui::Align2::LEFT_CENTER,
-                &label,
-                theme::regular(13.0),
-                palette.secondary,
-            );
-            // Relative labels cross a boundary while the table is idle, so
-            // keep the visible value in step with the clock.
-            if util::is_relative_date(added, now) {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs(1));
-            }
-        }
-        x += cols.added;
-    }
-    // Plays.
-    if cols.plays > 0.0 {
-        if let Some(plays) = app.play_counts.get(row.item.uri()) {
-            let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.plays, row_height));
-            painter.text(
-                pos2(cell.left(), cell.center().y),
-                egui::Align2::LEFT_CENTER,
-                util::format_count(*plays),
-                theme::regular(13.0),
-                palette.secondary,
-            );
-        }
-        x += cols.plays;
-    }
+/// The album cell: a link to the song's album, drawn into `ui` itself
+/// where a left-to-right child over `album_rect` would put it (`Line`).
+pub(crate) fn album_cell(
+    ui: &mut Ui,
+    id: egui::Id,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    album_rect: Rect,
+) {
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(album_rect.intersect(clip));
+    let spacing = ui.spacing().item_spacing.x;
+    album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    ui.set_clip_rect(clip);
+}
 
-    // Heart.
-    if cols.heart > 0.0 {
-        let saved = app.is_saved(row.item.uri());
-        let heart_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.heart, row_height));
-        if row.item.is_track() {
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(heart_rect)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            if !hovered
-                && saved != Some(true)
-                && !child.memory(|memory| memory.has_focus(child.next_auto_id()))
-            {
-                child.set_opacity(0.0);
-            }
-            // A liked heart stays green under the pointer.
-            let (icon, color, hover) = if saved == Some(true) {
-                (Icon::HeartFilled, palette.accent, palette.accent_hover)
-            } else {
-                (Icon::Heart, palette.secondary, palette.text)
-            };
-            let tooltip = if saved == Some(true) {
-                gettext(app.locale, "Remove from Liked Songs")
-            } else {
-                gettext(app.locale, "Save to Liked Songs")
-            };
-            if theme::icon_button(&mut child, icon, 16.0, color, hover, &tooltip).clicked() {
-                app.actions
-                    .push(Action::ToggleSaved(row.item.uri().to_string()));
-            }
-        }
-        x += cols.heart;
+/// The link to the song's album, where `ui` puts it.
+fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowLook) {
+    let PlayableItem::Track(track) = row.item else {
+        return;
+    };
+    let Some(album) = &track.album else {
+        return;
+    };
+    let palette = app.palette;
+    let subtitle_color = if look.hovered {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    let response = ui.link(&album.name, theme::regular(13.0), subtitle_color);
+    if response.clicked() && !album.id.is_empty() {
+        app.actions
+            .push(Action::Open(Page::Album(album.id.clone())));
     }
+}
 
-    // Duration.
-    let duration_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.duration, row_height));
-    painter.text(
-        pos2(duration_rect.right() - 6.0, duration_rect.center().y),
+/// The cell naming who added the song.
+pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
+    if let Some(adder) = row.added_by {
+        let clipped = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
+        crate::bidi::paint_line(
+            &clipped,
+            cell.left(),
+            cell.right(),
+            cell.center().y,
+            adder,
+            theme::regular(13.0),
+            palette.secondary,
+        );
+    }
+}
+
+/// The date-added cell.
+pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
+    // Spotify stamps the epoch on dates it never recorded; an empty
+    // cell is truer than January 1970.
+    if let Some(added) = row
+        .added_at
+        .filter(|added| !added.starts_with("1970-01-01"))
+    {
+        let now = jiff::Timestamp::now();
+        let label = util::format_relative_date(app.locale, added, now);
+        ui.painter().text(
+            pos2(cell.left(), cell.center().y),
+            egui::Align2::LEFT_CENTER,
+            &label,
+            theme::regular(13.0),
+            app.palette.secondary,
+        );
+        // Relative labels cross a boundary while the table is idle, so
+        // keep the visible value in step with the clock.
+        if util::is_relative_date(added, now) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+/// The play-count cell.
+pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
+    if let Some(plays) = app.play_counts.get(row.item.uri()) {
+        ui.painter().text(
+            pos2(cell.left(), cell.center().y),
+            egui::Align2::LEFT_CENTER,
+            util::format_count(*plays),
+            theme::regular(13.0),
+            app.palette.secondary,
+        );
+    }
+}
+
+/// The Like button, shown on a hovered or liked row, in its cell,
+/// `heart_rect`: sensed as `id` over the whole cell and drawn in its
+/// middle, as a centred child Ui over the cell once held it.
+pub(crate) fn heart_cell(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    heart_rect: Rect,
+    id: egui::Id,
+) {
+    if !row.item.is_track() {
+        return;
+    }
+    let saved = app.is_saved(row.item.uri());
+    let hidden = heart_hidden(ui, look, saved, id);
+    let (icon, color, hover, tooltip) = heart_look(app, saved);
+    if theme::icon_button_in_cell(
+        ui, id, heart_rect, icon, 16.0, color, hover, hidden, &tooltip,
+    )
+    .clicked()
+    {
+        app.actions
+            .push(Action::ToggleSaved(row.item.uri().to_string()));
+    }
+}
+
+/// The Like button centred in `rect`, sensed as `id`, for a painted table
+/// cell: no Ui of its own, so a row moved aside for a drop only moves
+/// `rect`.
+pub(crate) fn heart_button_at(
+    ui: &Ui,
+    id: egui::Id,
+    rect: Rect,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+) {
+    if !row.item.is_track() {
+        return;
+    }
+    let saved = app.is_saved(row.item.uri());
+    let hidden = heart_hidden(ui, look, saved, id);
+    let (icon, color, hover, tooltip) = heart_look(app, saved);
+    if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip).clicked() {
+        app.actions
+            .push(Action::ToggleSaved(row.item.uri().to_string()));
+    }
+}
+
+/// A song row button's name, `msgid` in `locale`, looked up once per
+/// language: every row names its Like and More buttons every frame. A
+/// change of language starts the names over.
+fn row_button_name(locale: Locale, msgid: &'static str) -> std::rc::Rc<str> {
+    type Names = (Option<Locale>, Vec<(&'static str, std::rc::Rc<str>)>);
+    thread_local! {
+        static NAMES: std::cell::RefCell<Names> = const { std::cell::RefCell::new((None, Vec::new())) };
+    }
+    NAMES.with_borrow_mut(|(of, names)| {
+        if *of != Some(locale) {
+            *of = Some(locale);
+            names.clear();
+        }
+        if let Some((_, name)) = names.iter().find(|(id, _)| *id == msgid) {
+            return name.clone();
+        }
+        let name: std::rc::Rc<str> = gettext(locale, msgid).into();
+        names.push((msgid, name.clone()));
+        name
+    })
+}
+
+/// Whether the Like button `id` hides: off hover, unliked and without
+/// the focus.
+fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> bool {
+    !look.hovered && saved != Some(true) && !ui.memory(|memory| memory.has_focus(id))
+}
+
+/// The Like button's icon, colour, hover colour and name.
+fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+    let palette = app.palette;
+    // A liked heart stays green under the pointer.
+    if saved == Some(true) {
+        (
+            Icon::HeartFilled,
+            palette.accent,
+            palette.accent_hover,
+            row_button_name(app.locale, "Remove from Liked Songs"),
+        )
+    } else {
+        (
+            Icon::Heart,
+            palette.secondary,
+            palette.text,
+            row_button_name(app.locale, "Save to Liked Songs"),
+        )
+    }
+}
+
+/// The duration cell, right-aligned.
+pub(crate) fn duration_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
+    ui.painter().text(
+        pos2(cell.right() - 6.0, cell.center().y),
         egui::Align2::RIGHT_CENTER,
         util::format_duration_ms(row.item.duration_ms()),
         theme::regular(13.0),
         palette.secondary,
     );
-    x += cols.duration;
+}
 
-    // More.
-    // The row's menu stays alive while it is open: when the button existed
-    // only on a hovered row, the pointer's trip to the menu could leave
-    // the row and close it before anything was clicked.
-    let menu_id = ui.id().with(("row-menu", row.index));
-    if cols.more > 0.0 {
-        let more_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.more, row_height));
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(more_rect)
-                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-        );
-        if !hovered
-            && !egui::Popup::is_id_open(ui.ctx(), menu_id)
-            && !child.memory(|memory| memory.has_focus(child.next_auto_id()))
-        {
-            child.set_opacity(0.0);
-        }
-        let more = theme::icon_button(
-            &mut child,
-            Icon::Ellipsis,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext(app.locale, "More"),
-        );
-        egui::Popup::menu(&more)
-            .id(menu_id)
-            .frame(menu_frame(&palette))
-            .show(|ui| {
-                item_menu_at(
-                    ui,
-                    app,
-                    row.item,
-                    Some(row.context),
-                    Some(row.index),
-                    row.position,
-                )
-            });
-    }
+/// The More button and its menu, `menu_id`, in its cell, `more_rect`:
+/// sensed as `id` over the whole cell and drawn in its middle, as a
+/// centred child Ui over the cell once held it.
+pub(crate) fn more_cell(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    more_rect: Rect,
+    menu_id: egui::Id,
+    id: egui::Id,
+) {
+    let hidden = more_hidden(ui, look, menu_id, id);
+    let palette = app.palette;
+    let more = theme::icon_button_in_cell(
+        ui,
+        id,
+        more_rect,
+        Icon::Ellipsis,
+        18.0,
+        palette.secondary,
+        palette.text,
+        hidden,
+        &row_button_name(app.locale, "More"),
+    );
+    more_menu(&more, app, row, menu_id);
+}
 
-    // Row interactions.
+/// The More button centred in `rect`, sensed as `id`, and its menu,
+/// `menu_id`, for a painted table cell.
+pub(crate) fn more_button_at(
+    ui: &Ui,
+    id: egui::Id,
+    rect: Rect,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    menu_id: egui::Id,
+) {
+    let hidden = more_hidden(ui, look, menu_id, id);
+    let palette = app.palette;
+    let more = theme::icon_button_at(
+        ui,
+        id,
+        rect,
+        Icon::Ellipsis,
+        18.0,
+        palette.secondary,
+        palette.text,
+        hidden,
+        &row_button_name(app.locale, "More"),
+    );
+    more_menu(&more, app, row, menu_id);
+}
+
+/// Whether the More button `id` hides: off hover, its menu shut, without
+/// the focus. The row's menu stays alive while it is open: when the
+/// button existed only on a hovered row, the pointer's trip to the menu
+/// could leave the row and close it before anything was clicked.
+fn more_hidden(ui: &Ui, look: &RowLook, menu_id: egui::Id, id: egui::Id) -> bool {
+    !look.hovered
+        && !egui::Popup::is_id_open(ui.ctx(), menu_id)
+        && !ui.memory(|memory| memory.has_focus(id))
+}
+
+/// The row's menu, `menu_id`, on its More button.
+fn more_menu(more: &egui::Response, app: &mut App, row: &TrackRow<'_>, menu_id: egui::Id) {
+    fastframe_ui::Menu::new().id(menu_id).show(more, |ui| {
+        item_menu_at(
+            ui,
+            app,
+            row.item,
+            Some(row.context),
+            Some(row.index),
+            row.position,
+        )
+    });
+}
+
+/// What a click on the row did: a double click (or the keyboard) plays
+/// it, a click on its play `control` plays or pauses it, and a click on
+/// its body picks it, as the returned pick says. Also opens the row's
+/// context menu.
+pub(crate) fn row_clicks(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    response: &egui::Response,
+    control: Option<Rect>,
+) -> Option<RowPick> {
     let mut pick = None;
+    let unavailable = look.unavailable;
     let accessible_click = response.clicked() && response.interact_pointer_pos().is_none();
     if ui.is_enabled() && (response.double_clicked() || accessible_click) && !unavailable {
         app.actions.push(Action::PlayFromRow {
@@ -2332,23 +2587,13 @@ fn track_row_contents(
             index: row.index as u32,
         });
     } else if ui.is_enabled() && response.clicked() {
-        // The cell that holds the play control: the number column when
-        // there is one, the cover when there is not.
-        let control = if cols.number > 0.0 {
-            Some(vec2(cols.number, row_height))
-        } else if cols.cover > 0.0 {
-            Some(vec2(cols.cover, row_height))
-        } else {
-            None
-        };
-        let on_control = control.is_some_and(|size| {
-            let control_rect = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), size);
+        let on_control = control.is_some_and(|control_rect| {
             response
                 .interact_pointer_pos()
                 .is_some_and(|pos| control_rect.contains(pos))
         });
         if on_control && !unavailable {
-            if is_current {
+            if look.is_current {
                 app.actions.push(Action::TogglePlay);
             } else {
                 app.actions.push(Action::PlayFromRow {
@@ -2370,41 +2615,38 @@ fn track_row_contents(
             });
         }
     }
-    egui::Popup::context_menu(&response)
-        .frame(menu_frame(&palette))
-        .show(|ui| {
-            // Right-clicking one of several picked rows acts on all of
-            // them; on anything else it is the ordinary single-song menu,
-            // including a picked row that is the only one picked.
-            if row.picked && row.picked_songs.len() > 1 {
-                // Every picked row shares this table's context, so one
-                // editable playlist covers the whole selection, including
-                // a sorted or filtered view where removal stays URI-based.
-                let editable = match row.context {
-                    RowContext::Context {
-                        editable_playlist: Some(playlist),
-                        ..
-                    }
-                    | RowContext::View {
-                        editable_playlist: Some(playlist),
-                        ..
-                    } => Some(playlist),
-                    _ => None,
-                };
-                picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
-            } else {
-                item_menu_at(
-                    ui,
-                    app,
-                    row.item,
-                    Some(row.context),
-                    Some(row.index),
-                    row.position,
-                );
-            }
-        });
-    crate::autoscroll::row(ui, &response);
-    (response, pick)
+    fastframe_ui::Menu::new().show_context(response, |ui| {
+        // Right-clicking one of several picked rows acts on all of
+        // them; on anything else it is the ordinary single-song menu,
+        // including a picked row that is the only one picked.
+        if row.picked && row.picked_songs.len() > 1 {
+            // Every picked row shares this table's context, so one
+            // editable playlist covers the whole selection, including
+            // a sorted or filtered view where removal stays URI-based.
+            let editable = match row.context {
+                RowContext::Context {
+                    editable_playlist: Some(playlist),
+                    ..
+                }
+                | RowContext::View {
+                    editable_playlist: Some(playlist),
+                    ..
+                } => Some(playlist),
+                _ => None,
+            };
+            picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
+        } else {
+            item_menu_at(
+                ui,
+                app,
+                row.item,
+                Some(row.context),
+                Some(row.index),
+                row.position,
+            );
+        }
+    });
+    pick
 }
 
 /// Scroll the enclosing list while a held drag approaches its visible edges.
@@ -2485,7 +2727,7 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
     let Some(pos) = ctx.pointer_latest_pos() else {
         return;
     };
-    egui::Area::new(egui::Id::new("drag-ghost"))
+    egui::Area::new(egui::Id::unique("drag-ghost"))
         .order(egui::Order::Tooltip)
         .interactable(false)
         .fixed_pos(pos + vec2(16.0, 6.0))
@@ -2521,277 +2763,17 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
         });
 }
 
-pub fn explicit_badge(ui: &mut Ui, palette: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(2), palette.secondary);
-    ui.painter().text(
+pub(crate) fn explicit_badge(line: &mut Line<'_>, palette: &Palette) {
+    let rect = line.square(15.0);
+    let painter = line.ui().painter();
+    painter.rect_filled(rect, CornerRadius::same(2), palette.secondary);
+    painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "E",
         theme::bold(9.5),
         palette.window,
     );
-}
-
-/// The header row above a track table.
-/// The column headings above a track table. Answers with the heading that
-/// was clicked, so the table can sort by it.
-// The column switches and the language are independent inputs of one
-// drawing call; a struct would exist only to carry them here.
-#[expect(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
-pub fn table_header(
-    ui: &mut Ui,
-    palette: &Palette,
-    locale: Locale,
-    show_album: bool,
-    show_added: bool,
-    show_added_by: bool,
-    show_plays: bool,
-    show_cover: bool,
-    sort: Option<crate::model::TableSort>,
-) -> Option<crate::model::SortColumn> {
-    use crate::model::SortColumn;
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    let font = theme::regular(12.0);
-    let color = palette.secondary;
-    let mut clicked = None;
-    let mut heading = |ui: &mut Ui, x: f32, text: &str, column: SortColumn| {
-        let active = sort.filter(|sort| sort.column == column);
-        let galley =
-            ui.painter()
-                .layout_no_wrap(text.to_string(), font.clone(), egui::Color32::PLACEHOLDER);
-        let size = galley.size();
-        let arrow_room = if active.is_some() { 13.0 } else { 0.0 };
-        let top_left = pos2(x, rect.center().y - size.y / 2.0);
-        let head =
-            Rect::from_min_size(top_left, size + vec2(arrow_room, 0.0)).expand2(vec2(4.0, 8.0));
-        let response = ui.interact(head, ui.id().with(("table-header", text)), Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                ui.is_enabled(),
-                gettext(
-                    locale,
-                    // Translators: {column} is a column heading of a song list, such as Title.
-                    "Sort by {column}",
-                )
-                .replace("{column}", text),
-            )
-        });
-        theme::focus_ring(ui, &response);
-        let color = if active.is_some() {
-            palette.accent
-        } else if response.hovered() {
-            palette.text
-        } else {
-            color
-        };
-        ui.painter().galley(top_left, galley, color);
-        if let Some(sort) = active {
-            // Drawn, not typed: an arrow glyph relies on the loaded fonts
-            // and rendered as a hollow box on some machines.
-            let center = pos2(top_left.x + size.x + 8.0, rect.center().y);
-            let (wing, tip) = if sort.ascending {
-                (2.8, -3.2)
-            } else {
-                (-2.8, 3.2)
-            };
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    center + vec2(-4.0, wing),
-                    center + vec2(4.0, wing),
-                    center + vec2(0.0, tip),
-                ],
-                color,
-                egui::Stroke::NONE,
-            ));
-        }
-        if response.clicked() {
-            clicked = Some(column);
-        }
-    };
-    let mut number_clicked = false;
-    let mut x = rect.left() + 8.0;
-    {
-        let number = Rect::from_center_size(pos2(x + 22.0, rect.center().y), vec2(30.0, 22.0));
-        // With no sort chosen the list already plays its own order, and
-        // the # says so: lit, arrow pointing down the list.
-        let natural = sort.is_none();
-        let active = sort.filter(|sort| sort.column == SortColumn::Index);
-        let response = ui.interact(number, ui.id().with("table-header-number"), Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                ui.is_enabled(),
-                gettext(locale, "Sort by playlist order"),
-            )
-        });
-        theme::focus_ring(ui, &response);
-        let number_color = if natural || active.is_some() {
-            palette.accent
-        } else if response.hovered() {
-            palette.text
-        } else {
-            color
-        };
-        ui.painter().text(
-            number.center(),
-            egui::Align2::CENTER_CENTER,
-            "#",
-            font.clone(),
-            number_color,
-        );
-        if let Some(ascending) = active
-            .map(|sort| sort.ascending)
-            .or(natural.then_some(true))
-        {
-            let center = pos2(number.center().x + 12.0, rect.center().y);
-            let (wing, tip) = if ascending { (2.8, -3.2) } else { (-2.8, 3.2) };
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    center + vec2(-4.0, wing),
-                    center + vec2(4.0, wing),
-                    center + vec2(0.0, tip),
-                ],
-                number_color,
-                egui::Stroke::NONE,
-            ));
-        }
-        if response
-            .on_hover_text(gettext(locale, "Original order, reversed"))
-            .clicked()
-        {
-            number_clicked = true;
-        }
-    }
-    x += 44.0;
-    if show_cover {
-        x += 52.0;
-    }
-    heading(
-        ui,
-        x,
-        &pgettext(locale, "column heading", "TITLE"),
-        SortColumn::Title,
-    );
-    let medium = width > 560.0;
-    let wide = width > 760.0;
-    let album_width = if show_album && medium {
-        (width * 0.28).clamp(140.0, 360.0)
-    } else {
-        0.0
-    };
-    let added_width = if show_added && wide { 120.0 } else { 0.0 };
-    let extra_wide = width > 920.0;
-    let added_by_width = if show_added_by && extra_wide {
-        130.0
-    } else {
-        0.0
-    };
-    let plays_width = if show_plays && plays_fit(width) {
-        PLAYS_WIDTH
-    } else {
-        0.0
-    };
-    let right_fixed = 36.0 + 56.0 + 36.0 + 8.0;
-    let mut cx =
-        rect.right() - right_fixed - plays_width - added_width - added_by_width - album_width;
-    if album_width > 0.0 {
-        heading(
-            ui,
-            cx,
-            &pgettext(locale, "column heading", "ALBUM"),
-            SortColumn::Album,
-        );
-        cx += album_width;
-    }
-    if added_by_width > 0.0 {
-        heading(
-            ui,
-            cx,
-            &pgettext(locale, "column heading", "ADDED BY"),
-            SortColumn::AddedBy,
-        );
-        cx += added_by_width;
-    }
-    if added_width > 0.0 {
-        heading(
-            ui,
-            cx,
-            &pgettext(locale, "column heading", "DATE ADDED"),
-            SortColumn::Added,
-        );
-        cx += added_width;
-    }
-    if plays_width > 0.0 {
-        heading(
-            ui,
-            cx,
-            &pgettext(locale, "column heading", "PLAYS"),
-            SortColumn::Plays,
-        );
-    }
-    if number_clicked {
-        clicked = Some(SortColumn::Index);
-    }
-    let clock = Rect::from_center_size(
-        pos2(rect.right() - 36.0 - 56.0 / 2.0 - 6.0, rect.center().y),
-        Vec2::splat(15.0),
-    );
-    let duration_active = sort.is_some_and(|sort| sort.column == SortColumn::Duration);
-    let response = ui.interact(
-        clock.expand(8.0),
-        ui.id().with("table-header-duration"),
-        Sense::click(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            gettext(locale, "Sort by duration"),
-        )
-    });
-    theme::focus_ring(ui, &response);
-    let clock_color = if duration_active {
-        palette.accent
-    } else if response.hovered() {
-        palette.text
-    } else {
-        color
-    };
-    Icon::Clock.image(clock_color, 15.0).paint_at(ui, clock);
-    if let Some(sort) = sort.filter(|sort| sort.column == SortColumn::Duration) {
-        let center = pos2(clock.right() + 9.0, rect.center().y);
-        let (wing, tip) = if sort.ascending {
-            (2.8, -3.2)
-        } else {
-            (-2.8, 3.2)
-        };
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                center + vec2(-4.0, wing),
-                center + vec2(4.0, wing),
-                center + vec2(0.0, tip),
-            ],
-            clock_color,
-            egui::Stroke::NONE,
-        ));
-    }
-    if response
-        .on_hover_text(gettext(locale, "Sort by duration"))
-        .clicked()
-    {
-        clicked = Some(SortColumn::Duration);
-    }
-    ui.painter().hline(
-        rect.x_range().shrink(8.0),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, palette.outline),
-    );
-    ui.add_space(6.0);
-    clicked
 }
 
 /// Lays out text limited to `max_rows` lines, ending with an ellipsis.
@@ -2908,7 +2890,7 @@ pub fn card(
     let (rect, response) = ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             format!("{title}, {subtitle}"),
         )
@@ -3039,7 +3021,8 @@ fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
     crate::autoscroll::show(
         ui,
-        egui::ScrollArea::horizontal().id_salt(id),
+        id,
+        egui::ScrollArea::horizontal(),
         egui::Vec2b::new(true, false),
         |ui| {
             ui.horizontal(|ui| {
@@ -3084,7 +3067,7 @@ pub fn skeleton_rows(ui: &mut Ui, palette: &Palette, locale: Locale, count: usiz
         Sense::hover(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, gettext(locale, "Loading…"))
+        egui::WidgetInfo::labeled(egui::Role::Label, true, gettext(locale, "Loading…"))
     });
     if !ui.is_rect_visible(rect) {
         return;
@@ -3155,11 +3138,7 @@ fn skeleton_cards_sized(
         let (rect, response) = ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::hover());
         if index == 0 {
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Label,
-                    true,
-                    gettext(locale, "Loading…"),
-                )
+                egui::WidgetInfo::labeled(egui::Role::Label, true, gettext(locale, "Loading…"))
             });
         }
         if !ui.is_rect_visible(rect) {
@@ -3230,15 +3209,15 @@ pub fn error_row(ui: &mut Ui, app: &mut App, message: &str, retry: Option<Page>)
     });
 }
 
+/// Where a page has nothing to show: fastframe-ui's empty state.
 pub fn empty_state(ui: &mut Ui, palette: &Palette, icon: Icon, title: &str, body: &str) {
     ui.add_space(48.0);
-    ui.vertical_centered(|ui| {
-        theme::icon(ui, icon, 40.0, palette.dim);
-        ui.add_space(8.0);
-        theme::text(ui, title, theme::semibold(16.0), palette.text);
-        ui.add_space(2.0);
-        theme::text(ui, body, theme::regular(13.5), palette.secondary);
-    });
+    ui.add(
+        fastframe_ui::Empty::new()
+            .icon(icon.image(palette.dim, 40.0))
+            .title(title)
+            .description(body),
+    );
 }
 
 pub enum SliderEvent {
@@ -3248,40 +3227,8 @@ pub enum SliderEvent {
 }
 
 /// Whole notches the wheel turned over `response` since last asked, up
-/// being positive. A mouse's detent is one event, however many lines the
-/// system multiplies it into (Windows says three by default, #103); a
-/// free-spinning wheel's fractional lines and a trackpad's points add up
-/// to the same steps, fifty points to a notch.
-pub fn wheel_notches(ui: &Ui, response: &egui::Response) -> i32 {
-    const NOTCH: f32 = 50.0;
-    if !response.hovered() {
-        return 0;
-    }
-    let (lines, points) = ui.input(|input| {
-        let mut lines = 0.0f32;
-        let mut points = 0.0f32;
-        for event in &input.events {
-            if let egui::Event::MouseWheel { unit, delta, .. } = event {
-                match unit {
-                    egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
-                        lines += if delta.y.abs() >= 1.0 {
-                            delta.y.signum()
-                        } else {
-                            delta.y
-                        };
-                    }
-                    egui::MouseWheelUnit::Point => points += delta.y,
-                }
-            }
-        }
-        (lines, points)
-    });
-    let id = response.id.with("wheel");
-    let total = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.0) + points + lines * NOTCH;
-    let notches = (total / NOTCH).trunc();
-    ui.data_mut(|data| data.insert_temp(id, total - notches * NOTCH));
-    notches as i32
-}
+/// being positive: fastframe-ui's, which came from here.
+pub use fastframe_ui::wheel_notches;
 
 /// A thin horizontal slider whose handle appears on hover, for seeking and
 /// volume. `value` is 0..=1.
@@ -3295,6 +3242,19 @@ pub fn thin_slider(
     wheel_step: Option<f32>,
 ) -> SliderEvent {
     let (_, rect) = ui.allocate_space(vec2(width, 16.0));
+    thin_slider_at(ui, palette, id, label, value, rect, wheel_step)
+}
+
+/// A [`thin_slider`] over `rect`, without a place in `ui`'s layout.
+pub fn thin_slider_at(
+    ui: &Ui,
+    palette: &Palette,
+    id: egui::Id,
+    label: &str,
+    value: f32,
+    rect: Rect,
+    wheel_step: Option<f32>,
+) -> SliderEvent {
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let dragging_value = ui.data(|data| data.get_temp::<f32>(id));
     let pointer_value = response
@@ -3462,21 +3422,22 @@ pub fn chip_row(
     fill: egui::Color32,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    let row = ui
-        .scope(|ui| {
-            ui.style_mut().always_scroll_the_only_direction = true;
-            egui::ScrollArea::horizontal()
-                .id_salt(id)
-                .animated(false)
-                .auto_shrink([false, true])
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-                    ui.horizontal(add_contents);
-                })
-        })
-        .inner;
+    // The wheel setting holds for the row alone, set and put back rather
+    // than kept in a scope of its own: a Ui per row cost more than the
+    // setting.
+    let style = std::sync::Arc::clone(ui.style());
+    ui.style_mut().always_scroll_the_only_direction = true;
+    let row = egui::ScrollArea::horizontal()
+        .id_salt(id)
+        .animated(false)
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal(add_contents);
+        });
+    ui.set_style(style);
     let rect = row.inner_rect;
-    let hidden = row.content_size.x - row.state.offset.x - rect.width();
+    let hidden = row.content_size.x - row.state.clamped_offset().x - rect.width();
     if hidden > 0.5 {
         let fade = Rect::from_min_max(pos2(rect.right() - CHIP_FADE, rect.top()), rect.max);
         let mut mesh = egui::Mesh::default();
@@ -3492,7 +3453,13 @@ pub fn chip_row(
 
 /// A text input with the native clipboard actions and a selection-aware menu.
 pub fn text_edit(ui: &mut Ui, locale: Locale, edit: egui::TextEdit<'_>) -> egui::Response {
+    // Since 0.37 egui makes a text field at least a widget (`interact_size`)
+    // tall. Spotifast's fields take their height from their text and the
+    // frame drawn around them, as before.
+    let interact_height = ui.spacing().interact_size.y;
+    ui.spacing_mut().interact_size.y = 0.0;
     let mut output = edit.show(ui);
+    ui.spacing_mut().interact_size.y = interact_height;
     let response = &output.response;
     let selection_id = response.id.with("edit-menu-selection");
     // egui moves the caret on any mouse-button press and clears a selection
@@ -3628,7 +3595,7 @@ pub fn search_field(
             .text_color(palette.text)
             .frame(egui::Frame::NONE)
             .desired_width(field_rect.width())
-            .vertical_align(Align::Center)
+            .align(egui::Align2::LEFT_CENTER)
             .layouter(&mut layouter),
     );
     ui.ctx()
@@ -3664,30 +3631,14 @@ pub fn search_field(
     response
 }
 
-/// A toggle drawn as a switch.
-pub fn switch(ui: &mut Ui, palette: &Palette, label: &str, on: &mut bool) -> egui::Response {
-    let size = vec2(40.0, 22.0);
-    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    if ui.is_rect_visible(rect) {
-        let t = ui.ctx().animate_bool(response.id, *on);
-        let fill = egui::lerp(
-            egui::Rgba::from(palette.surface_active)..=egui::Rgba::from(palette.accent),
-            t,
-        );
-        ui.painter()
-            .rect_filled(rect, rect.height() / 2.0, Color32::from(fill));
-        let knob_x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-        ui.painter()
-            .circle_filled(pos2(knob_x, rect.center().y), 8.0, Color32::WHITE);
-    }
+/// A toggle drawn as a switch: fastframe-ui's, in the look's switch style.
+pub fn switch(ui: &mut Ui, _palette: &Palette, label: &str, on: &mut bool) -> egui::Response {
+    let response =
+        ui.add(fastframe_ui::Toggle::without_label(on).style(&fastframe_ui::toggle_styles::Switch));
+    let checked = *on;
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+        egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), checked, label)
     });
-    theme::focus_ring(ui, &response);
     response
 }
 
@@ -3716,11 +3667,13 @@ pub fn credit(ui: &mut Ui, palette: &Palette, locale: Locale) -> bool {
 }
 
 /// The width a settings row keeps for its control: switches, fields and
-/// buttons fit in it.
+/// most choices fit in it, and a wider control asks for more
+/// ([`setting_row_sized`]).
 const SETTING_CONTROL_WIDTH: f32 = 260.0;
 
 /// The narrowest a settings row's text may get beside its control before
-/// the control moves below it.
+/// the control moves below it (fastframe-ui's, which the tests check).
+#[cfg(test)]
 const SETTING_TEXT_MIN_WIDTH: f32 = 140.0;
 
 /// A labelled row in a settings section.
@@ -3734,68 +3687,42 @@ pub fn setting_row(
     setting_row_sized(ui, palette, label, description, 0.0, control);
 }
 
-/// A settings row that only says something: with nothing to lay out beside
-/// or under the text, a narrow window leaves no gap where a control would go.
-pub fn setting_note(ui: &mut Ui, palette: &Palette, label: &str, description: &str) {
-    theme::text(ui, label, theme::medium(14.0), palette.text);
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new(description)
-                .font(theme::regular(12.5))
-                .color(palette.secondary),
-        )
-        .wrap(),
-    );
+/// A settings row that only says something: fastframe-ui's setting row
+/// with no control.
+pub fn setting_note(ui: &mut Ui, _palette: &Palette, label: &str, description: &str) {
+    fastframe_ui::SettingItem::new(label)
+        .description(description)
+        .show_note(ui);
     ui.add_space(10.0);
 }
 
 /// A settings row whose control needs `control_width` points, such as a
-/// row of choices. Its text wraps before a control wider than usual, and
-/// in a window too narrow for both, any control goes on its own line below
-/// the text. The width comes from the caller, not from the last frame, so
-/// the layout never has to settle.
+/// row of choices: fastframe-ui's setting row, which wraps its text before
+/// the control and, in a window too narrow for both, puts the control on
+/// its own line below the text.
+///
+/// The control reserves its column, `control_width` and a margin but at
+/// least `SETTING_CONTROL_WIDTH`, as Spotifast's rows always kept, so
+/// every row's text wraps at the same column whatever its control.
 pub fn setting_row_sized(
     ui: &mut Ui,
-    palette: &Palette,
+    _palette: &Palette,
     label: &str,
     description: &str,
     control_width: f32,
     control: impl FnOnce(&mut Ui),
 ) {
-    let reserved = (control_width + 16.0).max(SETTING_CONTROL_WIDTH);
-    let text = |ui: &mut Ui| {
-        theme::text(ui, label, theme::medium(14.0), palette.text);
-        if !description.is_empty() {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(description)
-                        .font(theme::regular(12.5))
-                        .color(palette.secondary),
-                )
-                .wrap(),
-            );
-        }
-    };
-    if ui.available_width() - reserved < SETTING_TEXT_MIN_WIDTH {
-        ui.vertical(|ui| {
-            text(ui);
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), control);
-            });
-        });
-    } else {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                // A frame can arrive before the window has its size (a
-                // fullscreen request on Wayland answers a frame late), so
-                // never go negative.
-                ui.set_width((ui.available_width() - reserved).max(0.0));
-                text(ui);
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), control);
-        });
+    let reserved = (control_width + 16.0)
+        .max(SETTING_CONTROL_WIDTH)
+        .min(ui.available_width());
+    let mut item = fastframe_ui::SettingItem::new(label);
+    if !description.is_empty() {
+        item = item.description(description);
     }
+    item.show(ui, |ui| {
+        ui.set_min_width(reserved);
+        control(ui);
+    });
     ui.add_space(10.0);
 }
 
@@ -4197,7 +4124,7 @@ mod tests {
                             ui,
                             &Palette::dark(),
                             Locale::English,
-                            egui::Id::new("edit"),
+                            egui::Id::unique("edit"),
                             &mut self.text,
                             "Search",
                             300.0,
@@ -4360,7 +4287,7 @@ mod tests {
                     ui,
                     &Palette::dark(),
                     Locale::English,
-                    egui::Id::new("clear-midline"),
+                    egui::Id::unique("clear-midline"),
                     &mut text,
                     "Search",
                     300.0,
@@ -4440,7 +4367,7 @@ mod tests {
     fn thin_slider_responds_on_press_and_commits_without_movement() {
         for enabled in [true, false] {
             let ctx = egui::Context::default();
-            let id = egui::Id::new("press-slider");
+            let id = egui::Id::unique("press-slider");
             let size = vec2(300.0, 100.0);
             let clip = Rect::from_min_size(pos2(0.0, 0.0), size);
             let frame = |events| {
@@ -4868,129 +4795,6 @@ mod tests {
             source_playlist: None,
         };
         assert_eq!(drag_label(Locale::English, &track), "Kora Panna + 1 more");
-    }
-
-    #[test]
-    fn menu_submenu_registers_focus_and_opens_from_keyboard() {
-        let ctx = egui::Context::default();
-        crate::theme::install(&ctx);
-        let palette = Palette::dark();
-        let mut child_rendered = false;
-        let mut target_id = None;
-
-        // Frame 1: secondary click to open context menu
-        let input1 = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
-            events: vec![egui::Event::PointerButton {
-                pos: pos2(50.0, 50.0),
-                button: egui::PointerButton::Secondary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        };
-        let mut output1 = ctx.run_ui(input1, |ui| {
-            let res = ui.allocate_response(vec2(100.0, 100.0), Sense::click());
-            egui::Popup::menu(&res).open(true).show(|ui| {
-                let prev_id = ui.next_auto_id();
-                target_id = Some(prev_id);
-                menu_submenu(ui, &palette, None, "Submenu", |ui| {
-                    child_rendered = true;
-                    ui.label("Child content");
-                });
-            });
-        });
-        output1.textures_delta.clear();
-
-        let target_id = target_id.expect("context menu must be opened and render submenu button");
-        assert!(!child_rendered, "submenu child must be closed initially");
-
-        // Request keyboard focus onto the submenu button
-        ctx.memory_mut(|mem| mem.request_focus(target_id));
-
-        // Frame 2: trigger activation via Space key
-        let input2 = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
-            events: vec![egui::Event::Key {
-                key: egui::Key::Space,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        };
-        let mut output2 = ctx.run_ui(input2, |ui| {
-            let res = ui.allocate_response(vec2(100.0, 100.0), Sense::click());
-            egui::Popup::menu(&res).open(true).show(|ui| {
-                menu_submenu(ui, &palette, None, "Submenu", |ui| {
-                    child_rendered = true;
-                    ui.label("Child content");
-                });
-            });
-        });
-        output2.textures_delta.clear();
-
-        assert!(
-            child_rendered,
-            "menu_submenu must open child contents when Space is pressed while focused"
-        );
-
-        // Frame 3: toggle closed with Space, then reopen with Enter
-        let input3 = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
-            events: vec![egui::Event::Key {
-                key: egui::Key::Space,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        };
-        child_rendered = false;
-        let mut output3 = ctx.run_ui(input3, |ui| {
-            let res = ui.allocate_response(vec2(100.0, 100.0), Sense::click());
-            egui::Popup::menu(&res).open(true).show(|ui| {
-                menu_submenu(ui, &palette, None, "Submenu", |ui| {
-                    child_rendered = true;
-                    ui.label("Child content");
-                });
-            });
-        });
-        output3.textures_delta.clear();
-        assert!(
-            !child_rendered,
-            "menu_submenu must close child contents when Space is pressed again"
-        );
-
-        // Frame 4: reopen with Enter
-        let input4 = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
-            events: vec![egui::Event::Key {
-                key: egui::Key::Enter,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        };
-        child_rendered = false;
-        let mut output4 = ctx.run_ui(input4, |ui| {
-            let res = ui.allocate_response(vec2(100.0, 100.0), Sense::click());
-            egui::Popup::menu(&res).open(true).show(|ui| {
-                menu_submenu(ui, &palette, None, "Submenu", |ui| {
-                    child_rendered = true;
-                    ui.label("Child content");
-                });
-            });
-        });
-        output4.textures_delta.clear();
-        assert!(
-            child_rendered,
-            "menu_submenu must open child contents when Enter is pressed while focused"
-        );
     }
 
     /// Draws a settings row in a window `width` points wide with a control

@@ -125,7 +125,7 @@ fn scaled(galley: std::sync::Arc<egui::Galley>, scale: f32) -> std::sync::Arc<eg
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let fit = super::yielding_panel(
-        ui.ctx(),
+        ui,
         "lyrics-panel",
         theme::SIDE_PANEL_MIN_WIDTH..=640.0,
         app.settings.lyrics_width,
@@ -203,7 +203,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     });
     let current_width = response.response.rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0
-        && super::panel_width_chosen(ui.ctx(), "lyrics-panel", &fit)
+        && super::panel_width_chosen(ui, "lyrics-panel", &fit)
     {
         app.settings.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
@@ -300,9 +300,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     let quiet = palette.text.gamma_multiply(0.45);
     let scroll = crate::autoscroll::show(
         ui,
-        egui::ScrollArea::vertical()
-            .id_salt("lyrics-scroll")
-            .auto_shrink([false, false]),
+        "lyrics-scroll",
+        egui::ScrollArea::vertical().auto_shrink([false, false]),
         egui::Vec2b::new(false, true),
         |ui| {
             // Before the first line there is nothing to highlight, so the
@@ -323,7 +322,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let is_active = active == Some(index);
                 let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::new("lyric-line").with(index),
+                    egui::Id::unique("lyric-line").with(index),
                     is_active,
                     crate::motion::seconds(ui.ctx(), LIGHT_UP_SECONDS),
                 );
@@ -427,7 +426,7 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
             // clicks, and a drag is no click.
             #[cfg(feature = "milkdrop")]
             if ui
-                .interact(rect, ui.id().with("lyrics-backdrop"), Sense::click())
+                .interact(rect, ui.scope_id().with("lyrics-backdrop"), Sense::click())
                 .clicked()
             {
                 app.actions.push(Action::ToggleLyricsMilkdrop);
@@ -707,7 +706,7 @@ fn milkdrop_backdrop(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> bool {
     };
     app.immersive_arrived();
     let dim = ctx.animate_value_with_time(
-        egui::Id::new("lyrics-backdrop-dim"),
+        egui::Id::unique("lyrics-backdrop-dim"),
         backdrop_dim(app.milkdrop_glow()),
         crate::motion::seconds(&ctx, 0.5),
     );
@@ -760,7 +759,7 @@ pub fn immersive_click(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             if ui
-                .interact(rect, ui.id().with("immersive"), Sense::click())
+                .interact(rect, ui.scope_id().with("immersive"), Sense::click())
                 .clicked()
             {
                 app.actions.push(Action::LeaveImmersive);
@@ -773,7 +772,7 @@ fn cover_opens_immersive(app: &mut App, ui: &egui::Ui, cover: Rect, art: bool) {
     #[cfg(feature = "milkdrop")]
     if art
         && ui
-            .interact(cover, ui.id().with("lyrics-cover"), Sense::click())
+            .interact(cover, ui.scope_id().with("lyrics-cover"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
     {
@@ -796,7 +795,7 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     let image = app
         .lyrics_backdrop
         .texture(ui.ctx(), app.backend.art(), art.as_deref())
-        .map(|texture| (texture.id(), texture.size_vec2()));
+        .map(|texture| (texture.id(), texture.resolution_vec2()));
     // Art that fills its picture is one layer the size of the window, already
     // as dark as it ends up. The art, a veil and a gradient were three, and
     // every frame draws them all again, whatever small thing moved.
@@ -1067,7 +1066,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let is_active = active == Some(index);
                 let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::new("lyric-line").with(("fullscreen", &now.uri, index)),
+                    egui::Id::unique("lyric-line").with(("fullscreen", &now.uri, index)),
                     is_active,
                     crate::motion::seconds(ui.ctx(), 0.3),
                 );

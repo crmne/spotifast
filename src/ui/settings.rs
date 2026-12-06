@@ -250,7 +250,7 @@ fn setting_slider<N: egui::emath::Numeric>(
 /// Forget the search text, so a flow that lands on a specific row (like
 /// the Personal App setup) always finds that row visible and focusable.
 pub(crate) fn clear_search(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.remove::<String>(egui::Id::new(SETTINGS_FILTER_ID)));
+    ctx.data_mut(|data| data.remove::<String>(egui::Id::unique(SETTINGS_FILTER_ID)));
 }
 const PROXY_DIRTY_ID: &str = "proxy-settings-dirty";
 
@@ -442,7 +442,7 @@ pub(super) fn spotify_access_control(app: &mut App, ui: &mut egui::Ui) {
     } else {
         ui.horizontal_wrapped(|ui| {
             if busy {
-                ui.add(egui::Spinner::new().size(14.0).color(palette.secondary));
+                theme::spinner(ui, 14.0, palette.secondary);
             }
             let galley = crate::bidi::layout(
                 ui.painter(),
@@ -471,28 +471,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     #[cfg(feature = "demo")]
     if let Some(filter) = app.winamp.demo_settings_filter.take() {
-        ui.data_mut(|data| data.insert_temp(egui::Id::new(SETTINGS_FILTER_ID), filter));
+        ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
     }
     let mut filter = ui
-        .data(|data| data.get_temp::<String>(egui::Id::new(SETTINGS_FILTER_ID)))
+        .data(|data| data.get_temp::<String>(egui::Id::unique(SETTINGS_FILTER_ID)))
         .unwrap_or_default();
     widgets::search_field(
         ui,
         &palette,
         app.locale,
-        egui::Id::new("settings-search-field"),
+        egui::Id::unique("settings-search-field"),
         &mut filter,
         &gettext(locale, "Search settings"),
         ui.available_width().min(400.0),
     );
     let needle = filter.trim().to_lowercase();
-    ui.data_mut(|data| data.insert_temp(egui::Id::new(SETTINGS_FILTER_ID), filter));
+    ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
     ui.add_space(4.0);
-    let dirty_id = egui::Id::new(PLAYBACK_DIRTY_ID);
+    let dirty_id = egui::Id::unique(PLAYBACK_DIRTY_ID);
     let mut playback_dirty = ui
         .data(|data| data.get_temp::<bool>(dirty_id))
         .unwrap_or(false);
-    let proxy_dirty_id = egui::Id::new(PROXY_DIRTY_ID);
+    let proxy_dirty_id = egui::Id::unique(PROXY_DIRTY_ID);
     let mut proxy_dirty = ui
         .data(|data| data.get_temp::<bool>(proxy_dirty_id))
         .unwrap_or(false);
@@ -635,7 +635,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             // What is typed stays a draft while it is empty: clearing the
             // field must not forget the app the session signs in with.
-            let draft_id = egui::Id::new("personal-web-client-id-draft");
+            let draft_id = egui::Id::unique("personal-web-client-id-draft");
             let mut client_id = ui
                 .data(|data| data.get_temp::<String>(draft_id))
                 .unwrap_or_else(|| app.settings.web_client_id.clone().unwrap_or_default());
@@ -649,7 +649,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             app.locale,
                             egui::TextEdit::singleline(&mut client_id)
-                                .id(egui::Id::new("personal-web-client-id"))
+                                .id(egui::Id::unique("personal-web-client-id"))
                                 .hint_text(
                                     egui::RichText::new(gettext(locale, "Client ID"))
                                         .color(palette.dim),
@@ -661,7 +661,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     })
                     .inner;
                 if ui
-                    .data_mut(|data| data.remove_temp::<bool>(egui::Id::new(PERSONAL_APP_FOCUS_ID)))
+                    .data_mut(|data| {
+                        data.remove_temp::<bool>(egui::Id::unique(PERSONAL_APP_FOCUS_ID))
+                    })
                     .unwrap_or(false)
                 {
                     response.scroll_to_me(Some(Align::Center));
@@ -1380,7 +1382,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             });
                         response.response.widget_info(|| {
                             let mut info = egui::WidgetInfo::labeled(
-                                egui::WidgetType::ComboBox,
+                                egui::Role::ComboBox,
                                 ui.is_enabled(),
                                 theme_title.as_ref(),
                             );
@@ -2033,7 +2035,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                     #[cfg(any(test, feature = "demo"))]
                     if app.demo_windows_controls {
-                        let id = egui::Id::new("demo-winamp-taskbar-focus");
+                        let id = egui::Id::unique("demo-winamp-taskbar-focus");
                         if !ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) {
                             response.scroll_to_me(Some(Align::Center));
                             ui.data_mut(|data| data.insert_temp(id, true));
@@ -2752,7 +2754,7 @@ fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, na
             }
         });
     response.response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), name);
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name);
         info.current_text_value = Some(selected.to_string());
         info
     });
@@ -2790,7 +2792,7 @@ fn language_picker(app: &mut App, ui: &mut egui::Ui) {
     let name = gettext(locale, "Language");
     response.response.widget_info(|| {
         let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), name.as_ref());
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name.as_ref());
         info.current_text_value = Some(selected.to_string());
         info
     });

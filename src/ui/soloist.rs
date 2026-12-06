@@ -160,7 +160,7 @@ pub fn onboarding(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn card(app: &mut App, ui: &mut egui::Ui) {
-    let key_again_id = egui::Id::new(KEY_AGAIN);
+    let key_again_id = egui::Id::unique(KEY_AGAIN);
     let key_again = ui.data(|data| data.get_temp::<bool>(key_again_id)) == Some(true);
     let stage = Stage::of(app, key_again);
     if let Some(step) = stage.step() {
@@ -411,7 +411,7 @@ fn key(app: &mut App, ui: &mut egui::Ui, failure: Option<Failure>) {
                         ui,
                         locale,
                         egui::TextEdit::singleline(&mut typed)
-                            .id(egui::Id::new("soloist-key"))
+                            .id(egui::Id::unique("soloist-key"))
                             .password(true)
                             .hint_text(
                                 egui::RichText::new(gettext(locale, "Soloist key"))
@@ -449,7 +449,7 @@ fn key(app: &mut App, ui: &mut egui::Ui, failure: Option<Failure>) {
         })
         .inner;
     if (clicked || submit) && valid {
-        ui.data_mut(|data| data.remove_temp::<bool>(egui::Id::new(KEY_AGAIN)));
+        ui.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(KEY_AGAIN)));
         app.actions.push(Action::SetSoloist(true));
     }
     ui.add_space(12.0);
@@ -510,7 +510,10 @@ fn downloading(app: &mut App, ui: &mut egui::Ui, received: u64, total: u64) {
     }
 }
 
-/// A thin bar in the accent colour; without a known size, a sliding segment.
+/// A thin bar in the accent colour; without a known size, a sliding segment
+/// on fastframe-ui's 30 frames a second grid for continuous indicators,
+/// held still in a background window and, in the middle, under reduced
+/// motion.
 pub(super) fn progress_bar(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -520,7 +523,7 @@ pub(super) fn progress_bar(
     let size = egui::vec2(ui.available_width(), 8.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), label)
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, ui.is_enabled(), label)
     });
     ui.painter().rect_filled(rect, 4.0, palette.surface_active);
     let fill = match fraction {
@@ -528,9 +531,9 @@ pub(super) fn progress_bar(
             egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * fraction, rect.height()))
         }
         None => {
-            ui.ctx().request_repaint();
             let width = rect.width() * 0.3;
-            let phase = (ui.input(|input| input.time) * 0.5).fract() as f32;
+            let phase = fastframe_ui::motion::indicator_time(ui, fastframe_ui::motion::SMOOTH_FPS)
+                .map_or(0.5, |time| (time * 0.5).fract() as f32);
             let left = rect.left() - width + (rect.width() + width) * phase;
             egui::Rect::from_min_max(
                 egui::pos2(left.max(rect.left()), rect.top()),
@@ -580,7 +583,7 @@ fn pairing(app: &mut App, ui: &mut egui::Ui, name: &str) {
     ui.add_space(14.0);
     activity(ui, &palette, &gettext(locale, "Waiting for Spotify…"));
     ui.add_space(12.0);
-    let help_id = egui::Id::new(HELP_OPEN);
+    let help_id = egui::Id::unique(HELP_OPEN);
     let open = ui
         .data(|data| data.get_temp::<bool>(help_id))
         .unwrap_or(app.soloist_status_at.elapsed() >= HELP_AFTER);
@@ -728,7 +731,7 @@ fn failed(app: &mut App, ui: &mut egui::Ui, failure: &Failure) {
     )
     .clicked()
     {
-        ui.data_mut(|data| data.insert_temp(egui::Id::new(KEY_AGAIN), true));
+        ui.data_mut(|data| data.insert_temp(egui::Id::unique(KEY_AGAIN), true));
     }
 }
 
@@ -1028,7 +1031,7 @@ fn quality_picker(app: &mut App, ui: &mut egui::Ui) {
     let name = gettext(locale, "Audio quality");
     response.response.widget_info(|| {
         let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), name.as_ref());
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name.as_ref());
         info.current_text_value = Some(selected.to_string());
         info
     });
@@ -1058,5 +1061,24 @@ fn status_control(app: &mut App, ui: &mut egui::Ui) {
         None => {
             theme::spinner(ui, 16.0, palette.secondary);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Without a known size the bar's segment slides on the 30 frames a
+    /// second grid, not at the display's rate, and holds still in a
+    /// background window.
+    #[test]
+    fn the_sliding_bar_keeps_to_thirty_frames_a_second() {
+        let palette = crate::theme::Palette::dark();
+        let frames = crate::theme::tests::frames_in_two_seconds(true, |ui| {
+            super::progress_bar(ui, &palette, None, "Downloading");
+        });
+        assert!((58..=64).contains(&frames), "{frames} frames in 2 s");
+        let frames = crate::theme::tests::frames_in_two_seconds(false, |ui| {
+            super::progress_bar(ui, &palette, None, "Downloading");
+        });
+        assert!(frames <= 3, "{frames} frames in 2 s in the background");
     }
 }

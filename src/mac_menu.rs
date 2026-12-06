@@ -35,16 +35,32 @@ pub fn dock_play_pause_label(playing: bool) -> &'static str {
     if playing { "Pause" } else { "Play" }
 }
 
+/// Menu-bar picks waiting for the app's next pass. The app reads them with
+/// or without a window: an item chosen while Spotifast runs in the tray ends
+/// the shell's sleep, and its pass applies the pick.
+static COMMANDS: std::sync::Mutex<Vec<MenuCommand>> = std::sync::Mutex::new(Vec::new());
+
+/// Queues a menu-bar pick for the app's next pass.
+#[cfg(target_os = "macos")]
+fn queue_command(cmd: MenuCommand) {
+    if let Ok(mut list) = COMMANDS.lock() {
+        list.push(cmd);
+    }
+}
+
+/// The menu-bar picks since the last call.
+pub fn drain_commands() -> Vec<MenuCommand> {
+    COMMANDS
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn init() {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn set_waker(_wake: impl Fn() + Send + Sync + 'static) {}
-
-#[cfg(not(target_os = "macos"))]
-pub fn drain_commands() -> Vec<MenuCommand> {
-    Vec::new()
-}
 
 #[cfg(not(target_os = "macos"))]
 pub fn drain_dock_commands() -> Vec<MenuCommand> {
@@ -70,7 +86,6 @@ mod mac_impl {
 
     use super::{MenuCommand, dock_play_pause_label};
 
-    static COMMANDS: Mutex<Vec<MenuCommand>> = Mutex::new(Vec::new());
     static WAKER: Mutex<Option<Box<dyn Fn() + Send + Sync>>> = Mutex::new(None);
     /// Dock menu picks. They have their own queue because the Dock answers
     /// while the app lives in the tray without a window, when only the
@@ -91,21 +106,11 @@ mod mac_impl {
     }
 
     fn push_command(cmd: MenuCommand) {
-        if let Ok(mut list) = COMMANDS.lock() {
-            list.push(cmd);
-        }
+        super::queue_command(cmd);
         if let Ok(w) = WAKER.lock()
             && let Some(wake) = w.as_ref()
         {
             wake();
-        }
-    }
-
-    pub fn drain_commands() -> Vec<MenuCommand> {
-        if let Ok(mut list) = COMMANDS.lock() {
-            std::mem::take(&mut *list)
-        } else {
-            Vec::new()
         }
     }
 

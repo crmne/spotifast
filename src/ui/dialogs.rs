@@ -1,6 +1,6 @@
 //! Modal dialogs: playlist details, confirmations, shortcuts.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke};
+use egui::{Align, CornerRadius, Frame, Layout, Margin};
 
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
@@ -17,25 +17,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let palette = app.palette;
     let locale = app.locale;
-    let frame = Frame::new()
-        .fill(palette.overlay)
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-        .inner_margin(Margin::same(24))
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 10],
-            blur: 40,
-            spread: 0,
-            color: palette.shadow,
-        });
-    let response = egui::Modal::new(egui::Id::new("dialog"))
-        .frame(frame)
-        .backdrop_color(egui::Color32::from_black_alpha(if palette.dark {
-            150
-        } else {
-            80
-        }))
-        .show(ctx, |ui| {
+    // fastframe-ui's dialog: the look's surface, scrim, Escape and
+    // click-outside closing, and focus kept inside.
+    let mut open = true;
+    let response = fastframe_ui::Dialog::new("dialog")
+        .width(420.0 + 48.0)
+        .padding(24.0)
+        .close_button(false)
+        .centered()
+        .entrance(fastframe_ui::DialogEntrance::Fade)
+        .show(ctx, &mut open, |ui| {
             ui.set_width(420.0);
             match dialog {
                 // Drawn by cover_art above.
@@ -169,6 +160,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     let room = ui.ctx().content_rect().height() - 190.0;
                     crate::autoscroll::show(
                         ui,
+                        // egui's own salt for a scroll area that names none.
+                        "scroll_area",
                         egui::ScrollArea::vertical()
                         .max_height(room.max(120.0))
                         .auto_shrink([false, true]),
@@ -226,8 +219,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
-    app.dialog_rect = Some(response.response.rect);
-    if response.should_close() {
+    if let Some(surface) = &response.response {
+        app.dialog_rect = Some(surface.rect);
+    }
+    if response.closed || !open {
         app.actions.push(Action::CloseDialog);
     }
 }
@@ -328,7 +323,7 @@ fn text_field(
                 ui,
                 locale,
                 egui::TextEdit::singleline(text)
-                    .id(egui::Id::new(id))
+                    .id(egui::Id::unique(id))
                     .hint_text(egui::RichText::new(hint).color(palette.dim))
                     .font(theme::regular(14.0))
                     .frame(egui::Frame::NONE)
@@ -549,7 +544,7 @@ fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {
                         ui,
                         locale,
                         egui::TextEdit::multiline(description)
-                            .id(egui::Id::new("edit-description"))
+                            .id(egui::Id::unique("edit-description"))
                             .hint_text(
                                 egui::RichText::new(gettext(locale, "Optional description"))
                                     .color(palette.dim),
@@ -665,7 +660,7 @@ mod tests {
 fn cover_art(app: &mut App, ctx: &egui::Context, url: &str, shown: Option<&str>, title: &str) {
     let palette = app.palette;
     let side = cover_art_side(ctx.content_rect().size());
-    let response = egui::Modal::new(egui::Id::new("cover-art"))
+    let response = egui::Modal::new(egui::Id::unique("cover-art"))
         .frame(Frame::new().shadow(egui::epaint::Shadow {
             offset: [0, 10],
             blur: 40,
@@ -680,7 +675,7 @@ fn cover_art(app: &mut App, ctx: &egui::Context, url: &str, shown: Option<&str>,
         .show(ctx, |ui| {
             let (rect, cover) =
                 ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
-            cover.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, title));
+            cover.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, title));
             super::widgets::paint_cover_with_thumbnail(
                 ui,
                 &palette,
