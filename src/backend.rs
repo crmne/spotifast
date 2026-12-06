@@ -5752,6 +5752,40 @@ async fn handle(
             Vec::new(),
         );
     }
+    // A duplicate check reads the whole list before the add it guards can
+    // start. The session reads the list's URIs a thousand rows at a time;
+    // the Web API pages fifty rows with every field, dozens of requests in a
+    // row for a long list. The Web API still answers when the session cannot.
+    if let ApiRequest::CheckPlaylistDuplicates {
+        playlist_id,
+        playlist_name,
+        items,
+        position,
+    } = &request
+        && let Some(engine) = session_engine
+    {
+        let uris: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
+        let read = session_reads::playlist_duplicates(engine.session(), playlist_id, &uris);
+        match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
+            Ok(Ok(duplicates)) => {
+                log::debug!("Spotify route operation=duplicate check source=session");
+                return (
+                    ApiResponse::PlaylistDuplicatesChecked {
+                        result: Ok(duplicates),
+                        playlist_id: playlist_id.clone(),
+                        playlist_name: playlist_name.clone(),
+                        items: items.clone(),
+                        position: *position,
+                    },
+                    Vec::new(),
+                );
+            }
+            Ok(Err(error)) => {
+                log::debug!("session duplicate check failed; asking the Web API: {error:#}");
+            }
+            Err(_) => log::debug!("session duplicate check timed out; asking the Web API"),
+        }
+    }
     let operation = operation_for(api, &request);
     // A session whose long-lived connection has dropped still answers over
     // its HTTP client, so the engine's presence is the only liveness test;
@@ -6462,8 +6496,8 @@ async fn over_session(
 
 /// The read a request asks of the session: artist cards or popular tracks,
 /// a playlist's header, a page of rows, or a sample of who added them.
-/// Anything else, a duplicate check among them, is the Web API's even
-/// where the session serves the operation.
+/// Anything else is the Web API's even where the session serves the
+/// operation; a duplicate check asks the session before routing.
 #[derive(Debug, PartialEq)]
 enum SessionRead<'a> {
     RelatedArtists {
