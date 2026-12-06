@@ -11329,6 +11329,10 @@ impl App {
             self.clear_play_pending();
             return;
         }
+        // Whatever plays now replaces a discography play still waiting, and
+        // so does a Liked Songs play held below for its songs: the older
+        // play must not start when its songs arrive and undo the newer one.
+        self.abandon_discography_play();
         if self.wait_for_liked_songs(&request, shuffle_first) {
             return;
         }
@@ -11336,8 +11340,6 @@ impl App {
         // starts first; otherwise choose a random starting track.
         let mut request = request;
         self.queue_shuffle_pending = None;
-        // Whatever plays now replaces a discography play still waiting.
-        self.abandon_discography_play();
         let target = match start_on {
             Some(device) => Target::Remote(Some(device)),
             None => self.target(),
