@@ -2454,6 +2454,17 @@ impl App {
                 && self.local.loading_uri.as_deref() == Some(intent.uri.as_str()))
     }
 
+    /// Whether a song asked of another device is shown while that device
+    /// catches up: a waking Sonos has yet to take it, or the device took it
+    /// and playback has yet to report it.
+    fn remote_start_shown(&self) -> bool {
+        self.intent_track.as_ref().is_some_and(|intent| {
+            intent.awaits_command()
+                || (matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+                    && self.intent_held(intent))
+        })
+    }
+
     /// The local engine is the playback authority. A real track change wins
     /// even when the queue's optimistic guess named a different track.
     fn reconcile_local_track_intent(&mut self, track_changed: bool, reported: Option<&str>) {
@@ -11973,10 +11984,12 @@ impl App {
                     .is_some_and(|id| self.is_discovered_sonos(id))
                     && playing != Some(true)
                     && self.resume_only()
+                    && !self.remote_start_shown()
                     && self.resume_last()
                 {
                     // An idle Sonos has nothing to resume: it starts the
-                    // remembered song where it was, waking first.
+                    // remembered song where it was, waking first. A song
+                    // started there since is what Play resumes.
                     return;
                 }
                 if device_id.is_none() && self.remote_fresh().is_none() {
@@ -31275,6 +31288,45 @@ mod tests {
         });
 
         assert!(app.now_playing().is_some_and(|now| !now.playing));
+        app.backend.shutdown();
+    }
+
+    /// Pause and Play while a chosen song starts on a waking Sonos resume
+    /// that song there, not the remembered one.
+    #[test]
+    fn play_after_pause_during_a_sonos_start_resumes_the_chosen_song() {
+        let mut app = idle_sonos_app();
+        app.track_cache.insert(
+            "b".into(),
+            crate::api::models::Track {
+                id: Some("b".into()),
+                uri: "spotify:track:b".into(),
+                name: "Lucky".into(),
+                duration_ms: 259_000,
+                ..Default::default()
+            },
+        );
+        app.play_request(PlayRequest::tracks(vec!["spotify:track:b".into()]), false);
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+        app.toggle_play();
+
+        let requests = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(
+                requests.as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Play,
+                    play: None,
+                    ..
+                }]
+            ),
+            "{requests:?}"
+        );
+        let shown = app.current_track_uri();
+        assert_eq!(shown.as_deref(), Some("spotify:track:b"));
         app.backend.shutdown();
     }
 
