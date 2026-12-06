@@ -212,6 +212,38 @@ struct TrackIntent {
     position_ms: u32,
     at: Instant,
     confirmation: TrackConfirmation,
+    /// Where a plain remote Next started, until the device reports where it landed.
+    next_from: Option<(Target, String)>,
+}
+
+/// What Spotify's latest Connect push named on another device: the device,
+/// the song it plays and the songs before it, oldest first.
+struct RemotePrevious {
+    device: String,
+    track: String,
+    previous: Vec<String>,
+    /// Where in `previous` the song a quick Previous showed stands, so a
+    /// song listed twice steps back from the right copy.
+    stepped: Option<usize>,
+}
+
+/// A Previous sent to another device without a known song before, until a
+/// push or a poll names the song it went to.
+struct PendingRemotePrevious {
+    device: String,
+    /// The songs the device reports on its way back, which are not where
+    /// it went: the song shown, the song playing, and the songs earlier
+    /// quick presses showed.
+    passed: Vec<String>,
+    at: Instant,
+    /// A poll sent before the Previous cannot say where it went.
+    after_poll: u64,
+}
+
+impl PendingRemotePrevious {
+    fn passed(&self, uri: &str) -> bool {
+        self.passed.iter().any(|passed| passed == uri)
+    }
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -796,6 +828,10 @@ pub struct App {
     /// When Spotify pushed a change to another device that no poll since
     /// has asked about.
     remote_pushed_at: Option<Instant>,
+    /// What Spotify's latest push named on another device, for Previous to
+    /// show where it lands at once.
+    remote_previous: Option<RemotePrevious>,
+    pending_remote_previous: Option<PendingRemotePrevious>,
     pub seek_preview: Option<f32>,
     pub volume_preview: Option<f32>,
     /// The main window's size, position and maximized state: from the
@@ -868,6 +904,8 @@ pub struct App {
     /// The repeat mode saved by the last run, which the first local load
     /// starts with: the engine starts at off.
     repeat_wanted: RepeatMode,
+    /// The choice shown while this player catches up with a repeat command.
+    pending_repeat: Option<(Target, RepeatMode, Instant)>,
     /// Last local shuffle change, used to ignore its echo from the engine.
     shuffle_set_at: Option<Instant>,
     /// When tracks recently came up unavailable, to spot a key-service
@@ -1528,6 +1566,8 @@ impl App {
             pending_transfer_to: None,
             remote_recheck_at: None,
             remote_pushed_at: None,
+            remote_previous: None,
+            pending_remote_previous: None,
             seek_preview: None,
             volume_preview: None,
             window_geometry: fastframe_shell::window::Geometry {
@@ -1566,6 +1606,7 @@ impl App {
             local_files: None,
             shuffle_wanted: session.shuffle_on,
             repeat_wanted: RepeatMode::from_api(&session.repeat),
+            pending_repeat: None,
             shuffle_set_at: None,
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
@@ -2335,6 +2376,7 @@ impl App {
     /// Shows a user-requested track until the responsible playback surface
     /// has had a chance to report what really started.
     fn expect_track(&mut self, uri: String, position_ms: u32) {
+        self.pending_remote_previous = None;
         let confirmation = match self.target() {
             Target::Local => TrackConfirmation::Local,
             Target::Remote(_) => TrackConfirmation::Remote {
@@ -2347,6 +2389,7 @@ impl App {
             position_ms,
             at: Instant::now(),
             confirmation,
+            next_from: None,
         });
     }
 
@@ -2566,7 +2609,7 @@ impl App {
                 // what the spinner follows.
                 loading: self.local.loading,
                 shuffle: self.shuffle_wanted,
-                repeat: self.local.repeat,
+                repeat: self.shown_repeat(self.local.repeat),
                 volume_percent: volume_to_percent(self.local.volume),
                 can_control: true,
                 can_set_volume: true,
@@ -2665,7 +2708,7 @@ impl App {
             playing,
             loading: false,
             shuffle: self.shuffle_wanted,
-            repeat: RepeatMode::from_api(&remote.state.repeat_state),
+            repeat: self.shown_repeat(RepeatMode::from_api(&remote.state.repeat_state)),
             volume_percent: volume,
             // A restricted device is driven over the playback session's
             // Connect link instead, see `crate::sonos`.
@@ -3156,9 +3199,11 @@ impl App {
                     }
                 }
                 Event::Local(state) => self.handle_local(*state),
-                Event::RemoteChanged => {
-                    self.remote_pushed_at.get_or_insert_with(Instant::now);
-                }
+                Event::RemoteChanged {
+                    device,
+                    track,
+                    previous,
+                } => self.note_remote_push(device, track, previous),
                 Event::RemoteVolume { device_id, volume } => {
                     self.handle_remote_volume(&device_id, volume);
                 }
@@ -3965,6 +4010,9 @@ impl App {
 
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
+        self.pending_repeat = None;
+        self.remote_previous = None;
+        self.pending_remote_previous = None;
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.pending_remote_volume = None;
@@ -7987,8 +8035,16 @@ impl App {
             self.track_cache.entry(id.to_owned()).or_insert(track);
         }
         self.consume_manual_queue_head(&uri);
-        self.queue_start_pending = Some(self.target());
+        let target = self.target();
+        let remote = matches!(target, Target::Remote(_));
+        let next_from = current
+            .filter(|uri| remote && uri.starts_with("spotify:track:"))
+            .map(|uri| (target.clone(), uri));
+        self.queue_start_pending = Some(target);
         self.expect_track(uri, 0);
+        if let Some(intent) = &mut self.intent_track {
+            intent.next_from = next_from;
+        }
     }
 
     /// Consume one queued occurrence, retaining any later copy of this song.
@@ -8722,6 +8778,40 @@ impl App {
                             state,
                             received_at: Instant::now(),
                         });
+                        if let Some(pending) = &self.pending_remote_previous
+                            && pending.at.elapsed() < PLAYBACK_HOLD
+                            && seq > pending.after_poll
+                            && self.remote.as_ref().is_some_and(|remote| {
+                                let device = remote
+                                    .state
+                                    .device
+                                    .as_ref()
+                                    .and_then(|device| device.id.as_deref());
+                                device.is_none_or(|id| id == pending.device)
+                                    && remote
+                                        .state
+                                        .item
+                                        .as_ref()
+                                        .is_some_and(|track| !pending.passed(track.uri()))
+                            })
+                        {
+                            log::info!(
+                                "Connect Previous: track arrived in a playback poll after {} ms",
+                                pending.at.elapsed().as_millis()
+                            );
+                            self.pending_remote_previous = None;
+                        }
+                        // Previous shows this song from here once it has passed.
+                        if let Some(PlayableItem::Track(track)) = self
+                            .remote
+                            .as_ref()
+                            .and_then(|remote| remote.state.item.as_ref())
+                            && let Some(id) = util::uri_id(&track.uri)
+                            && !self.track_cache.contains_key(id)
+                        {
+                            self.track_cache.insert(id.to_owned(), track.clone());
+                            self.track_used.insert(id.to_owned(), Instant::now());
+                        }
                         if let (Some(previous), Some(current)) = (
                             previous_shuffle,
                             self.remote
@@ -10230,6 +10320,12 @@ impl App {
                     Err(error) => {
                         self.optimistic_playing = None;
                         self.pending_remote_position = None;
+                        if action == RemoteAction::Previous {
+                            self.pending_remote_previous = None;
+                        }
+                        if action == RemoteAction::Repeat {
+                            self.pending_repeat = None;
+                        }
                         if matches!(action, RemoteAction::Volume { .. }) {
                             self.pending_remote_volume = None;
                             self.settled_remote_volume = None;
@@ -11921,15 +12017,182 @@ impl App {
             | Action::PlayFromRow { .. }
             | Action::ShufflePlay(_) => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
-            Action::Previous => {
-                let position = if self.resume_only() {
-                    self.resume_position_ms
-                } else {
-                    self.now_playing().map_or(0, |now| now.position_ms)
-                };
-                position <= RESTART_BEFORE_PREVIOUS
-            }
+            Action::Previous => self.previous_steps_back(),
             _ => false,
+        }
+    }
+
+    /// Whether Previous goes to the song before rather than restarting this
+    /// one, by the three-second rule librespot and Spotify's devices follow.
+    fn previous_steps_back(&self) -> bool {
+        self.previous_position() < RESTART_BEFORE_PREVIOUS
+    }
+
+    fn previous_position(&self) -> u32 {
+        if self.resume_only() {
+            return self.resume_position_ms;
+        }
+        // A seek made after a song was shown says where that song is now.
+        let seek = match self.target() {
+            Target::Local => self.pending_local_position,
+            Target::Remote(_) => self.pending_remote_position,
+        };
+        if let Some(intent) = &self.intent_track
+            && self.intent_held(intent)
+            && let Some((position_ms, at)) = seek
+            && at >= intent.at
+        {
+            let played = if self.believed_playing() {
+                at.elapsed().as_millis() as u32
+            } else {
+                0
+            };
+            return position_ms.saturating_add(played);
+        }
+        if let Some(intent) = self.pending_remote_next() {
+            // The pending preview displays zero until the device catches up.
+            return intent.at.elapsed().as_millis() as u32;
+        }
+        self.now_playing().map_or(0, |now| now.position_ms)
+    }
+
+    fn pending_remote_next(&self) -> Option<&TrackIntent> {
+        self.intent_track.as_ref().filter(|intent| {
+            intent.at.elapsed() < PLAYBACK_HOLD
+                && intent
+                    .next_from
+                    .as_ref()
+                    .is_some_and(|(target, _)| *target == self.target())
+        })
+    }
+
+    /// The song before the one shown on another device, including a Next
+    /// still on its way, with its place in the device's history.
+    fn remote_song_before(&self) -> Option<(String, Option<usize>)> {
+        let shown = self.current_track_uri()?;
+        if let Some((_, from)) = self
+            .pending_remote_next()
+            .and_then(|intent| intent.next_from.as_ref())
+        {
+            return Some((from.clone(), None));
+        }
+        let push = self.remote_previous.as_ref()?;
+        // Another device's history says nothing about this one.
+        let playing_on = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.device.as_ref())
+            .and_then(|device| device.id.as_deref());
+        let chosen = match self.target() {
+            Target::Remote(id) => id,
+            Target::Local => None,
+        };
+        if playing_on.is_some_and(|id| id != push.device)
+            || chosen.is_some_and(|id| id != push.device)
+        {
+            return None;
+        }
+        // The place a quick Previous reached holds while its song is shown.
+        let held = self
+            .intent_track
+            .as_ref()
+            .is_some_and(|intent| self.intent_held(intent));
+        let stepped = push.stepped.filter(|_| held);
+        let at = song_before(&shown, &push.track, &push.previous, stepped)?;
+        Some((push.previous[at].clone(), Some(at)))
+    }
+
+    /// Keeps what a Connect push named on another device, and shows the song
+    /// a Previous went to once the push names it, before the next poll.
+    fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
+        self.remote_pushed_at.get_or_insert_with(Instant::now);
+        self.preview_remote_previous_push(&device, &track);
+        self.remote_previous = Some(RemotePrevious {
+            device,
+            track,
+            previous,
+            stepped: None,
+        });
+    }
+
+    /// Show the receiver's first new track without waiting for the Web API.
+    fn preview_remote_previous_push(&mut self, device: &str, track: &str) {
+        let Some(pending) = &self.pending_remote_previous else {
+            return;
+        };
+        if pending.at.elapsed() >= PLAYBACK_HOLD {
+            self.pending_remote_previous = None;
+            return;
+        }
+        let Target::Remote(target) = self.target() else {
+            return;
+        };
+        if device != pending.device
+            || target.as_deref().is_some_and(|id| id != device)
+            || pending.passed(track)
+            || !track.starts_with("spotify:track:")
+        {
+            return;
+        }
+        log::info!(
+            "Connect Previous: track arrived in a push after {} ms",
+            pending.at.elapsed().as_millis()
+        );
+        self.expect_track(track.to_owned(), 0);
+        self.prepare_previous_track(track);
+    }
+
+    fn wait_for_remote_previous(&mut self, device: Option<&str>) {
+        let live = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.item.as_ref())
+            .map(PlayableItem::uri);
+        let held = self
+            .intent_track
+            .as_ref()
+            .is_some_and(|intent| self.intent_held(intent));
+        let pending = self.current_track_uri().and_then(|from| {
+            let mut passed = vec![from.clone()];
+            passed.extend(live.map(str::to_owned));
+            if let Some(push) = &self.remote_previous
+                && held
+                && let Some(at) = push.stepped
+                && push.previous.get(at) == Some(&from)
+            {
+                passed.extend_from_slice(&push.previous[at..]);
+            }
+            let device = device.or_else(|| {
+                self.remote_previous
+                    .as_ref()
+                    .filter(|push| {
+                        (push.track == from || live == Some(push.track.as_str()))
+                            && !push.device.is_empty()
+                            && Some(push.device.as_str()) != self.local_device_id.as_deref()
+                    })
+                    .map(|push| push.device.as_str())
+            })?;
+            Some(PendingRemotePrevious {
+                device: device.to_owned(),
+                passed,
+                at: Instant::now(),
+                after_poll: self.remote_poll_seq,
+            })
+        });
+        self.pending_remote_previous = pending;
+    }
+
+    /// Gives the song Previous goes to its details, from the playing list or
+    /// one request, so the player bar can name it.
+    fn prepare_previous_track(&mut self, uri: &str) {
+        let Some(id) = uri.strip_prefix("spotify:track:") else {
+            return;
+        };
+        if let Some(context) = self.playing_context_uri() {
+            self.cache_track_from_context(&context, uri);
+        }
+        if !self.track_cache.contains_key(id) && self.track_requests.insert(id.to_owned()) {
+            self.backend.api(ApiRequest::Track { id: id.to_owned() });
         }
     }
 
@@ -11947,10 +12210,23 @@ impl App {
         }
     }
 
+    pub(crate) fn playback_repeat(&self, now: Option<&NowPlaying>) -> RepeatMode {
+        now.map_or_else(|| self.shown_repeat(self.local_repeat()), |now| now.repeat)
+    }
+
+    fn shown_repeat(&self, actual: RepeatMode) -> RepeatMode {
+        self.pending_repeat
+            .as_ref()
+            .filter(|(player, _, at)| at.elapsed() < PLAYBACK_HOLD && *player == self.target())
+            .map_or(actual, |(_, mode, _)| *mode)
+    }
+
     fn set_repeat(&mut self, mode: RepeatMode) {
+        let target = self.target();
+        self.pending_repeat = Some((target.clone(), mode, Instant::now()));
         // Next up leaves Spotify's padding out only with Repeat off.
         self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
-        match self.target() {
+        match target {
             Target::Local => {
                 self.local.repeat = mode;
                 self.repeat_wanted = mode;
@@ -13098,8 +13374,22 @@ impl App {
             }
             self.leave_lyrics_fullscreen(ctx);
         }
-        if self.changes_song_by_hand(&action) {
+        let changes_song = self.changes_song_by_hand(&action);
+        if changes_song {
             self.leave_repeat_one();
+        }
+        if changes_song
+            || matches!(
+                action,
+                Action::Previous | Action::Seek(_) | Action::SeekBy(_) | Action::Transfer(_)
+            )
+        {
+            self.pending_remote_previous = None;
+        }
+        let leaves_previous = matches!(action, Action::Transfer(_))
+            || (changes_song && !matches!(action, Action::Previous));
+        if leaves_previous && let Some(push) = &mut self.remote_previous {
+            push.stepped = None;
         }
         // Pausing or skipping while a play-search is in flight is a newer
         // choice; seeking and volume leave the search to play its match.
@@ -13314,13 +13604,20 @@ impl App {
                 }
                 match target {
                     Target::Local => self.backend.player(PlayerCommand::Next),
-                    Target::Remote(device_id) => self.remote(RemoteAction::Next, device_id),
+                    Target::Remote(device_id) => {
+                        // A seek on the song left says nothing about the one
+                        // shown now.
+                        if self.intent_track.is_some() {
+                            self.pending_remote_position = None;
+                        }
+                        self.remote(RemoteAction::Next, device_id);
+                    }
                 }
             }
             // Previous restarts after three seconds and otherwise steps back,
             // matching librespot.
             Action::Previous if self.resume_only() => {
-                if self.resume_position_ms > RESTART_BEFORE_PREVIOUS {
+                if self.resume_position_ms >= RESTART_BEFORE_PREVIOUS {
                     self.resume_position_ms = 0;
                     self.session_dirty = true;
                 } else {
@@ -13329,16 +13626,88 @@ impl App {
             }
             Action::Previous => {
                 self.resume_load = None;
-                // Next names its expected destination so the row moves before
-                // the engine does. Previous has no forward queue row to name;
-                // discard that expectation or a quick Next, Previous leaves
-                // the row marker stuck on the skipped-to song.
-                self.intent_track = None;
-                self.queue_start_pending = Some(self.target());
-                match self.target() {
-                    Target::Local => self.backend.player(PlayerCommand::Previous),
-                    Target::Remote(device_id) => self.remote(RemoteAction::Previous, device_id),
+                let position = self.previous_position();
+                let steps_back = position < RESTART_BEFORE_PREVIOUS;
+                let target = self.target();
+                // Read before the expectation below goes: a Next still on
+                // its way names the song it left.
+                let before = match &target {
+                    Target::Remote(_) if steps_back => self.remote_song_before(),
+                    _ => None,
+                };
+                // A song shown ahead of its player stays shown when Previous
+                // restarts it, or while another device has yet to name the
+                // song it went back to.
+                let keep_shown =
+                    !steps_back || (matches!(target, Target::Remote(_)) && before.is_none());
+                let held = self
+                    .intent_track
+                    .as_ref()
+                    .is_some_and(|intent| self.intent_held(intent));
+                if held && keep_shown {
+                    let poll = self.remote_poll_seq;
+                    if let Some(intent) = &mut self.intent_track {
+                        intent.at = Instant::now();
+                        // A poll sent before this press cannot settle it.
+                        if let TrackConfirmation::Remote {
+                            after_poll,
+                            mismatches,
+                        } = &mut intent.confirmation
+                        {
+                            *after_poll = poll;
+                            *mismatches = 0;
+                        }
+                        if !steps_back {
+                            intent.position_ms = 0;
+                        }
+                    }
+                } else {
+                    // Next names its expected destination so the row moves
+                    // before the engine does. Discard that expectation, or a
+                    // quick Next, Previous leaves the row marker stuck on the
+                    // skipped-to song.
+                    self.intent_track = None;
                 }
+                self.queue_start_pending = Some(target.clone());
+                match target {
+                    // Late in a song Previous restarts it. The app decides,
+                    // for every player alike: a Connect device given a bare
+                    // Previous applies a rule of its own, and a Sonos always
+                    // steps back.
+                    _ if !steps_back => {
+                        if matches!(target, Target::Remote(_)) {
+                            log::info!("Connect Previous at {position} ms: restart current track");
+                        }
+                        self.seek(0);
+                    }
+                    Target::Local => self.backend.player(PlayerCommand::Previous),
+                    Target::Remote(device_id) => {
+                        // Another device answers late, so show the song
+                        // before now, or as soon as the device names it.
+                        if let Some((uri, stepped)) = &before {
+                            self.pending_remote_position = None;
+                            self.expect_track(uri.clone(), 0);
+                            if let Some(push) = &mut self.remote_previous {
+                                push.stepped = *stepped;
+                            }
+                        } else {
+                            self.wait_for_remote_previous(device_id.as_deref());
+                        }
+                        self.remote(RemoteAction::Previous, device_id);
+                        let preview = match &before {
+                            Some((uri, _)) if self.cached_track_preview(uri, 0).is_some() => {
+                                "previous track ready"
+                            }
+                            Some(_) => "previous track needs details",
+                            None => "waiting for the receiver to identify the track",
+                        };
+                        log::info!("Connect Previous at {position} ms: {preview}");
+                        if let Some((uri, _)) = before {
+                            self.prepare_previous_track(&uri);
+                        }
+                    }
+                }
+                ctx.request_repaint();
             }
             Action::Seek(position_ms) => self.seek(position_ms),
             Action::SeekBy(offset) => {
@@ -13390,7 +13759,7 @@ impl App {
             }
             Action::SetShuffle(shuffle) => self.set_shuffle(shuffle),
             Action::CycleRepeat => {
-                let mode = self.now_playing().map(|now| now.repeat).unwrap_or_default();
+                let mode = self.playback_repeat(self.now_playing().as_ref());
                 self.set_repeat(mode.next());
             }
             Action::SetRepeat(mode) => self.set_repeat(mode),
@@ -16339,6 +16708,24 @@ fn autoplay_seed(
 
 /// The most songs a plain track list hands the player.
 const MAX_PLAYED_URIS: usize = 500;
+
+/// Where in a player's history the song before `shown` stands: `previous`
+/// holds the songs before `playing`, oldest first. A song shown ahead of
+/// `playing` by an earlier Previous still on its way, at `stepped` when
+/// known, steps back from there.
+fn song_before(
+    shown: &str,
+    playing: &str,
+    previous: &[String],
+    stepped: Option<usize>,
+) -> Option<usize> {
+    let at = match stepped {
+        Some(at) if previous.get(at).is_some_and(|uri| uri == shown) => at,
+        _ if shown == playing => previous.len(),
+        _ => previous.iter().rposition(|uri| uri == shown)?,
+    };
+    at.checked_sub(1)
+}
 
 /// Caps large track lists at 500 items starting from the selected row.
 fn cap_uris(uris: &[String], index: u32) -> (Vec<String>, u32) {
@@ -20897,9 +21284,9 @@ mod tests {
         app.apply(Action::Previous, &ctx);
         assert_eq!(app.resume_track.as_deref(), Some("spotify:track:two"));
 
-        // Past the threshold, Previous restarts instead, as it does while
+        // From three seconds, Previous restarts instead, as it does while
         // playing.
-        app.resume_position_ms = 19_566;
+        app.resume_position_ms = 3_000;
         app.apply(Action::Previous, &ctx);
         assert_eq!(app.resume_track.as_deref(), Some("spotify:track:two"));
         assert_eq!(app.resume_position_ms, 0, "it restarts the song");
@@ -20939,6 +21326,44 @@ mod tests {
             RepeatMode::Off,
             "once playing, the engine's mode is the one saved"
         );
+    }
+
+    /// Repeat chosen for another device stays shown while a poll from before
+    /// the command still reports the old mode, and the next press goes on
+    /// from the mode shown.
+    #[test]
+    fn repeat_on_another_device_keeps_the_chosen_mode() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let playing = |repeat: RepeatMode| RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:c".into(),
+                    id: Some("c".into()),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                })),
+                progress_ms: Some(1_000),
+                is_playing: true,
+                repeat_state: repeat.api_name().into(),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
+        app.remote = Some(playing(RepeatMode::Off));
+
+        app.apply(Action::CycleRepeat, &ctx);
+        assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Context);
+        app.remote = Some(playing(RepeatMode::Off));
+        assert_eq!(
+            app.now_playing().unwrap().repeat,
+            RepeatMode::Context,
+            "a poll from before the command does not undo it"
+        );
+        app.apply(Action::CycleRepeat, &ctx);
+        assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Track);
     }
 
     /// Changing songs by hand ends Repeat One and keeps repeating the
@@ -21383,6 +21808,417 @@ mod tests {
             app.current_track_uri().as_deref(),
             Some("spotify:track:a"),
             "Previous restores the engine's current row instead of holding Next's marker"
+        );
+    }
+
+    /// Previous on another device shows the song it goes back to at once,
+    /// the one Spotify's push names before the playing song, and after
+    /// three seconds the start of this one. Previous immediately reverses
+    /// a Next whose new song the device has yet to confirm.
+    #[test]
+    fn previous_on_another_device_shows_where_it_goes_at_once() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let song = |uri: &str| Track {
+            uri: uri.into(),
+            id: util::uri_id(uri).map(str::to_owned),
+            name: uri.into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        app.track_cache.insert("a".into(), song("spotify:track:a"));
+        app.track_cache.insert("b".into(), song("spotify:track:b"));
+        let playing = |progress_ms| RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(song("spotify:track:c"))),
+                progress_ms: Some(progress_ms),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
+        app.remote_previous = Some(RemotePrevious {
+            device: "sonos".into(),
+            track: "spotify:track:c".into(),
+            previous: vec!["spotify:track:a".into(), "spotify:track:b".into()],
+            stepped: None,
+        });
+
+        app.remote = Some(playing(1_000));
+        app.apply(Action::Previous, &ctx);
+        let shown = app.now_playing().expect("a song shown");
+        assert_eq!(
+            shown.uri, "spotify:track:b",
+            "the song before shows at once"
+        );
+        assert_eq!(shown.position_ms, 0);
+        // Pressed again before the device answers, Previous steps back from
+        // the song it shows; b never gives way to c in between.
+        app.apply(Action::Previous, &ctx);
+        let shown = app.now_playing().expect("a song shown");
+        assert_eq!(shown.uri, "spotify:track:a", "a second quick Previous");
+        assert_eq!(shown.position_ms, 0);
+
+        app.intent_track = None;
+        app.remote = Some(playing(2_500));
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:b"),
+            "the second before the restart cutoff still previews a known track"
+        );
+
+        app.intent_track = None;
+        app.remote = Some(playing(60_000));
+        app.apply(Action::Previous, &ctx);
+        let shown = app.now_playing().expect("a song shown");
+        assert_eq!(
+            shown.uri, "spotify:track:c",
+            "late in a song, Previous restarts it"
+        );
+        assert_eq!(shown.position_ms, 0, "from its start at once");
+
+        app.pending_remote_position = None;
+        app.remote = Some(playing(60_000));
+        app.track_cache.insert("c".into(), song("spotify:track:c"));
+        app.queue = loaded_queue("spotify:track:c", &["spotify:track:d"]);
+        app.refresh_frame_now();
+        app.apply(Action::Next, &ctx);
+        assert_eq!(app.current_track_uri().as_deref(), Some("spotify:track:d"));
+        let click_at = Instant::now();
+        app.apply(Action::Previous, &ctx);
+        let intent = app
+            .intent_track
+            .as_ref()
+            .expect("preview before a device reply");
+        assert!(intent.at >= click_at);
+        assert_eq!(intent.uri, "spotify:track:c");
+        assert_eq!(app.requested_track_preview().unwrap().position_ms, 0);
+    }
+
+    /// Late in a song Previous restarts it on another device too: the app
+    /// sends a seek to its start, since a bare Previous lets the device
+    /// apply a rule of its own and a Sonos always steps back. Early in a
+    /// song it steps back.
+    #[test]
+    fn previous_restarts_late_in_a_song_on_another_device() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.selected_device = Some("sonos".into());
+        let playing = |progress_ms| RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:c".into(),
+                    id: Some("c".into()),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                })),
+                progress_ms: Some(progress_ms),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
+
+        app.remote = Some(playing(60_000));
+        app.apply(Action::Previous, &ctx);
+        let sent = app.backend.take_remote_step_requests();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Seek,
+                    device_id: Some(id),
+                    position_ms: 0,
+                    ..
+                }] if id == "sonos"
+            ),
+            "{sent:?}"
+        );
+        assert_eq!(app.now_playing().unwrap().position_ms, 0);
+
+        app.pending_remote_position = None;
+        app.remote = Some(playing(1_000));
+        app.apply(Action::Previous, &ctx);
+        let sent = app.backend.take_remote_step_requests();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    ..
+                }]
+            ),
+            "{sent:?}"
+        );
+        app.backend.shutdown();
+    }
+
+    /// With no song known before, Previous on another device shows the song
+    /// the device's own next push names, ignoring pushes from other devices,
+    /// before a poll answers.
+    #[test]
+    fn connect_previous_can_show_the_track_before_a_playback_poll_answers() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let song = |id: &str| Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            duration_ms: 30_000,
+            ..Default::default()
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(song("b"))),
+                progress_ms: Some(1_000),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.track_cache.insert("a".into(), song("a"));
+        let push = |app: &mut App, device: &str, track: &str| {
+            app.note_remote_push(device.into(), track.into(), Vec::new());
+        };
+        push(&mut app, "sonos", "spotify:track:b");
+        app.apply(Action::Previous, &egui::Context::default());
+        assert!(app.pending_remote_previous.is_some());
+        push(&mut app, "other device", "spotify:track:a");
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:b");
+        push(&mut app, "sonos", "spotify:track:a");
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:a");
+        assert_eq!(app.now_playing_live().unwrap().uri, "spotify:track:b");
+        assert!(app.pending_remote_previous.is_none());
+    }
+
+    /// Another device for the Previous tests: `playing` plays after
+    /// `previous`, every song's details are known, and Sonos is chosen.
+    fn previous_on_sonos(previous: &[&str], playing: &str) -> App {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        for id in ["a", "b", "c", "d", "x"] {
+            app.track_cache.insert(
+                id.into(),
+                Track {
+                    uri: format!("spotify:track:{id}"),
+                    id: Some(id.into()),
+                    name: id.into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                },
+            );
+        }
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(app.track_cache[playing].clone())),
+                progress_ms: Some(1_000),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.remote_previous = Some(RemotePrevious {
+            device: "sonos".into(),
+            track: format!("spotify:track:{playing}"),
+            previous: previous
+                .iter()
+                .map(|id| format!("spotify:track:{id}"))
+                .collect(),
+            stepped: None,
+        });
+        app
+    }
+
+    /// A second quick Previous past the songs Spotify named keeps the song
+    /// shown until the device names where it went: the song left never
+    /// comes back in between, and the answer to the first press does not
+    /// count as the answer to the second.
+    #[test]
+    fn a_second_previous_past_the_known_songs_keeps_the_song_shown() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["b"], "c");
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:b");
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:b",
+            "c never shows again"
+        );
+        app.note_remote_push("sonos".into(), "spotify:track:b".into(), Vec::new());
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:b");
+        app.note_remote_push("sonos".into(), "spotify:track:a".into(), Vec::new());
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:a");
+    }
+
+    /// Previous late in a song shown ahead of the device restarts that
+    /// song, whether a Next put it there long enough ago or the listener
+    /// moved into it by seeking; the song the device still reports never
+    /// shows in between.
+    #[test]
+    fn previous_restarts_the_song_shown_ahead_of_another_device() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["a", "b"], "c");
+        app.queue = loaded_queue("spotify:track:c", &["spotify:track:d"]);
+        app.apply(Action::Next, &ctx);
+        app.intent_track.as_mut().unwrap().at = Instant::now() - Duration::from_secs(4);
+        app.backend.take_remote_step_requests();
+        app.apply(Action::Previous, &ctx);
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:d", "the song the Next went to");
+        assert_eq!(shown.position_ms, 0);
+        assert!(
+            matches!(
+                app.backend.take_remote_step_requests().as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Seek,
+                    position_ms: 0,
+                    ..
+                }]
+            ),
+            "a restart, not a step back"
+        );
+
+        let mut app = previous_on_sonos(&["a", "b"], "c");
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:b");
+        app.apply(Action::Seek(30_000), &ctx);
+        app.backend.take_remote_step_requests();
+        app.apply(Action::Previous, &ctx);
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:b", "the song seeked into");
+        assert_eq!(shown.position_ms, 0);
+        assert!(
+            matches!(
+                app.backend.take_remote_step_requests().as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Seek,
+                    position_ms: 0,
+                    ..
+                }]
+            ),
+            "a restart, not a step back"
+        );
+    }
+
+    /// The songs Spotify named before a song on one device say nothing
+    /// about another device playing the same song.
+    #[test]
+    fn previous_ignores_another_devices_history() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["a", "b"], "c");
+        app.selected_device = Some("phone".into());
+        if let Some(remote) = &mut app.remote {
+            remote.state.device = Some(Device {
+                id: Some("phone".into()),
+                ..Default::default()
+            });
+        }
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:c");
+        assert_eq!(
+            app.pending_remote_previous
+                .as_ref()
+                .map(|pending| pending.device.as_str()),
+            Some("phone"),
+            "the phone's own answer is awaited"
+        );
+    }
+
+    /// A song listed twice in a row steps back past its second copy to the
+    /// song before both.
+    #[test]
+    fn previous_steps_past_a_song_listed_twice() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["x", "a"], "a");
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:a");
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:x");
+    }
+
+    /// Answers to earlier quick presses name songs the device passes on its
+    /// way back, so they do not replace the song shown; only where it went
+    /// does. A poll sent before the latest press cannot settle it either.
+    #[test]
+    fn earlier_answers_do_not_undo_a_later_previous() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["a", "b"], "c");
+        for _ in 0..3 {
+            app.apply(Action::Previous, &ctx);
+        }
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:a");
+        for passed in ["b", "a", "c"] {
+            app.note_remote_push(
+                "sonos".into(),
+                format!("spotify:track:{passed}"),
+                Vec::new(),
+            );
+            assert_eq!(app.now_playing().unwrap().uri, "spotify:track:a");
+        }
+        app.note_remote_push("sonos".into(), "spotify:track:x".into(), Vec::new());
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:x");
+
+        let mut app = previous_on_sonos(&["b"], "c");
+        app.remote_poll_seq = 5;
+        app.apply(Action::Previous, &ctx);
+        app.reconcile_remote_track_intent(6, Some("spotify:track:c"));
+        app.remote_poll_seq = 7;
+        app.apply(Action::Previous, &ctx);
+        app.reconcile_remote_track_intent(7, Some("spotify:track:c"));
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:b",
+            "a poll sent before the second press does not bring back c"
+        );
+    }
+
+    /// The place a quick Previous reached lasts only while its song is
+    /// shown: once that preview is gone, a song listed twice steps back
+    /// from the copy playing.
+    #[test]
+    fn a_dropped_previous_preview_forgets_its_place() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["x", "a"], "a");
+        app.apply(Action::Previous, &ctx);
+        // The command failed, which drops the preview.
+        app.intent_track = None;
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:a");
+    }
+
+    /// A seek on the song Next left does not count as a point in the song
+    /// it went to, so Previous there steps back instead of restarting.
+    #[test]
+    fn a_seek_before_next_does_not_restart_the_next_song() {
+        let ctx = egui::Context::default();
+        let mut app = previous_on_sonos(&["a", "b"], "c");
+        app.queue = loaded_queue("spotify:track:c", &["spotify:track:d"]);
+        app.apply(Action::Seek(30_000), &ctx);
+        app.apply(Action::Next, &ctx);
+        let d = app.track_cache["d"].clone();
+        if let Some(remote) = &mut app.remote {
+            remote.state.item = Some(PlayableItem::Track(d));
+            remote.state.progress_ms = Some(500);
+            remote.received_at = Instant::now();
+        }
+        app.intent_track = None;
+        app.backend.take_remote_step_requests();
+        app.apply(Action::Previous, &ctx);
+        let sent = app.backend.take_remote_step_requests();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    ..
+                }]
+            ),
+            "{sent:?}"
         );
     }
 
