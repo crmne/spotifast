@@ -859,11 +859,14 @@ The expand button in the lyrics panel or at the right of the player bar, or
 window has no room for the player bar's button. Press **F** or **Esc**, or
 choose the shrink button, to return to your previous window size. Full-screen lyrics
 scroll smoothly and highlight the playing line automatically. Scrolling by
-hand pauses following; choose **Sync lyrics** to resume. Since 0.11.0, a wide
+hand pauses following; choose **Sync lyrics** to resume. Lyrics without
+timing follow the song's progress instead and have no **Sync lyrics**: they
+follow again with the next song, or when you open them again. Since 0.11.0, a wide
 window shows the song's cover beside the lyrics, the two centred together,
 and a song without words, such as an instrumental, shows just its cover in
 the middle of the screen. The song's title above the lyrics opens its
-album, and each artist their page, as in the player bar.
+album, and each artist their page, as in the player bar. A local file
+Spotify has no page for shows them as plain text.
 
 The player bar slides away after three seconds without input and comes back
 over the lyrics when you move the mouse, scroll, click or press a key. It
@@ -881,8 +884,8 @@ after the equalizer and before the volume, like every visualizer.
 
 To watch MilkDrop on its own, right-click the visualiser button in the
 main window and choose **Show MilkDrop only**. Move the mouse to reveal the
-player controls. Click the animation or press **Esc** to return to the
-main window. You can also open the visualiser window and double-click it
+player controls. Click the animation to return to full-screen lyrics, or
+press **Esc** to return to the main window. You can also open the visualiser window and double-click it
 or press **F** for full screen.
 
 Since 0.10.0, quitting while lyrics are full screen no longer leaves

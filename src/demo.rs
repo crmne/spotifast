@@ -5791,6 +5791,34 @@ mod tests {
         }
     }
 
+    /// A queue opened while Show MilkDrop is on its way is the newer choice:
+    /// going back to the window keeps it, and Friend activity stays closed.
+    #[cfg(feature = "milkdrop")]
+    #[test]
+    fn a_queue_opened_on_the_way_to_milkdrop_stays_the_side_panel() {
+        use crate::milkdrop::pane::Picture;
+        let (ctx, mut app) = immersive_app("immersive-window-queue");
+        app.answer_milkdrop(Picture::None);
+        app.lyrics_fullscreen = None;
+        app.show_queue_panel = false;
+        app.show_lyrics_panel = false;
+        app.show_friends_panel = true;
+        app.actions.push(crate::model::Action::EnterImmersive);
+        timed(&ctx, &mut app, 10.0, Vec::new());
+        assert!(app.lyrics_fullscreen.is_some(), "on the way to MilkDrop");
+        app.actions.push(crate::model::Action::ToggleQueuePanel);
+        for t in [10.1, 10.2] {
+            timed(&ctx, &mut app, t, Vec::new());
+        }
+        assert!(app.lyrics_fullscreen.is_none());
+        assert!(!app.immersive());
+        assert_eq!(
+            (app.show_queue_panel, app.show_lyrics_panel, app.show_friends_panel),
+            (true, false, false)
+        );
+        app.backend.shutdown();
+    }
+
     /// A line that starts under a scroll that moves nothing, at the top of
     /// the lyrics, is still scrolled to once the wheel is quiet.
     #[cfg(feature = "demo")]

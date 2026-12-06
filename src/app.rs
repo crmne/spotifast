@@ -14602,8 +14602,12 @@ impl App {
                 self.end_immersive();
                 if let Some((lyrics, friends)) = back_to_window {
                     self.apply(Action::SetLyricsFullscreen(false), ctx);
-                    self.show_lyrics_panel = lyrics;
-                    self.show_friends_panel = friends;
+                    // A queue opened on the way is the newer choice, and
+                    // only one side panel shows at a time.
+                    if !self.show_queue_panel {
+                        self.show_lyrics_panel = lyrics;
+                        self.show_friends_panel = friends;
+                    }
                 }
             }
             Action::ToggleLyricsMilkdrop => {
