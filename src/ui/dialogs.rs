@@ -20,13 +20,26 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // fastframe-ui's dialog: the look's surface, scrim, Escape and
     // click-outside closing, and focus kept inside.
     let mut open = true;
-    let response = fastframe_ui::Dialog::new("dialog")
+    let done = std::cell::Cell::new(false);
+    let mut builder = fastframe_ui::Dialog::new("dialog")
         .width(420.0 + 48.0)
         .padding(24.0)
         .close_button(false)
         .centered()
-        .entrance(fastframe_ui::DialogEntrance::Fade)
-        .show(ctx, &mut open, |ui| {
+        .entrance(fastframe_ui::DialogEntrance::Fade);
+    if matches!(dialog, Dialog::Shortcuts) {
+        // The shortcuts list is longer than a short window is tall. Done
+        // sits in the dialog's footer, which stays in view while the list
+        // scrolls above it.
+        builder = builder.footer(|ui| {
+            buttons(ui, |ui| {
+                if theme::pill_button(ui, &palette, &gettext(locale, "Done"), true).clicked() {
+                    done.set(true);
+                }
+            });
+        });
+    }
+    let response = builder.show(ctx, &mut open, |ui| {
             ui.set_width(420.0);
             match dialog {
                 // Drawn by cover_art above.
@@ -154,10 +167,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 .selectable(false),
                         );
                     };
-                    // The list is longer than a small screen is tall, so it
-                    // scrolls inside the dialog rather than running off the
-                    // bottom with the Done button beyond reach.
-                    let room = ui.ctx().content_rect().height() - 190.0;
+                    // The list scrolls in the room the dialog's body has
+                    // left, above the footer that holds Done.
+                    let room = ui.clip_rect().bottom() - ui.cursor().top() - 1.0;
                     crate::autoscroll::show(
                         ui,
                         // egui's own salt for a scroll area that names none.
@@ -184,12 +196,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 });
                         },
                     );
-                    ui.add_space(16.0);
-                    buttons(ui, |ui| {
-                        if theme::pill_button(ui, &palette, &gettext(locale, "Done"), true).clicked() {
-                            app.actions.push(Action::CloseDialog);
-                        }
-                    });
                 }
                 Dialog::PremiumNeeded => {
                     theme::text(
@@ -222,7 +228,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if let Some(surface) = &response.response {
         app.dialog_rect = Some(surface.rect);
     }
-    if response.closed || !open {
+    if response.closed || !open || done.get() {
         app.actions.push(Action::CloseDialog);
     }
 }
@@ -712,5 +718,80 @@ mod cover_art_tests {
         assert_eq!(cover_art_side(egui::vec2(1240.0, 800.0)), 640.0);
         assert_eq!(cover_art_side(egui::vec2(760.0, 620.0)), 524.0);
         assert_eq!(cover_art_side(egui::vec2(100.0, 100.0)), 120.0);
+    }
+}
+
+#[cfg(test)]
+mod shortcuts_tests {
+    use crate::app::{App, AppOptions};
+    use crate::backend::Waker;
+    use crate::model::Dialog;
+    use crate::paths::AppDirs;
+    use crate::settings::Settings;
+    use crate::theme;
+
+    /// The shortcuts list is taller than a laptop window, so it scrolls,
+    /// and Done stays inside the dialog where it can be clicked.
+    #[test]
+    fn the_shortcuts_dialog_keeps_done_in_view_in_a_short_window() {
+        for height in [800.0, 600.0, 480.0] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            theme::install(&ctx);
+            let root = std::env::temp_dir().join(format!(
+                "spotifast-shortcuts-done-{}-{height}",
+                std::process::id()
+            ));
+            let mut app = App::new(
+                &Waker::default(),
+                AppDirs {
+                    config: root.join("config"),
+                    state: root.join("state"),
+                    cache: root.join("cache"),
+                },
+                Settings::default(),
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            app.dialog = Some(Dialog::Shortcuts);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, height));
+            let mut tree = None;
+            // Let the dialog fade in and settle on its measured height.
+            for _ in 0..40 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ui| super::show(&mut app, ui.ctx()),
+                );
+                output.textures_delta.clear();
+                tree = output.platform_output.accesskit_update;
+            }
+            let tree = tree.expect("an accessibility tree");
+            let done = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some("Done") && node.role() == egui::accesskit::Role::Button
+                })
+                .expect("the Done button")
+                .1
+                .bounds()
+                .unwrap();
+            let surface = app.dialog_rect.expect("the dialog's surface");
+            assert!(
+                done.y0 >= f64::from(surface.top()) && done.y1 <= f64::from(surface.bottom()),
+                "Done at {done:?} lies outside the dialog {surface:?} in a window {height} tall"
+            );
+            assert!(
+                done.y1 <= f64::from(height),
+                "Done at {done:?} lies below a window {height} tall"
+            );
+        }
     }
 }
