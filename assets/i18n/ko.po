@@ -824,6 +824,14 @@ msgstr ""
 "Spotify의 새 Soloist 빌드가 이 컴퓨터에서 계속 충돌하여 Spotifast가 이전 빌드"
 "로 되돌렸습니다."
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr "Soloist는 Spotifast를 종료할 때까지 이 키를 사용하지만 저장할 수는 없습니다. Secret 포털 백엔드가 응답하지 않았습니다. 키를 유지하려면 GNOME Keyring이나 KWallet 같은 백엔드를 활성화하세요."
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr "Soloist는 Spotifast를 종료할 때까지 이 키를 사용하지만 저장할 수는 없습니다. 시스템 자격 증명 저장소를 사용할 수 없습니다. 키를 유지하려면 저장소의 잠금을 해제하거나 활성화하세요."
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"

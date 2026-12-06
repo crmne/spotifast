@@ -824,6 +824,14 @@ msgstr ""
 "SpotifyのSoloistの新しいビルドがこのコンピュータでクラッシュし続けたため、"
 "Spotifastは以前のビルドに戻しました。"
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr "Soloist は Spotifast を終了するまでこのキーを使いますが、保存できません。Secret ポータルのバックエンドが応答しませんでした。キーを保持するには、GNOME Keyring や KWallet などを有効にしてください。"
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr "Soloist は Spotifast を終了するまでこのキーを使いますが、保存できません。システムの資格情報ストアを利用できません。キーを保持するには、ロックを解除するか有効にしてください。"
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"

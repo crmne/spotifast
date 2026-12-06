@@ -100,7 +100,9 @@ sign-in on restart, check that `xdg-desktop-portal` has a Secret backend for
 your desktop. A Flatpak that remembered a sign-in in the keyring asks for it
 once more. An unavailable or locked store
 produces an error without blocking the interface. A new sign-in can still be
-used for this session, with no new plaintext fallback file.
+used for this session, with no new plaintext fallback file. So can a Soloist
+key: Spotifast says it could not save it, plays with it until it quits, and
+asks for it again after a restart.
 
 On Windows, grants are saved with Enterprise persistence, which survives a
 restart. Since 0.13.2, if Credential Manager refuses that, or keeps the grant

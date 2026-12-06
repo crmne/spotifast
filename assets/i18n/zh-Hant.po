@@ -818,6 +818,14 @@ msgstr ""
 "Spotify 新的 Soloist 版本在這台電腦上反覆當機，因此 Spotifast 已改回先前的版"
 "本。"
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr "在結束 Spotifast 之前，Soloist 會使用此金鑰，但無法儲存它：沒有 Secret 入口後端回應。請啟用一個後端（例如 GNOME Keyring 或 KWallet）以保留金鑰。"
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr "在結束 Spotifast 之前，Soloist 會使用此金鑰，但無法儲存它：系統憑證儲存區無法使用。請解鎖或啟用它以保留金鑰。"
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"

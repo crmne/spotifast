@@ -840,6 +840,14 @@ msgstr ""
 "Nowa kompilacja Soloist od Spotify ciągle ulegała awarii na tym komputerze, "
 "więc Spotifast wrócił do poprzedniej."
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr "Soloist będzie używać tego klucza do zamknięcia Spotifast, ale nie może go zapisać: żaden backend portalu Secret nie odpowiedział. Włącz jakiś, na przykład GNOME Keyring lub KWallet, aby zachować klucz."
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr "Soloist będzie używać tego klucza do zamknięcia Spotifast, ale nie może go zapisać: systemowy magazyn danych logowania jest niedostępny. Odblokuj go lub włącz, aby zachować klucz."
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"
