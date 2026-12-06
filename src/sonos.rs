@@ -645,34 +645,49 @@ impl Controller {
         body: &Value,
         wake: Wake,
     ) -> Result<(), crate::api::client::ApiError> {
-        let Some(speaker) = self.speaker(to) else {
+        if self.speaker(to).is_none() {
             return command(session, to, body).await;
-        };
+        }
         tokio::time::timeout(TRANSFER_TIMEOUT, async {
             let _turn = self.connection_turn().await;
-            if wake == Wake::No {
-                return command(session, to, body).await;
-            }
-            playback_with_activation(
-                || send_command(session, to, body),
-                || async {
-                    log::info!("Waking idle Sonos for a playback command");
-                    activate(session, &speaker).await?;
-                    if wake == Wake::TakingPlayback {
-                        retry_missing(
-                            |from_session| transfer_once(session, to, from_session),
-                            true,
-                        )
-                        .await
-                        .context("Sonos could not take over the current playback")?;
-                    }
-                    Ok(())
-                },
-            )
-            .await
+            self.playback_command_in_turn(session, to, body, wake).await
         })
         .await
         .unwrap_or_else(|_| Err(failure("Sonos did not finish connecting")))
+    }
+
+    /// `playback_command` for a caller that already holds the connection
+    /// turn, so that several commands land with nothing in between.
+    pub(crate) async fn playback_command_in_turn(
+        &self,
+        session: &Session,
+        to: &str,
+        body: &Value,
+        wake: Wake,
+    ) -> Result<(), crate::api::client::ApiError> {
+        let Some(speaker) = self.speaker(to) else {
+            return command(session, to, body).await;
+        };
+        if wake == Wake::No {
+            return command(session, to, body).await;
+        }
+        playback_with_activation(
+            || send_command(session, to, body),
+            || async {
+                log::info!("Waking idle Sonos for a playback command");
+                activate(session, &speaker).await?;
+                if wake == Wake::TakingPlayback {
+                    retry_missing(
+                        |from_session| transfer_once(session, to, from_session),
+                        true,
+                    )
+                    .await
+                    .context("Sonos could not take over the current playback")?;
+                }
+                Ok(())
+            },
+        )
+        .await
     }
 
     /// Moves playback to a restricted device through Spotify Connect.

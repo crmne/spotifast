@@ -6455,16 +6455,27 @@ async fn over_connect(
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
-            let steps = shuffle_then_play(shuffle, start, |body| {
-                let to = &to;
-                async move {
-                    connect
-                        .playback_command(session, to, &body, crate::sonos::Wake::Yes)
-                        .await
-                }
-            });
+            let known_sonos = connect.speaker(&to).is_some();
+            let steps = async {
+                // One turn for both steps, so a Pause cannot land between
+                // them.
+                let _turn = if known_sonos {
+                    Some(connect.connection_turn().await)
+                } else {
+                    None
+                };
+                shuffle_then_play(shuffle, start, |body| {
+                    let to = &to;
+                    async move {
+                        connect
+                            .playback_command_in_turn(session, to, &body, crate::sonos::Wake::Yes)
+                            .await
+                    }
+                })
+                .await
+            };
             // Both steps share one deadline, as one press of the button.
-            let result = if connect.speaker(&to).is_some() {
+            let result = if known_sonos {
                 tokio::time::timeout(crate::sonos::TRANSFER_TIMEOUT, steps)
                     .await
                     .unwrap_or_else(|_| {

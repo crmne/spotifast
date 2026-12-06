@@ -225,6 +225,27 @@ struct TrackIntent {
     position_ms: u32,
     at: Instant,
     confirmation: TrackConfirmation,
+    /// Songs asked of the same waking Sonos before this one, whose answers
+    /// are still to come. The speaker takes commands in order, so those
+    /// answers arrive first and are not this song's.
+    earlier_commands: u32,
+}
+
+impl TrackIntent {
+    /// Whether a waking Sonos has yet to take the command for this song.
+    fn awaits_command(&self) -> bool {
+        awaits_command(&self.confirmation)
+    }
+}
+
+fn awaits_command(confirmation: &TrackConfirmation) -> bool {
+    matches!(
+        confirmation,
+        TrackConfirmation::Remote {
+            after_poll: AWAITING_COMMAND,
+            ..
+        }
+    )
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -639,6 +660,9 @@ pub struct App {
     /// any other device is stale; a device list that briefly leaves the
     /// chosen one out does not make its answer stale.
     transfer_choice: Option<String>,
+    /// Whether that choice still waits for its transfer's answer, so its
+    /// selection is only what the listener asked for.
+    transfer_unanswered: bool,
     pub queue: Loadable<Queue>,
     queue_fetched_at: Option<Instant>,
     /// Latest queue request sequence. Older responses are discarded.
@@ -1438,6 +1462,7 @@ impl App {
             devices_failed_at: None,
             selected_device: None,
             transfer_choice: None,
+            transfer_unanswered: false,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
                     // The queue as it was at close, shown until something
@@ -2379,12 +2404,37 @@ impl App {
                 mismatches: 0,
             },
         };
+        let earlier_commands = match &self.intent_track {
+            Some(earlier) if earlier.awaits_command() && awaits_command(&confirmation) => {
+                earlier.earlier_commands + 1
+            }
+            _ => 0,
+        };
         self.intent_track = Some(TrackIntent {
             uri,
             position_ms,
             at: Instant::now(),
             confirmation,
+            earlier_commands,
         });
+    }
+
+    /// Whether an answer to a Play, Next or Previous is for the song shown.
+    /// One for a song asked of a waking Sonos before it only counts down.
+    fn answers_the_shown_song(&mut self, action: RemoteAction) -> bool {
+        if !matches!(
+            action,
+            RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
+        ) {
+            return true;
+        }
+        match &mut self.intent_track {
+            Some(intent) if intent.awaits_command() && intent.earlier_commands > 0 => {
+                intent.earlier_commands -= 1;
+                false
+            }
+            _ => true,
+        }
     }
 
     /// Whether the song the user asked for is still shown over what a
@@ -2396,13 +2446,8 @@ impl App {
     fn intent_held(&self, intent: &TrackIntent) -> bool {
         intent.at.elapsed() < PLAYBACK_HOLD
             || self.queued_play.is_some()
-            || (matches!(
-                intent.confirmation,
-                TrackConfirmation::Remote {
-                    after_poll: AWAITING_COMMAND,
-                    ..
-                }
-            ) && intent.at.elapsed() < crate::sonos::TRANSFER_TIMEOUT + PLAYBACK_HOLD)
+            || (intent.awaits_command()
+                && intent.at.elapsed() < crate::sonos::TRANSFER_TIMEOUT + PLAYBACK_HOLD)
             || (matches!(intent.confirmation, TrackConfirmation::Local)
                 && self.local.loading
                 && self.local.loading_uri.as_deref() == Some(intent.uri.as_str()))
@@ -2531,8 +2576,11 @@ impl App {
         let mut now = self.cached_track_preview(&intent.uri, intent.position_ms)?;
         let actual = self.now_playing_live();
         now.local = matches!(intent.confirmation, TrackConfirmation::Local);
+        // A Sonos still waking has not taken the command yet, so the play
+        // or pause asked for stands until it has.
+        let awaiting = intent.awaits_command();
         now.playing = match self.optimistic_playing {
-            Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
+            Some((playing, at)) if awaiting || at.elapsed() < PLAYBACK_HOLD => playing,
             _ => self.queued_play.is_some() || actual.as_ref().is_some_and(|now| now.playing),
         };
         now.loading = true;
@@ -3732,6 +3780,11 @@ impl App {
                 self.local_device_id = None;
                 self.local_playback = LocalPlayback::Unavailable;
                 self.remote = None;
+                // A song asked for, on a Sonos still waking or anywhere
+                // else, went with the session.
+                self.intent_track = None;
+                self.optimistic_playing = None;
+                self.clear_play_pending();
                 self.rootlist.clear();
                 self.rootlist_cache = None;
                 self.device_history = Default::default();
@@ -10428,6 +10481,15 @@ impl App {
                         pending.written_at = Some(Instant::now());
                     }
                 }
+                // An earlier song's answer neither settles nor drops the
+                // song asked for since; only its error is told.
+                if !self.answers_the_shown_song(action) {
+                    if let Err(error) = result {
+                        let label = remote_action_label(self.locale, action);
+                        self.toast_error(format!("{label}: {error}."));
+                    }
+                    return;
+                }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
                 }
@@ -10489,7 +10551,11 @@ impl App {
             }
             ApiResponse::SonosControlCancelled(action) => {
                 // Another device was chosen before the Sonos took this
-                // command, so what it showed is not coming.
+                // command, so what it showed is not coming. A later song
+                // still waiting goes the same way with its own answer.
+                if !self.answers_the_shown_song(action) {
+                    return;
+                }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
                 }
@@ -10511,20 +10577,23 @@ impl App {
                     .transfer_choice
                     .as_deref()
                     .is_some_and(|choice| choice != device_id.as_str()) => {}
-            ApiResponse::Transferred { device_id, result } => match result {
-                Ok(()) => {
-                    self.selected_device = Some(device_id);
-                    self.show_devices = false;
-                    self.remote_command_at = Some(Instant::now());
-                    self.poll_remote_soon();
-                    self.refresh_devices();
+            ApiResponse::Transferred { device_id, result } => {
+                self.transfer_unanswered = false;
+                match result {
+                    Ok(()) => {
+                        self.selected_device = Some(device_id);
+                        self.show_devices = false;
+                        self.remote_command_at = Some(Instant::now());
+                        self.poll_remote_soon();
+                        self.refresh_devices();
+                    }
+                    Err(error) => self.toast_error(
+                        // Translators: {error} is an error message.
+                        gettext(self.locale, "Couldn't switch device: {error}")
+                            .replace("{error}", &error.to_string()),
+                    ),
                 }
-                Err(error) => self.toast_error(
-                    // Translators: {error} is an error message.
-                    gettext(self.locale, "Couldn't switch device: {error}")
-                        .replace("{error}", &error.to_string()),
-                ),
-            },
+            }
             ApiResponse::QueueAdded { label: _, result } => match result {
                 Ok(()) => {
                     // Refresh the queue after the optimistic update.
@@ -11921,11 +11990,16 @@ impl App {
 
     fn seek(&mut self, position_ms: u32) {
         // Dragging the bar under the remembered song moves the point a press
-        // of play will resume from; there is no stream to seek yet.
+        // of play will resume from; there is no stream to seek yet. A start
+        // still waiting for a waking Sonos takes the seek after it.
         if self.now_playing_live().is_none() && self.resume_track.is_some() {
             self.resume_position_ms = position_ms;
             self.session_dirty = true;
-            return;
+            let starting = self.intent_track.as_mut().filter(|i| i.awaits_command());
+            let Some(intent) = starting else {
+                return;
+            };
+            intent.position_ms = position_ms;
         }
         match self.target() {
             Target::Local => {
@@ -12271,6 +12345,7 @@ impl App {
         }
         if Some(device_id.as_str()) == self.local_device_id.as_deref() {
             self.selected_device = None;
+            self.transfer_unanswered = false;
             self.show_devices = false;
             if !self.local.is_active() {
                 // Connect transfers the active device's full playback state.
@@ -12323,6 +12398,7 @@ impl App {
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
         self.transfer_choice = Some(device_id.clone());
+        self.transfer_unanswered = true;
         self.selected_device = Some(device_id.clone());
         self.backend.api(ApiRequest::Transfer { device_id, play });
     }
@@ -14104,7 +14180,16 @@ impl App {
                     }
                     self.activating_receiver = Some(receiver.name.clone());
                     self.activating_play = self.now_playing().is_some_and(|now| now.playing);
-                    // A speaker still waking up is no longer where to play.
+                    // A speaker still waking up is no longer where to play:
+                    // its late answer is stale, and controls follow what
+                    // plays until the receiver appears.
+                    self.transfer_choice = receiver
+                        .device_id
+                        .clone()
+                        .or_else(|| Some(receiver.name.clone()));
+                    if std::mem::take(&mut self.transfer_unanswered) {
+                        self.selected_device = None;
+                    }
                     self.backend.send(Command::CancelRemoteTransfer);
                     self.backend.send(Command::ActivateReceiver(receiver));
                 }
@@ -30997,6 +31082,60 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A receiver chosen while a speaker connects takes the controls off
+    /// that speaker, and the speaker's late answer does not take them back.
+    #[test]
+    fn a_receiver_chosen_while_a_speaker_connects_drops_the_speaker() {
+        let mut app = idle_sonos_app();
+        app.selected_device = None;
+        app.transfer_remote("sonos".into(), false);
+        let receiver = crate::zeroconf::Receiver {
+            name: "Room".into(),
+            device_id: Some("room".into()),
+            address: "192.0.2.1".parse().unwrap(),
+            port: 8009,
+            path: "/".into(),
+            cast: true,
+        };
+        let ctx = egui::Context::default();
+
+        app.apply(Action::ActivateReceiver(Box::new(receiver)), &ctx);
+        assert!(app.selected_device.is_none());
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "sonos".into(),
+            result: Ok(()),
+        });
+
+        assert!(app.selected_device.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A receiver chosen after a speaker has answered leaves that speaker
+    /// as where controls go until the receiver appears.
+    #[test]
+    fn a_receiver_chosen_after_a_speaker_answered_keeps_the_speaker() {
+        let mut app = idle_sonos_app();
+        app.transfer_remote("sonos".into(), false);
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "sonos".into(),
+            result: Ok(()),
+        });
+        let receiver = crate::zeroconf::Receiver {
+            name: "Room".into(),
+            device_id: Some("room".into()),
+            address: "192.0.2.1".parse().unwrap(),
+            port: 8009,
+            path: "/".into(),
+            cast: true,
+        };
+        let ctx = egui::Context::default();
+
+        app.apply(Action::ActivateReceiver(Box::new(receiver)), &ctx);
+
+        assert_eq!(app.selected_device.as_deref(), Some("sonos"));
+        app.backend.shutdown();
+    }
+
     /// While a speaker connects, this computer still plays: choosing it
     /// again is offered, and keeps playback here.
     #[test]
@@ -31053,6 +31192,110 @@ mod tests {
 
         let requests = app.backend.take_remote_play_requests();
         assert!(requests.is_empty(), "{requests:?}");
+        app.backend.shutdown();
+    }
+
+    /// A wake that outlasts the usual hold still shows the song playing, so
+    /// Pause from the bar or the media keys still reaches it.
+    #[test]
+    fn pause_after_a_long_sonos_wake_still_pauses() {
+        let mut app = idle_sonos_app();
+        app.toggle_play();
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        let long_ago = Instant::now() - PLAYBACK_HOLD - Duration::from_secs(1);
+        if let Some((_, at)) = &mut app.optimistic_playing {
+            *at = long_ago;
+        }
+        if let Some(intent) = &mut app.intent_track {
+            intent.at = long_ago;
+        }
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+
+        app.toggle_play();
+
+        let requests = app.backend.take_remote_play_requests();
+        assert!(requests.is_empty(), "{requests:?}");
+        assert!(app.now_playing().is_some_and(|now| !now.playing));
+        app.backend.shutdown();
+    }
+
+    /// A seek while a remembered song starts on a waking Sonos goes there
+    /// after the start, and the bar shows the new point meanwhile.
+    #[test]
+    fn a_seek_during_a_remembered_sonos_start_follows_it() {
+        let mut app = idle_sonos_app();
+        app.toggle_play();
+
+        app.seek(60_000);
+
+        let shown = app.now_playing().map(|now| now.position_ms);
+        assert_eq!(shown, Some(60_000));
+        let sent = app.pending_remote_position.map(|(position, _)| position);
+        assert_eq!(sent, Some(60_000));
+        assert_eq!(app.resume_position_ms, 60_000);
+        app.backend.shutdown();
+    }
+
+    /// Without a start under way, a seek only moves the remembered point.
+    #[test]
+    fn a_seek_on_the_remembered_song_moves_its_point() {
+        let mut app = idle_sonos_app();
+
+        app.seek(60_000);
+
+        assert!(app.pending_remote_position.is_none());
+        assert_eq!(app.resume_position_ms, 60_000);
+        app.backend.shutdown();
+    }
+
+    /// Signing out while a Sonos wakes drops the song asked for there, so
+    /// the media controls do not keep showing it.
+    #[test]
+    fn signing_out_drops_a_start_on_a_waking_sonos() {
+        let mut app = idle_sonos_app();
+        app.toggle_play();
+        assert!(app.intent_track.is_some());
+
+        app.handle_auth(AuthStatus::SignedOut);
+
+        assert!(app.intent_track.is_none());
+        assert!(app.optimistic_playing.is_none());
+        app.backend.shutdown();
+    }
+
+    /// Songs asked of a waking Sonos one after another: an earlier song's
+    /// answer, success or failure, leaves the latest one shown and waiting
+    /// for its own.
+    #[test]
+    fn an_earlier_sonos_answer_leaves_the_later_song_waiting() {
+        let mut app = idle_sonos_app();
+        app.expect_track("spotify:track:b".into(), 0);
+        app.expect_track("spotify:track:c".into(), 0);
+        app.expect_track("spotify:track:d".into(), 0);
+        let waiting = |app: &App| {
+            app.intent_track
+                .as_ref()
+                .is_some_and(|intent| intent.uri.ends_with(":d") && intent.awaits_command())
+        };
+
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+        assert!(waiting(&app), "b went through");
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(waiting(&app), "c failed");
+        assert!(!app.toasts.is_empty(), "c's failure is told");
+
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+        assert!(!waiting(&app));
+        assert!(app.intent_track.is_some(), "d is shown until polls confirm it");
         app.backend.shutdown();
     }
 
