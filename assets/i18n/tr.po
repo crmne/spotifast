@@ -4842,3 +4842,11 @@ msgstr "Kayıpsız"
 #~ msgid "Spotify does not let apps remove one queued song."
 #~ msgstr ""
 #~ "Spotify uygulamaların sıradan tek bir şarkıyı kaldırmasına izin vermiyor."
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Auto adjust quality"
+msgstr "Kaliteyi otomatik ayarla"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "Bağlantı yetişemediğinde daha düşük bir kaliteye geçer. Kapalıyken seçilen kaliteyi korur ve arabelleğe almak için duraklayabilir."

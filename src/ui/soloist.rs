@@ -819,9 +819,10 @@ const STATUS: usize = 1;
 const VERSION: usize = 2;
 const QUALITY: usize = 3;
 const NORMALIZE: usize = 4;
-const ACCESS: usize = 5;
-const TURN_OFF: usize = 6;
-const ROWS: usize = 7;
+const DOWNGRADE: usize = 5;
+const ACCESS: usize = 6;
+const TURN_OFF: usize = 7;
+const ROWS: usize = 8;
 
 /// What the Settings section's rows say, for drawing and for searching.
 pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
@@ -859,6 +860,14 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
             gettext(
                 locale,
                 "Keep songs at a similar loudness. Off plays each one as it was mastered.",
+            ),
+        )
+        .when(enabled),
+        RowText::new(
+            gettext(locale, "Auto adjust quality"),
+            gettext(
+                locale,
+                "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer.",
             ),
         )
         .when(enabled),
@@ -967,6 +976,20 @@ pub(super) fn settings(
         let name = gettext(locale, "Normalize volume");
         if super::widgets::switch(ui, &palette, &name, &mut app.settings.soloist_normalize)
             .changed()
+        {
+            app.soloist_prefs_changed = Some(std::time::Instant::now());
+            app.actions.push(Action::SettingsChanged);
+        }
+    });
+    filtered_row(ui, &palette, needle, section, &rows[DOWNGRADE], |ui| {
+        let name = gettext(locale, "Auto adjust quality");
+        if super::widgets::switch(
+            ui,
+            &palette,
+            &name,
+            &mut app.settings.soloist_allow_downgrade,
+        )
+        .changed()
         {
             app.soloist_prefs_changed = Some(std::time::Instant::now());
             app.actions.push(Action::SettingsChanged);

@@ -2113,6 +2113,7 @@ impl App {
         crate::soloist::quality::Prefs {
             quality: self.settings.soloist_quality,
             normalize: self.settings.soloist_normalize,
+            allow_downgrade: self.settings.soloist_allow_downgrade,
         }
     }
 

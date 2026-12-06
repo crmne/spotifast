@@ -268,6 +268,8 @@ pub struct Settings {
     pub soloist_quality: Option<u8>,
     /// Let Soloist normalize the volume of each song.
     pub soloist_normalize: bool,
+    /// Let Soloist lower the audio quality when the connection cannot keep up.
+    pub soloist_allow_downgrade: bool,
     /// The Spotify Connect name other devices see.
     pub device_name: String,
     /// 96, 160, or 320 kbps.
@@ -506,6 +508,7 @@ impl Default for Settings {
             soloist_enabled: false,
             soloist_quality: None,
             soloist_normalize: true,
+            soloist_allow_downgrade: true,
             device_name: "Spotifast".to_string(),
             bitrate: 320,
             normalisation: false,
