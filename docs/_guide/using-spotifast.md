@@ -11,9 +11,11 @@ Right-click any song and choose **Sleep timer** to pause playback after 5,
 10, 15, 30, 45 or 60 minutes, or at the end of the currently playing track.
 Open the same menu on any song to see, change or cancel the timer. The
 countdown keeps running while playback is paused; the track-end timer follows
-playback and seeking instead. Choosing another track cancels the
-track-end timer. Timers are kept only while Spotifast is running. On a remote
-device, network and playback reporting delays can make the pause arrive after
+playback and seeking instead. Choosing another track in Spotifast cancels the
+track-end timer. A track change from another Spotify client near the predicted
+end can be mistaken for a natural transition and paused. Timers are kept only
+while Spotifast is running. On a remote device, network and playback reporting
+delays can make the pause arrive after
 the next track starts. If playback is unavailable when a timed countdown ends,
 the timer expires without resuming anything.
 

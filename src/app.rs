@@ -344,7 +344,6 @@ fn advance_sleep_timer(
                 }),
                 false,
             ),
-            Some(_) if end.is_some_and(|end| now >= end) => (None, true),
             Some(track) => {
                 let remaining = track.duration_ms.saturating_sub(track.position_ms);
                 if remaining == 0 {
@@ -11942,9 +11941,35 @@ impl App {
                         .is_some_and(|track| track.uri == state.uri)
             })
             .map(|_| self.local.track_sequence);
+        // Commands already received in this frame are newer than the timer.
+        // In particular, a queued Pause must not toggle playback twice.
+        let transport_pending = self.actions.iter().any(|action| {
+            matches!(
+                action,
+                Action::TogglePlay
+                    | Action::Next
+                    | Action::Previous
+                    | Action::Seek(_)
+                    | Action::SeekBy(_)
+                    | Action::PlayContext { .. }
+                    | Action::PlaySearch { .. }
+                    | Action::PlaySearchMatch { .. }
+                    | Action::PlayEpisode { .. }
+                    | Action::PlayUris { .. }
+                    | Action::PlayFromRow { .. }
+                    | Action::ShufflePlay(_)
+            )
+        });
+        if transport_pending && matches!(timer, SleepTimer::Track { .. }) {
+            self.sleep_timer = Some(timer);
+            return;
+        }
         let (next, fire) = advance_sleep_timer(timer, now, playback.as_ref(), sequence);
         self.sleep_timer = next;
-        if fire && playback.is_some_and(|state| state.playing && state.can_control) {
+        if fire
+            && !transport_pending
+            && playback.is_some_and(|state| state.playing && state.can_control)
+        {
             self.toggle_play();
         }
     }
@@ -13376,26 +13401,16 @@ impl App {
         {
             return;
         }
-        if matches!(self.sleep_timer, Some(SleepTimer::Track { .. }))
-            && matches!(
+        if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
+            if self.changes_song_by_hand(&action) || matches!(&action, Action::PlaySearch { .. }) {
+                self.sleep_timer = None;
+            } else if matches!(
                 &action,
-                Action::Next
-                    | Action::Previous
-                    | Action::PlayContext { .. }
-                    | Action::PlaySearch { .. }
-                    | Action::PlaySearchMatch { .. }
-                    | Action::PlayEpisode { .. }
-                    | Action::PlayUris { .. }
-                    | Action::PlayFromRow { .. }
-                    | Action::ShufflePlay(_)
-            )
-        {
-            self.sleep_timer = None;
-        }
-        if matches!(&action, Action::Seek(_) | Action::SeekBy(_))
-            && let Some(SleepTimer::Track { end, .. }) = &mut self.sleep_timer
-        {
-            *end = None;
+                Action::Seek(_) | Action::SeekBy(_) | Action::Previous
+            ) && let Some(SleepTimer::Track { end, .. }) = &mut self.sleep_timer
+            {
+                *end = None;
+            }
         }
         if matches!(
             &action,
@@ -16942,6 +16957,106 @@ mod tests {
         app.apply(Action::SleepAtTrackEnd, &ctx);
         assert!(app.sleep_timer.is_some());
         app.apply(Action::Next, &ctx);
+        assert!(app.sleep_timer.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_rechecks_position_after_stall_or_external_seek() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let mut track = app.now_playing_live().unwrap();
+        let now = Instant::now();
+        let expired = SleepTimer::Track {
+            uri: track.uri.clone(),
+            sequence: Some(1),
+            end: Some(now),
+        };
+        track.position_ms = 30_000;
+        for was_loading in [false, true] {
+            let timer = if was_loading {
+                track.loading = true;
+                let (timer, fired) =
+                    advance_sleep_timer(expired.clone(), now, Some(&track), Some(1));
+                assert!(!fired);
+                timer.unwrap()
+            } else {
+                expired.clone()
+            };
+            track.loading = false;
+            let (timer, fired) =
+                advance_sleep_timer(timer, now + Duration::from_secs(1), Some(&track), Some(1));
+            assert!(
+                !fired,
+                "a stale prediction must not pause a track with time left"
+            );
+            assert!(matches!(
+                timer,
+                Some(SleepTimer::Track { end: Some(_), .. })
+            ));
+        }
+        track.position_ms = track.duration_ms;
+        assert!(advance_sleep_timer(expired, now, Some(&track), Some(1)).1);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_yields_to_queued_transport_at_expiry() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.sleep_timer = Some(SleepTimer::Deadline(Instant::now()));
+        app.actions.push(Action::TogglePlay);
+        app.tick_sleep_timer(Instant::now());
+        assert!(app.sleep_timer.is_none());
+        assert!(
+            app.optimistic_playing.is_none(),
+            "the timer must not toggle before the queued pause"
+        );
+        app.apply_actions(&egui::Context::default());
+        assert!(app.optimistic_playing.is_some_and(|(playing, _)| !playing));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_keeps_previous_restart_but_cancels_previous_track() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Paused;
+        app.local.position_ms = 10_000;
+        app.sleep_timer = Some(SleepTimer::Track {
+            uri: "spotify:track:sleep".into(),
+            sequence: None,
+            end: Some(Instant::now()),
+        });
+        let ctx = egui::Context::default();
+        app.actions.push(Action::Previous);
+        app.tick_sleep_timer(Instant::now());
+        assert!(
+            app.sleep_timer.is_some(),
+            "queued restart keeps the track timer"
+        );
+        app.apply_actions(&ctx);
+        assert!(matches!(
+            app.sleep_timer,
+            Some(SleepTimer::Track { end: None, .. })
+        ));
+        app.local.position_ms = 1_000;
+        app.apply(Action::Previous, &ctx);
         assert!(app.sleep_timer.is_none());
         app.backend.shutdown();
     }
