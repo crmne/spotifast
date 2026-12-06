@@ -517,7 +517,7 @@ mod tests {
         assert!(
             lookup
                 .iter()
-                .any(|(uri, file)| uri.to_uri() == item.uri() && file == &path)
+                .any(|(uri, file)| uri.to_uri() == item.uri() && file == path)
         );
     }
 
