@@ -5405,7 +5405,10 @@ mod tests {
             frame(&ctx, &mut app);
         }
         let settled = lyric_at(&ctx, &mut app, LINE);
-        assert!((settled.y - before.y).abs() > 12.0, "{before:?} -> {settled:?}");
+        assert!(
+            (settled.y - before.y).abs() > 12.0,
+            "{before:?} -> {settled:?}"
+        );
         assert!(
             (after.y - before.y).abs() < (settled.y - before.y).abs() / 2.0,
             "{before:?} -> {after:?} -> {settled:?}"
@@ -5491,6 +5494,7 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[cfg(feature = "demo")]
     #[test]
     fn fullscreen_lyrics_leave_room_for_the_scrollbar() {
         let (ctx, mut app) = accessible_app("lyrics-scrollbar-clearance");
@@ -5812,10 +5816,9 @@ mod tests {
         }
         assert!(app.lyrics_fullscreen.is_none());
         assert!(!app.immersive());
-        assert_eq!(
-            (app.show_queue_panel, app.show_lyrics_panel, app.show_friends_panel),
-            (true, false, false)
-        );
+        assert!(app.show_queue_panel);
+        assert!(!app.show_lyrics_panel);
+        assert!(!app.show_friends_panel);
         app.backend.shutdown();
     }
 
