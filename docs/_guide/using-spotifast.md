@@ -81,6 +81,14 @@ open the podcast, or use its play button to play the episode. An episode you
 have started continues from where you left it. The same is true of Play on a
 podcast page, a saved episode, or a search result.
 
+## Podcast chapters
+
+When a podcast episode has chapter timestamps in its description, gaps in the
+main player bar mark the chapter starts. Hover over a segment to see its title.
+Click or drag along the bar to seek to that position in the episode. Choose
+**Skip chapter** beside Repeat to jump to the next chapter. The button goes
+away when there is no later chapter.
+
 ## Dragging beyond the visible list
 
 Since 0.8.0, hold a dragged song near the top or

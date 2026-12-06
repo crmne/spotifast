@@ -391,10 +391,9 @@ pub enum ApiRequest {
     Track {
         id: String,
     },
-    /// One episode, asked for by a link to it: the podcast it belongs to
-    /// is the page that opens.
     Episode {
         id: String,
+        lookup: EpisodeLookup,
     },
     Remote {
         action: RemoteAction,
@@ -444,8 +443,18 @@ impl ApiRequest {
                 | Self::MyPlaylists { .. }
                 | Self::PlaylistSample { .. }
                 | Self::Contains { .. }
+                | Self::Episode {
+                    lookup: EpisodeLookup::Chapters { .. },
+                    ..
+                }
         )
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum EpisodeLookup {
+    OpenShow,
+    Chapters { generation: u64 },
 }
 
 #[derive(Debug)]
@@ -662,6 +671,7 @@ pub enum ApiResponse {
     },
     Episode {
         id: String,
+        lookup: EpisodeLookup,
         result: ApiResult<Episode>,
     },
     Remote {
@@ -6181,9 +6191,10 @@ async fn handle(
             result: routed!(track(&id)),
             id,
         },
-        ApiRequest::Episode { id } => ApiResponse::Episode {
+        ApiRequest::Episode { id, lookup } => ApiResponse::Episode {
             result: routed!(episode(&id)),
             id,
+            lookup,
         },
         ApiRequest::Remote {
             action,

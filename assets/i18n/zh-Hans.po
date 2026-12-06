@@ -278,6 +278,10 @@ msgstr "单曲循环"
 msgid "Repeat off"
 msgstr "关闭循环"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "跳到下一章"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "播放进度 (%)"

@@ -1392,6 +1392,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 play_here(app);
                 app.local.playback = crate::player::Playback::Paused;
             }
+            "podcast-chapters" => {
+                if let Some(remote) = &mut app.remote {
+                    remote.state.item = Some(PlayableItem::Episode(Episode {
+                        name: "Three stories after dark".into(),
+                        duration_ms: 7_620_000,
+                        description: concat!(
+                            "<p>Three stories from the trail.</p>",
+                            "TIMESTAMPS:0:00:00 \"First light\"0:43:20 \"Thin ice\"",
+                            "1:26:20 \"Long way home\"",
+                        )
+                        .into(),
+                        ..episode(0, 0)
+                    }));
+                    remote.state.currently_playing_type = Some("episode".into());
+                    remote.state.context = None;
+                    remote.state.progress_ms = Some(3_200_000);
+                    remote.state.is_playing = false;
+                }
+            }
             "player-bar-spectrum" | "player-bar-waveform" => {
                 app.settings.player_bar_vis = if surface == "player-bar-spectrum" {
                     crate::settings::PlayerBarVis::Spectrum
@@ -2301,12 +2320,18 @@ mod tests {
         events: Vec<egui::Event>,
         height: f32,
     ) -> egui::accesskit::TreeUpdate {
+        accessible_frame_size(ctx, app, events, egui::vec2(1280.0, height))
+    }
+
+    fn accessible_frame_size(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        size: egui::Vec2,
+    ) -> egui::accesskit::TreeUpdate {
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, height),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -4787,6 +4812,128 @@ mod tests {
             Some(ActionData::NumericValue(f64::NAN)),
         )]);
         assert_eq!(value, 1.0);
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn podcast_chapters_keep_one_accessible_seek_slider() {
+        use egui::accesskit::{Action, ActionData, Role};
+
+        let (ctx, mut app) = accessible_app("podcast-chapters");
+        apply_flags(&mut app, None, Some("podcast-chapters"));
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let now = app.now_playing().expect("the demo episode");
+        let starts: Vec<_> = app
+            .current_episode_chapters(&now)
+            .iter()
+            .map(|chapter| chapter.start_ms)
+            .collect();
+        assert_eq!(starts, [0, 2_600_000, 5_180_000]);
+
+        let slider = accessible_node(&tree, "Playback position (%)", Role::Slider);
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.label() == Some("Playback position (%)") && node.role() == Role::Slider
+                })
+                .count(),
+            1
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                slider,
+                Action::SetValue,
+                Some(ActionData::NumericValue(75.0)),
+            )],
+        );
+        assert_eq!(app.now_playing().unwrap().position_ms, 5_715_000);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn skip_chapter_seeks_forward_and_hides_when_no_chapter_is_left() {
+        use egui::accesskit::{Action, Role, TreeUpdate};
+
+        let (ctx, mut app) = accessible_app("skip-chapter");
+        let has_skip_button = |tree: &TreeUpdate| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Skip chapter")
+            })
+        };
+        assert!(!has_skip_button(&accessible_frame(&ctx, &mut app, vec![])));
+
+        apply_flags(&mut app, None, Some("podcast-chapters"));
+        app.remote.as_mut().unwrap().state.progress_ms = Some(0);
+        let mut tree = accessible_frame(&ctx, &mut app, vec![]);
+        for expected in [2_600_000, 5_180_000] {
+            let button = accessible_node(&tree, "Skip chapter", Role::Button);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(button, Action::Click, None)],
+            );
+            assert_eq!(app.now_playing().unwrap().position_ms, expected);
+            tree = accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(!has_skip_button(&tree));
+
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.item = Some(PlayableItem::Episode(episode(1, 0)));
+        remote.state.progress_ms = Some(0);
+        assert!(!has_skip_button(&accessible_frame(&ctx, &mut app, vec![])));
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn player_bar_extras_keep_focus_when_skip_chapter_changes_visibility() {
+        use egui::accesskit::{Action, Role, TreeUpdate};
+
+        let has_button = |tree: &TreeUpdate, label| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+        };
+        // At the narrower width, showing Skip chapter also hides full screen.
+        for (width, full_screen_with_skip) in [(1280.0, true), (820.0, false)] {
+            let (ctx, mut app) = accessible_app(&format!("skip-chapter-focus-{width}"));
+            apply_flags(&mut app, None, Some("podcast-chapters"));
+            let render = |app: &mut App, events| {
+                accessible_frame_size(&ctx, app, events, egui::vec2(width, 800.0))
+            };
+            app.remote.as_mut().unwrap().state.progress_ms = Some(5_180_000);
+            render(&mut app, vec![]);
+            let mut tree = render(&mut app, vec![]);
+            assert!(!has_button(&tree, "Skip chapter"));
+            assert!(has_button(&tree, "Full screen lyrics"));
+
+            for label in ["Connect to a device", "Queue", "Mute"] {
+                let control = accessible_node(&tree, label, Role::Button);
+                let focused = render(
+                    &mut app,
+                    vec![accessible_action(control, Action::Focus, None)],
+                );
+                assert_eq!(focused.focus, control);
+
+                for (position, can_skip) in [(0, true), (5_180_000, false)] {
+                    app.remote.as_mut().unwrap().state.progress_ms = Some(position);
+                    tree = render(&mut app, vec![]);
+                    assert_eq!(has_button(&tree, "Skip chapter"), can_skip);
+                    assert_eq!(
+                        has_button(&tree, "Full screen lyrics"),
+                        !can_skip || full_screen_with_skip,
+                    );
+                    assert_eq!(accessible_node(&tree, label, Role::Button), control);
+                    assert_eq!(tree.focus, control, "{label} lost focus at width {width}");
+                }
+            }
+            app.backend.shutdown();
+        }
     }
 
     #[test]

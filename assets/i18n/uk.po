@@ -287,6 +287,10 @@ msgstr "Повторювати один трек"
 msgid "Repeat off"
 msgstr "Вимкнути повтор"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Перейти до наступного розділу"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Позиція відтворення (%)"

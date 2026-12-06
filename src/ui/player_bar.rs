@@ -9,7 +9,9 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets::{PlaylistChecks, SliderEvent, thin_slider};
+use super::widgets::{
+    PlaylistChecks, SliderEvent, SliderTrack, thin_slider, thin_slider_with_track,
+};
 
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
@@ -106,16 +108,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // is sized to its content and centred on the bar's midline.
             now_playing_block(app, ui, left, now.as_ref());
 
-            transport(app, ui, now.as_ref(), center);
+            let transport_right = transport(app, ui, now.as_ref(), center);
 
             let right_band =
                 Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));
             let mut right_ui = ui.new_child(
                 UiBuilder::new()
+                    .id(ui.id().with("player-bar-extras"))
                     .max_rect(right_band)
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            let transport_right = center.center().x + transport_width() / 2.0;
             extras(app, &mut right_ui, now.as_ref(), transport_right);
         });
 }
@@ -707,12 +709,8 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
 const TRANSPORT_WIDTHS: [f32; 5] = [29.0, 30.0, 36.0, 30.0, 29.0];
 const TRANSPORT_GAP: f32 = 10.0;
 
-/// The transport's buttons from Shuffle to Repeat, centred in the bar.
-fn transport_width() -> f32 {
-    TRANSPORT_WIDTHS.iter().sum::<f32>() + TRANSPORT_GAP * 4.0
-}
-
-fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
+/// Draw the centred transport controls and return their right edge.
+fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) -> f32 {
     let palette = app.palette;
     // Everything here is placed with explicit rects: egui's implicit rows
     // centre each widget in the row height known when it is added, which
@@ -729,6 +727,12 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let loading = now.is_some_and(|now| now.loading);
     let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
     let repeat = now.map(|now| now.repeat).unwrap_or_default();
+    let next_chapter_start = now.filter(|now| now.can_control).and_then(|now| {
+        app.current_episode_chapters(now)
+            .iter()
+            .find(|chapter| chapter.start_ms > now.position_ms)
+            .map(|chapter| chapter.start_ms)
+    });
     let dim = if enabled {
         palette.secondary
     } else {
@@ -736,7 +740,13 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
 
     let widths = TRANSPORT_WIDTHS;
-    let mut x = region.center().x - transport_width() / 2.0;
+    let chapter_icon_size = 18.0;
+    let chapter_button_width = chapter_icon_size + theme::ICON_BUTTON_PAD;
+    let mut width = widths.iter().sum::<f32>() + TRANSPORT_GAP * 4.0;
+    if next_chapter_start.is_some() {
+        width += chapter_button_width + TRANSPORT_GAP;
+    }
+    let mut x = region.center().x - width / 2.0;
     let mut slot = |width: f32| {
         let rect = Rect::from_center_size(pos2(x + width / 2.0, cy), vec2(width, 36.0));
         x += width + TRANSPORT_GAP;
@@ -876,6 +886,23 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         app.actions.push(Action::CycleRepeat);
     }
 
+    if let Some(position_ms) = next_chapter_start {
+        let mut cell = centered(ui, slot(chapter_button_width));
+        if theme::icon_button(
+            &mut cell,
+            Icon::SkipForward,
+            chapter_icon_size,
+            dim,
+            palette.text,
+            &gettext(app.locale, "Skip chapter"),
+        )
+        .clicked()
+        {
+            app.seek_preview = None;
+            app.actions.push(Action::Seek(position_ms));
+        }
+    }
+
     // Progress row, just below the buttons (disc bottom + 6px gap + half of
     // the time text's line height).
     let row_cy = cy + 31.0;
@@ -912,14 +939,17 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     } else {
         0.0
     };
-    match thin_slider(
+    match thin_slider_with_track(
         &mut slider_ui,
         &palette,
         egui::Id::new("seek-slider"),
         &gettext(app.locale, "Playback position (%)"),
         fraction,
         slider_width,
-        None,
+        SliderTrack::Chapters {
+            entries: now.map_or(&[], |now| app.current_episode_chapters(now)),
+            duration_ms: duration,
+        },
     ) {
         SliderEvent::Dragging(value) => app.seek_preview = Some(value),
         SliderEvent::Committed(value) => {
@@ -938,6 +968,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         theme::regular(11.5),
         time_color,
     );
+    region.center().x + width / 2.0
 }
 
 /// What the right of the bar always holds, in points: the volume slider and
@@ -977,6 +1008,9 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &tip).clicked() {
             app.actions.push(Action::SetLyricsFullscreen(!inside));
         }
+    } else {
+        // Keep the following controls' IDs when Skip chapter crowds this button out.
+        ui.skip_ahead_auto_ids(1);
     }
     let controls = ui.add_enabled_ui(adjustable, |ui| {
         match thin_slider(

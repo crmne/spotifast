@@ -278,6 +278,10 @@ msgstr "한 곡 반복"
 msgid "Repeat off"
 msgstr "반복 끄기"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "다음 챕터로 건너뛰기"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "재생 위치 (%)"

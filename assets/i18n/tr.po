@@ -282,6 +282,10 @@ msgstr "Tek şarkıyı tekrarla"
 msgid "Repeat off"
 msgstr "Tekrarlamayı kapat"
 
+#: src/ui/player_bar.rs:896
+msgid "Skip chapter"
+msgstr "Sonraki bölüme geç"
+
 #: src/ui/player_bar.rs:919
 msgid "Playback position (%)"
 msgstr "Çalma konumu (%)"
