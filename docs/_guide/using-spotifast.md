@@ -157,6 +157,10 @@ order when Shuffle is off. Shuffle chooses a random starting song unless you
 choose a specific row. To resume the current song at its paused position,
 use **Play** in the bottom player bar or press `Space`.
 
+The **Title** column sorts using Spotifast's interface language. Punctuation
+and invisible formatting do not affect title order, and numbers sort by value,
+so `Track 2` comes before `Track 10`. Click **Title** again to reverse the order.
+
 To hear a song immediately after the current one, right-click it and choose
 **Play next**. A selection of songs is inserted in displayed order, ahead of
 the songs already queued. This works while playing or paused on this computer;
