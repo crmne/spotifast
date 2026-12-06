@@ -798,8 +798,14 @@ impl App {
             position_ms: 0,
             device: None,
         };
-        // The newest click wins over a play held for a connecting engine.
+        // The newest click wins over a play held for a connecting engine,
+        // and over a Liked Songs play held for its songs (see
+        // `wait_for_liked_songs`), which would otherwise start when they
+        // arrive and undo the click.
         self.queued_play = None;
+        if self.liked_play_wait.take().is_some() {
+            self.clear_play_pending();
+        }
         self.start_discography_play(play);
     }
 
@@ -1328,7 +1334,7 @@ fn play_list(page: &DiscographyPage, play: &PendingDiscographyPlay) -> Option<(V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::models::Page as ApiPage;
+    use crate::api::models::{Page as ApiPage, SavedTrack};
 
     const ARTIST: &str = "art";
 
@@ -5217,6 +5223,84 @@ mod tests {
             ),
             "{requests:?}"
         );
+        app.backend.shutdown();
+    }
+
+    /// As [`soloist_app`], listening on Soloist.
+    fn on_soloist(name: &str) -> App {
+        let mut app = soloist_app(name);
+        app.settings.soloist_enabled = true;
+        soloist_ready(&mut app);
+        assert!(app.targets_own_soloist());
+        app
+    }
+
+    fn play_liked_songs(app: &mut App, ctx: &egui::Context) {
+        app.apply(
+            Action::PlayContext {
+                uri: crate::link::liked_songs_uri("listener"),
+                offset_uri: None,
+                offset_index: None,
+            },
+            ctx,
+        );
+    }
+
+    /// Liked Songs arrive for a play held on Soloist.
+    fn liked_songs_arrive(app: &mut App) {
+        app.receive_liked_cache("listener", app.liked_songs.generation, None);
+        app.handle_api(ApiResponse::SavedTracks {
+            offset: 0,
+            generation: app.liked_songs.generation,
+            account_id: Some("listener".into()),
+            result: Ok(ApiPage {
+                items: vec![SavedTrack {
+                    track: song("liked"),
+                    ..Default::default()
+                }],
+                total: 1,
+                limit: 50,
+                offset: 0,
+                next: None,
+            }),
+        });
+    }
+
+    /// A Liked Songs play that Soloist holds for its songs is the newer
+    /// choice: the discography play waiting before it gives way, and its
+    /// songs arriving later start nothing.
+    #[test]
+    fn a_liked_songs_play_held_for_soloist_replaces_a_waiting_play() {
+        let ctx = egui::Context::default();
+        let mut app = on_soloist("liked-after-wait");
+        waiting_play(&mut app, &ctx);
+        play_liked_songs(&mut app, &ctx);
+        assert!(app.liked_play_wait.is_some(), "Liked Songs waits");
+        assert!(app.pending_discography_play.is_none());
+
+        app.backend.take_remote_play_requests();
+        songs_arrive(&mut app, "a", vec![song("a1")]);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(app.liked_play_wait.is_some(), "Liked Songs still waits");
+        app.backend.shutdown();
+    }
+
+    /// A discography click made while Soloist holds a Liked Songs play for
+    /// its songs is the newer choice: Liked Songs arriving later start
+    /// nothing, and the release's play goes on waiting.
+    #[test]
+    fn a_click_replaces_a_liked_songs_play_held_for_soloist() {
+        let ctx = egui::Context::default();
+        let mut app = on_soloist("wait-after-liked");
+        play_liked_songs(&mut app, &ctx);
+        assert!(app.liked_play_wait.is_some(), "Liked Songs waits");
+        waiting_play(&mut app, &ctx);
+        assert!(app.liked_play_wait.is_none());
+
+        app.backend.take_remote_play_requests();
+        liked_songs_arrive(&mut app);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        assert!(app.pending_discography_play.is_some(), "the release waits");
         app.backend.shutdown();
     }
 
