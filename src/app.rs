@@ -10516,6 +10516,12 @@ impl App {
                             // confirm it.
                             *after_poll = self.remote_poll_seq;
                             intent.at = Instant::now();
+                            // The play or pause shown through the wake
+                            // stands as long, so it does not flicker before
+                            // the first poll reports the speaker.
+                            if let Some((_, at)) = &mut self.optimistic_playing {
+                                *at = Instant::now();
+                            }
                         }
                         self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
                         self.remote_command_at = Some(Instant::now());
@@ -31224,6 +31230,50 @@ mod tests {
 
         let requests = app.backend.take_remote_play_requests();
         assert!(requests.is_empty(), "{requests:?}");
+        assert!(app.now_playing().is_some_and(|now| !now.playing));
+        app.backend.shutdown();
+    }
+
+    /// A song a long wake started still shows playing once the speaker
+    /// takes it, before a poll reports it, so a second press pauses it.
+    #[test]
+    fn a_long_sonos_wake_keeps_its_song_playing_once_through() {
+        let mut app = idle_sonos_app();
+        app.toggle_play();
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        let long_ago = Instant::now() - PLAYBACK_HOLD - Duration::from_secs(1);
+        if let Some((_, at)) = &mut app.optimistic_playing {
+            *at = long_ago;
+        }
+        if let Some(intent) = &mut app.intent_track {
+            intent.at = long_ago;
+        }
+
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+
+        assert!(app.now_playing().is_some_and(|now| now.playing));
+        app.toggle_play();
+        let requests = app.backend.take_remote_play_requests();
+        assert!(requests.is_empty(), "{requests:?}");
+        app.backend.shutdown();
+    }
+
+    /// A Pause sent while a Sonos wakes stays shown once the speaker takes
+    /// the Play before it.
+    #[test]
+    fn a_pause_during_a_sonos_wake_stays_once_the_play_is_through() {
+        let mut app = idle_sonos_app();
+        app.toggle_play();
+        app.toggle_play();
+
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+
         assert!(app.now_playing().is_some_and(|now| !now.playing));
         app.backend.shutdown();
     }
