@@ -35,6 +35,7 @@ not contact an online translation service.
 | Chinese (Traditional) | `zh-Hant` | Complete |
 | Turkish | `tr` | Complete |
 | Ukrainian | `uk` | Complete |
+| Indonesian | `id` | Complete |
 
 The interface is marked for translation throughout: navigation, Home, Search,
 Library and collection pages, menus, the player bar, Queue and Lyrics, dialogs,
