@@ -5367,17 +5367,145 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[cfg(feature = "demo")]
+    #[test]
+    fn fullscreen_lyrics_keep_a_scrolling_line_in_place_across_a_queue_toggle() {
+        const LINE: &str = "Somewhere past the county line";
+        let (ctx, mut app) = accessible_app("lyrics-queue-glide");
+        app.backend.set_offline(true);
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 98_500;
+        app.lyrics_fullscreen = Some(false);
+        app.show_queue_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        for _ in 0..45 {
+            frame(&ctx, &mut app);
+        }
+        // With less motion asked for, the view jumps to each line and there
+        // is no scroll under way to keep.
+        if crate::motion::reduced(&ctx) {
+            app.backend.shutdown();
+            return;
+        }
+
+        // The next line lights up and the view sets off towards it.
+        app.local.position_ms = 105_000;
+        for _ in 0..6 {
+            frame(&ctx, &mut app);
+        }
+        let before = lyric_at(&ctx, &mut app, LINE);
+        app.actions.push(Action::ToggleQueuePanel);
+        frame(&ctx, &mut app);
+        assert!(!app.show_queue_panel);
+        let after = lyric_at(&ctx, &mut app, LINE);
+        for _ in 0..45 {
+            frame(&ctx, &mut app);
+        }
+        let settled = lyric_at(&ctx, &mut app, LINE);
+        assert!((settled.y - before.y).abs() > 12.0, "{before:?} -> {settled:?}");
+        assert!(
+            (after.y - before.y).abs() < (settled.y - before.y).abs() / 2.0,
+            "{before:?} -> {after:?} -> {settled:?}"
+        );
+        assert!(app.lyrics_following);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_press_on_the_fullscreen_lyrics_scrollbar_stops_following() {
+        fn draw(
+            ctx: &egui::Context,
+            app: &mut App,
+            event: egui::Event,
+        ) -> Vec<egui::epaint::ClippedShape> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            output.shapes
+        }
+        let (ctx, mut app) = accessible_app("lyrics-scrollbar-press");
+        app.backend.set_offline(true);
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 105_000;
+        app.lyrics_fullscreen = Some(false);
+        app.show_queue_panel = false;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        let hover = egui::pos2(1276.0, 400.0);
+        for _ in 0..45 {
+            draw(&ctx, &mut app, egui::Event::PointerMoved(hover));
+        }
+        // The handle is the shortest bar drawn at the right-hand edge.
+        let thumb = draw(&ctx, &mut app, egui::Event::PointerMoved(hover))
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.width() > 0.0
+                        && rect.rect.width() <= 8.0
+                        && rect.rect.height() >= 28.0
+                        && (rect.rect.right() - 1280.0).abs() <= 4.0
+                        && rect.fill != egui::Color32::TRANSPARENT =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the lyrics scrollbar is drawn");
+        assert!(app.lyrics_following);
+        // On the track well clear of the handle, which jumps there on the
+        // press alone.
+        let y = if thumb.center().y > 400.0 {
+            thumb.top() - 60.0
+        } else {
+            thumb.bottom() + 60.0
+        };
+        let track = egui::pos2(thumb.center().x, y);
+        draw(&ctx, &mut app, egui::Event::PointerMoved(track));
+        for pressed in [true, false] {
+            draw(
+                &ctx,
+                &mut app,
+                egui::Event::PointerButton {
+                    pos: track,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                },
+            );
+        }
+        assert!(!app.lyrics_following);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn fullscreen_lyrics_leave_room_for_the_scrollbar() {
         let (ctx, mut app) = accessible_app("lyrics-scrollbar-clearance");
         app.backend.set_offline(true);
+        // Followed, so the line being sung shows at its full size.
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 105_000;
         let mut lyrics = sample_lyrics();
         for line in &mut lyrics.lines {
             line.text = "W".repeat(100);
         }
         app.lyrics_uri = app.now_playing().map(|now| now.uri);
         app.lyrics = Loadable::Loaded(Some(lyrics));
-        app.lyrics_following = false;
+        app.lyrics_following = true;
         app.lyrics_fullscreen = Some(false);
         app.settings.queue_width = 380.0;
 
@@ -5398,7 +5526,7 @@ mod tests {
                 ))],
                 ..Default::default()
             };
-            for _ in 0..12 {
+            for _ in 0..45 {
                 let mut output = ctx.run_ui(draw(), |ui| app.frame_ui(ui));
                 output.textures_delta.clear();
             }
@@ -5420,6 +5548,8 @@ mod tests {
                     _ => None,
                 })
                 .expect("the lyrics scrollbar is drawn");
+            // Under the pointer the scrollbar is at its widest.
+            assert!(scrollbar.width() >= 7.5, "{scrollbar:?}");
             let mut visible_lines = 0;
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape

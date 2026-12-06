@@ -1115,6 +1115,19 @@ fn scroll_gesture(ui: &egui::Ui, viewport: Rect) -> bool {
         })
 }
 
+/// A press beside the words lands on the scrollbar or its clearance. A
+/// press on the scrollbar's track moves the view before the pointer moves.
+fn pressed_beside_text(ui: &egui::Ui, viewport: Rect, text_right: f32) -> bool {
+    ui.rect_contains_pointer(viewport)
+        && ui.input(|input| {
+            input.pointer.primary_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| pos.x > text_right)
+        })
+}
+
 fn scrolled_by_hand(
     ui: &egui::Ui,
     scroll: &egui::scroll_area::ScrollAreaOutput<()>,
@@ -1238,7 +1251,8 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     }
     let mut ui = ui.new_child(UiBuilder::new().max_rect(viewport));
     let ui = &mut ui;
-    let manual_scroll = scroll_gesture(ui, viewport);
+    let manual_scroll =
+        scroll_gesture(ui, viewport) || pressed_beside_text(ui, viewport, text_right);
     let layout = vec2(column, viewport.height());
     let layout_changed = !manual_scroll
         && ui.data_mut(|data| {
@@ -1264,9 +1278,27 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     }
     let following = app.lyrics_following && !manual_scroll;
     // The same song line can move by several rows when the queue changes
-    // the wrap width. Reposition it before presenting the new layout.
+    // the wrap width. Reposition it before presenting the new layout: the
+    // line being sung stays where it was last drawn, even part way through
+    // a scroll, and the next pass lets it glide to where it belongs.
     let realign = following && layout_changed;
-    let follow = following && (realign || app.lyrics_line_shown != Some(active));
+    let sung_id = ui.make_persistent_id(("fullscreen-lyrics-sung", &now.uri));
+    let refollow_id = ui.make_persistent_id("fullscreen-lyrics-refollow");
+    // Only a line already on show has a place to keep; entering full
+    // screen forgets the shown line, so an old place is never reused.
+    let anchor = ui
+        .data(|data| data.get_temp::<(usize, f32)>(sung_id))
+        .filter(|(line, _)| {
+            realign && active == Some(*line) && app.lyrics_line_shown == Some(active)
+        })
+        .map(|(_, top)| top);
+    let refollow = ui
+        .data_mut(|data| data.remove_temp::<bool>(refollow_id))
+        .unwrap_or(false);
+    let follow = following
+        && anchor.is_none()
+        && (realign || refollow || app.lyrics_line_shown != Some(active));
+    let mut sung = None;
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let size = (column * 0.046).clamp(28.0, 44.0);
     // The line being sung takes the theme's accent, though the view is
@@ -1293,9 +1325,6 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
         .animated(!realign)
         .show(ui, |ui| {
             ui.set_max_width(column);
-            let mut clip = ui.clip_rect();
-            clip.max.x = clip.max.x.min(text_right);
-            ui.set_clip_rect(clip);
             let top = ui.cursor().top();
             // Before the first line there is nothing to highlight, so the
             // panel sits at the top rather than wherever it was left.
@@ -1373,8 +1402,11 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
                     app.actions.push(Action::Seek(at_ms));
                     app.actions.push(Action::FollowLyrics);
                 }
-                if is_active && follow {
-                    show_sung_line(ui, rect, Some(animation));
+                if is_active {
+                    sung = Some(rect);
+                    if follow {
+                        show_sung_line(ui, rect, Some(animation));
+                    }
                 }
                 ui.add_space(27.0);
             }
@@ -1396,12 +1428,23 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
             }
             ui.add_space(below.max(60.0));
         });
+    if let (Some(line), Some(rect)) = (active, sung) {
+        ui.data_mut(|data| data.insert_temp(sung_id, (line, rect.top())));
+    }
     if realign {
         // Keep the new offset and cancel any line-scroll animation that
         // started at the old width. The scroll area lays out at that offset
         // on the next pass, before egui presents this frame.
+        let mut offset = output.state.offset;
+        if let Some(was) = anchor {
+            if let Some(rect) = sung {
+                let most = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                offset.y = (offset.y + rect.top() - was).clamp(0.0, most);
+            }
+            ui.data_mut(|data| data.insert_temp(refollow_id, true));
+        }
         let mut state = egui::scroll_area::State::default();
-        state.offset = output.state.offset;
+        state.offset = offset;
         state.store(ui.ctx(), output.id);
         ui.ctx().request_discard("the lyrics column changed size");
     }
