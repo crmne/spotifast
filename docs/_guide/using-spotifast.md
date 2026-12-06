@@ -5,6 +5,18 @@ description: Play music, arrange playlists, find lyrics, and make Spotifast your
 nav_order: 3
 ---
 
+## Sleep timer
+
+Right-click any song and choose **Sleep timer** to pause playback after 5,
+10, 15, 30, 45 or 60 minutes, or at the end of the currently playing track.
+Open the same menu on any song to see, change or cancel the timer. The
+countdown keeps running while playback is paused; the track-end timer follows
+playback and seeking instead. Choosing another track cancels the
+track-end timer. Timers are kept only while Spotifast is running. On a remote
+device, network and playback reporting delays can make the pause arrive after
+the next track starts. If playback is unavailable when a timed countdown ends,
+the timer expires without resuming anything.
+
 ## Middle-click autoscroll
 
 On Windows, since 0.8.0, and on Linux once turned on, middle-click anywhere
