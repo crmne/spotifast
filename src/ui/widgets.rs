@@ -1157,6 +1157,7 @@ fn item_menu_at(
         });
     }
     if item.is_track() {
+        sleep_timer_menu(ui, app);
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
             (
@@ -1379,6 +1380,55 @@ fn item_menu_at(
     ) {
         app.actions.push(Action::OpenInSpotify(uri));
     }
+}
+
+/// Controls the current playback, regardless of which song opened the menu.
+fn sleep_timer_menu(ui: &mut MenuUi<'_>, app: &mut App) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let status = match &app.sleep_timer {
+        Some(crate::app::SleepTimer::Deadline(end)) => {
+            let remaining = end.saturating_duration_since(std::time::Instant::now());
+            let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+            Some(format!("{}:{:02}", seconds / 60, seconds % 60))
+        }
+        Some(crate::app::SleepTimer::Track { .. }) => {
+            Some(gettext(locale, "End of track").into_owned())
+        }
+        None => None,
+    };
+    let title = gettext(locale, "Sleep timer");
+    let label = status.map_or_else(|| title.to_string(), |status| format!("{title}: {status}"));
+    menu_submenu(ui, &palette, Some(Icon::Clock), &label, |ui| {
+        ui.ui().set_min_width(200.0);
+        for minutes in [5_u64, 10, 15, 30, 45, 60] {
+            if menu_item(
+                ui,
+                &palette,
+                None,
+                &format!("{minutes} {}", gettext(locale, "min")),
+            ) {
+                app.actions.push(Action::SetSleepTimer(Some(minutes * 60)));
+            }
+        }
+        let can_end = app
+            .now_playing()
+            .is_some_and(|now| !now.resuming && now.duration_ms > 0);
+        if menu_item_enabled(
+            ui,
+            &palette,
+            None,
+            &gettext(locale, "End of track"),
+            can_end,
+        ) {
+            app.actions.push(Action::SleepAtTrackEnd);
+        }
+        if app.sleep_timer.is_some()
+            && menu_item(ui, &palette, None, &gettext(locale, "Cancel timer"))
+        {
+            app.actions.push(Action::SetSleepTimer(None));
+        }
+    });
 }
 
 /// Menu for a context (playlist, album, artist, show).
@@ -2634,6 +2684,9 @@ pub(crate) fn row_clicks(
                 } => Some(playlist),
                 _ => None,
             };
+            if row.item.is_track() {
+                sleep_timer_menu(ui, app);
+            }
             picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
         } else {
             item_menu_at(

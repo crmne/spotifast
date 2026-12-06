@@ -292,6 +292,88 @@ pub struct NowPlaying {
     pub resuming: bool,
 }
 
+/// A timer lasts for this app session only. Track-end timers follow playback
+/// position, so pausing and seeking adjust their deadline.
+#[derive(Clone, Debug)]
+pub(crate) enum SleepTimer {
+    Deadline(Instant),
+    Track {
+        uri: String,
+        sequence: Option<u64>,
+        end: Option<Instant>,
+    },
+}
+
+fn advance_sleep_timer(
+    timer: SleepTimer,
+    now: Instant,
+    playback: Option<&NowPlaying>,
+    current_sequence: Option<u64>,
+) -> (Option<SleepTimer>, bool) {
+    match timer {
+        SleepTimer::Deadline(end) if now >= end => (None, true),
+        SleepTimer::Deadline(end) => (Some(SleepTimer::Deadline(end)), false),
+        SleepTimer::Track { uri, sequence, end } => match playback {
+            None => (
+                Some(SleepTimer::Track {
+                    uri,
+                    sequence,
+                    end: None,
+                }),
+                false,
+            ),
+            Some(track)
+                if track.uri != uri
+                    || sequence.zip(current_sequence).is_some_and(|(a, b)| a != b) =>
+            {
+                // A transition at the predicted end has already started the
+                // next song. A change earlier than that cancels the timer.
+                (
+                    None,
+                    end.is_some_and(|end| {
+                        end.saturating_duration_since(now) <= Duration::from_millis(250)
+                    }),
+                )
+            }
+            Some(track) if track.loading => (Some(SleepTimer::Track { uri, sequence, end }), false),
+            Some(track) if !track.playing || track.duration_ms == 0 => (
+                Some(SleepTimer::Track {
+                    uri,
+                    sequence: sequence.or(current_sequence),
+                    end: None,
+                }),
+                false,
+            ),
+            Some(_) if end.is_some_and(|end| now >= end) => (None, true),
+            Some(track) => {
+                let remaining = track.duration_ms.saturating_sub(track.position_ms);
+                if remaining == 0 {
+                    (None, true)
+                } else {
+                    let end = now + Duration::from_millis(u64::from(remaining));
+                    (
+                        Some(SleepTimer::Track {
+                            uri,
+                            sequence: sequence.or(current_sequence),
+                            end: Some(end),
+                        }),
+                        false,
+                    )
+                }
+            }
+        },
+    }
+}
+
+fn sleep_track_wait(end: Instant, now: Instant, loading: bool) -> Duration {
+    let wait = end.saturating_duration_since(now);
+    if loading && wait.is_zero() {
+        Duration::from_millis(250)
+    } else {
+        wait
+    }
+}
+
 /// What Soloist's state does to the window: see `App::soloist_view`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SoloistView {
@@ -847,6 +929,7 @@ pub struct App {
     menu_picks: Vec<crate::mac_menu::MenuCommand>,
     /// Playback snapshot for the current frame, built once per redraw.
     frame_now: Option<NowPlaying>,
+    pub(crate) sleep_timer: Option<SleepTimer>,
     pub sign_in_url: Option<String>,
     /// The verified personal Web API application, when acceleration is ready.
     pub web_app: Option<String>,
@@ -1568,6 +1651,7 @@ impl App {
             #[cfg(test)]
             menu_picks: Vec::new(),
             frame_now: None,
+            sleep_timer: None,
             sign_in_url: None,
             web_app: None,
             shared_grant: false,
@@ -4808,6 +4892,7 @@ impl App {
     }
 
     fn tick(&mut self, ctx: &egui::Context) {
+        self.tick_sleep_timer(Instant::now());
         self.poll_custom_themes(ctx);
         self.retry_soloist_when_due(ctx);
         self.apply_soloist_prefs_when_due(ctx);
@@ -11841,6 +11926,29 @@ impl App {
         }
     }
 
+    fn tick_sleep_timer(&mut self, now: Instant) {
+        let playback = self.now_playing();
+        let Some(timer) = self.sleep_timer.take() else {
+            return;
+        };
+        let sequence = playback
+            .as_ref()
+            .filter(|state| {
+                state.local
+                    && self
+                        .local
+                        .track
+                        .as_ref()
+                        .is_some_and(|track| track.uri == state.uri)
+            })
+            .map(|_| self.local.track_sequence);
+        let (next, fire) = advance_sleep_timer(timer, now, playback.as_ref(), sequence);
+        self.sleep_timer = next;
+        if fire && playback.is_some_and(|state| state.playing && state.can_control) {
+            self.toggle_play();
+        }
+    }
+
     fn seek(&mut self, position_ms: u32) {
         // Dragging the bar under the remembered song moves the point a press
         // of play will resume from; there is no stream to seek yet.
@@ -13268,6 +13376,27 @@ impl App {
         {
             return;
         }
+        if matches!(self.sleep_timer, Some(SleepTimer::Track { .. }))
+            && matches!(
+                &action,
+                Action::Next
+                    | Action::Previous
+                    | Action::PlayContext { .. }
+                    | Action::PlaySearch { .. }
+                    | Action::PlaySearchMatch { .. }
+                    | Action::PlayEpisode { .. }
+                    | Action::PlayUris { .. }
+                    | Action::PlayFromRow { .. }
+                    | Action::ShufflePlay(_)
+            )
+        {
+            self.sleep_timer = None;
+        }
+        if matches!(&action, Action::Seek(_) | Action::SeekBy(_))
+            && let Some(SleepTimer::Track { end, .. }) = &mut self.sleep_timer
+        {
+            *end = None;
+        }
         if matches!(
             &action,
             Action::Open(_)
@@ -13492,6 +13621,23 @@ impl App {
                 // The random starting song is picked in `play_request`,
                 // which every shuffled play goes through.
                 self.play_request(PlayRequest::context(uri), true);
+            }
+            Action::SetSleepTimer(seconds) => {
+                self.sleep_timer = seconds.map(|seconds| {
+                    SleepTimer::Deadline(Instant::now() + Duration::from_secs(seconds))
+                });
+                ctx.request_repaint();
+            }
+            Action::SleepAtTrackEnd => {
+                self.sleep_timer = self
+                    .now_playing()
+                    .filter(|now| now.duration_ms > 0 && !now.resuming)
+                    .map(|now| SleepTimer::Track {
+                        uri: now.uri,
+                        sequence: (now.local && !now.loading).then_some(self.local.track_sequence),
+                        end: None,
+                    });
+                ctx.request_repaint();
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
@@ -15546,7 +15692,19 @@ impl App {
                     SOLOIST_DEVICE_RETRY.saturating_sub(at.elapsed())
                 })
             });
-        [playing, pending, polling, timers, pushed, soloist]
+        let timer = match &self.sleep_timer {
+            Some(SleepTimer::Deadline(end)) => Some(
+                end.saturating_duration_since(Instant::now())
+                    .min(Duration::from_secs(1)),
+            ),
+            Some(SleepTimer::Track { end: Some(end), .. }) => Some(sleep_track_wait(
+                *end,
+                Instant::now(),
+                self.now_playing().is_some_and(|now| now.loading),
+            )),
+            _ => None,
+        };
+        [playing, pending, polling, timers, pushed, soloist, timer]
             .into_iter()
             .flatten()
             .min()
@@ -16675,6 +16833,118 @@ mod tests {
     use crate::api::models::{
         Episode, Image, Page as ApiPage, ResumePoint, SavedEpisode, SavedTrack, SearchResults,
     };
+
+    #[test]
+    fn sleep_timer_deadline_fires_once_and_can_be_cancelled() {
+        let now = Instant::now();
+        let timer = SleepTimer::Deadline(now + Duration::from_secs(5));
+        let (timer, fired) = advance_sleep_timer(timer, now, None, None);
+        assert!(!fired);
+        let (timer, fired) =
+            advance_sleep_timer(timer.unwrap(), now + Duration::from_secs(5), None, None);
+        assert!(fired);
+        assert!(timer.is_none());
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.apply(Action::SetSleepTimer(Some(5)), &ctx);
+        assert!(app.sleep_timer.is_some());
+        app.apply(Action::SetSleepTimer(None), &ctx);
+        assert!(app.sleep_timer.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_waits_while_a_track_is_loading_after_its_deadline() {
+        let now = Instant::now();
+        let end = now - Duration::from_secs(1);
+        assert_eq!(sleep_track_wait(end, now, true), Duration::from_millis(250));
+        assert_eq!(sleep_track_wait(end, now, false), Duration::ZERO);
+    }
+
+    #[test]
+    fn sleep_timer_follows_the_track_through_pause_and_seek() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let mut track = app.now_playing_live().unwrap();
+        let now = Instant::now();
+        track.position_ms = 170_000;
+        let timer = SleepTimer::Track {
+            uri: track.uri.clone(),
+            sequence: Some(1),
+            end: None,
+        };
+        let (timer, fired) = advance_sleep_timer(timer, now, Some(&track), Some(1));
+        assert!(!fired);
+        let (changed, fired) = advance_sleep_timer(
+            timer.clone().unwrap(),
+            now + Duration::from_secs(1),
+            Some(&track),
+            Some(2),
+        );
+        assert!(!fired);
+        assert!(changed.is_none());
+        let (early_end, fired) = advance_sleep_timer(
+            timer.clone().unwrap(),
+            now + Duration::from_millis(9_900),
+            Some(&track),
+            Some(2),
+        );
+        assert!(fired);
+        assert!(early_end.is_none());
+        let (repeated, fired) = advance_sleep_timer(
+            timer.clone().unwrap(),
+            now + Duration::from_secs(10),
+            Some(&track),
+            Some(2),
+        );
+        assert!(fired);
+        assert!(repeated.is_none());
+        track.playing = false;
+        let (timer, fired) = advance_sleep_timer(
+            timer.unwrap(),
+            now + Duration::from_secs(20),
+            Some(&track),
+            Some(1),
+        );
+        assert!(!fired);
+        track.playing = true;
+        track.position_ms = 180_000;
+        let (timer, fired) = advance_sleep_timer(
+            timer.unwrap(),
+            now + Duration::from_secs(21),
+            Some(&track),
+            Some(1),
+        );
+        assert!(fired);
+        assert!(timer.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_pauses_playback_and_manual_track_change_cancels_end_timer() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let ctx = egui::Context::default();
+        app.sleep_timer = Some(SleepTimer::Deadline(Instant::now()));
+        app.tick_sleep_timer(Instant::now());
+        assert!(app.sleep_timer.is_none());
+        assert!(app.optimistic_playing.is_some_and(|(playing, _)| !playing));
+        app.apply(Action::SleepAtTrackEnd, &ctx);
+        assert!(app.sleep_timer.is_some());
+        app.apply(Action::Next, &ctx);
+        assert!(app.sleep_timer.is_none());
+        app.backend.shutdown();
+    }
 
     #[test]
     fn soloist_plays_liked_songs_as_a_list_from_the_chosen_song() {

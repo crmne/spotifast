@@ -4853,6 +4853,18 @@ msgstr "Sem perdas"
 #~ msgid "Scroll right"
 #~ msgstr "Rolar para a direita"
 
+msgid "Sleep timer"
+msgstr "Temporizador de sono"
+
+msgid "End of track"
+msgstr "Fim da faixa"
+
+msgid "Cancel timer"
+msgstr "Cancelar temporizador"
+
+msgid "min"
+msgstr "min"
+
 #~ msgid "Enable lyrics motion"
 #~ msgstr "Ativar movimento da letra"
 

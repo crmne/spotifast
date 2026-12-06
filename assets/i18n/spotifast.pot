@@ -4163,3 +4163,19 @@ msgstr ""
 #: src/ui/soloist.rs:1006
 msgid "Lossless"
 msgstr ""
+
+#: src/ui/widgets.rs
+msgid "Sleep timer"
+msgstr ""
+
+#: src/ui/widgets.rs
+msgid "End of track"
+msgstr ""
+
+#: src/ui/widgets.rs
+msgid "Cancel timer"
+msgstr ""
+
+#: src/ui/widgets.rs
+msgid "min"
+msgstr ""
