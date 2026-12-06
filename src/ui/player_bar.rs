@@ -9,7 +9,7 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets::{PlaylistChecks, SliderEvent, thin_slider};
+use super::widgets::{PlaylistChecks, SliderEvent, ThinSliderKind, thin_slider};
 
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
@@ -922,7 +922,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         &gettext(app.locale, "Playback position (%)"),
         fraction,
         slider_width,
-        None,
+        ThinSliderKind::Seek,
     ) {
         SliderEvent::Dragging(value) => app.seek_preview = Some(value),
         SliderEvent::Committed(value) => {
@@ -989,7 +989,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
             &gettext(app.locale, "Volume (%)"),
             shown as f32 / 100.0,
             92.0,
-            Some(0.05),
+            ThinSliderKind::Volume,
         ) {
             SliderEvent::Dragging(value) => {
                 app.volume_preview = Some(value);

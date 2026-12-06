@@ -4751,7 +4751,7 @@ mod tests {
                         "Volume (%)",
                         value,
                         200.0,
-                        Some(0.05),
+                        crate::ui::widgets::ThinSliderKind::Volume,
                     ) {
                         value = next;
                     }
