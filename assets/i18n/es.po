@@ -28,13 +28,13 @@ msgstr "Pausar {name}"
 msgid "Play {name}"
 msgstr "Reproducir {name}"
 
-#: src/ui/sidebar.rs:306 src/app.rs:4516 src/app.rs:28689
+#: src/ui/sidebar.rs:306 src/app.rs:4516 src/app.rs:28691
 #: src/ui/collection.rs:3286 src/ui/collection.rs:3515
 msgid "Playlist"
 msgstr "Playlist"
 
 #: src/ui/sidebar.rs:316 src/ui/friends.rs:304 src/ui/widgets.rs:926
-#: src/app.rs:4490 src/app.rs:28694 src/ui/collection.rs:3508 src/ui/home.rs:93
+#: src/app.rs:4490 src/app.rs:28696 src/ui/collection.rs:3508 src/ui/home.rs:93
 #: src/ui/keys.rs:376 src/ui/winamp/playlist.rs:664
 msgid "Liked Songs"
 msgstr "Canciones favoritas"
@@ -153,7 +153,7 @@ msgstr "Artista"
 msgid "Podcast • {publisher}"
 msgstr "Pódcast • {publisher}"
 
-#: src/ui/sidebar.rs:1394 src/app.rs:11681
+#: src/ui/sidebar.rs:1394 src/app.rs:11683
 msgid "Nothing here yet."
 msgstr "Todavía no hay nada."
 
@@ -231,7 +231,7 @@ msgstr "Haz clic para cambiar el visualizador"
 msgid "Nothing playing"
 msgstr "No se está reproduciendo nada"
 
-#: src/ui/player_bar.rs:447 src/app.rs:12112
+#: src/ui/player_bar.rs:447 src/app.rs:12114
 msgid "Pick a song, album, or playlist"
 msgstr "Elige una canción, un álbum o una playlist"
 
@@ -257,7 +257,7 @@ msgid "Previous"
 msgstr "Anterior"
 
 #: src/ui/player_bar.rs:821 src/ui/lyrics.rs:576 src/ui/widgets.rs:3073
-#: src/ui/widgets.rs:3144 src/ui/widgets.rs:3171 src/app.rs:16519
+#: src/ui/widgets.rs:3144 src/ui/widgets.rs:3171 src/app.rs:16521
 #: src/ui/collection.rs:1261
 msgid "Loading…"
 msgstr "Cargando…"
@@ -661,7 +661,7 @@ msgid_plural "{name} + {count} more"
 msgstr[0] "{name} + {count} más"
 msgstr[1] "{name} + {count} más"
 
-#: src/ui/widgets.rs:3182 src/app.rs:16791 src/app.rs:16805
+#: src/ui/widgets.rs:3182 src/app.rs:16793 src/app.rs:16807
 msgid "Network connection error. Check your connection."
 msgstr "Error de conexión de red. Comprueba tu conexión."
 
@@ -724,7 +724,7 @@ msgstr ""
 "conecta directamente."
 
 #. Translators: shown on the Copy button for a moment after it copied.
-#: src/ui/widgets.rs:3942 src/app.rs:14349
+#: src/ui/widgets.rs:3942 src/app.rs:14351
 msgid "Copied"
 msgstr "Copiado"
 
@@ -943,7 +943,7 @@ msgid "Queue cleared"
 msgstr "Cola vaciada"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
-#: src/app.rs:8310 src/app.rs:28679
+#: src/app.rs:8310 src/app.rs:28681
 #, rust-format
 msgid "Queue {date}"
 msgstr "Cola {date}"
@@ -1088,46 +1088,46 @@ msgstr "Spotifast no puede abrir este tipo de enlace de Spotify"
 msgid "Nothing is playing. Pick something first"
 msgstr "No se está reproduciendo nada. Elige algo primero"
 
-#: src/app.rs:11678 src/ui/collection.rs:1259 src/ui/discography.rs:249
+#: src/app.rs:11680 src/ui/collection.rs:1259 src/ui/discography.rs:249
 msgid "You're offline. Reconnect to load more songs."
 msgstr "No tienes conexión. Vuelve a conectarte para cargar más canciones."
 
-#: src/app.rs:11714
+#: src/app.rs:11716
 msgid "Choose a device, or enable playback on this computer"
 msgstr "Elige un dispositivo o activa la reproducción en esta computadora"
 
-#: src/app.rs:12095 src/app.rs:12100
+#: src/app.rs:12097 src/app.rs:12102
 msgid "Pick something to play"
 msgstr "Elige algo para reproducir"
 
 #. Translators: {name} is an album name.
-#: src/app.rs:12585
+#: src/app.rs:12587
 #, rust-format
 msgid "Loading {name} to queue…"
 msgstr "Añadiendo {name} a la cola…"
 
-#: src/app.rs:12604
+#: src/app.rs:12606
 msgid "Playback device changed. Add the album to queue again"
 msgstr ""
 "Cambió el dispositivo de reproducción. Vuelve a añadir el álbum a la cola"
 
-#: src/app.rs:12613 src/app.rs:12631 src/app.rs:12640
+#: src/app.rs:12615 src/app.rs:12633 src/app.rs:12642
 msgid "Couldn't load the album's songs in order. Try again"
 msgstr ""
 "No se pudieron cargar en orden las canciones del álbum. Vuelve a intentarlo"
 
 #. Translators: {name} is an album name and {error} is an error message.
-#: src/app.rs:12620
+#: src/app.rs:12622
 #, rust-format
 msgid "Couldn't add {name} to queue: {error}"
 msgstr "No se pudo añadir {name} a la cola: {error}"
 
-#: src/app.rs:12678
+#: src/app.rs:12680
 msgid "This album has no playable songs to queue"
 msgstr "Este álbum no tiene canciones reproducibles para añadir a la cola"
 
 #. Translators: {count} is a number of songs and {name} is an album name.
-#: src/app.rs:12687
+#: src/app.rs:12689
 #, rust-format
 msgid "{count} song from {name} added to queue"
 msgid_plural "{count} songs from {name} added to queue"
@@ -1135,7 +1135,7 @@ msgstr[0] "Se añadió {count} canción de {name} a la cola"
 msgstr[1] "Se añadieron {count} canciones de {name} a la cola"
 
 #. Translators: {count} is a number of songs.
-#: src/app.rs:12735
+#: src/app.rs:12737
 #, rust-format
 msgid "{count} song added to queue"
 msgid_plural "{count} songs added to queue"
@@ -1143,42 +1143,42 @@ msgstr[0] "Se añadió {count} canción a la cola"
 msgstr[1] "Se añadieron {count} canciones a la cola"
 
 #. Translators: {name} is a song, episode, album, or playlist name.
-#: src/app.rs:12775
+#: src/app.rs:12777
 #, rust-format
 msgid "{name} added to queue"
 msgstr "{name} se añadió a la cola"
 
-#: src/app.rs:13373
+#: src/app.rs:13375
 msgid "The clipboard has no Spotify song links"
 msgstr "El portapapeles no tiene enlaces de canciones de Spotify"
 
 #. Translators: {count} is the number of pasted links that failed.
-#: src/app.rs:13454
+#: src/app.rs:13456
 #, rust-format
 msgid "{count} pasted link could not be added"
 msgid_plural "{count} pasted links could not be added"
 msgstr[0] "No se pudo añadir {count} enlace pegado"
 msgstr[1] "No se pudieron añadir {count} enlaces pegados"
 
-#: src/app.rs:14278
+#: src/app.rs:14280
 msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
 msgstr ""
 "Spotify no permite a las apps quitar la descripción de una playlist, así que "
 "se conservó"
 
-#: src/app.rs:14343 src/app.rs:14362
+#: src/app.rs:14345 src/app.rs:14364
 msgid "Link copied"
 msgstr "Enlace copiado"
 
 #. Translators: {count} is a number of song links, always more than one.
-#: src/app.rs:14366
+#: src/app.rs:14368
 #, rust-format
 msgid "{count} link copied"
 msgid_plural "{count} links copied"
 msgstr[0] "{count} enlace copiado"
 msgstr[1] "{count} enlaces copiados"
 
-#: src/app.rs:14694
+#: src/app.rs:14696
 msgid ""
 "Spotify doesn't let apps reorder your playlists, so this order is saved on "
 "this computer"
@@ -1186,90 +1186,90 @@ msgstr ""
 "Spotify no permite a las apps reordenar tus playlists, así que este orden se "
 "guarda en esta computadora"
 
-#: src/app.rs:14870
+#: src/app.rs:14872
 msgid "Restarting local playback"
 msgstr "Reiniciando la reproducción local"
 
-#: src/app.rs:14906
+#: src/app.rs:14908
 msgid "Local playback needs Spotify Premium"
 msgstr "La reproducción local necesita Spotify Premium"
 
-#: src/app.rs:14958
+#: src/app.rs:14960
 msgid "Play history cleared"
 msgstr "Historial de reproducción borrado"
 
 #. Translators: {size} is a size in megabytes, such as 12.5.
-#: src/app.rs:14977
+#: src/app.rs:14979
 #, rust-format
 msgid "Cleared {size} MB of artwork"
 msgstr "Se liberaron {size} MB de carátulas"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:14983
+#: src/app.rs:14985
 #, rust-format
 msgid "Couldn't clear artwork: {error}"
 msgstr "No se pudieron borrar las carátulas: {error}"
 
 #. Translators: {name} is the name of a visualizer preset pack.
-#: src/app.rs:15296
+#: src/app.rs:15298
 #, rust-format
 msgid "Downloading {name} presets"
 msgstr "Descargando los presets de {name}"
 
-#: src/app.rs:15382
+#: src/app.rs:15384
 msgid "The update is installed. Restart your computer to finish it."
 msgstr ""
 "La actualización está instalada. Reinicia el ordenador para terminarla."
 
-#: src/app.rs:16672
+#: src/app.rs:16674
 msgid "Couldn't start playback"
 msgstr "No se pudo iniciar la reproducción"
 
-#: src/app.rs:16673
+#: src/app.rs:16675
 msgid "Couldn't pause"
 msgstr "No se pudo pausar"
 
-#: src/app.rs:16674
+#: src/app.rs:16676
 msgid "Couldn't skip"
 msgstr "No se pudo saltar"
 
-#: src/app.rs:16675
+#: src/app.rs:16677
 msgid "Couldn't go back"
 msgstr "No se pudo volver atrás"
 
-#: src/app.rs:16676
+#: src/app.rs:16678
 msgid "Couldn't seek"
 msgstr "No se pudo cambiar la posición"
 
-#: src/app.rs:16677
+#: src/app.rs:16679
 msgid "Couldn't change the volume"
 msgstr "No se pudo cambiar el volumen"
 
-#: src/app.rs:16678
+#: src/app.rs:16680
 msgid "Couldn't change shuffle"
 msgstr "No se pudo cambiar el modo aleatorio"
 
-#: src/app.rs:16679
+#: src/app.rs:16681
 msgid "Couldn't change repeat"
 msgstr "No se pudo cambiar la repetición"
 
-#: src/app.rs:16728
+#: src/app.rs:16730
 msgid ""
 "Spotify is rate limiting requests or having an outage; try again in a moment."
 msgstr ""
 "Spotify está limitando las solicitudes o tiene una interrupción. Vuelve a "
 "intentarlo en un momento."
 
-#: src/app.rs:16731
+#: src/app.rs:16733
 msgid "Choose a device from the devices menu first."
 msgstr "Primero elige un dispositivo en el menú de dispositivos."
 
-#: src/app.rs:16775 src/ui/mod.rs:489
+#: src/app.rs:16777 src/ui/mod.rs:489
 msgid "Spotify won't let this computer play this song right now."
 msgstr ""
 "Spotify no deja que esta computadora reproduzca esta canción ahora mismo."
 
-#: src/app.rs:16782
+#: src/app.rs:16784
 msgid ""
 "No audio output device was found. Connect or enable one, then press play "
 "again."
@@ -1277,20 +1277,20 @@ msgstr ""
 "No se encontró ningún dispositivo de salida de audio. Conecta o activa uno y "
 "vuelve a pulsar Reproducir."
 
-#: src/app.rs:16796
+#: src/app.rs:16798
 msgid ""
 "Spotify doesn't make this playlist's songs available to third-party apps."
 msgstr ""
 "Spotify no pone las canciones de esta playlist a disposición de apps de "
 "terceros."
 
-#: src/app.rs:17007
+#: src/app.rs:17009
 msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
 msgstr ""
 "La sesión de Spotify caducó. Vuelve a iniciar sesión y reintenta subir la "
 "portada."
 
-#: src/app.rs:17012
+#: src/app.rs:17014
 msgid ""
 "Spotify refused this cover. Check that you own the playlist, then sign in "
 "again to grant image upload permission. If you use your own Client ID, "
@@ -1300,19 +1300,19 @@ msgstr ""
 "iniciar sesión para conceder el permiso de subir imágenes. Si usas tu propio "
 "Client ID, vuelve a autorizarlo también en Ajustes."
 
-#: src/app.rs:17016
+#: src/app.rs:17018
 msgid "Spotify rejected the image size. Choose a smaller image."
 msgstr "Spotify rechazó el tamaño de la imagen. Elige una imagen más pequeña."
 
 #. Translators: {error} is an error message.
-#: src/app.rs:17019
+#: src/app.rs:17021
 #, rust-format
 msgid "Couldn't upload the cover: {error}. Try again."
 msgstr "No se pudo subir la portada: {error}. Vuelve a intentarlo."
 
 #. Translators: Keep {track} unchanged. It is the name of the song,
 #. playlist, album, or artist the radio is based on, not translated.
-#: src/app.rs:28699 src/app/radio.rs:38
+#: src/app.rs:28701 src/app/radio.rs:38
 #, rust-format
 msgid "{track} Radio"
 msgstr "Radio de {track}"
@@ -2733,7 +2733,7 @@ msgstr "Aparece en"
 
 #. Translators: a play from an artist's discography page started
 #. before every song after the chosen one had loaded.
-#: src/app/discography.rs:1063
+#: src/app/discography.rs:1069
 msgid "Some songs didn't load in time, so the queue ends early"
 msgstr ""
 "Algunas canciones no se cargaron a tiempo, así que la cola termina antes"
