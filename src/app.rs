@@ -11949,8 +11949,6 @@ impl App {
                 Action::TogglePlay
                     | Action::Next
                     | Action::Previous
-                    | Action::Seek(_)
-                    | Action::SeekBy(_)
                     | Action::PlayContext { .. }
                     | Action::PlaySearch { .. }
                     | Action::PlaySearchMatch { .. }
@@ -11960,7 +11958,11 @@ impl App {
                     | Action::ShufflePlay(_)
             )
         });
-        if transport_pending && matches!(timer, SleepTimer::Track { .. }) {
+        let seek_pending = self
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Seek(_) | Action::SeekBy(_)));
+        if (transport_pending || seek_pending) && matches!(timer, SleepTimer::Track { .. }) {
             self.sleep_timer = Some(timer);
             return;
         }
@@ -13402,7 +13404,8 @@ impl App {
             return;
         }
         if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
-            if self.changes_song_by_hand(&action) || matches!(&action, Action::PlaySearch { .. }) {
+            let changes_song = self.changes_song_by_hand(&action);
+            if changes_song || matches!(&action, Action::PlaySearch { .. }) {
                 self.sleep_timer = None;
             } else if matches!(
                 &action,
@@ -13682,6 +13685,16 @@ impl App {
                 }
             }
             Action::Previous => {
+                if matches!(self.sleep_timer, Some(SleepTimer::Track { .. }))
+                    && !self.changes_song_by_hand(&Action::Previous)
+                {
+                    match self.target() {
+                        Target::Local => self.pending_local_position = Some((0, Instant::now())),
+                        Target::Remote(_) => {
+                            self.pending_remote_position = Some((0, Instant::now()))
+                        }
+                    }
+                }
                 self.resume_load = None;
                 // Next names its expected destination so the row moves before
                 // the engine does. Previous has no forward queue row to name;
@@ -17028,6 +17041,25 @@ mod tests {
     }
 
     #[test]
+    fn sleep_timer_countdown_still_pauses_when_seek_is_queued() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.sleep_timer = Some(SleepTimer::Deadline(Instant::now()));
+        app.actions.push(Action::Seek(30_000));
+        app.tick_sleep_timer(Instant::now());
+        assert!(app.sleep_timer.is_none());
+        assert!(app.optimistic_playing.is_some_and(|(playing, _)| !playing));
+        app.apply_actions(&egui::Context::default());
+        assert!(app.optimistic_playing.is_some_and(|(playing, _)| !playing));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn sleep_timer_keeps_previous_restart_but_cancels_previous_track() {
         let mut app = headless_app();
         app.local_ready = true;
@@ -17055,9 +17087,42 @@ mod tests {
             app.sleep_timer,
             Some(SleepTimer::Track { end: None, .. })
         ));
+        assert_eq!(
+            app.pending_local_position.map(|(position, _)| position),
+            Some(0)
+        );
+        assert_eq!(app.now_playing().unwrap().position_ms, 0);
+        app.pending_local_position = None;
         app.local.position_ms = 1_000;
         app.apply(Action::Previous, &ctx);
         assert!(app.sleep_timer.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_holds_remote_restart_position() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.progress_ms = Some(remote.state.item.as_ref().unwrap().duration_ms() - 500);
+        remote.received_at = Instant::now();
+        let track = app.now_playing_live().unwrap();
+        app.sleep_timer = Some(SleepTimer::Track {
+            uri: track.uri,
+            sequence: None,
+            end: Some(Instant::now() + Duration::from_millis(500)),
+        });
+        app.apply(Action::Previous, &egui::Context::default());
+        assert_eq!(
+            app.pending_remote_position.map(|(position, _)| position),
+            Some(0)
+        );
+        assert_eq!(app.now_playing().unwrap().position_ms, 0);
+        app.tick_sleep_timer(Instant::now() + Duration::from_secs(1));
+        assert!(
+            app.sleep_timer.is_some(),
+            "a stale remote position must not end the timer"
+        );
         app.backend.shutdown();
     }
 

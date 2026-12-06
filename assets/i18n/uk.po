@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-06 19:41-0300\n"
+"POT-Creation-Date: 2026-12-06 20:09-0300\n"
 "PO-Revision-Date: 2026-10-06 18:00+0300\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Ukrainian\n"
@@ -29,13 +29,13 @@ msgstr "Призупинити {name}"
 msgid "Play {name}"
 msgstr "Відтворити {name}"
 
-#: src/ui/sidebar.rs:302 src/app.rs:4414 src/app.rs:28125
+#: src/ui/sidebar.rs:302 src/app.rs:4414 src/app.rs:28190
 #: src/ui/collection.rs:2326 src/ui/collection.rs:2555
 msgid "Playlist"
 msgstr "Плейліст"
 
 #: src/ui/sidebar.rs:312 src/ui/friends.rs:304 src/ui/widgets.rs:1006
-#: src/app.rs:4388 src/app.rs:28130 src/ui/collection.rs:2548 src/ui/home.rs:93
+#: src/app.rs:4388 src/app.rs:28195 src/ui/collection.rs:2548 src/ui/home.rs:93
 #: src/ui/keys.rs:376 src/ui/winamp/playlist.rs:658
 msgid "Liked Songs"
 msgstr "Пісні, що сподобалися"
@@ -263,7 +263,7 @@ msgid "Previous"
 msgstr "Попередній"
 
 #: src/ui/player_bar.rs:801 src/ui/lyrics.rs:577 src/ui/widgets.rs:3140
-#: src/ui/widgets.rs:3214 src/ui/widgets.rs:3242 src/app.rs:16083
+#: src/ui/widgets.rs:3214 src/ui/widgets.rs:3242 src/app.rs:16096
 #: src/ui/collection.rs:997
 msgid "Loading…"
 msgstr "Завантаження…"
@@ -610,19 +610,19 @@ msgstr "Відкрити в Spotify"
 
 #: src/ui/widgets.rs:1477 src/ui/widgets.rs:1502
 msgid "End of track"
-msgstr "?????????? ??????????"
+msgstr "Наприкінці композиції"
 
 #: src/ui/widgets.rs:1481
 msgid "Sleep timer"
-msgstr "?????? ???"
+msgstr "Таймер сну"
 
 #: src/ui/widgets.rs:1490
 msgid "min"
-msgstr "??"
+msgstr "хв"
 
 #: src/ui/widgets.rs:1508
 msgid "Cancel timer"
-msgstr "????????? ??????"
+msgstr "Скасувати таймер"
 
 #: src/ui/widgets.rs:1540
 msgid "Shuffle play"
@@ -730,7 +730,7 @@ msgstr "ПРОСЛУХОВУВАННЯ"
 msgid "Sort by duration"
 msgstr "Сортувати за тривалістю"
 
-#: src/ui/widgets.rs:3253 src/app.rs:16355 src/app.rs:16369
+#: src/ui/widgets.rs:3253 src/app.rs:16368 src/app.rs:16382
 msgid "Network connection error. Check your connection."
 msgstr "Помилка мережевого підключення. Перевірте з’єднання."
 
@@ -793,7 +793,7 @@ msgstr ""
 "напряму."
 
 #. Translators: shown on the Copy button for a moment after it copied.
-#: src/ui/widgets.rs:4065 src/app.rs:13979
+#: src/ui/widgets.rs:4065 src/app.rs:13992
 msgid "Copied"
 msgstr "Скопійовано"
 
@@ -1014,7 +1014,7 @@ msgid "Queue cleared"
 msgstr "Чергу очищено"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
-#: src/app.rs:8028 src/app.rs:28115
+#: src/app.rs:8028 src/app.rs:28180
 #, rust-format
 msgid "Queue {date}"
 msgstr "Черга {date}"
@@ -1172,31 +1172,31 @@ msgid "Pick something to play"
 msgstr "Виберіть, що відтворити"
 
 #. Translators: {name} is an album name.
-#: src/app.rs:12220
+#: src/app.rs:12222
 #, rust-format
 msgid "Loading {name} to queue…"
 msgstr "Додавання «{name}» до черги…"
 
-#: src/app.rs:12239
+#: src/app.rs:12241
 msgid "Playback device changed. Add the album to queue again"
 msgstr "Пристрій відтворення змінився. Додайте альбом до черги ще раз"
 
-#: src/app.rs:12248 src/app.rs:12266 src/app.rs:12275
+#: src/app.rs:12250 src/app.rs:12268 src/app.rs:12277
 msgid "Couldn't load the album's songs in order. Try again"
 msgstr "Не вдалося завантажити пісні альбому по порядку. Спробуйте ще раз"
 
 #. Translators: {name} is an album name and {error} is an error message.
-#: src/app.rs:12255
+#: src/app.rs:12257
 #, rust-format
 msgid "Couldn't add {name} to queue: {error}"
 msgstr "Не вдалося додати «{name}» до черги: {error}"
 
-#: src/app.rs:12313
+#: src/app.rs:12315
 msgid "This album has no playable songs to queue"
 msgstr "У цьому альбомі немає пісень, які можна додати до черги"
 
 #. Translators: {count} is a number of songs and {name} is an album name.
-#: src/app.rs:12322
+#: src/app.rs:12324
 #, rust-format
 msgid "{count} song from {name} added to queue"
 msgid_plural "{count} songs from {name} added to queue"
@@ -1205,7 +1205,7 @@ msgstr[1] "{count} пісні з «{name}» додано до черги"
 msgstr[2] "{count} пісень з «{name}» додано до черги"
 
 #. Translators: {count} is a number of songs.
-#: src/app.rs:12370
+#: src/app.rs:12372
 #, rust-format
 msgid "{count} song added to queue"
 msgid_plural "{count} songs added to queue"
@@ -1214,17 +1214,17 @@ msgstr[1] "{count} пісні додано до черги"
 msgstr[2] "{count} пісень додано до черги"
 
 #. Translators: {name} is a song, episode, album, or playlist name.
-#: src/app.rs:12410
+#: src/app.rs:12412
 #, rust-format
 msgid "{name} added to queue"
 msgstr "Додано до черги: {name}"
 
-#: src/app.rs:13007
+#: src/app.rs:13009
 msgid "The clipboard has no Spotify song links"
 msgstr "У буфері обміну немає посилань на пісні Spotify"
 
 #. Translators: {count} is the number of pasted links that failed.
-#: src/app.rs:13088
+#: src/app.rs:13090
 #, rust-format
 msgid "{count} pasted link could not be added"
 msgid_plural "{count} pasted links could not be added"
@@ -1232,17 +1232,17 @@ msgstr[0] "Не вдалося додати {count} вставлене поси�
 msgstr[1] "Не вдалося додати {count} вставлені посилання"
 msgstr[2] "Не вдалося додати {count} вставлених посилань"
 
-#: src/app.rs:13911
+#: src/app.rs:13924
 msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
 msgstr ""
 "Spotify не дозволяє застосункам видаляти опис плейліста, тому його збережено"
 
-#: src/app.rs:13973 src/app.rs:13992
+#: src/app.rs:13986 src/app.rs:14005
 msgid "Link copied"
 msgstr "Посилання скопійовано"
 
 #. Translators: {count} is a number of song links, always more than one.
-#: src/app.rs:13996
+#: src/app.rs:14009
 #, rust-format
 msgid "{count} link copied"
 msgid_plural "{count} links copied"
@@ -1250,7 +1250,7 @@ msgstr[0] "Скопійовано {count} посилання"
 msgstr[1] "Скопійовано {count} посилання"
 msgstr[2] "Скопійовано {count} посилань"
 
-#: src/app.rs:14300
+#: src/app.rs:14313
 msgid ""
 "Spotify doesn't let apps reorder your playlists, so this order is saved on "
 "this computer"
@@ -1258,88 +1258,88 @@ msgstr ""
 "Spotify не дозволяє застосункам змінювати порядок ваших плейлістів, тому цей "
 "порядок збережено на цьому комп’ютері"
 
-#: src/app.rs:14476
+#: src/app.rs:14489
 msgid "Restarting local playback"
 msgstr "Перезапуск локального відтворення"
 
-#: src/app.rs:14512
+#: src/app.rs:14525
 msgid "Local playback needs Spotify Premium"
 msgstr "Для локального відтворення потрібен Spotify Premium"
 
-#: src/app.rs:14564
+#: src/app.rs:14577
 msgid "Play history cleared"
 msgstr "Історію прослуховування очищено"
 
 #. Translators: {size} is a size in megabytes, such as 12.5.
-#: src/app.rs:14583
+#: src/app.rs:14596
 #, rust-format
 msgid "Cleared {size} MB of artwork"
 msgstr "Очищено {size} МБ обкладинок"
 
 #. Translators: {error} is an error message.
-#: src/app.rs:14589
+#: src/app.rs:14602
 #, rust-format
 msgid "Couldn't clear artwork: {error}"
 msgstr "Не вдалося очистити обкладинки: {error}"
 
 #. Translators: {name} is the name of a visualizer preset pack.
-#: src/app.rs:14902
+#: src/app.rs:14915
 #, rust-format
 msgid "Downloading {name} presets"
 msgstr "Завантаження пресетів {name}"
 
-#: src/app.rs:14988
+#: src/app.rs:15001
 msgid "The update is installed. Restart your computer to finish it."
 msgstr "Оновлення встановлено. Перезавантажте комп’ютер, щоб завершити його."
 
-#: src/app.rs:16236
+#: src/app.rs:16249
 msgid "Couldn't start playback"
 msgstr "Не вдалося почати відтворення"
 
-#: src/app.rs:16237
+#: src/app.rs:16250
 msgid "Couldn't pause"
 msgstr "Не вдалося поставити на паузу"
 
-#: src/app.rs:16238
+#: src/app.rs:16251
 msgid "Couldn't skip"
 msgstr "Не вдалося пропустити"
 
-#: src/app.rs:16239
+#: src/app.rs:16252
 msgid "Couldn't go back"
 msgstr "Не вдалося повернутися назад"
 
-#: src/app.rs:16240
+#: src/app.rs:16253
 msgid "Couldn't seek"
 msgstr "Не вдалося перемотати"
 
-#: src/app.rs:16241
+#: src/app.rs:16254
 msgid "Couldn't change the volume"
 msgstr "Не вдалося змінити гучність"
 
-#: src/app.rs:16242
+#: src/app.rs:16255
 msgid "Couldn't change shuffle"
 msgstr "Не вдалося змінити режим перемішування"
 
-#: src/app.rs:16243
+#: src/app.rs:16256
 msgid "Couldn't change repeat"
 msgstr "Не вдалося змінити режим повтору"
 
-#: src/app.rs:16292
+#: src/app.rs:16305
 msgid ""
 "Spotify is rate limiting requests or having an outage; try again in a moment."
 msgstr ""
 "Spotify обмежує кількість запитів або стався збій. Спробуйте ще раз трохи "
 "згодом."
 
-#: src/app.rs:16295
+#: src/app.rs:16308
 msgid "Choose a device from the devices menu first."
 msgstr "Спершу виберіть пристрій у меню пристроїв."
 
-#: src/app.rs:16339 src/ui/mod.rs:442
+#: src/app.rs:16352 src/ui/mod.rs:442
 msgid "Spotify won't let this computer play this song right now."
 msgstr "Spotify зараз не дає цьому комп’ютеру відтворити цю пісню."
 
-#: src/app.rs:16346
+#: src/app.rs:16359
 msgid ""
 "No audio output device was found. Connect or enable one, then press play "
 "again."
@@ -1347,18 +1347,18 @@ msgstr ""
 "Пристрій виведення звуку не знайдено. Під’єднайте або увімкніть його, а "
 "потім знову натисніть «Відтворити»."
 
-#: src/app.rs:16360
+#: src/app.rs:16373
 msgid ""
 "Spotify doesn't make this playlist's songs available to third-party apps."
 msgstr "Spotify не надає пісні цього плейліста стороннім застосункам."
 
-#: src/app.rs:16571
+#: src/app.rs:16584
 msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
 msgstr ""
 "Сеанс Spotify завершився. Увійдіть знову, а потім повторіть завантаження "
 "обкладинки."
 
-#: src/app.rs:16576
+#: src/app.rs:16589
 msgid ""
 "Spotify refused this cover. Check that you own the playlist, then sign in "
 "again to grant image upload permission. If you use your own Client ID, "
@@ -1369,19 +1369,19 @@ msgstr ""
 "використовуєте власний Client ID, також авторизуйте його знову в "
 "налаштуваннях."
 
-#: src/app.rs:16580
+#: src/app.rs:16593
 msgid "Spotify rejected the image size. Choose a smaller image."
 msgstr "Spotify відхилив зображення через розмір. Виберіть менше зображення."
 
 #. Translators: {error} is an error message.
-#: src/app.rs:16583
+#: src/app.rs:16596
 #, rust-format
 msgid "Couldn't upload the cover: {error}. Try again."
 msgstr "Не вдалося завантажити обкладинку: {error}. Спробуйте ще раз."
 
 #. Translators: Keep {track} unchanged. It is the name of the song,
 #. playlist, album, or artist the radio is based on, not translated.
-#: src/app.rs:28135 src/app/radio.rs:38
+#: src/app.rs:28200 src/app/radio.rs:38
 #, rust-format
 msgid "{track} Radio"
 msgstr "Радіо: {track}"
@@ -3769,6 +3769,11 @@ msgstr "Передзберегти у Spotify"
 msgid "Track list preview"
 msgstr "Попередній перегляд треків"
 
+#: src/ui/prerelease.rs:304
+msgctxt "column"
+msgid "Title"
+msgstr "Назва"
+
 #: src/ui/prerelease.rs:320
 msgid "Plays"
 msgstr "Прослуховування"
@@ -4427,10 +4432,6 @@ msgstr ""
 "комп’ютер чи ця віртуальна машина його не надає. Установіть графічний "
 "драйвер або увімкніть GPU-прискорення для віртуальної машини. Відкрити "
 "{url}, щоб дізнатися більше?"
-
-#~ msgctxt "column"
-#~ msgid "Title"
-#~ msgstr "Назва"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Інакше оновлення встановиться під час наступного запуску Spotifast."
