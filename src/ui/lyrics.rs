@@ -1220,15 +1220,34 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     };
 
     let active = lyrics.active_line(now.position_ms);
-    let column = ui.available_width();
     let column_rect = ui.available_rect_before_wrap();
     let viewport = Rect::from_min_max(
         column_rect.min,
         pos2(scroll_right.max(column_rect.right()), column_rect.bottom()),
     );
+    // Keep the text clear of the scrollbar even when it expands on hover.
+    // The full viewport still takes scroll input all the way to its edge.
+    let scroll = ui.spacing().scroll;
+    let scrollbar_gutter =
+        scroll.bar_width.max(scroll.floating_width) + scroll.bar_outer_margin + 6.0;
+    let scrollbar_right = viewport.right().min(ui.clip_rect().right());
+    let text_right = column_rect.right().min(scrollbar_right - scrollbar_gutter);
+    let column = text_right - column_rect.left();
+    if column <= 0.0 {
+        return;
+    }
     let mut ui = ui.new_child(UiBuilder::new().max_rect(viewport));
     let ui = &mut ui;
     let manual_scroll = scroll_gesture(ui, viewport);
+    let layout = vec2(column, viewport.height());
+    let layout_changed = !manual_scroll
+        && ui.data_mut(|data| {
+            let previous = data.get_temp_mut_or_insert_with(
+                ui.make_persistent_id("fullscreen-lyrics-layout"),
+                || layout,
+            );
+            std::mem::replace(previous, layout) != layout
+        });
     // A Follow click resets the remembered line after drawing. Other frames
     // record the shown line before any line-click action restores following,
     // except a scroll that moved nothing: the next quiet frame scrolls to it.
@@ -1244,7 +1263,10 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
         });
     }
     let following = app.lyrics_following && !manual_scroll;
-    let follow = following && app.lyrics_line_shown != Some(active);
+    // The same song line can move by several rows when the queue changes
+    // the wrap width. Reposition it before presenting the new layout.
+    let realign = following && layout_changed;
+    let follow = following && (realign || app.lyrics_line_shown != Some(active));
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
     let size = (column * 0.046).clamp(28.0, 44.0);
     // The line being sung takes the theme's accent, though the view is
@@ -1268,7 +1290,12 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
     let output = egui::ScrollArea::vertical()
         .id_salt(("fullscreen-lyrics-scroll", &now.uri))
         .auto_shrink([false, false])
+        .animated(!realign)
         .show(ui, |ui| {
+            ui.set_max_width(column);
+            let mut clip = ui.clip_rect();
+            clip.max.x = clip.max.x.min(text_right);
+            ui.set_clip_rect(clip);
             let top = ui.cursor().top();
             // Before the first line there is nothing to highlight, so the
             // panel sits at the top rather than wherever it was left.
@@ -1369,6 +1396,15 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, cont
             }
             ui.add_space(below.max(60.0));
         });
+    if realign {
+        // Keep the new offset and cancel any line-scroll animation that
+        // started at the old width. The scroll area lays out at that offset
+        // on the next pass, before egui presents this frame.
+        let mut state = egui::scroll_area::State::default();
+        state.offset = output.state.offset;
+        state.store(ui.ctx(), output.id);
+        ui.ctx().request_discard("the lyrics column changed size");
+    }
     if scrolled_by_hand(ui, &output, manual_scroll) && app.lyrics_following {
         app.actions.push(Action::PauseLyricsFollow);
     }

@@ -5335,6 +5335,110 @@ mod tests {
             .expect("the line is drawn")
     }
 
+    #[cfg(feature = "demo")]
+    #[test]
+    fn fullscreen_lyrics_follow_the_same_line_across_queue_toggles() {
+        const LINE: &str = "Somewhere past the county line";
+        let (ctx, mut app) = accessible_app("lyrics-queue-reflow");
+        app.backend.set_offline(true);
+        play_here(&mut app);
+        app.local.playback = crate::player::Playback::Paused;
+        app.local.position_ms = 105_000;
+        app.lyrics_fullscreen = Some(false);
+        app.show_queue_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        for _ in 0..45 {
+            frame(&ctx, &mut app);
+        }
+
+        let mut before = lyric_at(&ctx, &mut app, LINE);
+        assert!(before.y > 140.0 && before.y < 350.0, "{before:?}");
+        for queue in [false, true] {
+            app.actions.push(Action::ToggleQueuePanel);
+            frame(&ctx, &mut app);
+            assert_eq!(app.show_queue_panel, queue);
+            let after = lyric_at(&ctx, &mut app, LINE);
+            assert!((after.y - before.y).abs() <= 4.0, "{before:?} -> {after:?}");
+            assert!(app.lyrics_following);
+            before = after;
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn fullscreen_lyrics_leave_room_for_the_scrollbar() {
+        let (ctx, mut app) = accessible_app("lyrics-scrollbar-clearance");
+        app.backend.set_offline(true);
+        let mut lyrics = sample_lyrics();
+        for line in &mut lyrics.lines {
+            line.text = "W".repeat(100);
+        }
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(lyrics));
+        app.lyrics_following = false;
+        app.lyrics_fullscreen = Some(false);
+        app.settings.queue_width = 380.0;
+
+        let viewport_width = 944.0;
+        for (queue, scrollbar_edge) in [
+            (false, viewport_width),
+            (true, viewport_width - 48.0 - 380.0 - 64.0),
+        ] {
+            app.show_queue_panel = queue;
+            let draw = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(viewport_width, 700.0),
+                )),
+                events: vec![egui::Event::PointerMoved(egui::pos2(
+                    scrollbar_edge - 4.0,
+                    300.0,
+                ))],
+                ..Default::default()
+            };
+            for _ in 0..12 {
+                let mut output = ctx.run_ui(draw(), |ui| app.frame_ui(ui));
+                output.textures_delta.clear();
+            }
+            let mut output = ctx.run_ui(draw(), |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            let scrollbar = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() > 0.0
+                            && rect.rect.width() <= 8.0
+                            && rect.rect.height() >= 28.0
+                            && (rect.rect.right() - scrollbar_edge).abs() <= 4.0
+                            && rect.fill != egui::Color32::TRANSPARENT =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("the lyrics scrollbar is drawn");
+            let mut visible_lines = 0;
+            for shape in &output.shapes {
+                if let egui::Shape::Text(text) = &shape.shape
+                    && text.galley.job.text.starts_with("WWWW")
+                {
+                    let visible = shape
+                        .clip_rect
+                        .intersect(shape.shape.visual_bounding_rect());
+                    if visible.is_positive() {
+                        assert!(visible.right() + 4.0 <= scrollbar.left(), "{visible:?}");
+                        visible_lines += 1;
+                    }
+                }
+            }
+            assert!(visible_lines > 0);
+        }
+        app.backend.shutdown();
+    }
+
     /// A frame at this input time, with what egui hands back.
     #[cfg(feature = "milkdrop")]
     fn timed(
