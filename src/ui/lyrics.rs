@@ -464,48 +464,134 @@ pub fn fullscreen_backdrop(app: &mut App, ui: &mut egui::Ui) {
 
 /// How long the player bar stays up in full screen after the last sign of
 /// life from the person, and how long it takes to slide away or back.
-const BAR_IDLE_SECONDS: f64 = 3.0;
+pub(crate) const BAR_IDLE_SECONDS: f64 = 3.0;
 const BAR_SLIDE_SECONDS: f32 = 0.35;
+const BAR_SHOWN_ID: &str = "lyrics-bar-shown";
 
-/// Whether the player bar should be up: something happened within the idle
-/// time, or the person is holding on to it.
-fn bar_wanted(now: f64, last_active: f64, held: bool) -> bool {
-    held || now - last_active < BAR_IDLE_SECONDS
+/// What one frame says about the person, for the player bar in full screen.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BarInput {
+    /// The frame's time, in seconds.
+    pub now: f64,
+    /// Seconds since the last frame.
+    pub dt: f32,
+    /// The pointer moved, or a key, click or scroll came in.
+    pub active: bool,
+    /// The person is holding on to the bar: the pointer is over it or
+    /// pressed, or a menu it opened is open.
+    pub held: bool,
+    /// The slide's length: none when less motion is asked for.
+    pub slide_seconds: f32,
+}
+
+/// The player bar's state in full screen: when the person last did
+/// something, and how far up the bar is, 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BarState {
+    pub last_active: f64,
+    pub shown: f32,
+}
+
+impl BarState {
+    /// Full screen just opened: what opened it counts as activity, and the
+    /// bar is there at once rather than sliding in.
+    pub fn entered(now: f64) -> Self {
+        Self {
+            last_active: now,
+            shown: 1.0,
+        }
+    }
+
+    /// Whether the bar should be up.
+    pub fn wanted(&self, input: &BarInput) -> bool {
+        input.held || input.now - self.last_active < BAR_IDLE_SECONDS
+    }
+
+    /// The state after one frame, moving the bar a step toward where it is
+    /// wanted.
+    pub fn step(self, input: &BarInput) -> Self {
+        let last_active = if input.active {
+            input.now
+        } else {
+            self.last_active
+        };
+        let next = Self {
+            last_active,
+            ..self
+        };
+        let target = if next.wanted(input) { 1.0 } else { 0.0 };
+        let shown = if input.slide_seconds <= 0.0 {
+            target
+        } else {
+            let step = input.dt.max(0.0) / input.slide_seconds;
+            if target > self.shown {
+                (self.shown + step).min(target)
+            } else {
+                (self.shown - step).max(target)
+            }
+        };
+        Self { shown, ..next }
+    }
+
+    /// How far up the bar is drawn, eased so it starts and stops gently.
+    pub fn reveal(&self) -> f32 {
+        egui::emath::easing::cubic_in_out(self.shown.clamp(0.0, 1.0))
+    }
+
+    /// Seconds until the bar is due to slide away, if it is waiting to.
+    pub fn hides_in(&self, input: &BarInput) -> Option<f64> {
+        (!input.held && self.wanted(input))
+            .then(|| (self.last_active + BAR_IDLE_SECONDS - input.now).max(0.0))
+    }
 }
 
 /// How far up the player bar is in full screen lyrics, 0 to 1. With no
-/// movement of the pointer, no click and no key for a few seconds it slides
-/// away, leaving a thin line of playback progress; any sign of life brings
-/// it back. It stays up under the pointer and while a menu or a drag is open.
-pub fn bar_reveal(ctx: &egui::Context) -> f32 {
-    let id = egui::Id::new("lyrics-bar-last-active");
-    let (now, active, pointer, down) = ctx.input(|input| {
+/// movement of the pointer, no click, scroll or key for a few seconds it
+/// slides away, leaving a thin line of playback progress; any of them brings
+/// it back. It stays up under the pointer, while a button is pressed, and
+/// while a menu or the device picker is open.
+pub fn bar_reveal(app: &App, ctx: &egui::Context) -> f32 {
+    let (now, dt, active, pointer, down) = ctx.input(|input| {
         (
             input.time,
-            !input.events.is_empty() || input.pointer.delta() != egui::Vec2::ZERO,
+            input.stable_dt,
+            // The raw events, because shortcuts take theirs out of
+            // `events` before the bar is drawn.
+            !input.raw.events.is_empty() || input.pointer.delta() != egui::Vec2::ZERO,
             input.pointer.hover_pos(),
             input.pointer.any_down(),
         )
     });
-    let mut last = ctx.data(|data| data.get_temp::<f64>(id)).unwrap_or(now);
-    if active {
-        last = now;
-    }
-    ctx.data_mut(|data| data.insert_temp(id, last));
     let bar_top = ctx.viewport_rect().bottom() - theme::PLAYER_BAR_HEIGHT;
-    let held = down || ctx.memory(|memory| memory.any_popup_open()) || pointer.is_some_and(|p| p.y >= bar_top);
-    let wanted = bar_wanted(now, last, held);
-    if wanted && !held {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(
-            (last + BAR_IDLE_SECONDS - now).max(0.0) + 0.02,
-        ));
+    let held = down
+        || app.show_devices
+        || egui::Popup::is_any_open(ctx)
+        || pointer.is_some_and(|pointer| pointer.y >= bar_top);
+    let input = BarInput {
+        now,
+        dt,
+        active,
+        held,
+        slide_seconds: crate::motion::seconds(ctx, BAR_SLIDE_SECONDS),
+    };
+    let id = egui::Id::new(BAR_SHOWN_ID);
+    let state = ctx
+        .data(|data| data.get_temp::<BarState>(id))
+        .unwrap_or_else(|| BarState::entered(now))
+        .step(&input);
+    ctx.data_mut(|data| data.insert_temp(id, state));
+    if state.shown != 0.0 && state.shown != 1.0 {
+        ctx.request_repaint();
+    } else if let Some(left) = state.hides_in(&input) {
+        // Look again just after the bar is due to go.
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left + 0.02));
     }
-    let shown = ctx.animate_bool_with_time(
-        egui::Id::new("lyrics-bar-shown"),
-        wanted,
-        crate::motion::seconds(ctx, BAR_SLIDE_SECONDS),
-    );
-    egui::emath::easing::cubic_in_out(shown)
+    state.reveal()
+}
+
+/// Full screen is not showing: the next time it opens, the bar starts up.
+pub fn forget_bar(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<BarState>(egui::Id::new(BAR_SHOWN_ID)));
 }
 
 /// The widest the lyrics get beside the cover, so lines stay easy to read.
@@ -1458,5 +1544,117 @@ mod tests {
     fn a_dark_picture_is_dimmed_less_but_never_left_alone() {
         assert!(super::backdrop_dim(0.1) > super::backdrop_dim(1.0));
         assert!(super::backdrop_dim(0.0) <= 0.32);
+    }
+
+    fn idle(now: f64) -> super::BarInput {
+        super::BarInput {
+            now,
+            dt: 1.0 / 60.0,
+            active: false,
+            held: false,
+            slide_seconds: 0.35,
+        }
+    }
+
+    /// Run the bar from `state` up to `until` at 60 frames a second with
+    /// nothing happening.
+    fn idle_until(mut state: super::BarState, from: f64, until: f64) -> super::BarState {
+        let mut now = from;
+        while now < until {
+            now += 1.0 / 60.0;
+            state = state.step(&idle(now));
+        }
+        state
+    }
+
+    /// Opening full screen counts as activity: the bar is there at once,
+    /// not sliding in, and stays for the whole idle time.
+    #[test]
+    fn the_full_screen_bar_starts_up() {
+        let state = super::BarState::entered(10.0);
+        assert_eq!(state.reveal(), 1.0);
+        let input = idle(10.0 + super::BAR_IDLE_SECONDS - 0.01);
+        assert!(state.wanted(&input));
+        assert_eq!(state.step(&input).shown, 1.0);
+    }
+
+    /// Three seconds without a sign of life, and the bar is no longer wanted;
+    /// it then slides away over the slide's length, not at once.
+    #[test]
+    fn the_full_screen_bar_slides_away_after_the_idle_time() {
+        let state = super::BarState::entered(0.0);
+        assert!(state.wanted(&idle(super::BAR_IDLE_SECONDS - 0.001)));
+        assert!(!state.wanted(&idle(super::BAR_IDLE_SECONDS)));
+        let moving = idle_until(state, 0.0, super::BAR_IDLE_SECONDS + 0.1);
+        assert!(
+            moving.shown > 0.0 && moving.shown < 1.0,
+            "{}",
+            moving.shown
+        );
+        let gone = idle_until(moving, super::BAR_IDLE_SECONDS + 0.1, 4.0);
+        assert_eq!(gone.shown, 0.0);
+        assert_eq!(gone.reveal(), 0.0);
+    }
+
+    /// Any input, a consumed shortcut included, brings the bar back and
+    /// starts the idle time again.
+    #[test]
+    fn input_brings_the_full_screen_bar_back() {
+        let gone = idle_until(super::BarState::entered(0.0), 0.0, 5.0);
+        assert_eq!(gone.shown, 0.0);
+        let woken = gone.step(&super::BarInput {
+            active: true,
+            ..idle(5.0)
+        });
+        assert_eq!(woken.last_active, 5.0);
+        assert!(woken.shown > 0.0);
+        let back = idle_until(woken, 5.0, 5.5);
+        assert_eq!(back.shown, 1.0);
+        assert!(back.wanted(&idle(5.0 + super::BAR_IDLE_SECONDS - 0.01)));
+    }
+
+    /// A pointer over the bar, a held button, or an open menu keeps it up
+    /// however long nothing else happens, and it waits on no timer meanwhile.
+    #[test]
+    fn a_held_full_screen_bar_stays_up() {
+        let mut state = super::BarState::entered(0.0);
+        let mut now = 0.0;
+        while now < 20.0 {
+            now += 1.0 / 60.0;
+            let input = super::BarInput {
+                held: true,
+                ..idle(now)
+            };
+            state = state.step(&input);
+            assert_eq!(state.shown, 1.0);
+            assert_eq!(state.hides_in(&input), None);
+        }
+        // Let go, and the idle time still runs from the last activity.
+        assert!(!state.wanted(&idle(now)));
+    }
+
+    /// Less motion: the bar goes and comes back at once.
+    #[test]
+    fn the_full_screen_bar_does_not_slide_with_less_motion() {
+        let still = |input: super::BarInput| super::BarInput {
+            slide_seconds: 0.0,
+            ..input
+        };
+        let gone = super::BarState::entered(0.0).step(&still(idle(3.5)));
+        assert_eq!(gone.shown, 0.0);
+        let back = gone.step(&still(super::BarInput {
+            active: true,
+            ..idle(4.0)
+        }));
+        assert_eq!(back.shown, 1.0);
+    }
+
+    /// The bar says when to look again, so a still window still hides it.
+    #[test]
+    fn the_full_screen_bar_asks_to_be_looked_at_when_due() {
+        let state = super::BarState::entered(1.0);
+        let left = state.hides_in(&idle(2.0)).unwrap();
+        assert!((left - (super::BAR_IDLE_SECONDS - 1.0)).abs() < 1e-9);
+        assert_eq!(state.hides_in(&idle(5.0)), None);
     }
 }

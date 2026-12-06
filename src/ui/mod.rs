@@ -93,10 +93,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen_backdrop(app, ui);
-        let reveal = lyrics::bar_reveal(ctx);
+        let reveal = lyrics::bar_reveal(app, ctx);
         player_bar::show_revealed(app, ui, reveal);
         lyrics::fullscreen(app, ui);
     } else {
+        lyrics::forget_bar(ctx);
         player_bar::show(app, ui);
         if app.settings.sidebar_visible {
             sidebar::show(app, ui);

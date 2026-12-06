@@ -9227,6 +9227,148 @@ mod tests {
         }
     }
 
+    /// In full screen lyrics the player bar slides down out of its room
+    /// after a few idle seconds, leaving the lyrics where they were, and any
+    /// input brings it back: a pointer move, or a shortcut the keys take.
+    /// An open device picker keeps it up, and opening full screen again
+    /// after a long idle shows it at once.
+    #[test]
+    fn the_full_screen_player_bar_slides_away_when_idle_and_comes_back() {
+        const LINE: &str = "Somewhere past the county line";
+        const HEIGHT: f32 = 800.0;
+
+        /// What one frame shows: where the bar's copy of the title (the
+        /// lowest one) is drawn, whether any of it is inside what is shown,
+        /// and where the sung line is, when full screen has one.
+        struct Seen {
+            title: egui::Rect,
+            visible: bool,
+            line: Option<egui::Rect>,
+        }
+
+        fn frame(
+            ctx: &egui::Context,
+            app: &mut App,
+            title: &str,
+            time: f64,
+            events: Vec<egui::Event>,
+        ) -> Seen {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, HEIGHT),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let text = |wanted: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == wanted => Some((
+                            egui::Rect::from_min_size(text.pos, text.galley.size()),
+                            shape.clip_rect,
+                        )),
+                        _ => None,
+                    })
+                    .max_by(|a, b| a.0.top().total_cmp(&b.0.top()))
+            };
+            let (rect, clip) = text(title).expect("the bar draws the title");
+            Seen {
+                title: rect,
+                visible: clip.intersects(rect),
+                line: text(LINE).map(|(rect, _)| rect),
+            }
+        }
+
+        /// Frames at 30 a second from `from` to `to` with nothing happening.
+        fn idle(ctx: &egui::Context, app: &mut App, title: &str, from: f64, to: f64) -> Seen {
+            let mut seen = frame(ctx, app, title, from, vec![]);
+            let mut time = from;
+            while time < to {
+                time += 1.0 / 30.0;
+                seen = frame(ctx, app, title, time, vec![]);
+            }
+            seen
+        }
+
+        let (ctx, mut app) = accessible_app("full-screen-bar-idle");
+        app.show_lyrics_panel = true;
+        app.lyrics_fullscreen = Some(false);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.is_playing = false;
+        remote.state.progress_ms = Some(106_000);
+        let title = app.now_playing().expect("a song is playing").title;
+        let title = title.as_str();
+
+        let up = idle(&ctx, &mut app, title, 0.0, 2.5);
+        assert!(up.visible, "the bar is up at first");
+        assert!(up.title.bottom() < HEIGHT, "the bar's title is on screen");
+        let line = up.line.expect("the sung line is drawn");
+
+        let down = idle(&ctx, &mut app, title, 2.5, 4.5);
+        assert!(!down.visible, "the bar's title has slid out of view");
+        assert!(
+            down.title.top() > up.title.top() + 60.0,
+            "the bar slid down: {:?} -> {:?}",
+            up.title,
+            down.title
+        );
+        assert_eq!(down.line, Some(line), "the lyrics keep their place");
+
+        // A pointer move brings it back, all the way up once the slide is over.
+        frame(
+            &ctx,
+            &mut app,
+            title,
+            4.6,
+            vec![egui::Event::PointerMoved(egui::pos2(640.0, 300.0))],
+        );
+        let back = idle(&ctx, &mut app, title, 4.6, 5.3);
+        assert!(back.visible);
+        assert_eq!(back.title, up.title, "the bar is back where it was");
+
+        // A shortcut is taken out of the events before the bar is drawn,
+        // and still brings it back.
+        let gone = idle(&ctx, &mut app, title, 5.3, 9.0);
+        assert!(!gone.visible);
+        frame(
+            &ctx,
+            &mut app,
+            title,
+            9.1,
+            vec![keyboard(egui::Key::ArrowRight, egui::Modifiers::SHIFT)],
+        );
+        let shortcut = idle(&ctx, &mut app, title, 9.1, 9.8);
+        assert_eq!(shortcut.title, up.title, "a shortcut shows the bar");
+
+        // The device picker opens from the bar, which stays up under it.
+        app.show_devices = true;
+        let held = idle(&ctx, &mut app, title, 9.8, 16.0);
+        assert!(held.visible);
+        assert_eq!(held.title, up.title, "an open picker keeps the bar up");
+        app.show_devices = false;
+        assert!(!idle(&ctx, &mut app, title, 16.0, 20.0).visible);
+
+        // Leaving full screen, idling, and opening it again: what opened it
+        // is the activity, so the bar is there at once.
+        app.lyrics_fullscreen = None;
+        idle(&ctx, &mut app, title, 20.0, 30.0);
+        app.lyrics_fullscreen = Some(false);
+        let again = frame(&ctx, &mut app, title, 30.1, vec![]);
+        assert!(again.visible);
+        assert_eq!(again.title, up.title, "full screen opens with the bar up");
+        app.backend.shutdown();
+    }
+
     /// The line being sung sits high in the lyrics, a fifth of the way
     /// down, in the panel and in full screen, so the lines to come fill
     /// the view.

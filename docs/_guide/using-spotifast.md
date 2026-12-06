@@ -866,6 +866,14 @@ window shows the song's cover beside the lyrics, the two centred together,
 and a song without words, such as an instrumental, shows just its cover in
 the middle of the screen.
 
+When the mouse rests for three seconds in full screen lyrics, the player bar
+slides down out of the way and leaves a thin line along the bottom that shows
+how far into the song you are. The lyrics stay where they are. Move the mouse,
+click, scroll or press a key to bring the bar back. It stays up while the
+pointer is over it, while a button is held, and while one of its menus or the
+device picker is open. With reduced motion, it goes and comes back without
+sliding.
+
 Press **V** in full screen lyrics, or click anywhere that isn't a line of
 lyrics or a control, to put MilkDrop behind the words instead of the cover's
 art, and do the same again to bring the art back; Spotifast remembers which you
