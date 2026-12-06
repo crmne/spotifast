@@ -29952,6 +29952,7 @@ mod tests {
                 id: Some("abc".into()),
                 uri: "spotify:track:abc".into(),
                 name: "Karma Police".into(),
+                duration_ms: 264_000,
                 ..Default::default()
             },
         );
