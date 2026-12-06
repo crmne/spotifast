@@ -8574,6 +8574,14 @@ impl App {
                     if changed || due {
                         self.request_account_caches();
                     }
+                    // The signed-in account is an adder on every playlist
+                    // it edits. Seed its name and picture so a row added
+                    // optimistically resolves them without a later lookup.
+                    self.set_user_name(user.id.clone(), Some(user.name().to_string()));
+                    self.set_user_image(
+                        user.id.clone(),
+                        pick_image(&user.images, 64).map(str::to_owned),
+                    );
                     self.user = Some(user);
                     let page = self.page().clone();
                     self.ensure_loaded(page);
@@ -20181,6 +20189,111 @@ mod tests {
             app.user_images.get("alice").and_then(Option::as_deref),
             Some("https://i.scdn.co/image/a")
         );
+    }
+
+    /// A playlist row keeps the adder's Spotify id beside the display name,
+    /// so the table can paint the picture the name lookup found for it.
+    #[test]
+    fn a_playlist_row_keeps_the_adder_id_for_its_picture() {
+        use crate::api::models::{PlaylistItem, Track, UserRef};
+        let mut app = test_app("adder-avatar-rows");
+        app.backend.set_offline(true);
+        app.user_names.insert("kasia".into(), Some("Kasia".into()));
+        app.user_names.insert("sam".into(), Some("Sam".into()));
+        app.set_user_image("kasia".into(), Some("https://i.scdn.co/image/k".into()));
+        app.set_user_image("sam".into(), None);
+        let item = |uri: &str, adder: &str| PlaylistItem {
+            item: Some(PlayableItem::Track(Track {
+                uri: uri.into(),
+                name: uri.into(),
+                ..Default::default()
+            })),
+            added_by: Some(UserRef {
+                id: Some(adder.into()),
+            }),
+            ..Default::default()
+        };
+        let list = crate::model::PagedList {
+            items: vec![
+                item("spotify:track:one", "kasia"),
+                item("spotify:track:two", "sam"),
+            ],
+            total: Some(2),
+            revision: 1,
+            ..Default::default()
+        };
+        let (rows, _, _) = crate::ui::collection::playlist_cached_table_items(
+            &mut app,
+            "collab",
+            1,
+            &list,
+            Some("owner"),
+            "Owner",
+        );
+        let first = rows[0].2.as_ref().expect("Kasia added the first row");
+        assert_eq!(first.name, "Kasia");
+        assert_eq!(first.id.as_deref(), Some("kasia"));
+        assert_eq!(
+            crate::ui::widgets::adder_avatar(&app, first.id.as_deref()),
+            Some("https://i.scdn.co/image/k")
+        );
+        let second = rows[1].2.as_ref().expect("Sam added the second row");
+        assert_eq!(second.name, "Sam");
+        assert_eq!(second.id.as_deref(), Some("sam"));
+        assert_eq!(
+            crate::ui::widgets::adder_avatar(&app, second.id.as_deref()),
+            None,
+            "no picture means the round placeholder stands in"
+        );
+        app.backend.shutdown();
+    }
+
+    /// `Me` seeds the signed-in account, so an optimistic "added by me" row
+    /// resolves its name and picture without waiting for a separate lookup.
+    #[test]
+    fn me_seeds_the_signed_in_adder_for_optimistic_rows() {
+        use crate::api::models::{PlaylistItem, Track, UserRef};
+        let mut app = test_app("adder-avatar-me");
+        app.backend.set_offline(true);
+        let picture = "https://i.scdn.co/image/me";
+        app.handle_api(ApiResponse::Me(Ok(User {
+            id: "alice".into(),
+            display_name: Some("Alice".into()),
+            images: vec![Image {
+                url: picture.into(),
+                width: Some(64),
+                height: Some(64),
+            }],
+            ..Default::default()
+        })));
+        let list = crate::model::PagedList {
+            items: vec![PlaylistItem {
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:added".into(),
+                    name: "Added".into(),
+                    ..Default::default()
+                })),
+                // add_to_playlist_now keeps only the id while the request runs.
+                added_by: Some(UserRef {
+                    id: Some("alice".into()),
+                }),
+                ..Default::default()
+            }],
+            total: Some(1),
+            revision: 1,
+            ..Default::default()
+        };
+        let (rows, _, _) = crate::ui::collection::playlist_cached_table_items(
+            &mut app, "collab", 1, &list, None, "",
+        );
+        let adder = rows[0].2.as_ref().expect("the optimistic row has an adder");
+        assert_eq!(adder.name, "Alice");
+        assert_eq!(
+            crate::ui::widgets::adder_avatar(&app, adder.id.as_deref()),
+            Some(picture),
+            "the signed-in user's picture resolves without a lookup"
+        );
+        app.backend.shutdown();
     }
 
     /// The streaming session carries no cover for a playlist without one
