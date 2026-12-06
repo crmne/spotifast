@@ -225,9 +225,10 @@ struct TrackIntent {
     position_ms: u32,
     at: Instant,
     confirmation: TrackConfirmation,
-    /// Songs asked of the same waking Sonos before this one, whose answers
-    /// are still to come. The speaker takes commands in order, so those
-    /// answers arrive first and are not this song's.
+    /// Answers still to come before this song's own: one per command sent
+    /// to the same waking Sonos for an earlier song, and one per extra Next
+    /// a queue row sent for this one. The speaker takes commands in order,
+    /// so those answers arrive first and are not this song's.
     earlier_commands: u32,
 }
 
@@ -7978,6 +7979,13 @@ impl App {
                 if device_id.is_none() && self.remote_fresh().is_none() {
                     self.remote(RemoteAction::Next, None);
                     return;
+                }
+                // Only the last Next answers for the chosen song.
+                if let Some(intent) = &mut self.intent_track
+                    && intent.awaits_command()
+                {
+                    let extra = u32::try_from(skips - 1).unwrap_or(u32::MAX);
+                    intent.earlier_commands = intent.earlier_commands.saturating_add(extra);
                 }
                 for _ in 0..skips {
                     self.remote(RemoteAction::Next, device_id.clone());
@@ -31300,6 +31308,56 @@ mod tests {
             app.intent_track.is_some(),
             "d is shown until polls confirm it"
         );
+        app.backend.shutdown();
+    }
+
+    /// A queue row on a waking Sonos sends a Next per row it skips. Only
+    /// the last of them answers for the chosen song, and the earlier ones
+    /// neither settle it nor a song asked for after it.
+    #[test]
+    fn only_the_last_next_of_a_queue_row_answers_for_its_song() {
+        let ctx = egui::Context::default();
+        let mut app = idle_sonos_app();
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:a")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+        );
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: "spotify:track:c".into(),
+                index: 1,
+            },
+            &ctx,
+        );
+        app.expect_track("spotify:track:e".into(), 0);
+        let waiting = |app: &App| {
+            app.intent_track
+                .as_ref()
+                .is_some_and(|intent| intent.uri.ends_with(":e") && intent.awaits_command())
+        };
+        let next = || ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Ok(()),
+        };
+
+        app.handle_api(next());
+        assert!(waiting(&app), "the skip past b went through");
+        app.handle_api(next());
+        assert!(waiting(&app), "the skip to c went through");
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+        assert!(!waiting(&app), "e went through");
         app.backend.shutdown();
     }
 
