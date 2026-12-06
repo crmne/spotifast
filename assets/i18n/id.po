@@ -2631,7 +2631,7 @@ msgstr "6 bulan terakhir"
 
 #: src/model.rs:651
 msgid "Past year"
-msgstr "Tahun lalu"
+msgstr "12 bulan terakhir"
 
 #: src/model.rs:660
 msgid "Calculated from your listening over approximately the last 4 weeks."
