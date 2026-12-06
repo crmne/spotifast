@@ -1586,11 +1586,7 @@ mod tests {
         assert!(state.wanted(&idle(super::BAR_IDLE_SECONDS - 0.001)));
         assert!(!state.wanted(&idle(super::BAR_IDLE_SECONDS)));
         let moving = idle_until(state, 0.0, super::BAR_IDLE_SECONDS + 0.1);
-        assert!(
-            moving.shown > 0.0 && moving.shown < 1.0,
-            "{}",
-            moving.shown
-        );
+        assert!(moving.shown > 0.0 && moving.shown < 1.0, "{}", moving.shown);
         let gone = idle_until(moving, super::BAR_IDLE_SECONDS + 0.1, 4.0);
         assert_eq!(gone.shown, 0.0);
         assert_eq!(gone.reveal(), 0.0);
