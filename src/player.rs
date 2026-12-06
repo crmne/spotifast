@@ -64,8 +64,8 @@ pub struct EngineConfig {
     pub eq: crate::eq::SharedEq,
     /// Proxy used by the Web API client. Librespot only uses the HTTP form.
     pub proxy: crate::settings::ProxyConfig,
-    /// The folder a playlist's `spotify:local:` songs play from.
-    pub local_files: Option<PathBuf>,
+    /// The folders `spotify:local:` songs play from.
+    pub local_files: Vec<PathBuf>,
 }
 
 impl EngineConfig {
@@ -564,6 +564,30 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Read the actual ordered Connect queue. Hidden delimiters do not
+    /// count in the visible indexes used by RemoveNextTrack.
+    pub(crate) fn queue_snapshot(&self) -> Option<(crate::api::models::Queue, usize)> {
+        let state = self.spirc.watch_player_state();
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        let current = state.track.as_ref().map(|track| track.uri.as_str());
+        let visible = state.next_tracks.iter().filter(|track| {
+            track
+                .metadata
+                .get("hidden")
+                .is_none_or(|value| value != "true")
+        });
+        let manual = visible
+            .clone()
+            .take_while(|track| track.provider == "queue")
+            .count();
+        let queue = crate::api::models::Queue::from_player_uris(
+            current,
+            visible.map(|track| track.uri.clone()),
+        );
+        Some((queue, manual))
+    }
+
     pub(crate) fn credentials(&self) -> Option<Credentials> {
         self.session.cache().and_then(|cache| cache.credentials())
     }
@@ -603,6 +627,9 @@ impl Engine {
             initial_volume: config.initial_volume,
             disable_volume: false,
             volume_steps: 64,
+            // Queue edits can leave the current song unchanged. Ask Spirc
+            // to publish those edits to its player-state watch as well.
+            emit_set_queue_events: !config.local_files.is_empty(),
             ..ConnectConfig::default()
         };
         let (spirc, spirc_task) = Spirc::new(
@@ -719,7 +746,7 @@ impl Engine {
             normalisation_report: Some(Arc::clone(&normalisation_factor)),
             // librespot reads this folder's tags on its own player thread
             // when the engine starts, never on the UI thread.
-            local_file_directories: config.local_files.iter().cloned().collect(),
+            local_file_directories: config.local_files.clone(),
             ..PlayerConfig::default()
         };
 
@@ -2530,7 +2557,7 @@ mod tests {
             audio_cache_dir: None,
             audio_cache_limit: None,
             proxy: crate::settings::ProxyConfig::Off,
-            local_files: None,
+            local_files: Vec::new(),
         };
         let id = config.device_id();
         assert_eq!(id.len(), 40);

@@ -1749,7 +1749,10 @@ pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Que
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for item in queue.currently_playing.iter().chain(&queue.queue) {
-            if !bare(item) || found.contains_key(item.uri()) {
+            if item.uri().starts_with("spotify:local:")
+                || !bare(item)
+                || found.contains_key(item.uri())
+            {
                 continue;
             }
             match cache.as_ref().and_then(|cache| cache.get(item.uri())) {

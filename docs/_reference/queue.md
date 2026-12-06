@@ -18,6 +18,14 @@ playing from somewhere Spotify reports.
 These are the rules the app follows. The queue tests in `src/app.rs`
 check every one of them.
 
+The Library's **Local Files** page plays the full displayed list in order
+with Shuffle off. **Add to queue** and **Play next** mix local and Spotify
+songs in **Playing next** while the built-in player is active, including
+when paused. This also applies to local files in playlists. A successful
+rescan removes manually queued files that are no longer in the index.
+Local playback needs Spotify Premium and playback on this computer to
+be set up. See [Local files](/using-spotifast/#local-files).
+
 Starting and resuming are separate actions. With Shuffle off, a playlist's
 **Play** button starts at its first available song in the selected order.
 Double-clicking a row starts there, including with Shuffle on. **Play** in
@@ -38,7 +46,7 @@ the app does not replace it with a shortened list of loaded songs. A request
 waiting for local playback to reconnect keeps the song chosen at the click.
 
 Sorted and filtered views omit unavailable songs, and local files the local
-files folder does not hold, from their playback requests. The displayed rows keep their positions, and selecting a
+source folders do not hold, from their playback requests. The displayed rows keep their positions, and selecting a
 repeated song starts that occurrence. In a playlist's original order, a song
 that appears more than once among the loaded rows starts at the chosen copy's
 playlist position, provided the rows load from the beginning and no missing
@@ -96,7 +104,7 @@ not consume a queue row or restore an older queue saved on this computer.
    device's queue.
 
    A local file from a playlist queues like any other song, but only while
-   this computer is the active player and the local files folder holds it:
+   the built-in player is active and the local files folder holds it:
    Spotify's queue refuses local files, so this computer's player queues
    them itself. Otherwise **Add to queue** and **Play next** are disabled
    for it, and a selection queues its other songs.

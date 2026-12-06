@@ -703,6 +703,11 @@ This uses the existing playback session's Connect transfer request and needs
 no additional authorization. An old or unavailable Web API playback snapshot
 does not cause the previous local song to restart or replace the remote queue.
 
+When a Local files folder is configured and the built-in player is active,
+Next up reads the order directly from the built-in player's Connect state.
+The playback session fills in Spotify song details as needed, and the local
+index supplies local song names and artists.
+
 The engine prepares the next two songs of the queue while one plays, so Next
 starts the following song without waiting for it to load. For each, it reads
 the song's metadata and fetches the first 128 KB of its file from Spotify's

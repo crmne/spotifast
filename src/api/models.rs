@@ -794,6 +794,31 @@ pub struct Queue {
     pub queue: Vec<PlayableItem>,
 }
 
+impl Queue {
+    pub(crate) fn from_player_uris(
+        current: Option<&str>,
+        uris: impl IntoIterator<Item = String>,
+    ) -> Self {
+        fn row(uri: String) -> PlayableItem {
+            if uri.starts_with("spotify:episode:") {
+                return PlayableItem::Episode(Episode {
+                    uri,
+                    ..Default::default()
+                });
+            }
+            PlayableItem::Track(Track {
+                is_local: uri.starts_with("spotify:local:"),
+                uri,
+                ..Default::default()
+            })
+        }
+        Self {
+            currently_playing: current.map(|uri| row(uri.to_owned())),
+            queue: uris.into_iter().map(row).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct SearchResults {
     #[serde(default)]
