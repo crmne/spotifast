@@ -4637,3 +4637,11 @@ msgstr "无损"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "减少歌词动画"
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Lower quality on slow connections"
+msgstr "网络较慢时降低音质"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "连接跟不上时切换到较低音质。关闭后保持所选音质，可能会暂停以缓冲。"

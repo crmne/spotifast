@@ -4873,3 +4873,11 @@ msgstr "Без втрат"
 
 #~ msgid "Spotify does not let apps remove one queued song."
 #~ msgstr "Spotify не дозволяє застосункам видаляти з черги окрему пісню."
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Lower quality on slow connections"
+msgstr "Знижувати якість на повільному з'єднанні"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "Перемикається на нижчу якість, коли з'єднання не встигає. Якщо вимкнено, зберігає вибрану якість і може призупинятися для буферизації."

@@ -6,6 +6,7 @@ pub const LEVELS: [u8; 4] = [2, 3, 4, 5];
 pub struct Prefs {
     pub quality: Option<u8>,
     pub normalize: bool,
+    pub allow_downgrade: bool,
 }
 
 impl Default for Prefs {
@@ -13,12 +14,13 @@ impl Default for Prefs {
         Self {
             quality: None,
             normalize: true,
+            allow_downgrade: true,
         }
     }
 }
 
 impl Prefs {
-    fn entries(&self) -> [(&'static str, Option<String>); 3] {
+    fn entries(&self) -> [(&'static str, Option<String>); 4] {
         let quality = self
             .quality
             .filter(|level| LEVELS.contains(level))
@@ -27,6 +29,10 @@ impl Prefs {
             ("audio.play_bitrate_enumeration", quality.clone()),
             ("audio.play_bitrate_non_metered_enumeration", quality),
             ("audio.normalize_v2", Some(self.normalize.to_string())),
+            (
+                "audio.allow_downgrade",
+                Some(self.allow_downgrade.to_string()),
+            ),
         ]
     }
 }
@@ -259,15 +265,19 @@ mod tests {
         let lossless = Prefs {
             quality: Some(5),
             normalize: false,
+            allow_downgrade: false,
         };
         let written = with_prefs(text, &lossless);
         assert!(written.starts_with("app.locale=\"en\"\naudio.gapless_migrated_to_ps=true\n"));
         assert!(written.contains("audio.play_bitrate_enumeration=5\n"));
         assert!(written.contains("audio.play_bitrate_non_metered_enumeration=5\n"));
         assert!(written.contains("audio.normalize_v2=false\n"));
+        assert!(written.contains("audio.allow_downgrade=false\n"));
         assert_eq!(with_prefs(&written, &lossless), written);
         let default = with_prefs(&written, &Prefs::default());
         assert!(!default.contains("play_bitrate"));
         assert!(default.contains("audio.normalize_v2=true\n"));
+        assert!(default.contains("audio.allow_downgrade=true\n"));
+        assert!(!default.contains("audio.allow_downgrade=false"));
     }
 }

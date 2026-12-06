@@ -4905,3 +4905,11 @@ msgstr "Sans perte"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Réduire les animations des paroles"
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Lower quality on slow connections"
+msgstr "Baisser la qualité si la connexion est lente"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "Passe à une qualité inférieure quand la connexion ne suit pas. Désactivé, garde la qualité choisie et peut faire une pause pour charger."

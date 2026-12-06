@@ -76,7 +76,8 @@ audio route is established, even while paused. This is automatic and separate
 from account verification. Shared controls for the tray, startup and Spotifast updates remain
 under **Application**. **Settings → Spotify Soloist** holds its rows: status,
 with the one action that helps when it needs you, version and expiry, audio
-quality, **Normalize volume**, **Spotify access** and **Turn off Soloist**, with
+quality, **Normalize volume**, **Lower quality on slow connections**, **Spotify
+access** and **Turn off Soloist**, with
 a link to this guide.
 Setup itself stays in setup: with Soloist off, **Set up Soloist** there tries
 your saved key first and asks for one only if it has none.
@@ -161,12 +162,16 @@ does not expose playback preferences, but at startup Soloist reads the Spotify
 client's preference keys from its data folder. Before each start Spotifast writes
 `audio.play_bitrate_enumeration` and
 `audio.play_bitrate_non_metered_enumeration` for **Audio quality** (Normal,
-High, Very high or Lossless; **Spotify's default** writes neither), and
-`audio.normalize_v2` for **Normalize volume**, into `settings/prefs` and every
+High, Very high or Lossless; **Spotify's default** writes neither),
+`audio.normalize_v2` for **Normalize volume**, and `audio.allow_downgrade` for
+**Lower quality on slow connections**, into `settings/prefs` and every
 `settings/Users/*/prefs`, keeping their other lines. A change in Settings
 restarts Soloist about half a second after the last one. Lossless needs an
 account that includes it. Soloist logs a normalization mode and gain for every
-song even with normalization off; its output is then unscaled. Autoplay,
+song even with normalization off; its output is then unscaled. **Lower quality
+on slow connections** is on by default, as in Soloist: when its buffer runs low,
+Soloist steps down to a lower quality. Off keeps the chosen quality, so a slow
+connection pauses to buffer instead. Autoplay,
 gapless playback and crossfade are not exposed.
 
 The badge in the player bar shows the codec Soloist reports for the playing

@@ -753,7 +753,8 @@ existing user files are preserved. Selecting Dark or Light is sufficient to stop
 **Settings → Spotify Soloist** offers the optional Spotify player. The
 `soloist_enabled` preference defaults to false. `soloist_quality` is `null` for
 Spotify's default, or 2, 3, 4 or 5 for Normal, High, Very high or Lossless;
-`soloist_normalize` defaults to true. Both reach Soloist through its own
+`soloist_normalize` and `soloist_allow_downgrade` default to true. They reach
+Soloist through its own
 preference files before each start. Its personal key lives in the
 system credential store, never in settings. Under the state directory,
 `soloist/builds/` holds downloaded executables, license notices and build

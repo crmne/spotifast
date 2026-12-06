@@ -4812,3 +4812,11 @@ msgstr "Förlustfri"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Minska låttextrörelse"
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Lower quality on slow connections"
+msgstr "Sänk kvaliteten vid långsam anslutning"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "Byter till en lägre kvalitet när anslutningen inte hänger med. Av behåller den valda kvaliteten och kan pausa för att buffra."

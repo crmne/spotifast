@@ -4823,3 +4823,11 @@ msgstr "ロスレス"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "歌詞の動きを減らす"
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Lower quality on slow connections"
+msgstr "低速な接続では音質を下げる"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "接続が追いつかないときは低い音質に切り替えます。オフにすると、選んだ音質を保ち、読み込みのために一時停止することがあります。"

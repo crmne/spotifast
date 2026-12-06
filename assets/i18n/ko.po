@@ -4740,3 +4740,11 @@ msgstr "무손실"
 
 #~ msgid "PulseAudio also covers PipeWire. Rodio talks to ALSA directly."
 #~ msgstr "PulseAudio는 PipeWire도 지원합니다. Rodio는 ALSA와 직접 통신합니다."
+
+#: src/ui/soloist.rs:867 src/ui/soloist.rs:985
+msgid "Lower quality on slow connections"
+msgstr "느린 연결에서 음질 낮추기"
+
+#: src/ui/soloist.rs:870
+msgid "Switch to a lower quality when the connection falls behind. Off keeps the chosen quality and may pause to buffer."
+msgstr "연결이 따라가지 못하면 더 낮은 음질로 전환합니다. 끄면 선택한 음질을 유지하며 버퍼링을 위해 일시 정지할 수 있습니다."
