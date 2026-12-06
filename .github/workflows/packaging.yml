@@ -56,7 +56,7 @@ jobs:
       contents: write
     # v0.14.1 publishes the hosted repositories (apt, dnf and pacman in
     # native-packages.yaml) on a stable release when PUBLISH_HOSTED is true.
-    uses: crmne/native-packages/.github/workflows/package.yml@718845f7ab62af3bdd49e8803d144b279c3a393b # v0.14.1
+    uses: crmne/native-packages/.github/workflows/package.yml@66a0e80d5f21537600dd6f647912023edd778157 # v0.14.3
     with:
       targets: linux-amd64,linux-arm64
       # Packaging changes exercise real release binaries on both architectures.
@@ -136,7 +136,7 @@ jobs:
             libwayland-client0 libwayland-cursor0 libwayland-egl1 libx11-6 \
             libx11-xcb1 libxcursor1 libxi6 libxrandr2 libasound2t64 libpipewire-0.3-0t64 \
             libpulse0
-          gem install native-packages --version 0.14.1 --no-document
+          gem install native-packages --version 0.14.3 --no-document
           native-packages build --release "$VERSION" --target "$TARGET" --defer-recipes --output dist/appimage
       - name: Run the AppImage and read its update information
         run: |
