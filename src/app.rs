@@ -12018,15 +12018,17 @@ impl App {
     fn seek(&mut self, position_ms: u32) {
         // Dragging the bar under the remembered song moves the point a press
         // of play will resume from; there is no stream to seek yet. A start
-        // still waiting for a waking Sonos takes the seek after it.
+        // still waiting for a waking Sonos takes the seek after it, as does
+        // one a device took before playback reports it.
         if self.now_playing_live().is_none() && self.resume_track.is_some() {
             self.resume_position_ms = position_ms;
             self.session_dirty = true;
-            let starting = self.intent_track.as_mut().filter(|i| i.awaits_command());
-            let Some(intent) = starting else {
+            if !self.remote_start_shown() {
                 return;
-            };
-            intent.position_ms = position_ms;
+            }
+            if let Some(intent) = &mut self.intent_track {
+                intent.position_ms = position_ms;
+            }
         }
         match self.target() {
             Target::Local => {
@@ -31344,6 +31346,28 @@ mod tests {
         let sent = app.pending_remote_position.map(|(position, _)| position);
         assert_eq!(sent, Some(60_000));
         assert_eq!(app.resume_position_ms, 60_000);
+        app.backend.shutdown();
+    }
+
+    /// A seek after a woken Sonos took the start, before playback reports
+    /// it, still goes there, and the bar shows the new point.
+    #[test]
+    fn a_seek_after_a_sonos_took_the_start_reaches_it() {
+        let mut app = idle_sonos_app();
+        app.toggle_play();
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+        let through = app.intent_track.as_ref().map(|i| i.awaits_command());
+        assert_eq!(through, Some(false));
+
+        app.seek(60_000);
+
+        let shown = app.now_playing().map(|now| now.position_ms);
+        assert_eq!(shown, Some(60_000));
+        let sent = app.pending_remote_position.map(|(position, _)| position);
+        assert_eq!(sent, Some(60_000));
         app.backend.shutdown();
     }
 
