@@ -4369,6 +4369,18 @@ msgstr "Zeer hoog"
 msgid "Lossless"
 msgstr "Verliesvrij"
 
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Songtekst synchroniseren"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "MilkDrop-achtergrond aan of uit (V)"
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Alleen MilkDrop tonen"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""
 #~ "Anders wordt de update geïnstalleerd wanneer Spotifast de volgende keer "
