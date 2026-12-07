@@ -618,6 +618,13 @@ while music plays), **Next**, and **Previous**, above the standard Dock items.
 They control the same playing device as the player bar and keep working while
 the window is closed to the menu bar.
 
+macOS Now Playing (Control Centre and the media keys) only shows playback on
+this Mac, from the built-in player or Spotifast's own Soloist process. Playback
+on another Spotify Connect device stays out of macOS Now Playing so AirPods
+Automatic Switching does not pull audio away from your phone; the menu-bar
+icon, Dock menu, and player bar still control that device. On Linux and
+Windows, desktop media controls continue to follow any active Connect device.
+
 ### Menu bar only
 
 Turn off **Show in Dock** under **Settings > Playback on this computer** to

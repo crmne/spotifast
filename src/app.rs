@@ -6313,12 +6313,15 @@ impl App {
         let Some(soloist_id) = self.soloist_device_id.as_deref() else {
             return false;
         };
-        match self
-            .remote_fresh()
-            .and_then(|remote| remote.state.device.as_ref())
-            .and_then(|device| device.id.as_deref())
-        {
-            Some(id) => id == soloist_id,
+        match self.remote_fresh() {
+            Some(remote) => {
+                remote
+                    .state
+                    .device
+                    .as_ref()
+                    .and_then(|device| device.id.as_deref())
+                    == Some(soloist_id)
+            }
             None => self.targets_own_soloist(),
         }
     }
@@ -38477,6 +38480,35 @@ mod tests {
 
         // Playing through our own Soloist process on this computer.
         app.soloist_device_id = Some("soloist-1".into());
+        app.selected_device = Some("soloist-1".into());
+
+        // Remote playback on a device without an ID (such as Sonos) must stay
+        // remote even when the selected command target is still our Soloist.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:sonos")),
+                device: Some(Device {
+                    id: None,
+                    name: "Living Room".into(),
+                    kind: "Speaker".into(),
+                    is_active: true,
+                    ..Device::default()
+                }),
+                ..PlaybackState::default()
+            },
+            received_at: Instant::now(),
+        });
+        let sonos_now = app.now_playing().expect("remote sonos track");
+        assert!(!app.plays_on_this_computer(&sonos_now));
+        let sonos_state = app.media_controls_state(&ctx);
+        if cfg!(target_os = "macos") {
+            assert_eq!(sonos_state.playback, MediaPlayback::Stopped);
+            assert_eq!(sonos_state.track, None);
+        } else {
+            assert_eq!(sonos_state.playback, MediaPlayback::Playing);
+        }
+
         app.remote = Some(RemoteSnapshot {
             state: PlaybackState {
                 is_playing: true,
