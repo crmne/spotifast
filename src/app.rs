@@ -14186,13 +14186,17 @@ impl App {
                 *listed.entry(uri.clone()).or_insert(0) += 1;
             }
         }
-        // A row the shown list lacks goes back, even one the player already
-        // took: Spotify's answer may not list it yet.
+        // A row goes back while the player has not listed it, and also while
+        // the shown list lacks it after the player took it: Spotify's answer
+        // may not list it yet. A context copy counts as shown, not as taken.
         let missing: Vec<PlayableItem> = self
             .pending_queue_adds
             .iter()
             .filter(|addition| {
-                shown.get(addition.item.uri()).copied().unwrap_or(0) < addition.required_count
+                let uri = addition.item.uri();
+                let taken = listed.get(uri).copied().unwrap_or(0);
+                let on_show = shown.get(uri).copied().unwrap_or(0);
+                taken.min(on_show) < addition.required_count
             })
             .map(|addition| addition.item.clone())
             .collect();
