@@ -809,8 +809,9 @@ pub enum Command {
         config: ProxyConfig,
     },
     Player(PlayerCommand),
-    /// The play a transfer to this computer waited for was answered.
-    HeldTransferDue,
+    /// The wait of the held transfer to this computer numbered here ran
+    /// out: its play was answered, or took too long.
+    HeldTransferDue(u64),
     Api(ApiRequest),
     ApiFinished {
         generation: u64,
@@ -1990,7 +1991,10 @@ struct Worker {
     /// A transfer to this computer waits for that play, named here until
     /// it is due. A transfer to another device asked for meanwhile takes
     /// its place.
-    transfer_held: Option<watch::Receiver<()>>,
+    transfer_held: Option<(u64, watch::Receiver<()>)>,
+    /// Numbers each held transfer, so the notice for an older one cannot
+    /// send a newer one early.
+    transfer_holds: u64,
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
@@ -2115,6 +2119,7 @@ impl Worker {
             search_tasks: Vec::new(),
             play_unanswered: None,
             transfer_held: None,
+            transfer_holds: 0,
             engine_restart_pending: false,
             signed_in: false,
             premium: None,
@@ -2555,7 +2560,7 @@ impl Worker {
                 }
                 Command::ApplyProxy { request, config } => self.change_proxy(request, config, None),
                 Command::Player(command) => self.player_command(command),
-                Command::HeldTransferDue => self.held_transfer_due(),
+                Command::HeldTransferDue(hold) => self.held_transfer_due(hold),
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
                 Command::Api(request) => {
                     if let ApiRequest::PlaybackState { seq } = &request {
@@ -5226,7 +5231,9 @@ impl Worker {
 
     /// Holds a transfer to this computer until `play` is answered.
     fn hold_transfer(&mut self, play: watch::Receiver<()>) {
-        self.transfer_held = Some(play.clone());
+        self.transfer_holds += 1;
+        let hold = self.transfer_holds;
+        self.transfer_held = Some((hold, play.clone()));
         let commands = self.commands.clone();
         let mut session = self.session.subscribe();
         tokio::spawn(async move {
@@ -5234,7 +5241,7 @@ impl Worker {
                 biased;
                 _ = session.changed() => {}
                 () = wait_for_play(Some(play)) => {
-                    let _ = commands.send(Command::HeldTransferDue);
+                    let _ = commands.send(Command::HeldTransferDue(hold));
                 }
             }
         });
@@ -5243,9 +5250,10 @@ impl Worker {
     /// Sends the held transfer to this computer on, unless a transfer to
     /// another device took its place: that one would otherwise end with
     /// playback back here. A play still unanswered once the wait runs out
-    /// is not waited for again.
-    fn held_transfer_due(&mut self) {
-        let Some(waited) = self.transfer_held.take() else {
+    /// is not waited for again. The notice for an older hold leaves a newer
+    /// one waiting.
+    fn held_transfer_due(&mut self, hold: u64) {
+        let Some((_, waited)) = self.transfer_held.take_if(|(held, _)| *held == hold) else {
             return;
         };
         if self
@@ -10696,9 +10704,10 @@ mod tests {
                 drop(worker.play_order(&kitchen));
             }
             drop(answered);
-            let due = runtime.block_on(commands.recv());
-            assert!(matches!(due, Some(Command::HeldTransferDue)));
-            worker.held_transfer_due();
+            let Some(Command::HeldTransferDue(hold)) = runtime.block_on(commands.recv()) else {
+                panic!("the held transfer comes due");
+            };
+            worker.held_transfer_due(hold);
             // With no engine here, a transfer that runs says so.
             events.try_recv().is_ok()
         };
@@ -10723,10 +10732,37 @@ mod tests {
         // #when its wait runs out with the play still unanswered
         {
             let _entered = runtime.enter();
-            worker.held_transfer_due();
+            worker.held_transfer_due(worker.transfer_holds);
         }
         // #then the transfer runs: with no engine here, it says so
         assert!(events.try_recv().is_ok());
+    }
+
+    /// This computer, a speaker, then this computer again: the first hold's
+    /// notice leaves the second waiting for the speaker's transfer.
+    #[test]
+    fn an_older_hold_s_notice_leaves_a_newer_held_transfer_waiting() {
+        let (runtime, mut worker, events) = super::authorization_tests::worker("held-twice");
+        let _entered = runtime.enter();
+        let play = speaker_play();
+        let kitchen = ApiRequest::Transfer {
+            device_id: "kitchen".into(),
+            play: true,
+        };
+        // #given a transfer here held behind a play, a speaker chosen next,
+        // and this computer chosen again
+        let _answered = worker.play_order(&play).1.expect("the play holds back");
+        worker.player_command(PlayerCommand::Transfer);
+        let first = worker.transfer_holds;
+        let _kitchen = worker.play_order(&kitchen);
+        worker.player_command(PlayerCommand::Transfer);
+        assert!(events.try_recv().is_err(), "both transfers here are held");
+        // #when the first hold's notice arrives
+        worker.held_transfer_due(first);
+        // #then the second still waits for the speaker's transfer
+        assert!(events.try_recv().is_err());
+        worker.held_transfer_due(worker.transfer_holds);
+        assert!(events.try_recv().is_ok(), "its own notice sends it");
     }
 
     #[test]
@@ -10743,15 +10779,16 @@ mod tests {
             worker.player_command(PlayerCommand::Transfer);
         }
         drop(answered);
-        let due = runtime.block_on(commands.recv());
-        assert!(matches!(due, Some(Command::HeldTransferDue)));
+        let Some(Command::HeldTransferDue(hold)) = runtime.block_on(commands.recv()) else {
+            panic!("the held transfer comes due");
+        };
         // #when the account signs out before the notice is taken
         {
             let _entered = runtime.enter();
             worker.sign_out();
         }
         while events.try_recv().is_ok() {}
-        worker.held_transfer_due();
+        worker.held_transfer_due(hold);
         // #then the transfer does not run
         assert!(events.try_recv().is_err());
     }

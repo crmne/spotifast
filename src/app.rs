@@ -7689,6 +7689,7 @@ impl App {
                 .is_some_and(|intent| intent.uri == wait.seed)
         {
             self.intent_track = None;
+            self.optimistic_playing = None;
         }
         self.resume_load = None;
         if self.resume_only() {
@@ -34796,6 +34797,7 @@ mod tests {
                 .is_some_and(|intent| intent.uri == song),
             "the player bar no longer shows it"
         );
+        assert!(app.optimistic_playing.is_none(), "nor shows it playing");
         let generation = app.radio_pages[song].generation;
         let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
         app.receive_radio(song, generation, Ok(radio));
