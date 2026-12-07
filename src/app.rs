@@ -3821,9 +3821,12 @@ impl App {
     /// Local playback's session reads the whole library without the shared
     /// app's quota. When it comes up while the list still waits on the Web
     /// API, perhaps behind a rate limit, or failed there, the list is read
-    /// again through it (#698, #816).
+    /// again through it (#698, #816). So is a list read before it: a
+    /// personal app lists only part of the library (#1500).
     fn reread_playlists_over_session(&mut self) {
-        if self.is_connected() && self.playlists_unsettled() {
+        if self.is_connected()
+            && (self.playlists_unsettled() || !self.library.playlists_over_session)
+        {
             self.load_playlists();
         }
     }
@@ -6507,6 +6510,7 @@ impl App {
             return;
         }
         let library = &mut self.library;
+        library.playlists_over_session = self.local_ready;
         if library.playlists.get().is_some() {
             library.playlists_incoming = Some(Vec::new());
         } else {
@@ -9234,7 +9238,12 @@ impl App {
                     } else {
                         let generation = self.library.playlists_generation;
                         let library = &mut self.library;
-                        if let Some(incoming) = library.playlists_incoming.take() {
+                        if let Some(mut incoming) = library.playlists_incoming.take() {
+                            if !library.playlists_over_session
+                                && let Some(shown) = library.playlists.get()
+                            {
+                                keep_spotify_playlists(shown, &mut incoming);
+                            }
                             library.playlists = Loadable::Loaded(incoming);
                         }
                         library.playlists_whole = true;
@@ -16575,6 +16584,19 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
 
 mod radio;
 
+/// A list read before the playback session is up may come from a personal
+/// app, which cannot see Spotify's own playlists. The ones shown keep their
+/// places until the session's list, which can, replaces it (#1500).
+fn keep_spotify_playlists(shown: &[Playlist], incoming: &mut Vec<Playlist>) {
+    for (index, playlist) in shown.iter().enumerate() {
+        if playlist.owner.id.as_deref() == Some("spotify")
+            && !incoming.iter().any(|listed| listed.uri == playlist.uri)
+        {
+            incoming.insert(index.min(incoming.len()), playlist.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -19140,6 +19162,69 @@ mod tests {
         assert_eq!(
             app.library.playlists_generation, reread,
             "a whole list is not read again"
+        );
+    }
+
+    /// Sign-in can finish before the playback session, so the first list
+    /// comes from a personal app, which leaves out Spotify's own playlists.
+    /// Those already shown stay, and the session lists them once it is up,
+    /// even though the first list was whole (#1500).
+    #[test]
+    fn a_playlist_list_read_before_the_session_is_read_again_over_it() {
+        let ready = || LocalPlayback::Ready {
+            device_id: "here".into(),
+        };
+        let spotify_owned = |playlists: &mut Vec<Playlist>, id: &str| {
+            for playlist in playlists.iter_mut().filter(|playlist| playlist.id == id) {
+                playlist.owner.id = Some("spotify".into());
+            }
+        };
+        let mut app = listener_app();
+        app.local_ready = false;
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        let mut cached = cached_playlists(&["mine", "daily", "gone"]).unwrap();
+        spotify_owned(&mut cached, "daily");
+        app.receive_account_caches("alice", 7, Some(cached), None);
+        app.load_playlists();
+        let before_session = app.library.playlists_generation;
+        app.handle_api(ApiResponse::MyPlaylists {
+            offset: 0,
+            generation: before_session,
+            result: Ok(crate::api::models::Page::whole(
+                playlist_page(&["mine"], 0, 1).items,
+            )),
+        });
+        assert_eq!(
+            listed_playlists(&app),
+            playlist_ids(&["mine", "daily"]),
+            "Spotify's own playlist stays; the user's own one is gone"
+        );
+        assert!(!app.playlists_unsettled());
+
+        app.handle_playback(ready());
+        let over_session = app.library.playlists_generation;
+        assert_ne!(over_session, before_session, "the list is asked for again");
+        assert_eq!(listed_playlists(&app), playlist_ids(&["mine", "daily"]));
+        let mut page = playlist_page(&["mine", "daily", "radar"], 0, 3).items;
+        spotify_owned(&mut page, "daily");
+        spotify_owned(&mut page, "radar");
+        app.handle_api(ApiResponse::MyPlaylists {
+            offset: 0,
+            generation: over_session,
+            result: Ok(crate::api::models::Page::whole(page)),
+        });
+        assert_eq!(
+            listed_playlists(&app),
+            playlist_ids(&["mine", "daily", "radar"])
+        );
+
+        app.handle_playback(LocalPlayback::Unavailable);
+        app.handle_playback(ready());
+        assert_eq!(
+            app.library.playlists_generation, over_session,
+            "a list read over the session is not read again"
         );
     }
 

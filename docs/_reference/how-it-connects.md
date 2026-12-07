@@ -393,7 +393,10 @@ each owner by ID only, so their display names are read from their profiles
 over the same session, four at a time, for at most five seconds; a name that
 does not arrive in time shows as the ID. A playlist without a cover of its
 own keeps the mosaic the earlier list showed for it. A list still waiting on
-the shared app when local playback connects is read again this way. If the
+the shared app when local playback connects is read again this way, and so is
+a list read before it connected: a personal app answers that one without
+Spotify's own playlists, so those the sidebar already shows stay until the
+session's list arrives. If the
 session cannot read the list, the request waits for the shared grant, or
 goes to the personal app when there is none. None of these reads use Web API quota.
 

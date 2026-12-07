@@ -587,6 +587,10 @@ pub struct Library {
     /// The list shown is whole: every page of one load, or a restored
     /// cache. Only a whole list is saved for the next start.
     pub playlists_whole: bool,
+    /// The latest load was asked for with the playback session up. Before
+    /// it, a personal app answers alone and leaves out Spotify's own
+    /// playlists, so the list is read again once the session comes (#1500).
+    pub playlists_over_session: bool,
     pub liked: PagedList<SavedTrack>,
     pub albums: PagedList<SavedAlbum>,
     pub artists: CursorList<Artist>,
