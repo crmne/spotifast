@@ -1141,8 +1141,6 @@ fn item_menu_at(
             label: label.clone(),
         });
     }
-    // Only a song the user queued, and only on this computer's queue: the
-    // context's rows play themselves, and no other queue can be rewritten.
     if let (Some(RowContext::Queue), Some(index)) = (context, index)
         && app.can_remove_from_queue(index)
         && menu_item(
@@ -1637,11 +1635,25 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) -> Option<RowPic
     track_row_response(ui, app, row).1
 }
 
+/// A row in the queue panel, Queue or Recent alike.
+pub(crate) fn queue_track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
+    track_row_with_menu(ui, app, row, true);
+}
+
 /// Also exposes the row body so a collection can navigate between whole songs.
 pub(crate) fn track_row_response(
     ui: &mut Ui,
     app: &mut App,
     row: TrackRow<'_>,
+) -> (egui::Response, Option<RowPick>) {
+    track_row_with_menu(ui, app, row, false)
+}
+
+fn track_row_with_menu(
+    ui: &mut Ui,
+    app: &mut App,
+    row: TrackRow<'_>,
+    queue_menu: bool,
 ) -> (egui::Response, Option<RowPick>) {
     // Virtual lists reuse the visible slots as they scroll. Keep focus and
     // accessibility actions attached to the song and its occurrence instead.
@@ -1657,7 +1669,7 @@ pub(crate) fn track_row_response(
             .map(|number| number.saturating_sub(1))
             .unwrap_or(row.index),
     ));
-    track_row_contents(ui, app, row, &mut ScopeIds::new(id))
+    track_row_contents(ui, app, row, &mut ScopeIds::new(id), queue_menu)
 }
 
 /// The ids a scope with the id `scope` would hand out, for widgets drawn
@@ -1721,6 +1733,7 @@ fn track_row_contents(
     app: &mut App,
     row: TrackRow<'_>,
     ids: &mut ScopeIds,
+    queue_menu: bool,
 ) -> (egui::Response, Option<RowPick>) {
     let palette = app.palette;
     let row_height = if row.thin {
@@ -1858,7 +1871,7 @@ fn track_row_contents(
         None
     }
     .map(|width| Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(width, row_height)));
-    let pick = row_clicks(ui, app, &row, &look, &response, control);
+    let pick = row_clicks(ui, app, &row, &look, &response, control, queue_menu);
     crate::autoscroll::row(ui, &response);
     (response, pick)
 }
@@ -1922,8 +1935,19 @@ pub(crate) fn row_label(locale: Locale, item: &PlayableItem) -> String {
         // Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
         "Play {title}, {subtitle}",
     )
-    .replace("{title}", item.name())
+    .replace("{title}", &row_title(locale, item))
     .replace("{subtitle}", &item.subtitle())
+}
+
+/// The title a song row shows. A queue row whose details are still on the
+/// way says so, while the song keeps its empty name, so the menu has no
+/// title to copy yet.
+pub(crate) fn row_title(locale: Locale, item: &PlayableItem) -> std::borrow::Cow<'_, str> {
+    if item.needs_queue_details() && (item.name().is_empty() || item.name() == item.uri()) {
+        gettext(locale, "Loading…")
+    } else {
+        std::borrow::Cow::Borrowed(item.name())
+    }
 }
 
 /// Paints a picked row's fill, and a hovered one's when `hover` asks for
@@ -1987,18 +2011,23 @@ pub(crate) fn set_row_drag(
         } => Some(id.clone()),
         _ => None,
     };
-    // Keep the source index for moves within an editable playlist, or
-    // within the manually queued section while it can be rewritten.
+    // Keep the source index for moves within an editable playlist. A
+    // queue row always names the section it left, whether or not the
+    // queue can be rewritten now, so a row of Next in queue dropped
+    // back on the queue never queues another copy of it.
     let from = (items.len() == 1)
         .then(|| match row.context {
             RowContext::Context {
                 editable_playlist: Some((id, _)),
                 ..
             } => Some((id.clone(), row.index as u32)),
-            RowContext::Queue
-                if row.index < app.queued_rows_len() && app.queue_locally_reorderable() =>
-            {
-                Some(("queue".to_string(), row.index as u32))
+            RowContext::Queue => {
+                let origin = if row.index < app.queued_rows_len() {
+                    crate::model::QUEUED_ROW
+                } else {
+                    crate::model::UPCOMING_ROW
+                };
+                Some((origin.to_string(), row.index as u32))
             }
             _ => None,
         })
@@ -2012,6 +2041,9 @@ pub(crate) fn set_row_drag(
             items,
             from,
             source_playlist,
+            queue_origin: matches!(row.context, RowContext::Queue)
+                .then(|| app.queue_origin())
+                .flatten(),
         },
     );
 }
@@ -2169,11 +2201,12 @@ pub(crate) fn title_cell(
     let added = row
         .added_at
         .filter(|a| added && !a.starts_with("1970-01-01"));
+    let title = row_title(locale, row.item);
     let clip = ui.clip_rect();
     ui.set_clip_rect(title_rect.intersect(clip));
     if row.thin {
         let mut line = Line::new(ui, id, title_rect, 6.0);
-        line.text(row.item.name(), theme::medium(14.0), title_color);
+        line.text(&title, theme::medium(14.0), title_color);
         match row.item {
             PlayableItem::Track(track) => {
                 if track.explicit {
@@ -2241,7 +2274,7 @@ pub(crate) fn title_cell(
         let top = title_rect.top() + vertical_pad.round_ui();
         let mut line = Line::new(ui, id.with(0), line_rect(top), 6.0);
         line.set_max_width(width);
-        line.text(row.item.name(), theme::medium(14.5), title_color);
+        line.text(&title, theme::medium(14.5), title_color);
         let top = line.bottom() + 1.0;
         let mut line = Line::new(ui, id.with(1), line_rect(top), 6.0);
         line.set_max_width(width);
@@ -2477,6 +2510,10 @@ fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::r
 
 /// The duration cell, right-aligned.
 pub(crate) fn duration_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
+    // A queue row whose details are still on the way has no length yet.
+    if row.item.needs_queue_details() {
+        return;
+    }
     ui.painter().text(
         pos2(cell.right() - 6.0, cell.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -2576,6 +2613,7 @@ pub(crate) fn row_clicks(
     look: &RowLook,
     response: &egui::Response,
     control: Option<Rect>,
+    queue_menu: bool,
 ) -> Option<RowPick> {
     let mut pick = None;
     let unavailable = look.unavailable;
@@ -2615,7 +2653,33 @@ pub(crate) fn row_clicks(
             });
         }
     }
-    fastframe_ui::Menu::new().show_context(response, |ui| {
+    let menu = response.id.with("fastframe-context-menu");
+    // Artist and album links take the click from the row. In the queue
+    // panel, a secondary click over those links still opens the song menu.
+    // The release that made the click names the row, wherever the pointer
+    // moved after it within the frame.
+    if queue_menu && ui.is_enabled() {
+        let clip = ui.clip_rect();
+        let release = ui.input(|input| {
+            if !input.pointer.button_clicked(egui::PointerButton::Secondary) {
+                return None;
+            }
+            input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    ..
+                } if response.rect.contains(*pos) && clip.contains(*pos) => Some(*pos),
+                _ => None,
+            })
+        });
+        if let Some(at) = release {
+            fastframe_ui::Menu::open_at(ui.ctx(), menu, at);
+        }
+    }
+    let context_menu = fastframe_ui::Menu::new().id(menu);
+    context_menu.show_context(response, |ui| {
         // Right-clicking one of several picked rows acts on all of
         // them; on anything else it is the ordinary single-song menu,
         // including a picked row that is the only one picked.
@@ -4792,6 +4856,7 @@ mod tests {
                 }),
             ],
             from: None,
+            queue_origin: None,
             source_playlist: None,
         };
         assert_eq!(drag_label(Locale::English, &track), "Kora Panna + 1 more");
