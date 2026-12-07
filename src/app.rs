@@ -678,6 +678,10 @@ pub struct App {
     pub album_pages: HashMap<String, AlbumPage>,
     /// The album fetched ahead of a click, while it is on its way.
     album_preloading: Option<String>,
+    /// An album a visit asked for while its preload was still on the way:
+    /// the first of its two answers to fail leaves the page loading for
+    /// the other.
+    album_read_twice: Option<String>,
     pub artist_pages: HashMap<String, ArtistPage>,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
@@ -772,6 +776,9 @@ pub struct App {
     pub lyrics_uri: Option<String>,
     /// Lyrics on either side of the playing song, including an outstanding read.
     adjacent_lyrics: Vec<(String, Loadable<Option<crate::lyrics::Lyrics>>)>,
+    /// The song after the playing one whose lyrics `adjacent_lyrics` reads
+    /// ahead, until it plays or another song takes its place.
+    adjacent_next: Option<String>,
     /// How many of `LYRICS_RETRIES` this song has used.
     lyrics_retries: usize,
     /// When to ask again for lyrics a busy service didn't answer for.
@@ -1476,6 +1483,7 @@ impl App {
             load_generation: 0,
             album_pages: HashMap::new(),
             album_preloading: None,
+            album_read_twice: None,
             artist_pages: HashMap::new(),
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
@@ -1529,6 +1537,7 @@ impl App {
             softened_covers: Default::default(),
             lyrics_uri: None,
             adjacent_lyrics: Vec::new(),
+            adjacent_next: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
@@ -4003,6 +4012,7 @@ impl App {
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.adjacent_lyrics.clear();
+        self.adjacent_next = None;
         // Recent is the account's own history; the next account reads its
         // own, and a page still on its way is dropped.
         self.recents.reset();
@@ -4058,6 +4068,7 @@ impl App {
         self.playlist_pages.clear();
         self.album_pages.clear();
         self.album_preloading = None;
+        self.album_read_twice = None;
         self.hidden_songs.clear();
         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
         self.hidden_songs_requested = false;
@@ -4806,6 +4817,7 @@ impl App {
             }
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
+            self.adjacent_next = None;
         }
         self.lyrics_uri = Some(now.uri.clone());
         self.lyrics_following = true;
@@ -4847,6 +4859,24 @@ impl App {
             self.adjacent_lyrics.remove(0);
         }
         self.adjacent_lyrics.push((uri, state));
+    }
+
+    /// Starts reading ahead the lyrics of `uri`, the song after the playing
+    /// one. A song it replaced as next gives up its place, not the song
+    /// before, which a skip back still wants.
+    fn remember_next_lyrics(&mut self, uri: String) {
+        if let Some(replaced) = self.adjacent_next.take() {
+            self.adjacent_lyrics.retain(|(held, _)| *held != replaced);
+        }
+        self.remember_adjacent_lyrics(uri.clone(), Loadable::Loading);
+        self.adjacent_next = Some(uri);
+    }
+
+    /// Whether the playing song's own lookup has ended, found or not, or
+    /// waits to ask again: the next song's lookup need not wait for it.
+    fn lyrics_settled(&self) -> bool {
+        matches!(self.lyrics, Loadable::Loaded(_) | Loadable::Failed(_))
+            || self.lyrics_retry_at.is_some()
     }
 
     /// Readies the song after the playing one while it plays: its cover,
@@ -4898,9 +4928,9 @@ impl App {
         if let Some(url) = self.item_image(item, self.playing_art_px(size)) {
             art.prefetch(ctx, &url);
         }
-        // Once the playing song's lookup has ended, found or not.
+        // Once the playing song's lookup has ended or waits to ask again.
         if !reading
-            || !matches!(self.lyrics, Loadable::Loaded(_) | Loadable::Failed(_))
+            || !self.lyrics_settled()
             || self
                 .adjacent_lyrics
                 .iter()
@@ -4924,7 +4954,7 @@ impl App {
             duration_ms: track.duration_ms,
         };
         let local_file = self.local_file(&uri).map(std::path::Path::to_path_buf);
-        self.remember_adjacent_lyrics(uri.clone(), Loadable::Loading);
+        self.remember_next_lyrics(uri.clone());
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
             uri,
             query,
@@ -6995,6 +7025,7 @@ impl App {
                     page.album = Loadable::Loading;
                     if preload_waiting {
                         self.album_preloading = None;
+                        self.album_read_twice = Some(id.clone());
                     }
                     self.backend.api(ApiRequest::Album { id: id.clone() });
                 }
@@ -10280,6 +10311,14 @@ impl App {
             ApiResponse::Album { id, result } => {
                 if self.album_preloading.as_ref() == Some(&id) {
                     self.album_preloading = None;
+                }
+                if self.album_read_twice.as_ref() == Some(&id) {
+                    self.album_read_twice = None;
+                    // Of a visit's read and the preload it overtook, the
+                    // first to fail leaves the page loading for the other.
+                    if result.is_err() {
+                        return;
+                    }
                 }
                 // An earlier Web API header has no page generation. Once the
                 // session resolves a countdown page, its preview and playable
@@ -18481,6 +18520,53 @@ mod tests {
             matches!(app.lyrics, Loadable::Loaded(None)),
             "the song before kept its answer"
         );
+        app.backend.shutdown();
+    }
+
+    /// A song chosen to play next in place of one whose lyrics were read
+    /// ahead takes that one's place, and the song before keeps its answer.
+    #[test]
+    fn a_new_next_song_replaces_the_lyrics_read_ahead_not_the_song_before() {
+        let mut app = headless_app();
+        let play = |app: &mut App, uri: &str| {
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+            app.request_lyrics();
+        };
+        app.local.playback = Playback::Playing;
+        play(&mut app, "spotify:track:a");
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:a".into(),
+            result: Ok(None),
+        }]);
+        play(&mut app, "spotify:track:b");
+        app.remember_next_lyrics("spotify:track:c".into());
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:c".into(),
+            result: Ok(Some(crate::lyrics::Lyrics::default())),
+        }]);
+        app.remember_next_lyrics("spotify:track:d".into());
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(held, ["spotify:track:a", "spotify:track:d"]);
+        app.backend.shutdown();
+    }
+
+    /// The next song's lyrics wait while the playing song's lookup is on its
+    /// way, not while it waits to ask again.
+    #[test]
+    fn a_lyrics_retry_waiting_leaves_the_next_song_free_to_read_ahead() {
+        let mut app = headless_app();
+        app.lyrics = Loadable::Loading;
+        assert!(!app.lyrics_settled(), "a lookup is on its way");
+        app.lyrics = app.lyrics_failed("busy".into(), Instant::now());
+        assert!(matches!(app.lyrics, Loadable::Loading));
+        assert!(app.lyrics_settled(), "the retry waits");
         app.backend.shutdown();
     }
 
@@ -29201,6 +29287,35 @@ mod tests {
             panic!("the album loaded")
         };
         assert_eq!(album.name, "Visited");
+    }
+
+    /// A preload that fails while a visit's read of the same album is on its
+    /// way leaves the page loading, and the visit's answer fills it.
+    #[test]
+    fn a_failed_preload_a_visit_overtook_shows_no_error() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.user = Some(crate::api::models::User::default());
+        app.apply(Action::PreloadAlbum("a1".into()), &ctx);
+        app.ensure_loaded(Page::Album("a1".into()));
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        let album = |app: &App| app.album_pages.get("a1").map(|page| page.album.clone());
+        assert!(matches!(album(&app), Some(Loadable::Loading)));
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(crate::api::models::Album {
+                id: "a1".into(),
+                uri: "spotify:album:a1".into(),
+                ..Default::default()
+            }),
+        });
+        assert!(matches!(album(&app), Some(Loadable::Loaded(_))));
     }
 
     /// The next song's cover fetched ahead is the rendition the player bar
