@@ -7679,8 +7679,17 @@ impl App {
     /// rows as a fresh list instead used to take seconds, threw the
     /// context away, and left Spotify's copy of the queue to reappear.
     fn play_queue_item(&mut self, index: usize, uri: String) {
-        // A newer choice outranks a song still waiting for its radio.
-        self.song_radio = None;
+        // A newer choice outranks a song still waiting for its radio. That
+        // song was never sent, so the player bar stops showing it, even if
+        // the choice comes to nothing.
+        if let Some(wait) = self.song_radio.take()
+            && self
+                .intent_track
+                .as_ref()
+                .is_some_and(|intent| intent.uri == wait.seed)
+        {
+            self.intent_track = None;
+        }
         self.resume_load = None;
         if self.resume_only() {
             // Nothing is playing anywhere, so there is no live queue to
@@ -34781,6 +34790,12 @@ mod tests {
         );
         // #then the song does not play, even once its radio comes
         assert!(app.song_radio.is_none());
+        assert!(
+            !app.intent_track
+                .as_ref()
+                .is_some_and(|intent| intent.uri == song),
+            "the player bar no longer shows it"
+        );
         let generation = app.radio_pages[song].generation;
         let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
         app.receive_radio(song, generation, Ok(radio));
