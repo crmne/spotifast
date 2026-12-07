@@ -456,11 +456,26 @@ pub fn menu_submenu<R>(
     label: &str,
     add_contents: impl FnOnce(&mut MenuUi<'_>) -> R,
 ) -> Option<R> {
+    menu_submenu_row(ui, palette, icon, label, None, add_contents).inner
+}
+
+/// [`menu_submenu`] that also gives the row, and may show a key on it.
+fn menu_submenu_row<R>(
+    ui: &mut MenuUi<'_>,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    shortcut: Option<egui::KeyboardShortcut>,
+    add_contents: impl FnOnce(&mut MenuUi<'_>) -> R,
+) -> egui::InnerResponse<Option<R>> {
     let mut item = MenuItem::new(label);
     if let Some(icon) = icon {
         item = item.icon(icon.image(palette.secondary, 16.0));
     }
-    ui.submenu(item, add_contents).inner
+    if let Some(shortcut) = shortcut {
+        item = item.shortcut(shortcut);
+    }
+    ui.submenu(item, add_contents)
 }
 
 pub fn menu_separator(ui: &mut MenuUi<'_>, _palette: &Palette) {
@@ -476,19 +491,6 @@ pub fn open_menu<R>(ui: &mut Ui, add: impl FnOnce(&mut MenuUi<'_>) -> R) -> Opti
         .id(egui::Id::unique("spotifast-test-menu"))
         .default_open(true)
         .show(&trigger, add)
-}
-
-/// A submenu that holds a field to type in, with its contents in the
-/// submenu's own `Ui`: a click inside it focuses the field or scrolls its
-/// list instead of closing the menu.
-fn menu_submenu_with_field<R>(
-    ui: &mut MenuUi<'_>,
-    palette: &Palette,
-    icon: Option<Icon>,
-    label: &str,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    menu_submenu(ui, palette, icon, label, |menu| add_contents(menu.ui()))
 }
 
 /// A row of a list drawn inside a menu but outside fastframe-ui's rows
@@ -509,7 +511,9 @@ pub fn picker_separator(ui: &mut Ui, palette: &Palette) {
 }
 
 /// The song menu's one-key shortcuts, as (key, with Alt).
-const MENU_KEYS: [(egui::Key, bool); 5] = [
+const MENU_KEYS: [(egui::Key, bool); 7] = [
+    (egui::Key::P, false),
+    (egui::Key::S, false),
     (egui::Key::Q, false),
     (egui::Key::L, false),
     (egui::Key::R, false),
@@ -520,6 +524,11 @@ const MENU_KEYS: [(egui::Key, bool); 5] = [
 /// The pass a menu with one-key entries was last drawn in.
 fn menu_keys_open_id() -> egui::Id {
     egui::Id::new("menu-keys-open")
+}
+
+/// Set when the next frame should press Enter on the focused menu row.
+fn menu_enter_id() -> egui::Id {
+    egui::Id::new("menu-key-enter")
 }
 
 /// The one-key shortcut pressed for the menu drawn this frame.
@@ -539,6 +548,19 @@ impl egui::Plugin for MenuKeys {
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         ctx.data_mut(|data| data.remove::<(egui::Key, bool)>(menu_key_pressed_id()));
+        // A submenu's row, focused by its key last frame, is opened now as
+        // by Enter.
+        if ctx.data_mut(|data| data.remove_temp::<bool>(menu_enter_id())) == Some(true) {
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: Some(egui::Key::Enter),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
         let drawn = ctx.data(|data| data.get_temp::<u64>(menu_keys_open_id()));
         if drawn.is_none_or(|pass| pass + 2 < ctx.cumulative_pass_nr()) || ctx.text_edit_focused() {
             return;
@@ -796,12 +818,17 @@ pub fn picked_menu(
 fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableItem]) {
     let query_id = ui.ui().make_persistent_id("add-to-playlist-query");
     let palette = app.palette;
-    let opened = menu_submenu_with_field(
+    let row = menu_submenu_row(
         ui,
         &palette,
         Some(Icon::ListPlus),
         &gettext(app.locale, "Add to playlist"),
-        |ui| {
+        Some(egui::KeyboardShortcut::new(
+            egui::Modifiers::NONE,
+            egui::Key::P,
+        )),
+        |menu| {
+            let ui = menu.ui();
             let frame = ui.ctx().cumulative_frame_nr();
             let previous = ui
                 .data(|data| data.get_temp::<(u64, String)>(query_id))
@@ -815,7 +842,19 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
             ui.data_mut(|data| data.insert_temp(query_id, (frame, query)));
         },
     );
-    if opened.is_none() {
+    // P focuses the row and presses Enter on it next frame, which opens it.
+    let ctx = ui.ui().ctx().clone();
+    if ctx.data(|data| data.get_temp::<(egui::Key, bool)>(menu_key_pressed_id()))
+        == Some((egui::Key::P, false))
+    {
+        ctx.data_mut(|data| {
+            data.remove::<(egui::Key, bool)>(menu_key_pressed_id());
+            data.insert_temp(menu_enter_id(), true);
+        });
+        ctx.memory_mut(|memory| memory.request_focus(row.response.id));
+        ctx.request_repaint();
+    }
+    if row.inner.is_none() {
         ui.ui()
             .data_mut(|data| data.remove::<(u64, String)>(query_id));
     }
@@ -1447,11 +1486,14 @@ fn item_menu_at(
         }
     }
     menu_separator(ui, &palette);
-    if menu_item(
+    if menu_item_key(
         ui,
         &palette,
         Some(Icon::Copy),
         &gettext(locale, "Copy link"),
+        true,
+        egui::Modifiers::NONE,
+        egui::Key::S,
     ) {
         app.actions.push(Action::CopyLink(uri.clone()));
     }
