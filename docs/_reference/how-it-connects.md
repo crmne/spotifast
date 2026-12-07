@@ -605,8 +605,7 @@ the device's queued rows from the latest cluster push, uids kept, in the new
 order, then its other next tracks and its previous tracks unchanged, with the
 push's `queue_revision`. The app offers these edits only while that push's
 restrictions allow `set_queue` and the reorder or removal, and the push's
-`queue` provider rows decide which songs show under Next in queue. Each
-command logs one line with counts.
+`queue` provider rows decide which songs show under Next in queue.
 
 Positional queue drags and removal of an individual upcoming song use the
 rows published by the built-in player or the active Connect device. The Web

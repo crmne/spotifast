@@ -11985,10 +11985,16 @@ mod tests {
 
     /// Without local playback active, neither the Web API nor librespot can
     /// reorder or insert into the live queue, so a drop still just appends,
-    /// exactly like before this position-aware behavior existed.
+    /// exactly like before this position-aware behavior existed, on a row
+    /// of Next in queue and on one of Next up alike.
     #[test]
     fn dropping_on_the_queue_without_local_playback_still_just_appends() {
-        let (ctx, mut app) = accessible_app("queue-remote-fallback");
+        drop_without_local_playback("queue-remote-fallback", 0);
+        drop_without_local_playback("queue-remote-next-up", 3);
+    }
+
+    fn drop_without_local_playback(name: &str, row: usize) {
+        let (ctx, mut app) = accessible_app(name);
         app.show_queue_panel = true;
         let uris = seed_queued_songs(&mut app);
         app.local_ready = false;
@@ -11996,22 +12002,23 @@ mod tests {
         for _ in 0..3 {
             frame_events(&ctx, &mut app, vec![]);
         }
+        let prefix = format!("Play {},", app.queue.get().unwrap().queue[row].name());
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        // The queue panel's own row: the panel opens against the right edge.
         let bounds = tree
             .nodes
             .iter()
             .find(|(_, node)| {
                 node.role() == egui::accesskit::Role::Button
-                    && node
-                        .label()
-                        .is_some_and(|text| text.starts_with("Play Queued 0,"))
+                    && node.label().is_some_and(|text| text.starts_with(&prefix))
+                    && node.bounds().is_some_and(|bounds| bounds.x0 >= 900.0)
             })
             .unwrap()
             .1
             .bounds()
             .unwrap();
-        // Drop right on the first queued row; without local playback this
-        // still appends at the end, ignoring the row it landed on.
+        // Drop right on the row; without local playback this still appends
+        // at the end, ignoring the row it landed on.
         let end = egui::pos2(bounds.x0 as f32 + 130.0, bounds.y0 as f32 + 2.0);
 
         let start = egui::pos2(40.0, 755.0);

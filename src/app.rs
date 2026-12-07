@@ -670,6 +670,8 @@ pub struct App {
     /// When to retry after a stale queue response.
     queue_recheck_at: Option<Instant>,
     queue_stale_retries: u8,
+    /// Queue reads refused in a row; a few are asked again.
+    queue_read_failures: u8,
     queue_details_pending: Vec<String>,
     queue_details_retry_at: HashMap<String, Instant>,
     queue_details_paused_until: Option<Instant>,
@@ -1516,6 +1518,7 @@ impl App {
             queue_target: None,
             queue_recheck_at: None,
             queue_stale_retries: 0,
+            queue_read_failures: 0,
             queue_details_pending: Vec::new(),
             queue_details_retry_at: HashMap::new(),
             queue_details_paused_until: None,
@@ -3854,6 +3857,9 @@ impl App {
                 self.editable_by_grant.clear();
                 self.account_caches_due = false;
                 self.session_dirty = true;
+                // The saved queue is the signed-out account's. Signing in
+                // again at start keeps it for the song that resumes.
+                self.resume_queue.clear();
                 self.reset_data();
             }
             AuthStatus::Failed(message) => {
@@ -4131,7 +4137,6 @@ impl App {
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.forget_playback_queue();
-        self.resume_queue.clear();
         self.local_queue = None;
         self.remote_queue = None;
         self.pending_remote_volume = None;
@@ -8010,6 +8015,7 @@ impl App {
         self.queue_fetched_at = None;
         self.queue_recheck_at = None;
         self.queue_stale_retries = 0;
+        self.queue_read_failures = 0;
         self.manual_queue.clear();
         self.session_dirty = true;
         self.pending_queue_adds.clear();
@@ -10216,12 +10222,19 @@ impl App {
                             .map(|uri| self.optimistic_queue_item(&uri, &uri)),
                         queue: Vec::new(),
                     });
-                    self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                    // A read Spotify keeps refusing is asked again a few
+                    // times; after that the next change or refresh asks.
+                    self.queue_read_failures = self.queue_read_failures.saturating_add(1);
+                    if self.queue_read_failures <= QUEUE_STALE_RETRIES {
+                        self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                    }
                     if self.align_queue_with_player(&mut fallback) {
                         result = Ok(fallback);
                     } else if self.queue.get().is_some() {
                         return;
                     }
+                } else {
+                    self.queue_read_failures = 0;
                 }
                 if let Ok(fetched) = &mut result
                     && !self.align_queue_with_player(fetched)
@@ -14159,29 +14172,35 @@ impl App {
         // playing context may hold the same song further down. This
         // computer's player lists its queued rows as soon as it takes them;
         // the Web API's rows tell them apart only by position.
-        let mut listed: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let queued_len = self.queued_end(&queue.queue, &self.manual_queue);
+        let mut shown: HashMap<String, usize> = HashMap::new();
+        for item in &queue.queue[..queued_len] {
+            *shown.entry(item.uri().to_string()).or_insert(0) += 1;
+        }
+        let mut listed = shown.clone();
         if self.queue_locally_reorderable()
             && let Some(view) = self.queue_player_view()
         {
+            listed.clear();
             for uri in &view.queued {
                 *listed.entry(uri.clone()).or_insert(0) += 1;
             }
-        } else {
-            let queued_len = self.queued_end(&queue.queue, &self.manual_queue);
-            for item in &queue.queue[..queued_len] {
-                *listed.entry(item.uri().to_string()).or_insert(0) += 1;
-            }
         }
+        // A row the shown list lacks goes back, even one the player already
+        // took: Spotify's answer may not list it yet.
+        let missing: Vec<PlayableItem> = self
+            .pending_queue_adds
+            .iter()
+            .filter(|addition| {
+                shown.get(addition.item.uri()).copied().unwrap_or(0) < addition.required_count
+            })
+            .map(|addition| addition.item.clone())
+            .collect();
         // An existing copy, including the currently playing song, cannot
         // confirm a new occurrence. Playback consumes its own pending row.
         self.pending_queue_adds.retain(|addition| {
             listed.get(addition.item.uri()).copied().unwrap_or(0) < addition.required_count
         });
-        let missing: Vec<PlayableItem> = self
-            .pending_queue_adds
-            .iter()
-            .map(|addition| addition.item.clone())
-            .collect();
         let at = match &self.queue {
             Loadable::Loaded(queue) => self.queued_end(&queue.queue, &self.manual_queue),
             _ => 0,
@@ -19618,6 +19637,21 @@ mod tests {
         assert_eq!(shown_availability(&mut app, "pl1"), None);
     }
 
+    /// The saved sign-in comes back after the saved session is read, and
+    /// the song that then resumes still brings its saved queue.
+    #[test]
+    fn the_sign_in_at_start_keeps_the_saved_queue() {
+        let mut app = headless_app();
+        app.resume_track = Some("spotify:track:abc".into());
+        app.resume_queue = vec!["spotify:track:q1".into()];
+        app.handle_auth(AuthStatus::Connected {
+            username: "alice".into(),
+        });
+        assert_eq!(app.resume_queue, ["spotify:track:q1"]);
+        app.handle_auth(AuthStatus::SignedOut);
+        assert!(app.resume_queue.is_empty(), "it was the account's");
+    }
+
     #[test]
     fn playlist_availability_prefers_fresh_answers_to_late_disk_caches() {
         for fresh in [true, false] {
@@ -23903,6 +23937,29 @@ mod tests {
         }
     }
 
+    /// A read Spotify keeps refusing is asked again a few times, not on
+    /// every recheck for as long as the app runs.
+    #[test]
+    fn a_refused_queue_read_stops_asking_again() {
+        let mut app = headless_app();
+        let refuse = |app: &mut App| {
+            app.queue_recheck_at = None;
+            app.handle_api(ApiResponse::Queue {
+                seq: app.queue_seq,
+                result: Err(crate::api::ApiError::Status {
+                    status: 403,
+                    message: "Forbidden".into(),
+                }),
+            });
+            app.queue_recheck_at.is_some()
+        };
+        for _ in 0..QUEUE_STALE_RETRIES {
+            assert!(refuse(&mut app));
+        }
+        assert!(!refuse(&mut app), "the next change asks again");
+        app.backend.shutdown();
+    }
+
     /// A queue saved with Spotify's padding, as earlier versions saved it,
     /// comes back without it.
     #[test]
@@ -26601,6 +26658,45 @@ mod tests {
             vec!["spotify:track:b", "spotify:track:c", "spotify:track:ctx1"],
             "the missing row comes back after the queued section"
         );
+    }
+
+    /// Rule: a row the built-in player already took stays on show while
+    /// Spotify's answer does not list it yet.
+    #[test]
+    fn a_row_the_player_took_stays_while_spotify_catches_up() {
+        let mut app = app_with_local_manual_queue();
+        app.backend.set_offline(true);
+        app.local_device_id = Some("this-computer".into());
+        let d = "spotify:track:d";
+        app.manual_queue.push(d.into());
+        app.pending_queue_adds = vec![PendingQueueAdd {
+            item: queued_song(d),
+            at: Instant::now(),
+            manual_index: 3,
+            required_count: 1,
+            write: None,
+        }];
+        app.local_queue = Some(crate::player::RemoteQueueView {
+            device: "this-computer".into(),
+            track: "spotify:track:playing".into(),
+            queued: app.manual_queue.clone(),
+            ..Default::default()
+        });
+        assert!(app.queue_player_view().is_some());
+        // Spotify's answer still holds the rows from before d.
+        app.reconcile_pending_queue();
+        assert!(app.pending_queue_adds.is_empty(), "the player took it");
+        assert_eq!(
+            queue_uris(&app).1,
+            [
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                d,
+                "spotify:track:ctx",
+            ]
+        );
+        app.backend.shutdown();
     }
 
     /// The view splits the queue where the user's own songs end; rows

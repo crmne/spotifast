@@ -2674,7 +2674,11 @@ pub(crate) fn row_clicks(
                 _ => None,
             })
         });
-        if let Some(at) = release {
+        // A release on a popup over the row belongs to the popup.
+        let layer = ui.layer_id();
+        if let Some(at) = release
+            && ui.ctx().layer_id_at(at).is_none_or(|top| top == layer)
+        {
             fastframe_ui::Menu::open_at(ui.ctx(), menu, at);
         }
     }

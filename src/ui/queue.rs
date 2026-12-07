@@ -397,9 +397,10 @@ struct QueueSlot {
 /// Dispatches only the action advertised at the pointer.
 fn drop_on_queue(app: &mut App, ui: &egui::Ui, landing: Landing, slot: Option<QueueSlot>) {
     let context = slot.is_some_and(|slot| !slot.manual);
-    let landing = if context && !matches!(landing, Landing::Edit | Landing::Refused(_)) {
+    // An append lands at the end of Next in queue wherever it is dropped.
+    let landing = if context && matches!(landing, Landing::Move | Landing::Insert) {
         Landing::Refused(QueueRefusal::Locked {
-            insert: matches!(landing, Landing::Insert | Landing::Append),
+            insert: landing == Landing::Insert,
         })
     } else {
         landing
