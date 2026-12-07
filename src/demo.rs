@@ -11616,7 +11616,7 @@ mod tests {
             .expect("artist link in the Recent row");
         let has_menu = |tree: &egui::accesskit::TreeUpdate| {
             tree.nodes.iter().any(|(_, node)| {
-                node.role() == Role::Button && node.label() == Some("Add to queue")
+                node.role() == Role::MenuItem && node.label() == Some("Add to queue")
             })
         };
         assert!(!has_menu(&tree));
@@ -11634,7 +11634,7 @@ mod tests {
         let add = tree
             .nodes
             .iter()
-            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Add to queue"))
+            .find(|(_, node)| node.role() == Role::MenuItem && node.label() == Some("Add to queue"))
             .and_then(|(_, node)| node.bounds())
             .expect("Add to queue in the song menu");
         app.backend.take_queued_tracks();
