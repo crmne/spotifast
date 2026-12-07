@@ -591,6 +591,10 @@ pub struct Library {
     /// The list shown is whole: every page of one load, or a restored
     /// cache. Only a whole list is saved for the next start.
     pub playlists_whole: bool,
+    /// The latest load was asked for with the playback session up. Before
+    /// it, a personal app answers alone and leaves out Spotify's own
+    /// playlists, so the list is read again once the session comes (#1500).
+    pub playlists_over_session: bool,
     pub liked: PagedList<SavedTrack>,
     pub albums: PagedList<SavedAlbum>,
     pub artists: CursorList<Artist>,
@@ -813,6 +817,20 @@ impl SearchFilter {
             Self::Episodes => gettext(locale, "Episodes"),
         }
     }
+
+    /// The kind of result the filter shows, as the search request's `type`
+    /// names it. All shows a few of each, and loads no more.
+    pub fn kind(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Songs => Some("track"),
+            Self::Artists => Some("artist"),
+            Self::Albums => Some("album"),
+            Self::Playlists => Some("playlist"),
+            Self::Podcasts => Some("show"),
+            Self::Episodes => Some("episode"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -825,6 +843,8 @@ pub struct SearchState {
     pub playlists: Option<(u64, crate::api::models::Page<Playlist>)>,
     pub catalogue_pending: bool,
     pub playlists_pending: bool,
+    /// The kind and offset of a further page of results being loaded.
+    pub more: Option<(&'static str, u32)>,
     pub error: Option<String>,
     pub filter: SearchFilter,
     pub typed_at: Option<Instant>,

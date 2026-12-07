@@ -187,7 +187,14 @@ songs never appear under its name. The loading indicator remains until both
 parts finish. A personal app answers
 with ten results for each type where the shared app answers with twenty, because
 Development Mode rejects the larger page. With only one grant, one request
-asks for all six types.
+asks for all six types. A search page filtered to one type asks
+for the next page of that type, from the next offset, as it scrolls near the
+end, one page at a time and only once both halves have answered, up to
+Spotify's last offset of 1000 or a page that adds nothing new; All shows
+the first page only. Spotify
+answers a null in place of each playlist it withholds from the app, such as
+its own playlists from a personal app created since November 2024. Spotifast
+drops these, so a page can show fewer playlists than its limit.
 
 Since 0.8.0, verified Premium accounts using a shared grant see a
 one-time introduction to their own app. Setup and dismissal are remembered in
@@ -266,9 +273,10 @@ song whose audio does not arrive is skipped as before.
   See [migration, sign-out, and storage protection](/settings-and-files/).
 - Downloaded audio and artwork, in the cache directory, within the budget
   you set.
-- The first time MilkDrop opens with an empty preset folder, the two projectM
-  preset packs are downloaded from GitHub (about 26 MB) and stored in the
-  config directory.
+- The first time MilkDrop opens with an empty preset folder, in its own
+  window, in a mini player skin's visualizer, or behind full screen lyrics,
+  the two projectM preset packs are downloaded from GitHub (about 26 MB) and
+  stored in the config directory.
 - On Windows and macOS, desktop media controls load the cover themselves and
   are given a file, so the full-size artwork is downloaded into that cache
   when a song starts, even when no view on screen is showing it. Linux MPRIS
@@ -392,7 +400,10 @@ each owner by ID only, so their display names are read from their profiles
 over the same session, four at a time, for at most five seconds; a name that
 does not arrive in time shows as the ID. A playlist without a cover of its
 own keeps the mosaic the earlier list showed for it. A list still waiting on
-the shared app when local playback connects is read again this way. If the
+the shared app when local playback connects is read again this way, and so is
+a list read before it connected: a personal app answers that one without
+Spotify's own playlists, so those the sidebar already shows stay until the
+session's list arrives. If the
 session cannot read the list, the request waits for the shared grant, or
 goes to the personal app when there is none. None of these reads use Web API quota.
 
@@ -838,6 +849,11 @@ are different IDs. Pathfinder `getAlbum` reads the ordered track preview and
 playability using Login5 and the client token through the existing configured
 HTTP client. These reads do not use Web API quota. Hidden positions
 remain visible, and unavailable rows never enter playback or shuffle lists.
+A countdown page read before its release instant is kept until that instant
+passes. Opening the album afterwards, from the library or anywhere else, or
+leaving the page open as the countdown ends, replaces it with the ordinary
+album page and its one normal album read, so the released songs play without
+a restart.
 
 Collection membership uses `/collection/v2/contains`. Pressing Pre-save or
 Pre-saved sends one explicit `/collection/v2/write` for the resolved album URI and

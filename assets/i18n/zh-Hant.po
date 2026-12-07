@@ -818,6 +818,14 @@ msgstr ""
 "Spotify 新的 Soloist 版本在這台電腦上反覆當機，因此 Spotifast 已改回先前的版"
 "本。"
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr "在結束 Spotifast 之前，Soloist 會使用此金鑰，但無法儲存它：沒有 Secret 入口後端回應。請啟用一個後端（例如 GNOME Keyring 或 KWallet）以保留金鑰。"
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr "在結束 Spotifast 之前，Soloist 會使用此金鑰，但無法儲存它：系統憑證儲存區無法使用。請解鎖或啟用它以保留金鑰。"
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"
@@ -1028,6 +1036,10 @@ msgstr "這個單集所屬的 Podcast 不在 Spotify 上"
 #, rust-format
 msgid "Cannot open this episode: {error}"
 msgstr "無法開啟這個單集：{error}"
+
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr "Spotify 正在限制請求或發生故障。請稍後再試一次。"
 
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
@@ -2458,10 +2470,6 @@ msgstr "狀態"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "版本"
-
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
-msgstr "由 Spotify 管理。Soloist 不會回報其播放的格式。"
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
@@ -4236,6 +4244,74 @@ msgstr ""
 #: src/ui/settings.rs
 msgid "A Christmas tree, lights and fir branches from 1 December to 15 January."
 msgstr ""
+
+#: src/ui/player_bar.rs:1169
+msgid "Format"
+msgstr "格式"
+
+#: src/ui/soloist.rs:1006
+msgid "lossless"
+msgstr "無損"
+
+#: src/ui/player_bar.rs:1177
+msgid "Bit depth"
+msgstr "位元深度"
+
+#: src/ui/player_bar.rs:1181
+msgid "Sample rate"
+msgstr "取樣率"
+
+#: src/ui/player_bar.rs:1187
+msgid "Bitrate"
+msgstr "位元率"
+
+#: src/ui/player_bar.rs:1194
+msgid "Quality tier"
+msgstr "音質等級"
+
+#: src/ui/player_bar.rs:1201
+msgid "Decoded as"
+msgstr "解碼為"
+
+#: src/ui/player_bar.rs:1206
+msgid "Output"
+msgstr "輸出"
+
+#: src/ui/player_bar.rs:1211
+msgid "On"
+msgstr "開啟"
+
+#: src/ui/player_bar.rs:1216
+msgid "Normalization"
+msgstr "音量標準化"
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr "Soloist 將重新啟動以套用變更。"
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr "讓歌曲保持相近的響度。關閉後，每首歌依母帶原樣播放。"
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr "Spotify 預設"
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr "標準"
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr "高"
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr "極高"
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
+msgstr "無損"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "否則會在下次啟動 Spotifast 時安裝。"

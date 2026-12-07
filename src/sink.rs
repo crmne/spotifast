@@ -595,7 +595,7 @@ impl Output {
                 Reason::Stalled => log::warn!(
                     "the audio output stopped playing; opened it again: {device} at {sample_rate} Hz"
                 ),
-                Reason::Failed | Reason::DefaultChanged | Reason::Resumed => {
+                Reason::Failed | Reason::DefaultChanged | Reason::Resumed | _ => {
                     log::info!("audio output reopened ({reason:?}): {device} at {sample_rate} Hz")
                 }
             },

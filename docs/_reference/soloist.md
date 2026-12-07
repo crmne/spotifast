@@ -18,9 +18,9 @@ about privacy, updates and playback limitations.
 remembered across launches and updates; existing Soloist listeners continue
 straight into the app. An interrupted setup resumes on the next launch.
 Soloist is Spotify's separate software, downloaded from Spotify when you
-choose to enable it. It supports lossless playback; its current API does
-not report the audio format actually delivered, so Spotifast does not show
-a lossless indicator or offer an unsupported quality selector.
+choose to enable it. It supports lossless playback. Its API does not report
+the audio format actually delivered, but its log does: while it plays here, a
+badge in the player bar shows what Soloist reports for the playing song.
 
 ## Setup
 
@@ -44,9 +44,13 @@ same advice as this section, and it opens by itself after a while. Try the
 Spotify desktop app first, with a song playing: the device often appears only
 then, and some people find that the phone and web apps do not list it until it
 has been chosen once. A firewall, VPN or guest Wi-Fi can also hide it, because
-Spotify's apps find Soloist over the local network. On Linux with UFW, allow
-Soloist's TCP port (`sudo ss -tlnp | grep soloist` shows it) from your local
-network. On a network that keeps devices apart, join this computer to your
+Spotify's apps find Soloist over the local network. On Linux with UFW, which
+Omarchy turns on, your phone can see Soloist but not reach it until it is
+paired: pair from the Spotify desktop app on this computer, which the firewall
+does not stop. Or allow, from your local network, the port listed for
+`0.0.0.0` by `ss -tlnp | grep soloist` (Soloist's other port does not matter);
+it changes each time Soloist starts. Once paired, every device lists Soloist
+through your account. On a network that keeps devices apart, join this computer to your
 phone's hotspot and pair once there: only the first pairing needs local
 discovery. Restarting the computer has also helped some people.
 
@@ -72,7 +76,8 @@ audio route is established, even while paused. This is automatic and separate
 from account verification. Shared controls for the tray, startup and Spotifast updates remain
 under **Application**. **Settings → Spotify Soloist** holds its rows: status,
 with the one action that helps when it needs you, version and expiry, audio
-quality, **Spotify access** and **Turn off Soloist**, with a link to this guide.
+quality, **Normalize volume**, **Spotify access** and **Turn off Soloist**, with
+a link to this guide.
 Setup itself stays in setup: with Soloist off, **Set up Soloist** there tries
 your saved key first and asks for one only if it has none.
 At launch, starting and account verification use the same loading screen as
@@ -152,8 +157,27 @@ not currently publish a checksum manifest for independent verification.
 
 Volume, shuffle and repeat use the normal player controls. Soloist's
 [public API](https://developer.spotify.com/documentation/soloist/reference/websocket-api)
-does not currently expose preferences for quality, normalization, autoplay,
-gapless playback or crossfade. Its
+does not expose playback preferences, but at startup Soloist reads the Spotify
+client's preference keys from its data folder. Before each start Spotifast writes
+`audio.play_bitrate_enumeration` and
+`audio.play_bitrate_non_metered_enumeration` for **Audio quality** (Normal,
+High, Very high or Lossless; **Spotify's default** writes neither), and
+`audio.normalize_v2` for **Normalize volume**, into `settings/prefs` and every
+`settings/Users/*/prefs`, keeping their other lines. A change in Settings
+restarts Soloist about half a second after the last one. Lossless needs an
+account that includes it. Soloist logs a normalization mode and gain for every
+song even with normalization off; its output is then unscaled. Autoplay,
+gapless playback and crossfade are not exposed.
+
+The badge in the player bar shows the codec Soloist reports for the playing
+song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
+bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent
+colour. The bit depth follows from Spotify's quality tier and the file's
+bitrate. Hovering the badge lists the bitrate, the quality tier, the decoded
+and output formats and whether normalization is on. It appears only while
+Soloist on this computer plays, and gives way first in a narrow window.
+
+Its
 [startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
 include a cache-size limit and a PipeWire output on Linux; Spotifast does not
 yet expose those as Soloist preferences.
@@ -166,6 +190,13 @@ restarts the player, as described under Setup.
 Starting a collection at a chosen row goes
 through the existing Spotify playback request, retaining its context and
 position; it does not skip through earlier songs or shorten the playlist.
+Liked Songs is the exception: Soloist cannot load it as a context, so
+Spotifast hands it the loaded Liked Songs as a list of up to 500 songs from
+the chosen one, starting on that song even with shuffle on. Spotify then
+reports no context for that play, and the list stops at its end. Liked
+Songs started before its page has loaded, from the sidebar or Home, starts
+once its songs arrive, unless you pause, skip or choose a device first.
+When none can be loaded, Spotifast says why instead of playing.
 A song played on its own, such as one from a search or the `play-uri` and
 `play-search` commands, goes to Soloist's
 documented `play` command with that song's URI while **Autoplay** is on, so

@@ -652,6 +652,12 @@ impl Portal {
     }
 }
 
+/// Whether grants are sealed with a key from the Secret portal, as in the
+/// Flatpak, rather than kept in the system credential store.
+pub fn sealed_by_portal() -> bool {
+    cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
+}
+
 #[cfg(target_os = "linux")]
 fn portal_unavailable(error: impl std::fmt::Display) -> Error {
     log::warn!("the Secret portal is unavailable: {error}");
@@ -783,7 +789,7 @@ impl Store {
             },
         });
         #[cfg(target_os = "linux")]
-        let backend: Box<dyn ProtectedStore> = if Path::new("/.flatpak-info").exists() {
+        let backend: Box<dyn ProtectedStore> = if sealed_by_portal() {
             Box::new(SealedFiles {
                 dir: dirs.state.join("credential-storage"),
                 sealer: Portal::default(),

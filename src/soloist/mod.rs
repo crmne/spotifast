@@ -6,6 +6,7 @@ mod owned;
 #[cfg(target_os = "linux")]
 mod priority;
 mod protocol;
+pub mod quality;
 mod redact;
 mod volume;
 use crate::{
@@ -161,9 +162,13 @@ pub enum Update {
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
     RolledBack,
+    /// The format Soloist logged for a file it opened, or `None` once it stops.
+    Stream(Option<quality::Stream>),
     /// Soloist logged its first Connect cluster message: it has registered
     /// with Spotify, so the device list can name it now.
     Registered,
+    /// The key could not be saved. It still serves until Spotifast quits.
+    KeyNotKept,
 }
 pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
@@ -236,11 +241,36 @@ pub struct Config {
     pub dirs: AppDirs,
     pub account: String,
     pub key: Option<String>,
+    /// A key entered earlier in this session, used when the store holds none
+    /// or cannot be read: a key the store refused still works until
+    /// Spotifast quits (#1473).
+    pub session_key: Option<String>,
     pub lease: Lease,
     pub http: Http,
     pub notify: Notify,
     pub audio_config: crate::player::EngineConfig,
     pub output_volume: OutputVolume,
+    pub prefs: quality::Prefs,
+}
+
+/// The key to start with when none was just entered: the stored one for this
+/// account, else one entered earlier this session. A store that cannot be
+/// reached asks for the key rather than failing (#1473); only a locked or
+/// broken store is an error.
+fn stored_or_session_key(
+    loaded: std::result::Result<crate::credentials::Loaded, crate::credentials::Error>,
+    session: Option<Key>,
+    account: &str,
+) -> std::result::Result<Option<Key>, crate::credentials::Error> {
+    use crate::credentials::Error;
+    match loaded {
+        Ok(loaded) => match loaded.grant {
+            Some(Grant::Soloist(key)) if key.account == account => Ok(Some(key)),
+            _ => Ok(session),
+        },
+        Err(Error::Unavailable | Error::Timeout) => Ok(session),
+        Err(error) => session.map(Some).ok_or(error),
+    }
 }
 
 async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -> Result<()> {
@@ -248,11 +278,13 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
         dirs,
         account,
         key,
+        session_key,
         lease,
         http,
         notify,
         audio_config,
         output_volume,
+        prefs,
     } = args;
     ensure!(install::supported(), Failure::Unsupported);
     notify(Update::Status(Status::Starting));
@@ -264,19 +296,39 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                     value: value.trim().into(),
                 };
                 ensure!(key.valid(), Failure::InvalidKey);
-                lease
-                    .save(Grant::Soloist(key.clone()))
-                    .await
-                    .context(Failure::KeyStore)?;
+                match lease.save(Grant::Soloist(key.clone())).await {
+                    Ok(()) => {}
+                    // A newer sign-in replaced this one while it saved.
+                    Err(error @ crate::credentials::Error::Stale) => {
+                        return Err(anyhow::Error::new(error).context(Failure::KeyStore));
+                    }
+                    // A store that cannot keep the key, such as a Flatpak
+                    // with no Secret portal backend, must not stop a valid
+                    // key from playing: use it for this session, as a
+                    // sign-in is, and say why it will be asked for again.
+                    Err(error) => {
+                        log::warn!("the Soloist key could not be saved: {error:?}");
+                        notify(Update::KeyNotKept);
+                    }
+                }
                 key
             }
-            None => match lease.load().await.context(Failure::KeyStore)?.grant {
-                Some(Grant::Soloist(key)) if key.account == account => key,
-                _ => {
-                    notify(Update::Status(Status::NeedsKey));
-                    return Ok(None);
+            None => {
+                let session = session_key
+                    .map(|value| Key {
+                        account: account.clone(),
+                        value,
+                    })
+                    .filter(Key::valid);
+                match stored_or_session_key(lease.load().await, session, &account) {
+                    Ok(Some(key)) => key,
+                    Ok(None) => {
+                        notify(Update::Status(Status::NeedsKey));
+                        return Ok(None);
+                    }
+                    Err(error) => return Err(anyhow::Error::new(error).context(Failure::KeyStore)),
                 }
-            },
+            }
         };
         let root = dirs.state.join("soloist").join("builds");
         let data = account_dir(&dirs, &account);
@@ -359,6 +411,7 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                 client: &client,
                 audio_config: &audio_config,
                 output_volume: &output_volume,
+                prefs,
             },
             stopped.clone(),
         )
@@ -515,6 +568,7 @@ struct Player<'a> {
     client: &'a Client,
     audio_config: &'a crate::player::EngineConfig,
     output_volume: &'a OutputVolume,
+    prefs: quality::Prefs,
 }
 struct CancelDownload(tokio::task::AbortHandle);
 impl Drop for CancelDownload {
@@ -534,12 +588,17 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         client,
         audio_config,
         output_volume,
+        prefs,
     } = player;
     for file in ["ws.addr", "ws.port"] {
         let _ = tokio::fs::remove_file(data.join(file)).await;
     }
     let (builds, account) = (root.to_owned(), data.to_owned());
-    let _ = tokio::task::spawn_blocking(move || reclaim(&builds, &account)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        reclaim(&builds, &account);
+        quality::apply(&account, &prefs);
+    })
+    .await;
     // PipeWire can run beside PulseAudio with no audio of its own (#1217).
     #[cfg(target_os = "linux")]
     let server = audio::Server::probe().await;
@@ -872,6 +931,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     exit_guard::watch(None);
     drop(bridge);
     notify(Update::Audio(false));
+    notify(Update::Stream(None));
     result
 }
 
@@ -1044,6 +1104,7 @@ async fn copy_output(
 ) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let mut lines = tokio::io::BufReader::new(stream).lines();
+    let mut reader = quality::Reader::default();
     let mut registered = false;
     while let Ok(Some(line)) = lines.next_line().await {
         let line = plain(&line);
@@ -1053,6 +1114,9 @@ async fn copy_output(
         if !registered && line.contains(REGISTERED_LINE) {
             registered = true;
             (watch.notify)(Update::Registered);
+        }
+        if let Some(stream) = reader.line(&line) {
+            (watch.notify)(Update::Stream(Some(stream)));
         }
         let line = format!("{}\n", redaction.line(&line));
         let mut file = file.lock().await;
@@ -1135,6 +1199,71 @@ fn exited(system: &mut sysinfo::System, pid: sysinfo::Pid) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(account: &str, value: &str) -> Key {
+        Key {
+            account: account.into(),
+            value: value.into(),
+        }
+    }
+
+    fn stored(
+        grant: Option<Grant>,
+    ) -> std::result::Result<crate::credentials::Loaded, crate::credentials::Error> {
+        Ok(crate::credentials::Loaded {
+            grant,
+            warning: None,
+        })
+    }
+
+    /// A store that cannot be reached, such as a Flatpak with no Secret
+    /// portal backend, asks for the key, or uses the one entered this
+    /// session, instead of failing (#1473).
+    #[test]
+    fn an_unreachable_store_falls_back_to_the_session_key_or_asks() {
+        use crate::credentials::Error;
+        let session = Some(key("me", "session-key"));
+        for error in [Error::Unavailable, Error::Timeout] {
+            assert!(matches!(
+                stored_or_session_key(Err(error), session.clone(), "me"),
+                Ok(Some(found)) if found.value == "session-key"
+            ));
+            assert!(matches!(
+                stored_or_session_key(Err(error), None, "me"),
+                Ok(None)
+            ));
+        }
+        // A locked store still says so when there is no key to fall back on.
+        assert!(matches!(
+            stored_or_session_key(Err(Error::Locked), None, "me"),
+            Err(Error::Locked)
+        ));
+        assert!(matches!(
+            stored_or_session_key(Err(Error::Locked), session, "me"),
+            Ok(Some(found)) if found.value == "session-key"
+        ));
+    }
+
+    #[test]
+    fn the_stored_key_wins_and_another_account_s_is_not_used() {
+        let session = Some(key("me", "session-key"));
+        assert!(matches!(
+            stored_or_session_key(stored(Some(Grant::Soloist(key("me", "saved-key")))), session.clone(), "me"),
+            Ok(Some(found)) if found.value == "saved-key"
+        ));
+        assert!(matches!(
+            stored_or_session_key(stored(Some(Grant::Soloist(key("other", "saved-key")))), session.clone(), "me"),
+            Ok(Some(found)) if found.value == "session-key"
+        ));
+        assert!(matches!(
+            stored_or_session_key(stored(None), session, "me"),
+            Ok(Some(_))
+        ));
+        assert!(matches!(
+            stored_or_session_key(stored(None), None, "me"),
+            Ok(None)
+        ));
+    }
     #[tokio::test]
     async fn soloist_output_is_redacted_and_its_signals_reported() {
         use tokio::io::AsyncWriteExt;
@@ -1161,7 +1290,11 @@ mod tests {
                   \x1b[32mapi: websocket server listening on 127.0.0.1:50389\x1b[0m\n\
                   logged in as listener\n\
                   websocket: received message with ident: hm://connect-state/v1/cluster\n\
-                  websocket: received message with ident: hm://connect-state/v1/cluster\n",
+                  websocket: received message with ident: hm://connect-state/v1/cluster\n\
+                  \ttrack_uri: spotify:track:a\n\
+                  \tcodec: flac\n\
+                  \tbitrate: 1400000 bits/s\n\
+                  \tsample rate: 44100 Hz\n",
             )
             .await
             .unwrap();
@@ -1180,6 +1313,10 @@ mod tests {
             .filter(|update| matches!(update, Update::Registered))
             .count();
         assert_eq!(registered, 1, "registration is reported once");
+        assert!(updates.iter().any(|update| matches!(
+            update,
+            Update::Stream(Some(stream)) if stream.uri == "spotify:track:a" && stream.codec == "flac"
+        )));
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]
@@ -1506,6 +1643,7 @@ mod tests {
             dirs,
             account: "native-smoke-test".into(),
             key: Some(value),
+            session_key: None,
             lease: store.lease(crate::credentials::Slot::Soloist),
             http: Http::default(),
             notify: Arc::new(move |event| {
@@ -1513,6 +1651,7 @@ mod tests {
             }),
             audio_config,
             output_volume: OutputVolume::default(),
+            prefs: quality::Prefs::default(),
         });
         let result = tokio::time::timeout(Duration::from_secs(120), async {
             while let Some(event) = receive.recv().await {

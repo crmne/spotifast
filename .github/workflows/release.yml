@@ -150,7 +150,7 @@ jobs:
         if: runner.os == 'Linux' && !contains(github.ref_name, '-')
         run: |
           sudo apt-get install -y --no-install-recommends libarchive-tools squashfs-tools zsync
-          gem install native-packages --version 0.11.0 --no-document
+          gem install native-packages --version 0.16.1 --no-document
           case "${{ matrix.target }}" in
             x86_64-unknown-linux-gnu) id=appimage-amd64 ;;
             aarch64-unknown-linux-gnu) id=appimage-arm64 ;;
@@ -214,7 +214,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - name: Install native-packages
-        run: gem install native-packages --version 0.11.0 --no-document
+        run: gem install native-packages --version 0.16.1 --no-document
       - name: Sign in to Azure for code signing
         if: vars.AZURE_SIGNING_PROFILE != ''
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -309,7 +309,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - name: Install native packaging
-        run: gem install native-packages --version 0.11.0 --no-document
+        run: gem install native-packages --version 0.16.1 --no-document
 
       - name: App bundle
         run: |
@@ -400,7 +400,7 @@ jobs:
         env:
           SPOTIFAST_UPDATE_SIGNING_KEY: ${{ secrets.SPOTIFAST_UPDATE_SIGNING_KEY }}
         run: |
-          gem install native-packages --version 0.11.0 --no-document
+          gem install native-packages --version 0.16.1 --no-document
           native-packages sign-checksums dist/checksums.txt \
             --public-key assets/update-public-key.hex \
             --key-env SPOTIFAST_UPDATE_SIGNING_KEY

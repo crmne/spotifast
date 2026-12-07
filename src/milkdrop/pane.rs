@@ -98,6 +98,11 @@ pub struct Stream {
     retry: Option<Instant>,
     /// How bright the newest frame is; see [`frames::glow`].
     glow: f32,
+    /// The picture came on after a time unseen, and the app has not looked
+    /// yet; see [`Stream::take_opened`].
+    opened: bool,
+    /// The last start found no presets in the folder.
+    no_presets: bool,
     /// What to answer in a test of what is drawn over the picture.
     #[cfg(test)]
     pub(crate) answer: Option<Picture>,
@@ -124,6 +129,8 @@ impl Stream {
             failures: 0,
             retry: None,
             glow: 0.0,
+            opened: false,
+            no_presets: false,
             #[cfg(test)]
             answer: None,
         }
@@ -140,6 +147,12 @@ impl Stream {
         side: u32,
     ) -> Picture {
         let now = Instant::now();
+        if self
+            .shown
+            .is_none_or(|at| now.saturating_duration_since(at) >= LINGER)
+        {
+            self.opened = true;
+        }
         self.shown = Some(now);
         #[cfg(test)]
         if let Some(answer) = self.answer {
@@ -181,6 +194,22 @@ impl Stream {
         match &self.texture {
             Some(texture) => Picture::Frame(texture.id()),
             None => Picture::Waiting,
+        }
+    }
+
+    /// Whether the picture came on since the last call, after not being
+    /// shown: a pane opened, wherever it is. The app fetches the preset packs
+    /// then if there are none, as it does when MilkDrop's window opens.
+    pub fn take_opened(&mut self) -> bool {
+        std::mem::take(&mut self.opened)
+    }
+
+    /// Presets have arrived: a pane waiting for them starts at the next
+    /// tick, rather than after its wait to look in the folder again.
+    pub fn presets_arrived(&mut self) {
+        if self.no_presets && matches!(self.phase, Phase::Off) {
+            self.no_presets = false;
+            self.retry = None;
         }
     }
 
@@ -251,10 +280,12 @@ impl Stream {
             Phase::Off => {}
             Phase::Starting(receiver) => match receiver.try_recv() {
                 Ok(Ok(running)) => {
+                    self.no_presets = false;
                     self.tap.set_pane_shm(Some(Arc::clone(&running.ring)));
                     self.phase = Phase::Running(Box::new(running));
                 }
                 Ok(Err(Refused::NoPresets)) => {
+                    self.no_presets = true;
                     self.phase = Phase::Off;
                     self.retry = Some(now + NO_PRESETS_WAIT);
                 }
@@ -508,6 +539,43 @@ mod tests {
         assert_eq!(
             stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE),
             Picture::None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A pane coming into view says so once, and again only after it was
+    /// gone for a while: that is when the app fetches presets if there are
+    /// none.
+    #[test]
+    fn a_pane_says_once_that_it_opened() {
+        let (mut stream, dir) = stream("opened", "exit 0");
+        let ctx = egui::Context::default();
+        assert!(!stream.take_opened(), "nothing shown yet");
+        stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE);
+        assert!(stream.take_opened());
+        stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE);
+        assert!(!stream.take_opened(), "still the same showing");
+        stream.shown = Some(Instant::now() - LINGER);
+        stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE);
+        assert!(stream.take_opened(), "shown again after a time away");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Presets landing in an empty folder start a waiting pane at once.
+    #[test]
+    fn presets_arriving_end_the_wait_for_them() {
+        let (mut stream, dir) = stream("arrived", "exit 0");
+        std::fs::remove_file(dir.join("a.milk")).unwrap();
+        let ctx = egui::Context::default();
+        assert!(run_until(&mut stream, &ctx, &dir, |stream| stream
+            .retry
+            .is_some()));
+        stream.presets_arrived();
+        assert_eq!(stream.retry, None);
+        assert_eq!(
+            stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE),
+            Picture::Waiting,
+            "the next tick starts it"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

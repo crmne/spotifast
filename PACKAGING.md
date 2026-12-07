@@ -6,7 +6,7 @@ DEB/RPM/AppImage contents, dependencies, the macOS disk image and Windows
 Installer packages, recipe templates and downstream repositories.
 Application assets and native recipes stay in `packaging/`.
 
-Public AUR, Homebrew, DEB/RPM and release download names use Spotifast, and
+Public AUR, Homebrew, DEB/RPM/Arch and release download names use Spotifast, and
 Linux packages install `spotifast` as the only executable.
 
 Linux builds provide `spotifast.desktop` and `spotifast.svg`, matching the
@@ -30,7 +30,7 @@ Linux desktop assets beside its binaries and packages the signed macOS
 desktop hooks.
 
 ```sh
-gem install native-packages --version 0.11.0
+gem install native-packages --version 0.16.1
 native-packages validate
 native-packages doctor --target linux-amd64 --target linux-arm64
 native-packages build --release v1.2.3 --target linux-amd64 --target linux-arm64
@@ -57,18 +57,26 @@ Configured recipes are attached as an archive. Package checksums are separate
 from the original binary checksums. PR validation never publishes.
 
 The Linux release runners are pinned to Ubuntu 24.04 (glibc 2.39). The native
-packages target Ubuntu 24.04 / Debian 13 and newer, and Fedora 41 and newer.
-Runtime-loaded GUI libraries must be declared explicitly in the YAML; ELF
-inspection only discovers linked dependencies. The ALSA library mapping also
-uses the Debian/Ubuntu `libasound2t64` name for this baseline.
+packages declare that floor (`libc6 (>= 2.39)`, `glibc >= 2.39`), so they
+install on Ubuntu 24.04 / Debian 13 and newer, Fedora 40 and newer, openSUSE
+Tumbleweed and Leap 16, and Arch, and Debian 12, Ubuntu 22.04 and Leap 15
+refuse them with a dependency error. Runtime-loaded GUI libraries must be
+declared explicitly in the YAML; ELF inspection only discovers linked
+dependencies. The ALSA library mapping also uses the Debian/Ubuntu
+`libasound2t64` name for this baseline. The RPM requires libraries by name
+(`libasound.so.2()(64bit)`), not Fedora's package names, so one RPM installs on
+Fedora and openSUSE. The Arch package lists its Arch dependencies itself and
+conflicts with the AUR's `spotifast-bin` and `spotifast-git`.
 
 Packaging CI builds both architectures using a pinned published release
-(`v0.11.2`) for pushes and PRs, or the requested version for manual and release
+(`v0.17.3`) for pushes and PRs, or the requested version for manual and release
 runs. It then installs and removes each package in clean Ubuntu 24.04, Debian
-13, Fedora 41 and current Fedora containers on native amd64 and arm64 runners.
+13, Fedora 41, current Fedora, openSUSE Tumbleweed and Leap 16 containers on
+native amd64 and arm64 runners, and in Arch on amd64.
 Each case verifies that a settings fixture survives installation and removal,
-runs `spotifast --version`, loads the GUI libraries with `dlopen`, and
-verifies the desktop entry and icon. They cover installation and library
+runs `spotifast --version`, checks that `ldd` finds every linked library,
+loads the GUI libraries with `dlopen`, and verifies the desktop entry and
+icon. They cover installation and library
 resolution, not a running desktop or Spotify playback. On release runs these
 checks follow artifact attachment; a failure marks the workflow as failed.
 The generated Homebrew cask is also installed, launched with `--version`,
@@ -81,7 +89,24 @@ compiler available:
 ```sh
 bash packaging/test-install.sh ubuntu:24.04 dist/packages/1.2.3
 bash packaging/test-install.sh fedora:latest dist/packages/1.2.3
+bash packaging/test-install.sh opensuse/tumbleweed dist/packages/1.2.3
+bash packaging/test-install.sh archlinux:latest dist/packages/1.2.3
 ```
+
+## Signed repositories at pkgs.plenty.is
+
+Stable releases also publish the DEB, RPM and Arch packages into Plenty's
+signed apt, dnf and pacman repositories at <https://pkgs.plenty.is>, shared
+with Plenty's other apps under the name `plenty` (`apt`, `dnf` and `pacman` in
+`native-packages.yaml`). The shared workflow does it right after attaching the
+release assets, on a publishing run of a stable version while the repository
+variable `PUBLISH_HOSTED` is `true`. It needs the secrets
+`NATIVE_PACKAGES_GPG_KEY` and `NATIVE_PACKAGES_GPG_PASSPHRASE` (the
+repositories' key, fingerprint `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`) and
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the R2 bucket `pkgs`). Each
+repository keeps the newest 5 versions. Prereleases never go there. To publish
+an existing release, run the Packaging workflow with its version and
+`publish` on.
 
 Review or publish an existing build with the same installed CLI:
 
@@ -103,7 +128,7 @@ Homebrew automation needs `PUBLISH_HOMEBREW=true` and
 The macOS and Windows targets and the Flatpak build step remain responsible
 for their native artifacts. Additional nFPM formats require suitable platform
 inputs and dependencies; adding a format does not port the application.
-See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.11.0)
+See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.16.1)
 for commands and supported formats.
 
 The manual **Flatpak from release** workflow can rebuild a missing Flatpak from
@@ -185,7 +210,7 @@ secrets, which the job exposes as environment variables:
 A complete set enables notarization automatically. An incomplete set fails;
 no values retain local builds without Developer ID signing. Application inputs
 and the user's normal keychains remain unchanged. See the shared
-[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.11.0/docs/apple-notarization.md).
+[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.16.1/docs/apple-notarization.md).
 
 After preparing `dist/macos-input` on a Mac, test packaging without publishing:
 
@@ -208,7 +233,7 @@ checksum. Each
 signature is SHA-256 Authenticode with Microsoft's RFC 3161 timestamp,
 checked to be `Valid` and PlentyLabs' before the Windows job uploads the
 release's Windows downloads (see native-packages'
-[Windows code signing](https://github.com/crmne/native-packages/blob/v0.11.0/docs/_guides/windows-signing.md)).
+[Windows code signing](https://github.com/crmne/native-packages/blob/v0.16.1/docs/_guides/windows-signing.md)).
 The account, `plentylabs` in West Europe, is shared by Carmine's Windows apps
 and managed in `crmne/terraform` (`azure/signing.tf`, its README's "Code
 signing").

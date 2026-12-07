@@ -350,6 +350,7 @@ fn describe(dirs: &AppDirs, mode: &fastframe_dirs::Mode) -> Option<(log::Level, 
                 dirs.state.display()
             ),
         ),
+        _ => return None,
     })
 }
 

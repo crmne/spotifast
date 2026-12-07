@@ -107,7 +107,7 @@ fn picture(
                 from.width().round() as usize,
                 from.height().round() as usize,
             );
-            if x + width > atlas.size[0] || y + height > atlas.size[1] {
+            if x + width > atlas.resolution()[0] || y + height > atlas.resolution()[1] {
                 continue;
             }
             stamps.push(Stamp {
@@ -120,7 +120,7 @@ fn picture(
             });
         }
     }
-    let coverage = |x: usize, y: usize| atlas.pixels[y * atlas.size[0] + x].a();
+    let coverage = |x: usize, y: usize| atlas.pixels()[y * atlas.resolution()[0] + x].a();
     let light = lyric_blur::light(&stamps, coverage, sigma)?;
     let image = ColorImage::new(
         [light.width, light.height],

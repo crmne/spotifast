@@ -834,6 +834,14 @@ msgstr ""
 "Spotifys neuer Soloist-Build ist auf diesem Computer immer wieder "
 "abgestürzt, daher ist Spotifast zum vorherigen zurückgekehrt."
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr "Soloist nutzt diesen Schlüssel, bis Spotifast beendet wird, kann ihn aber nicht speichern: Kein Secret-Portal-Backend hat geantwortet. Aktiviere eines, etwa GNOME Keyring oder KWallet, um den Schlüssel zu behalten."
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr "Soloist nutzt diesen Schlüssel, bis Spotifast beendet wird, kann ihn aber nicht speichern: Der Anmeldedatenspeicher des Systems ist nicht verfügbar. Entsperre oder aktiviere ihn, um den Schlüssel zu behalten."
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"
@@ -1049,6 +1057,12 @@ msgstr "Der Podcast dieser Episode ist nicht auf Spotify"
 #, rust-format
 msgid "Cannot open this episode: {error}"
 msgstr "Diese Episode kann nicht geöffnet werden: {error}"
+
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr ""
+"Spotify begrenzt gerade die Anfragen oder hat eine Störung. Versuche es "
+"gleich noch einmal."
 
 #: src/app.rs:10121
 msgid "Choose a device from the devices menu first."
@@ -2572,11 +2586,6 @@ msgstr "Status"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Version"
-
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
-msgstr ""
-"Spotify legt sie fest. Soloist meldet nicht, welches Format es abspielt."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
@@ -4422,6 +4431,74 @@ msgstr ""
 #: src/ui/settings.rs
 msgid "A Christmas tree, lights and fir branches from 1 December to 15 January."
 msgstr ""
+
+#: src/ui/player_bar.rs:1169
+msgid "Format"
+msgstr "Format"
+
+#: src/ui/soloist.rs:1006
+msgid "lossless"
+msgstr "verlustfrei"
+
+#: src/ui/player_bar.rs:1177
+msgid "Bit depth"
+msgstr "Bittiefe"
+
+#: src/ui/player_bar.rs:1181
+msgid "Sample rate"
+msgstr "Abtastrate"
+
+#: src/ui/player_bar.rs:1187
+msgid "Bitrate"
+msgstr "Bitrate"
+
+#: src/ui/player_bar.rs:1194
+msgid "Quality tier"
+msgstr "Qualitätsstufe"
+
+#: src/ui/player_bar.rs:1201
+msgid "Decoded as"
+msgstr "Dekodiert als"
+
+#: src/ui/player_bar.rs:1206
+msgid "Output"
+msgstr "Ausgabe"
+
+#: src/ui/player_bar.rs:1211
+msgid "On"
+msgstr "An"
+
+#: src/ui/player_bar.rs:1216
+msgid "Normalization"
+msgstr "Normalisierung"
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr "Soloist startet neu, um eine Änderung zu übernehmen."
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr "Hält Songs auf ähnlicher Lautstärke. Aus spielt jeden so ab, wie er gemastert wurde."
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr "Spotify-Standard"
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr "Normal"
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr "Hoch"
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr "Sehr hoch"
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
+msgstr "Verlustfrei"
 
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "Sonst wird es beim nächsten Start von Spotifast installiert."

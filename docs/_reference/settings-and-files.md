@@ -100,7 +100,9 @@ sign-in on restart, check that `xdg-desktop-portal` has a Secret backend for
 your desktop. A Flatpak that remembered a sign-in in the keyring asks for it
 once more. An unavailable or locked store
 produces an error without blocking the interface. A new sign-in can still be
-used for this session, with no new plaintext fallback file.
+used for this session, with no new plaintext fallback file. So can a Soloist
+key: Spotifast says it could not save it, plays with it until it quits, and
+asks for it again after a restart.
 
 On Windows, grants are saved with Enterprise persistence, which survives a
 restart. Since 0.13.2, if Credential Manager refuses that, or keeps the grant
@@ -751,7 +753,10 @@ existing user files are preserved. Selecting Dark or Light is sufficient to stop
 ## Spotify Soloist
 
 **Settings → Spotify Soloist** offers the optional Spotify player. The
-`soloist_enabled` preference defaults to false. Its personal key lives in the
+`soloist_enabled` preference defaults to false. `soloist_quality` is `null` for
+Spotify's default, or 2, 3, 4 or 5 for Normal, High, Very high or Lossless;
+`soloist_normalize` defaults to true. Both reach Soloist through its own
+preference files before each start. Its personal key lives in the
 system credential store, never in settings. Under the state directory,
 `soloist/builds/` holds downloaded executables, license notices and build
 records; `soloist/accounts/` holds private, account-scoped pairing state and a

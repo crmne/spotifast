@@ -15,6 +15,12 @@ the shortcut again, to return to the main window.
 
 ![The mini player wearing the built-in skin](/assets/images/winamp.png)
 
+Watch the skins run, with MilkDrop inside, in the 0.17 film:
+
+<video controls playsinline preload="none" poster="/assets/images/skins-0-17-poster.jpg" aria-label="Spotifast 0.17 in 31 seconds: Spotifast Tall and Wide, the Winamp skin and three classic Windows Media Player skins, all running MilkDrop, then MilkDrop behind lyrics and alone" style="display:block;width:100%;height:auto;border-radius:12px">
+  <source src="/assets/videos/skins-0-17.mp4" type="video/mp4">
+</video>
+
 ## Skins and window size
 
 Drop a `.wsz` file on either window to install and use it. Settings shows each

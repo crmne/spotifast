@@ -114,11 +114,11 @@ pub fn grid(
     for (index, card) in cards.iter().enumerate() {
         let rect = grid.card_rect(area.min, index);
         let selected = current == Some(index);
-        let id = ui.id().with(("skin-card", card.key));
+        let id = ui.scope_id().with(("skin-card", card.key));
         let response = ui.interact(rect, id, Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
-                egui::WidgetType::RadioButton,
+                egui::Role::RadioButton,
                 ui.is_enabled(),
                 selected,
                 card.label,
@@ -210,7 +210,13 @@ mod tests {
             .collect();
         let palette = crate::theme::Palette::dark();
         let ctx = egui::Context::default();
-        ctx.set_fonts(fastframe_fonts::FontSetup::default().definitions());
+        // The app's own face (`theme::install_fonts`): FontSetup draws the
+        // platform's interface face by default.
+        ctx.set_fonts(
+            fastframe_fonts::FontSetup::default()
+                .primary(fastframe_fonts::Primary::Inter)
+                .definitions(),
+        );
         let mut previews = SkinPreviews::default();
         let mut slowest = std::time::Duration::ZERO;
         let mut total = std::time::Duration::ZERO;

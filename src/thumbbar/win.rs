@@ -812,9 +812,21 @@ mod tests {
     /// shows up as a refcount that does not come back.
     ///
     /// A session with no taskbar has nothing to check and says so rather
-    /// than failing.
+    /// than failing. That includes a session with no Explorer running, such
+    /// as a test VM's service session: the object is still created there,
+    /// but its `HrInit` answers `E_NOTIMPL` with no taskbar window to join.
     #[test]
     fn the_vtable_offsets_match_the_object_explorer_hands_over() {
+        let tray = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(
+                windows_sys::w!("Shell_TrayWnd"),
+                std::ptr::null(),
+            )
+        };
+        if tray.is_null() {
+            println!("no taskbar window in this session; nothing to check");
+            return;
+        }
         let _apartment = ComApartment::new().expect("a COM apartment");
         let mut taskbar: *mut c_void = std::ptr::null_mut();
         let created = unsafe {

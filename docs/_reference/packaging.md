@@ -6,7 +6,7 @@ nav_order: 20
 
 Spotifast keeps release asset definitions, nFPM configuration and native AUR and
 Homebrew templates in `native-packages.yaml` and `packaging/`. Common automation comes from the pinned
-[native-packages](https://github.com/crmne/native-packages) gem, installed with `gem install native-packages --version 0.11.0`.
+[native-packages](https://github.com/crmne/native-packages) gem, installed with `gem install native-packages --version 0.16.1`.
 
 Stable releases build the existing Linux, macOS and Windows artifacts first.
 The Linux build jobs also build the AppImages (`appimage-amd64`,
@@ -17,11 +17,14 @@ update information `gh-releases-zsync|crmne|spotifast|latest|spotifast-*-ARCH.Ap
 for AppImageUpdate and the updaters built on it; `packaging/release-names.py`
 reads it back and checks each `.zsync` file before anything is signed.
 The shared packaging workflow then verifies their published checksums and attaches
-Linux DEB/RPM packages and a recipe archive. AUR and Homebrew publication require
+Linux DEB, RPM and Arch packages and a recipe archive, then publishes those
+packages into the signed apt, dnf and pacman repositories at
+`https://pkgs.plenty.is`. AUR, Homebrew and repository publication require
 their configured repository variables and secrets. PRs build packages from a
 pinned published release without publishing them. Installation checks cover
-Ubuntu 24.04, Debian 13, Fedora 41 and current Fedora on amd64 and arm64, including
-the GUI libraries loaded at runtime. They do not exercise desktop rendering or
+Ubuntu 24.04, Debian 13, Fedora 41, current Fedora, openSUSE Tumbleweed and
+Leap 16 on amd64 and arm64, and Arch on amd64, including the GUI libraries
+loaded at runtime. They do not exercise desktop rendering or
 Spotify playback. Release checks run after the packages are attached.
 
 On main, after 0.8.0, Linux launcher and icon filenames use Spotifast, as does

@@ -1,22 +1,35 @@
-# Shared CLI: gem install native-packages --version 0.11.0
+# Shared CLI: gem install native-packages --version 0.16.1
+# The DEB, RPM and Arch packages also go into Plenty's signed apt, dnf and
+# pacman repositories at https://pkgs.plenty.is (apt, dnf and pacman below).
 ---
 schema: 1
 tool:
-  version: 0.11.0
+  version: 0.16.1
   nfpm: 2.47.0
 # Ubuntu 24.04 and Debian 13 use the ALSA t64 package name. Override ELF
 # inference as well as the explicit dependencies below.
+# The RPM requires each library by its name, as rpmbuild's automatic
+# requires do, not a package: Fedora and openSUSE name their packages
+# differently (alsa-lib and libasound2), and only the library's name is the
+# same in both. Both release targets are 64-bit, so every one carries the
+# (64bit) mark.
 libraries:
   libasound.so.2:
     deb: libasound2t64
-    rpm: alsa-lib
+    rpm: libasound.so.2()(64bit)
   libpipewire-0.3.so.0:
     deb: libpipewire-0.3-0t64 | libpipewire-0.3-0
-    rpm: pipewire-libs
+    rpm: libpipewire-0.3.so.0()(64bit)
+  libgcc_s.so.1:
+    deb: libgcc-s1
+    rpm: libgcc_s.so.1()(64bit)
+  libstdc++.so.6:
+    deb: libstdc++6
+    rpm: libstdc++.so.6()(64bit)
 nfpm:
   name: spotifast
   maintainer: Carmine Paolino <carmine@paolino.me>
-  homepage: https://github.com/crmne/spotifast
+  homepage: https://spotifast.rocks
   description: A native Spotify client
   license: MIT
   contents:
@@ -72,26 +85,51 @@ nfpm:
       - libpipewire-0.3-0t64 | libpipewire-0.3-0
       - libgcc-s1
       - libstdc++6
+    # By library name as above, so one RPM installs on Fedora and openSUSE.
+    # The release binary needs glibc 2.39 (Fedora 40, openSUSE Tumbleweed
+    # and Leap 16); both distributions call that package glibc.
     rpm:
       depends:
-      - dbus-libs
       - glibc >= 2.39
-      - libglvnd-glx
-      - libglvnd-egl
+      - libdbus-1.so.3()(64bit)
+      - libGL.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-cursor.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXrandr.so.2()(64bit)
+      - libasound.so.2()(64bit)
+      - libpipewire-0.3.so.0()(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libstdc++.so.6()(64bit)
+    # The pacman repository's package. native-packages infers nothing for
+    # it, so this lists what the binary links and opens, by Arch package.
+    # AUR users keep their spotifast-bin or spotifast-git: pacman will not
+    # put this package beside either.
+    archlinux:
+      depends:
+      - glibc
+      - gcc-libs
+      - dbus
+      - libglvnd
       - libxkbcommon
       - libxkbcommon-x11
-      - libwayland-client
-      - libwayland-cursor
-      - libwayland-egl
-      - libX11
-      - libX11-xcb
-      - libXcursor
-      - libXi
-      - libXrandr
+      - wayland
+      - libx11
+      - libxcursor
+      - libxi
+      - libxrandr
       - alsa-lib
-      - pipewire-libs
-      - libgcc
-      - libstdc++
+      - libpipewire
+      conflicts:
+      - spotifast-bin
+      - spotifast-git
   rpm:
     buildhost: github-actions
 # Windows code and installers are signed through Azure Artifact Signing as
@@ -121,6 +159,7 @@ targets:
     formats:
     - deb
     - rpm
+    - archlinux
     input:
       local: dist/spotifast-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz
       release_asset: spotifast-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz
@@ -132,6 +171,7 @@ targets:
     formats:
     - deb
     - rpm
+    - archlinux
     input:
       local: dist/spotifast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
       release_asset: spotifast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
@@ -256,3 +296,37 @@ repositories:
     version_pattern: version "([^"]+)"
     publish: push
 version_file: Cargo.toml
+# The signed repositories at pkgs.plenty.is, shared with Plenty's other apps
+# under one name, "plenty". Stable releases only: native-packages never
+# publishes a prerelease here, and packaging.yml publishes only when the
+# repository variable PUBLISH_HOSTED is true.
+apt:
+  url: https://pkgs.plenty.is/apt
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: apt
+    region: auto
+dnf:
+  url: https://pkgs.plenty.is/rpm
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: rpm
+    region: auto
+pacman:
+  url: https://pkgs.plenty.is/arch
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: arch
+    region: auto

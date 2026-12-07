@@ -219,7 +219,7 @@ impl PixelText {
         }
         if !self.lines.contains_key(text) {
             let image = self.rasterise(text);
-            let [width, height] = image.size;
+            let [width, height] = image.resolution();
             let inked: Vec<u32> = (0..height)
                 .filter(|y| (0..width).any(|x| image[(x, *y)].a() > 0))
                 .map(|y| y as u32)
@@ -435,25 +435,28 @@ mod tests {
     fn a_line_is_ink_on_nothing_at_the_skin_size() {
         let mut text = PixelText::default();
         let image = text.rasterise("Bonobo - Rosewood");
-        assert!(image.size[1] >= SIZE_PX as usize && image.size[1] <= 2 * SIZE_PX as usize);
+        assert!(
+            image.resolution()[1] >= SIZE_PX as usize
+                && image.resolution()[1] <= 2 * SIZE_PX as usize
+        );
         let ink = image
-            .pixels
+            .pixels()
             .iter()
             .filter(|pixel| **pixel == Color32::WHITE)
             .count();
         assert!(ink > 40, "only {ink} pixels of ink");
         assert!(
             image
-                .pixels
+                .pixels()
                 .iter()
                 .all(|pixel| *pixel == Color32::WHITE || *pixel == Color32::TRANSPARENT),
             "a pixel is neither ink nor nothing"
         );
         let blank = text.rasterise("");
-        assert_eq!(blank.size[0], 1);
+        assert_eq!(blank.resolution()[0], 1);
         assert!(
             blank
-                .pixels
+                .pixels()
                 .iter()
                 .all(|pixel| *pixel == Color32::TRANSPARENT)
         );
@@ -463,8 +466,8 @@ mod tests {
     fn a_script_the_face_lacks_comes_from_a_borrowed_face() {
         let mut text = PixelText::default();
         let character = '\u{591c}';
-        let question = text.rasterise("?").size[0];
-        let kanji = text.rasterise(&character.to_string()).size[0];
+        let question = text.rasterise("?").resolution()[0];
+        let kanji = text.rasterise(&character.to_string()).resolution()[0];
         // Whether any face on this machine has the character at all: a
         // CI runner has fallback faces but no CJK one, and then the kanji
         // is drawn as the question mark on purpose.
@@ -567,7 +570,7 @@ mod tests {
         let short = text.width("Otomo");
         let long = text.width("Khruangbin - Otomo");
         assert!(long > short && short > 0.0);
-        let drawn = text.rasterise("Khruangbin - Otomo").size[0] as f32;
+        let drawn = text.rasterise("Khruangbin - Otomo").resolution()[0] as f32;
         assert!(
             (drawn - long).abs() <= long * 0.15,
             "drawn {drawn}, measured {long}"
@@ -596,8 +599,8 @@ mod tests {
     fn emojis_are_drawn_from_bundled_emoji_face() {
         let mut text = PixelText::default();
         let image = text.rasterise("🔥 🎵 ❤️ 🚀");
-        assert!(image.size[0] > 0 && image.size[1] > 0);
+        assert!(image.resolution()[0] > 0 && image.resolution()[1] > 0);
         // Ensure not all pixels are transparent (i.e. ink is drawn)
-        assert!(image.pixels.contains(&Color32::WHITE));
+        assert!(image.pixels().contains(&Color32::WHITE));
     }
 }

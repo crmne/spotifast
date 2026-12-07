@@ -299,7 +299,7 @@ fn write_reply(out: &mut impl std::io::Write, text: &str) -> i32 {
 /// sandbox's app id, which Flatpak always sets in `FLATPAK_ID`.
 #[cfg(target_os = "linux")]
 fn desktop_entry() -> String {
-    fastframe_now_playing::desktop_entry("spotifast")
+    fastframe_desktop::desktop_entry("spotifast")
 }
 
 /// The `nowplaying` snapshot as one human-readable line.
@@ -604,7 +604,7 @@ pub(crate) fn run() -> eframe::Result<()> {
     let shot = cli.demo_shot.clone().map(|path| Shot {
         path,
         due: std::time::Instant::now() + std::time::Duration::from_millis(cli.demo_shot_delay),
-        asked: false,
+        frame: None,
     });
     #[cfg(feature = "demo")]
     let demo_drag = cli
@@ -638,12 +638,10 @@ pub(crate) fn run() -> eframe::Result<()> {
     // From here a polite SIGTERM quits like Quit, stopping Soloist and
     // saving the state, rather than ending the process where it stands.
     spotifast::terminate::listen(waker.clone());
+    // Between headless ticks the shell sleeps until the next pass the app
+    // asked for, a wake, or a menu item chosen; its sleep serves AppKit's
+    // loop on macOS, so the menu-bar item answers meanwhile.
     let shell = fastframe_shell::Shell::new(app, &waker).start_hidden(start_hidden);
-    // The menu-bar item answers only while AppKit's loop runs. Elsewhere
-    // nothing needs the main thread between headless ticks, so the shell
-    // sleeps until the waker wakes it.
-    #[cfg(target_os = "macos")]
-    let shell = shell.idle(fastframe_tray::idle);
     shell.run(|lease| {
         #[cfg(windows)]
         let creator_waker = waker.clone();
@@ -1390,64 +1388,6 @@ impl Shell {
         }
         self.read_screen_hz(ctx, frame);
         let app = &mut *self.app;
-        #[cfg(target_os = "macos")]
-        for command in spotifast::mac_menu::drain_commands() {
-            use spotifast::mac_menu::MenuCommand;
-            use spotifast::model::{Action, Dialog, Page};
-            let action = match command {
-                MenuCommand::PlayPause => Action::TogglePlay,
-                MenuCommand::Next => Action::Next,
-                MenuCommand::Previous => Action::Previous,
-                MenuCommand::SeekForward => Action::SeekBy(10_000),
-                MenuCommand::SeekBackward => Action::SeekBy(-10_000),
-                MenuCommand::ToggleShuffle => Action::ToggleShuffle,
-                MenuCommand::CycleRepeat => Action::CycleRepeat,
-                MenuCommand::VolumeUp => Action::VolumeBy(5),
-                MenuCommand::VolumeDown => Action::VolumeBy(-5),
-                MenuCommand::ToggleMute => Action::ToggleMute,
-                MenuCommand::Home => Action::Open(Page::Home),
-                MenuCommand::Search => Action::FocusSearch,
-                MenuCommand::LikedSongs => Action::Open(Page::LikedSongs),
-                MenuCommand::Sidebar => Action::ToggleSidebar,
-                MenuCommand::Queue => Action::ToggleQueuePanel,
-                MenuCommand::Settings => Action::Open(Page::Settings),
-                MenuCommand::CheckForUpdates => Action::CheckForUpdates,
-                MenuCommand::Shortcuts => Action::ShowDialog(Dialog::Shortcuts),
-                MenuCommand::Back => Action::Back,
-                MenuCommand::Forward => Action::Forward,
-                MenuCommand::OpenRepo => {
-                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/crmne/spotifast"));
-                    continue;
-                }
-                // Editing goes through egui, which owns the text field
-                // and the clipboard.
-                MenuCommand::Cut => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestCut);
-                    continue;
-                }
-                MenuCommand::Copy => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestCopy);
-                    continue;
-                }
-                MenuCommand::Paste => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                    continue;
-                }
-                MenuCommand::SelectAll => {
-                    ctx.input_mut(|input| {
-                        input.events.push(egui::Event::Key {
-                            key: egui::Key::A,
-                            physical_key: None,
-                            pressed: true,
-                            repeat: false,
-                            modifiers: egui::Modifiers::COMMAND,
-                        });
-                    });
-                    continue;
-                }
-            };
-            app.actions.push(action);
-        }
         #[cfg(windows)]
         for command in self.thumbbar.drain_commands() {
             if let Some(action) = command.action(&app.thumb_state(false)) {
@@ -1537,7 +1477,8 @@ impl DemoDrag {
 struct Shot {
     path: std::path::PathBuf,
     due: std::time::Instant,
-    asked: bool,
+    /// Where egui hands over the frame once the shot has been asked for.
+    frame: Option<std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>>,
 }
 
 #[cfg(feature = "demo")]
@@ -1551,24 +1492,27 @@ impl Shell {
         // asked for: art still has to load and the request has to be issued.
         ctx.request_repaint();
 
-        if !shot.asked && std::time::Instant::now() >= shot.due {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-            shot.asked = true;
+        if shot.frame.is_none() && std::time::Instant::now() >= shot.due {
+            let frame: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>> =
+                std::sync::Arc::default();
+            let delivered = std::sync::Arc::clone(&frame);
+            ctx.request_screenshot(move |image| {
+                *delivered.lock().unwrap_or_else(|lock| lock.into_inner()) = Some(image);
+            });
+            shot.frame = Some(frame);
         }
 
-        let image = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        let Some(image) = image else {
+        let Some(image) = shot
+            .frame
+            .as_ref()
+            .and_then(|frame| frame.lock().unwrap_or_else(|lock| lock.into_inner()).take())
+        else {
             return;
         };
 
-        let [width, height] = [image.size[0] as u32, image.size[1] as u32];
+        let [width, height] = [image.width() as u32, image.height() as u32];
         let pixels: Vec<u8> = image
-            .pixels
+            .pixels()
             .iter()
             .flat_map(|pixel| pixel.to_srgba_unmultiplied())
             .collect();

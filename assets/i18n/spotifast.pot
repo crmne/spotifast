@@ -824,6 +824,14 @@ msgid ""
 "went back to the previous one."
 msgstr ""
 
+#: src/app.rs:3468
+msgid "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key."
+msgstr ""
+
+#: src/app.rs:3470
+msgid "Soloist will use this key until Spotifast quits, but can't save it: the system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr ""
+
 #: src/app.rs:3670
 #, rust-format
 msgid "Spotify connection: {error}"
@@ -1034,6 +1042,10 @@ msgstr ""
 #: src/app.rs:10067
 #, rust-format
 msgid "Cannot open this episode: {error}"
+msgstr ""
+
+#: src/app.rs:16005
+msgid "Spotify is rate limiting requests or having an outage; try again in a moment."
 msgstr ""
 
 #: src/app.rs:10121
@@ -2431,10 +2443,6 @@ msgstr ""
 
 #: src/ui/soloist.rs:843
 msgid "Version"
-msgstr ""
-
-#: src/ui/soloist.rs:854
-msgid "Spotify manages it. Soloist doesn't report the format it plays."
 msgstr ""
 
 #: src/ui/soloist.rs:859
@@ -4190,4 +4198,71 @@ msgstr ""
 
 #: src/ui/settings.rs
 msgid "A Christmas tree, lights and fir branches from 1 December to 15 January."
+
+#: src/ui/player_bar.rs:1169
+msgid "Format"
+msgstr ""
+
+#: src/ui/soloist.rs:1006
+msgid "lossless"
+msgstr ""
+
+#: src/ui/player_bar.rs:1177
+msgid "Bit depth"
+msgstr ""
+
+#: src/ui/player_bar.rs:1181
+msgid "Sample rate"
+msgstr ""
+
+#: src/ui/player_bar.rs:1187
+msgid "Bitrate"
+msgstr ""
+
+#: src/ui/player_bar.rs:1194
+msgid "Quality tier"
+msgstr ""
+
+#: src/ui/player_bar.rs:1201
+msgid "Decoded as"
+msgstr ""
+
+#: src/ui/player_bar.rs:1206
+msgid "Output"
+msgstr ""
+
+#: src/ui/player_bar.rs:1211
+msgid "On"
+msgstr ""
+
+#: src/ui/player_bar.rs:1216
+msgid "Normalization"
+msgstr ""
+
+#: src/ui/soloist.rs:854
+msgid "Soloist restarts to apply a change."
+msgstr ""
+
+#: src/ui/soloist.rs:861
+msgid "Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr ""
+
+#: src/ui/soloist.rs:1002
+msgid "Spotify's default"
+msgstr ""
+
+#: src/ui/soloist.rs:1003
+msgid "Normal"
+msgstr ""
+
+#: src/ui/soloist.rs:1004
+msgid "High"
+msgstr ""
+
+#: src/ui/soloist.rs:1005
+msgid "Very high"
+msgstr ""
+
+#: src/ui/soloist.rs:1006
+msgid "Lossless"
 msgstr ""

@@ -52,7 +52,7 @@ impl Http {
 
 impl Default for Http {
     fn default() -> Self {
-        Self::new(reqwest::Client::new())
+        Self::new(plain_client())
     }
 }
 
@@ -91,16 +91,13 @@ pub fn build_blocking(
 }
 
 fn client_builder(proxy: &ProxyConfig) -> Result<reqwest::ClientBuilder, String> {
-    apply_proxy(reqwest::Client::builder().user_agent(user_agent()), proxy)
+    apply_proxy(plain_builder().user_agent(user_agent()), proxy)
 }
 
 pub(crate) fn blocking_builder(
     proxy: &ProxyConfig,
 ) -> Result<reqwest::blocking::ClientBuilder, String> {
-    apply_blocking_proxy(
-        reqwest::blocking::Client::builder().user_agent(user_agent()),
-        proxy,
-    )
+    apply_blocking_proxy(plain_blocking_builder().user_agent(user_agent()), proxy)
 }
 
 fn apply_proxy(
@@ -135,6 +132,33 @@ fn apply_blocking_proxy(
     })
 }
 
+/// Makes ring the process's rustls provider, which reqwest needs before it
+/// builds a client: reqwest is built without a provider of its own (see
+/// Cargo.toml). A provider installed earlier stays.
+fn https_ready() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// reqwest's client builder, once ring is the TLS provider.
+pub(crate) fn plain_builder() -> reqwest::ClientBuilder {
+    https_ready();
+    reqwest::Client::builder()
+}
+
+/// reqwest's blocking client builder, once ring is the TLS provider.
+pub(crate) fn plain_blocking_builder() -> reqwest::blocking::ClientBuilder {
+    https_ready();
+    reqwest::blocking::Client::builder()
+}
+
+/// A client with reqwest's defaults, as `reqwest::Client::new` builds it,
+/// once ring is the TLS provider.
+pub(crate) fn plain_client() -> reqwest::Client {
+    plain_builder()
+        .build()
+        .expect("a client with reqwest's defaults builds")
+}
+
 fn user_agent() -> &'static str {
     concat!("Spotifast/", env!("CARGO_PKG_VERSION"))
 }
@@ -167,7 +191,7 @@ mod tests {
     fn replacing_the_client_is_visible_to_clones() {
         let http = Http::default();
         let clone = http.clone();
-        let replacement = reqwest::Client::builder()
+        let replacement = plain_builder()
             .user_agent("spotifast-test")
             .build()
             .unwrap();
@@ -175,7 +199,7 @@ mod tests {
         // Distinct Client values still share the pool after a replace; the
         // lock is what matters, and a second replace of a dummy client
         // must not panic.
-        clone.replace(reqwest::Client::new());
+        clone.replace(plain_client());
     }
 
     #[test]
