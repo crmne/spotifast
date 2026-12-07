@@ -5870,7 +5870,7 @@ async fn handle(
 
     // Spotify does not always flag a restricted device beforehand (a Sonos
     // another app is steering, say), and then refuses its player commands.
-    let retry = command_device(&request).map(|_| request.clone());
+    let mut retry = command_device(&request).map(|_| request.clone());
     let response = match request {
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
@@ -6269,6 +6269,9 @@ async fn handle(
             flag,
             repeat,
         } => {
+            // A Next or Previous goes in turn with skips to a Next up row,
+            // so it cannot reach the device between a skip's Nexts.
+            let _turn = connect.command_turn(action).await;
             let device = device_id.as_deref();
             let result = match action {
                 RemoteAction::Play => routed!(play(device, play.as_ref())),
@@ -6288,11 +6291,17 @@ async fn handle(
             // The Web API has no skip that names its song. One Next per
             // row, each sent once the one before it is answered, so they
             // reach the device in turn and the first refusal ends them.
+            let _turn = connect.queue_skip_turn().await;
             let device = device_id.as_deref();
             let mut result = Ok(());
-            for _ in 0..skips.max(1) {
+            for sent in 0..skips.max(1) {
                 result = routed!(next(device));
                 if result.is_err() {
+                    if sent > 0 {
+                        // The device has moved: Connect would start the
+                        // skip again from there and pass the row.
+                        retry = None;
+                    }
                     break;
                 }
             }

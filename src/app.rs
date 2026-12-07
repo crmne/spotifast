@@ -8387,6 +8387,25 @@ impl App {
             })
     }
 
+    /// Whether a fetched queue still plays the song a Next up click's skip
+    /// started from, or one it passed, while the device reports the chosen
+    /// song. Spotify's queue lags the song it reports, and such a queue
+    /// lists the rows the click took out again.
+    fn queue_shows_song_passed(&self, fetched: &Queue) -> bool {
+        let Some(path) = &self.queue_skip_passed else {
+            return false;
+        };
+        let reported = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.item.as_ref());
+        let playing = fetched.currently_playing.as_ref().map(PlayableItem::uri);
+        let passed = |uri: &str| uri != path.song && path.passed.iter().any(|song| song == uri);
+        path.at.elapsed() < QUEUE_SKIP_HOLD
+            && reported.is_some_and(|item| item.uri() == path.song)
+            && playing.is_some_and(passed)
+    }
+
     /// Whether a fetched queue predates the latest local change.
     fn queue_fetch_is_stale(&self, fetched: &Queue) -> bool {
         // While a Next up click's skip is on its way, Spotify's copy shows
@@ -8411,7 +8430,7 @@ impl App {
         {
             return true;
         }
-        if self.queue_shows_earlier_copy(fetched) {
+        if self.queue_shows_earlier_copy(fetched) || self.queue_shows_song_passed(fetched) {
             return true;
         }
         if self.queue_stale_retries >= QUEUE_STALE_RETRIES {
@@ -10733,8 +10752,11 @@ impl App {
                         }) {
                             self.intent_track = None;
                             if self.drop_queue_skip() {
-                                // A Next up click that went nowhere: its
-                                // spinner goes and its rows come back.
+                                // A Next up click that went nowhere, or
+                                // only partway: its spinner goes, a song
+                                // it got to is the one playing, and its
+                                // rows come back.
+                                self.on_now_playing_changed();
                                 self.refresh_queue(true);
                             }
                         }
@@ -23012,6 +23034,116 @@ mod tests {
         });
         assert_eq!(queue_uris(&app), shown);
         assert!(app.queue_recheck_at.is_some(), "it asks again");
+    }
+
+    /// A skip the device refuses partway leaves the song it got to as the
+    /// one playing, lyrics and all, though Spotify reported that song while
+    /// the skip held the screen. One refused before it moved changes
+    /// nothing.
+    #[test]
+    fn a_queue_skip_refused_partway_shows_the_song_it_got_to() {
+        let ctx = egui::Context::default();
+        for reached in ["spotify:track:a", "spotify:track:b"] {
+            let mut app = headless_app();
+            app.local_ready = false;
+            app.remote = Some(RemoteSnapshot {
+                state: sonos_playing("spotify:track:a"),
+                received_at: Instant::now(),
+            });
+            app.last_now_playing_uri = Some("spotify:track:a".into());
+            app.queue = loaded_queue(
+                "spotify:track:a",
+                &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+            );
+            app.apply(
+                Action::PlayFromRow {
+                    context: RowContext::Queue,
+                    uri: "spotify:track:d".into(),
+                    index: 2,
+                },
+                &ctx,
+            );
+            report_sonos_playing(&mut app, reached);
+            assert_eq!(
+                app.last_now_playing_uri.as_deref(),
+                Some("spotify:track:a"),
+                "a song on the way changes nothing yet"
+            );
+
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Next,
+                result: Err(crate::api::ApiError::RateLimited),
+            });
+            assert!(app.queue_skip.is_none());
+            assert_eq!(app.last_now_playing_uri.as_deref(), Some(reached));
+            app.refresh_frame_now();
+            assert_eq!(app.current_track_uri().as_deref(), Some(reached));
+        }
+    }
+
+    /// Spotify's queue lags the song it reports: once the device plays the
+    /// chosen song, a queue still listed from the song before the click
+    /// does not bring back the rows the click took out. One that caught up
+    /// counts.
+    #[test]
+    fn a_lagging_queue_read_after_a_queue_skip_lands_keeps_the_rows_taken_out() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.local_ready = false;
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing("spotify:track:a"),
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+        );
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: "spotify:track:c".into(),
+                index: 1,
+            },
+            &ctx,
+        );
+        let chosen = (
+            Some("spotify:track:c".to_string()),
+            vec!["spotify:track:d".to_string()],
+        );
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Ok(()),
+        });
+        report_sonos_playing(&mut app, "spotify:track:c");
+        assert!(app.queue_skip.is_none(), "it plays");
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                    queued_song("spotify:track:d"),
+                ],
+            }),
+        });
+        assert_eq!(queue_uris(&app), chosen, "Spotify's queue lags");
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:c")),
+                queue: vec![
+                    queued_song("spotify:track:d"),
+                    queued_song("spotify:track:e"),
+                ],
+            }),
+        });
+        let (_, next) = queue_uris(&app);
+        assert_eq!(next, vec!["spotify:track:d", "spotify:track:e"]);
     }
 
     /// A skip that never lands does not hold the screen for good: once its

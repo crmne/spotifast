@@ -463,6 +463,14 @@ struct RemoteQueue {
 impl RemoteQueue {
     /// Takes what a cluster push tells of the device that plays.
     fn show(&mut self, cluster: Cluster) {
+        if cluster.active_device_id != self.device {
+            // Another device plays: the rows a skip on the one before was
+            // counted on are not its rows.
+            self.target = None;
+            self.before = None;
+            self.planned = None;
+            self.planned_from = None;
+        }
         self.device = cluster.active_device_id;
         self.state = cluster.player_state.into_option();
         let playing = self.state.as_ref().and_then(playing_key);
@@ -2902,6 +2910,43 @@ mod tests {
         assert!(target.is_some(), "still on its way");
         retire_landed(&mut target, Some("u1"));
         assert!(target.is_none());
+    }
+
+    /// The row a skip on one device goes to means nothing on another: once
+    /// another device plays, a click counts from the top of its list, and a
+    /// late failure from the device before brings nothing back.
+    #[test]
+    fn a_skip_target_is_forgotten_when_another_device_plays() {
+        let listed = |device: &str, next: Vec<ProvidedTrack>| {
+            let mut pushed = cluster(device, "spotify:track:now", true, 30_000);
+            pushed.player_state.mut_or_insert_default().next_tracks = next;
+            pushed
+        };
+        let sonos = listed(
+            "sonos",
+            vec![
+                provided("spotify:track:a", "", "context"),
+                provided("spotify:track:c", "u2", "context"),
+            ],
+        );
+        let kitchen = listed(
+            "kitchen",
+            vec![
+                provided("spotify:track:b", "u1", "context"),
+                provided("spotify:track:a", "", "context"),
+                provided("spotify:track:b", "u3", "context"),
+            ],
+        );
+        let mut queue = RemoteQueue::default();
+        queue.show(sonos);
+        queue.note_next("sonos");
+        let first = queue.row("sonos", "spotify:track:c", 0);
+        assert_eq!(first.as_deref(), Some("u2"));
+
+        queue.show(kitchen);
+        queue.refused();
+        let other = queue.row("kitchen", "spotify:track:b", 0);
+        assert_eq!(other.as_deref(), Some("u1"), "not the copy after a");
     }
 
     /// A Next sent to another device moves the row a click right after it
