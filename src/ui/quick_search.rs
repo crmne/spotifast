@@ -17,7 +17,7 @@ const ROW_HEIGHT: f32 = 48.0;
 pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     let palette = app.palette;
     let locale = app.locale;
-    let field_id = egui::Id::new("quick-search");
+    let field_id = egui::Id::unique("quick-search");
     let chosen_id = field_id.with("chosen");
     let songs = songs(app);
 
@@ -130,6 +130,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             let art = app.backend.art();
             crate::autoscroll::show(
                 ui,
+                "quick-search-rows",
                 egui::ScrollArea::vertical()
                     .max_height(room.max(ROW_HEIGHT))
                     .auto_shrink([false, true]),
@@ -254,7 +255,7 @@ fn song_row(
     }
     let label = format!("{}, {}", track.name, track.artist_names());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, chosen, &label)
+        egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, chosen, &label)
     });
     response
 }
@@ -337,7 +338,7 @@ mod tests {
         assert_eq!(frame(&ctx, &mut app, vec![]), "[]");
         assert_eq!(frame(&ctx, &mut app, vec![]), "[]");
         assert!(
-            ctx.memory(|memory| memory.has_focus(egui::Id::new("quick-search"))),
+            ctx.memory(|memory| memory.has_focus(egui::Id::unique("quick-search"))),
             "the field has focus once the box is open"
         );
         // Up at the first song stays there; Down twice and Up once lands
