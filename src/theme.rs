@@ -331,6 +331,8 @@ pub fn install(ctx: &egui::Context) {
     fastframe_titlebar::install(ctx);
     // Colour emoji over every text egui draws (see `crate::emoji`).
     ctx.add_plugin(fastframe_emoji::EmojiPlugin::default());
+    // The song menu's one-key shortcuts, ahead of fastframe-ui's menu keys.
+    crate::ui::widgets::install_menu_keys(ctx);
 }
 
 /// Applies the palette to egui's own widgets so dialogs, menus, and text

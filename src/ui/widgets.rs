@@ -508,6 +508,71 @@ pub fn picker_separator(ui: &mut Ui, palette: &Palette) {
     );
 }
 
+/// The song menu's one-key shortcuts, as (key, with Alt).
+const MENU_KEYS: [(egui::Key, bool); 5] = [
+    (egui::Key::Q, false),
+    (egui::Key::L, false),
+    (egui::Key::R, false),
+    (egui::Key::A, false),
+    (egui::Key::A, true),
+];
+
+/// The pass a menu with one-key entries was last drawn in.
+fn menu_keys_open_id() -> egui::Id {
+    egui::Id::new("menu-keys-open")
+}
+
+/// The one-key shortcut pressed for the menu drawn this frame.
+fn menu_key_pressed_id() -> egui::Id {
+    egui::Id::new("menu-key-pressed")
+}
+
+/// Reads the song menu's keys before the open menu does: fastframe-ui's menu
+/// takes every typed letter for its own type-ahead, so Q and the others
+/// would never reach the entries.
+struct MenuKeys;
+
+impl egui::Plugin for MenuKeys {
+    fn debug_name(&self) -> &'static str {
+        "Spotifast menu keys"
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        ctx.data_mut(|data| data.remove::<(egui::Key, bool)>(menu_key_pressed_id()));
+        let drawn = ctx.data(|data| data.get_temp::<u64>(menu_keys_open_id()));
+        if drawn.is_none_or(|pass| pass + 2 < ctx.cumulative_pass_nr()) || ctx.text_edit_focused() {
+            return;
+        }
+        let pressed = input.events.iter().find_map(|event| match event {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } if !modifiers.command && !modifiers.ctrl => MENU_KEYS
+                .contains(&(*key, modifiers.alt))
+                .then_some((*key, modifiers.alt)),
+            _ => None,
+        });
+        if let Some(pressed) = pressed {
+            // The key and the letter it types go no further.
+            input.events.retain(|event| match event {
+                egui::Event::Key { key, .. } => *key != pressed.0,
+                egui::Event::Text(text) => text.chars().count() != 1,
+                _ => true,
+            });
+            ctx.data_mut(|data| data.insert_temp(menu_key_pressed_id(), pressed));
+        }
+    }
+}
+
+/// Starts reading the song menu's keys. Added before any menu is, so it
+/// sees the keys first.
+pub fn install_menu_keys(ctx: &egui::Context) {
+    ctx.add_plugin(MenuKeys);
+}
+
 /// A menu entry with a key of its own while the menu is open, shown at its
 /// right edge as in Spotify: Q for Add to queue, Alt+A for the artist. The
 /// key does the same as a click. It is left alone while a field is being
@@ -527,11 +592,14 @@ pub fn menu_item_key(
         item = item.icon(icon.image(palette.secondary, 16.0));
     }
     let mut clicked = ui.add(item).clicked() && enabled;
+    let ctx = ui.ui().ctx().clone();
+    ctx.data_mut(|data| data.insert_temp(menu_keys_open_id(), ctx.cumulative_pass_nr()));
     if enabled
         && !clicked
-        && !ui.ui().ctx().text_edit_focused()
-        && ui.ui().input_mut(|input| input.consume_shortcut(&shortcut))
+        && ctx.data(|data| data.get_temp::<(egui::Key, bool)>(menu_key_pressed_id()))
+            == Some((key, modifiers.alt))
     {
+        ctx.data_mut(|data| data.remove::<(egui::Key, bool)>(menu_key_pressed_id()));
         ui.close();
         clicked = true;
     }
