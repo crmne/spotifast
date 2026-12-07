@@ -776,6 +776,9 @@ pub struct App {
     pub lyrics_uri: Option<String>,
     /// Lyrics on either side of the playing song, including an outstanding read.
     adjacent_lyrics: Vec<(String, Loadable<Option<crate::lyrics::Lyrics>>)>,
+    /// Songs in `adjacent_lyrics` whose read began before Spotify's session
+    /// was ready and is still on its way: it counts only if it finds lyrics.
+    adjacent_unready: Vec<String>,
     /// The song after the playing one whose lyrics `adjacent_lyrics` reads
     /// ahead, until it plays or another song takes its place.
     adjacent_next: Option<String>,
@@ -1537,6 +1540,7 @@ impl App {
             softened_covers: Default::default(),
             lyrics_uri: None,
             adjacent_lyrics: Vec::new(),
+            adjacent_unready: Vec::new(),
             adjacent_next: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
@@ -3272,7 +3276,16 @@ impl App {
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
                 Event::Lyrics { uri, result } => {
-                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                    let missed = self.unready_read_missed(&uri, &result);
+                    if missed && self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        // Asked for again, now with Spotify's session.
+                        self.lyrics = Loadable::NotLoaded;
+                        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+                            self.request_lyrics();
+                        }
+                    } else if missed {
+                        self.adjacent_lyrics.retain(|(held, _)| *held != uri);
+                    } else if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
@@ -3800,9 +3813,19 @@ impl App {
                             }
                         }
                         // Lyrics read ahead without the session are asked
-                        // for again, unless they were found.
-                        self.adjacent_lyrics
-                            .retain(|(_, state)| matches!(state, Loadable::Loaded(Some(_))));
+                        // for again, unless they were found. A read still
+                        // on its way is not asked twice: it counts only if
+                        // it finds them.
+                        let unready = &mut self.adjacent_unready;
+                        unready.clear();
+                        self.adjacent_lyrics.retain(|(uri, state)| match state {
+                            Loadable::Loaded(Some(_)) => true,
+                            Loadable::Loading => {
+                                unready.push(uri.clone());
+                                true
+                            }
+                            _ => false,
+                        });
                     }
                 }
                 self.replay_queued_play();
@@ -4016,6 +4039,7 @@ impl App {
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.adjacent_lyrics.clear();
+        self.adjacent_unready.clear();
         self.adjacent_next = None;
         // Recent is the account's own history; the next account reads its
         // own, and a page still on its way is dropped.
@@ -4863,6 +4887,20 @@ impl App {
             self.adjacent_lyrics.remove(0);
         }
         self.adjacent_lyrics.push((uri, state));
+    }
+
+    /// Whether `result` answers a read begun before Spotify's session was
+    /// ready and found nothing, so the song asks again instead of keeping it.
+    fn unready_read_missed(
+        &mut self,
+        uri: &str,
+        result: &Result<Option<crate::lyrics::Lyrics>, String>,
+    ) -> bool {
+        let Some(at) = self.adjacent_unready.iter().position(|held| held == uri) else {
+            return false;
+        };
+        self.adjacent_unready.remove(at);
+        !matches!(result, Ok(Some(_)))
     }
 
     /// Starts reading ahead the lyrics of `uri`, the song after the playing
@@ -25950,6 +25988,7 @@ mod tests {
                 Loadable::Loaded(Some(crate::lyrics::Lyrics::default())),
             ),
             ("spotify:track:b".into(), Loadable::Loaded(None)),
+            ("spotify:track:c".into(), Loadable::Loading),
         ];
         let generation = app.friends_generation;
         app.handle_playback(LocalPlayback::Ready {
@@ -25961,6 +26000,22 @@ mod tests {
         assert!(app.friends_in_flight);
         assert!(app.friends.is_loading());
         assert!(matches!(app.lyrics, Loadable::NotLoaded));
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(
+            held,
+            ["spotify:track:a", "spotify:track:c"],
+            "found or on their way"
+        );
+        // The read on its way finds nothing: the song asks again, so no
+        // later read can be overtaken by it.
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:c".into(),
+            result: Ok(None),
+        }]);
         let held: Vec<&str> = app
             .adjacent_lyrics
             .iter()
