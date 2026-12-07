@@ -109,7 +109,10 @@ pub fn fall(ui: &egui::Ui, area: Rect) {
             painter.circle_filled(centre, radius, tint(1.0));
         }
     }
-    if ui.input(|input| input.focused) {
+    // Keeps moving in a window that is visible but not the active one, as
+    // the time-based motion would jump between the few frames drawn there;
+    // only a minimised window rests.
+    if !ui.input(|input| input.viewport().minimized.unwrap_or(false)) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(FRAME_MS));
     }

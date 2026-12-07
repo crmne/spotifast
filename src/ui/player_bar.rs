@@ -513,7 +513,10 @@ fn red_lights(ui: &egui::Ui, tree: Rect) {
             Color32::from_rgb(255, 150 + (level * 60.0) as u8, 130),
         );
     }
-    if ui.input(|input| input.focused) {
+    // Keeps moving in a window that is visible but not the active one, as
+    // the time-based motion would jump between the few frames drawn there;
+    // only a minimised window rests.
+    if !ui.input(|input| input.viewport().minimized.unwrap_or(false)) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(FRAME_MS));
     }
