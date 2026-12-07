@@ -1,10 +1,10 @@
-# Shared CLI: gem install native-packages --version 0.14.3
+# Shared CLI: gem install native-packages --version 0.16.1
 # The DEB, RPM and Arch packages also go into Plenty's signed apt, dnf and
 # pacman repositories at https://pkgs.plenty.is (apt, dnf and pacman below).
 ---
 schema: 1
 tool:
-  version: 0.14.3
+  version: 0.16.1
   nfpm: 2.47.0
 # Ubuntu 24.04 and Debian 13 use the ALSA t64 package name. Override ELF
 # inference as well as the explicit dependencies below.
