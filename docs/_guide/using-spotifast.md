@@ -239,7 +239,8 @@ Type, choose a song with `↑` and `↓`, and press `Enter` or click it to play 
 `Esc` or a click outside closes the box. It lists the first eight songs of the
 same search the top bar runs, so the query and results stay in the search
 field and in Recent searches. The song plays on its own, as one picked from the
-search results does.
+search results does. A Spotify link pasted there opens with `Enter`, as in the
+top bar.
 
 ## Opening a Spotify link
 

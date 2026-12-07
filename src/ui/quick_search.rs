@@ -46,16 +46,30 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
 
     // Taken before the field sees them: a single-line field gives up focus
     // on Enter.
-    let (down, up, enter) = ctx.input_mut(|input| {
-        (
-            input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-            input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-            input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-        )
-    });
+    // The arrows apply in the order they came, each kept within the rows.
     let last_row = songs.len().saturating_sub(1);
-    chosen = (chosen + down).saturating_sub(up).min(last_row);
-    let mut moved = down + up > 0;
+    let mut moved = false;
+    let enter = ctx.input_mut(|input| {
+        input.events.retain(|event| match event {
+            egui::Event::Key {
+                key: key @ (egui::Key::ArrowDown | egui::Key::ArrowUp),
+                modifiers,
+                pressed: true,
+                ..
+            } if modifiers.matches_logically(egui::Modifiers::NONE) => {
+                chosen = if *key == egui::Key::ArrowDown {
+                    (chosen + 1).min(last_row)
+                } else {
+                    chosen.saturating_sub(1)
+                };
+                moved = true;
+                false
+            }
+            _ => true,
+        });
+        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+    });
+    chosen = chosen.min(last_row);
 
     let mut play = None;
     let mut rows_drawn = false;
@@ -107,7 +121,9 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 chosen = 0;
                 moved = true;
             }
-            if app.search.query.trim().is_empty() {
+            // A pasted link is not searched for; Enter opens it instead.
+            let query = app.search.query.trim();
+            if query.is_empty() || crate::link::parse(query).is_some() {
                 return;
             }
             ui.add_space(8.0);
@@ -128,12 +144,17 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             // within it, keeping the chosen one in view.
             let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - 36.0;
             let art = app.backend.art();
+            let mut rows = egui::ScrollArea::vertical()
+                .max_height(room.max(ROW_HEIGHT))
+                .auto_shrink([false, true]);
+            // Reopened, the first song is chosen, so the rows start at the top.
+            if last.is_none() {
+                rows = rows.vertical_scroll_offset(0.0);
+            }
             crate::autoscroll::show(
                 ui,
                 "quick-search-rows",
-                egui::ScrollArea::vertical()
-                    .max_height(room.max(ROW_HEIGHT))
-                    .auto_shrink([false, true]),
+                rows,
                 egui::Vec2b::new(false, true),
                 |ui| {
                     for (index, track) in songs.iter().enumerate() {
@@ -154,6 +175,8 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     if enter && rows_drawn {
         play = play.or(Some(chosen));
     }
+    // Enter on a pasted link opens what it points at, as in the top bar.
+    let link = enter && crate::link::parse(app.search.query.trim()).is_some();
     ctx.data_mut(|data| data.insert_temp(chosen_id, (frame_nr, chosen)));
     app.dialog_rect = Some(response.response.rect);
     if let Some(track) = play.and_then(|index| songs.get(index)) {
@@ -163,6 +186,9 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             uris: vec![track.uri.clone()],
             index: 0,
         });
+        app.actions.push(Action::CloseDialog);
+    } else if link {
+        app.actions.push(Action::Search(app.search.query.clone()));
         app.actions.push(Action::CloseDialog);
     } else if response.should_close() {
         app.actions.push(Action::CloseDialog);
@@ -473,6 +499,85 @@ mod tests {
         assert!(
             rect.top() >= 0.0 && rect.bottom() <= height,
             "{rect:?} leaves a window {height} points tall"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn arrows_in_one_frame_apply_in_order() {
+        let ctx = egui::Context::default();
+        let mut app = app("order");
+        let second = songs(&app)[1].uri.clone();
+        frame(&ctx, &mut app, vec![]);
+        // Up at the first song stays there, then Down moves to the second.
+        let mut events = press(egui::Key::ArrowUp);
+        events.extend(press(egui::Key::ArrowDown));
+        frame(&ctx, &mut app, events);
+        assert!(
+            frame(&ctx, &mut app, press(egui::Key::Enter)).contains(&format!("{second:?}")),
+            "Enter plays the second song"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Whether the chosen row's outline is drawn within the rows' visible
+    /// area. A row out of view is not drawn at all.
+    fn chosen_row_in_view(ctx: &egui::Context, app: &mut App, height: f32) -> bool {
+        app.actions.clear();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, height))),
+                ..Default::default()
+            },
+            |ui| show(app, ui.ctx()),
+        );
+        output.textures_delta.clear();
+        output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Rect(rect)
+                if rect.stroke.width == 1.5
+                    && rect.rect.height() == ROW_HEIGHT
+                    && clipped.clip_rect.intersects(rect.rect))
+        })
+    }
+
+    #[test]
+    fn opening_again_scrolls_back_to_the_first_song() {
+        let ctx = egui::Context::default();
+        let mut app = app("reopen-scroll");
+        let height = 400.0;
+        for _ in 0..3 {
+            frame_height(&ctx, &mut app, vec![], height);
+        }
+        let rows = songs(&app).len();
+        for _ in 0..rows {
+            frame_height(&ctx, &mut app, press(egui::Key::ArrowDown), height);
+        }
+        for _ in 0..3 {
+            frame_height(&ctx, &mut app, vec![], height);
+        }
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+            output.textures_delta.clear();
+        }
+        // The first song is chosen again, and scrolled to where it shows.
+        for _ in 0..3 {
+            frame_height(&ctx, &mut app, vec![], height);
+        }
+        assert!(chosen_row_in_view(&ctx, &mut app, height));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn enter_on_a_pasted_link_opens_it() {
+        let ctx = egui::Context::default();
+        let mut app = app("link");
+        let link = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC";
+        frame(&ctx, &mut app, vec![egui::Event::Paste(link.into())]);
+        assert_eq!(app.search.query, link);
+        assert_eq!(
+            frame(&ctx, &mut app, press(egui::Key::Enter)),
+            format!("{:?}", [Action::Search(link.into()), Action::CloseDialog]),
+            "the link opens, not a song from the last search"
         );
         app.backend.shutdown();
     }
