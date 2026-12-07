@@ -518,6 +518,26 @@ msgstr "이 플레이리스트에서 표시하기"
 msgid "Hide in this playlist"
 msgstr "이 플레이리스트에서 숨기기"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "이 곡 숨기기"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "이 곡 표시하기"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "이 아티스트 재생 안 함"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "이 아티스트 다시 재생"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "추천에 표시되지 않음"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "곡 라디오로 이동"

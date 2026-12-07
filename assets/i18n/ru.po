@@ -528,6 +528,26 @@ msgstr "Показать в этом плейлисте"
 msgid "Hide in this playlist"
 msgstr "Скрыть в этом плейлисте"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "Скрыть эту песню"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "Показать эту песню"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "Скрыть из рекомендаций"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "Показывать в рекомендациях"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "Исполнитель скрыт из подборок"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "Перейти к радио трека"

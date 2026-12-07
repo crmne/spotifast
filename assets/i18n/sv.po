@@ -522,6 +522,26 @@ msgstr "Visa i den här spellistan"
 msgid "Hide in this playlist"
 msgstr "Dölj i den här spellistan"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "Dölj den här låten"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "Visa den här låten"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "Spela inte denna artist"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "Spela denna artist igen"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "Visas inte i rekommendationer"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "Gå till låtradio"

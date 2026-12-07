@@ -1,15 +1,13 @@
 //! The artist page.
 
-use std::sync::Arc;
-
 use crate::api::models::{Artist, PlayableItem, pick_image};
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
 use crate::model::{Action, DiscographyFilter, Loadable, Page, RowContext};
-use crate::theme::{self, Icon};
+use crate::theme::{self, Icon, Palette};
 use crate::util;
 
-use super::collection::{Hero, HeroArt, hero, hero_images};
+use super::collection::{Hero, HeroArt, hero_images, hero_with_note};
 use super::widgets::{self, TrackRow};
 
 /// Draws the artist page and keeps discography loading placeholders in place.
@@ -26,6 +24,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let locale = app.locale;
     match &page.artist {
         Loadable::Loaded(artist) => {
+            // The ban is a paint effect only: every control stays enabled,
+            // and the More button below restores full opacity for itself.
+            let banned = app.artist_page_dimmed(&artist.uri);
+            if banned {
+                ui.set_opacity(theme::banned_page_dim(&palette));
+            }
             artist_hero(app, ui, artist, preview.as_deref());
             artist_actions(app, ui, artist);
             // The same overview supplies both play counts and the upcoming release.
@@ -36,14 +40,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             ui.add_space(4.0);
             match &page.top_tracks {
                 Loadable::Loaded(tracks) if !tracks.is_empty() => {
-                    let uris: Arc<[String]> = tracks
+                    let hide_in = app.local_ready.then_some(artist.uri.as_str());
+                    // A hidden song keeps its number but leaves the played
+                    // list, and its row is greyed: the artist page is its
+                    // own hide context, so the ban is stored under its URI.
+                    let items: Vec<PlayableItem> = tracks
                         .iter()
-                        .map(|track| track.uri.clone())
-                        .collect::<Vec<_>>()
-                        .into();
-                    let context = RowContext::Uris(Arc::clone(&uris));
-                    let items: Vec<PlayableItem> =
-                        tracks.iter().cloned().map(PlayableItem::Track).collect();
+                        .map(|track| {
+                            let item = PlayableItem::Track(track.clone());
+                            match hide_in {
+                                Some(uri) => app.hidden_item(uri, &item),
+                                None => item,
+                            }
+                        })
+                        .collect();
+                    let mut uris: Vec<String> = Vec::with_capacity(items.len());
+                    let play_index: Vec<usize> = items
+                        .iter()
+                        .map(|item| {
+                            let at = uris.len();
+                            if !hide_in.is_some_and(|uri| app.hidden_in(uri, item.uri())) {
+                                uris.push(item.uri().to_string());
+                            }
+                            at
+                        })
+                        .collect();
+                    // A named context, not a loose list: starting a song
+                    // here leaves the artist as the playing context, so
+                    // hiding the playing song can skip it.
+                    let context = RowContext::View {
+                        uris: uris.into(),
+                        context_uri: artist.uri.clone(),
+                        editable_playlist: None,
+                    };
                     let limit = if page.show_all_top { items.len() } else { 5 };
                     let show_plays = app.has_play_counts(&artist.uri);
                     let render_top = |ui: &mut egui::Ui, app: &mut App| {
@@ -52,7 +81,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                 ui,
                                 app,
                                 TrackRow {
-                                    index,
+                                    index: play_index[index],
                                     number: Some(index + 1),
                                     item,
                                     context: &context,
@@ -69,6 +98,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     picked_songs: &[],
                                     picked_positions: &[],
                                     position: None,
+                                    hide_in,
                                 },
                             );
                         }
@@ -444,6 +474,8 @@ fn upcoming_release(
 
 fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Option<&Artist>) {
     let locale = app.locale;
+    let palette = app.palette;
+    let banned = app.artist_page_dimmed(&artist.uri);
     let byline = artist_byline(locale, artist, app.play_counts.get(&artist.uri).copied());
     let images = hero_images(
         &artist.images,
@@ -451,7 +483,17 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
         false,
         HeroArt::of(app),
     );
-    hero(
+    // The status pill is chrome: the dimmed page leaves it at full
+    // opacity, right under the description or the monthly listeners.
+    let mut note = |ui: &mut egui::Ui| {
+        ui.scope(|ui| {
+            ui.set_opacity(1.0);
+            banned_badge(&palette, locale, ui);
+        });
+    };
+    let note: Option<&mut dyn FnMut(&mut egui::Ui)> =
+        banned.then_some(&mut note as &mut dyn FnMut(&mut egui::Ui));
+    hero_with_note(
         app,
         ui,
         Hero {
@@ -465,6 +507,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
             avatar: None,
             round: true,
         },
+        note,
     );
 }
 
@@ -563,19 +606,62 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         {
             app.actions.push(Action::ToggleSaved(artist.uri.clone()));
         }
-        let more = theme::icon_button(
-            ui,
-            Icon::Ellipsis,
-            26.0,
-            palette.secondary,
-            palette.text,
-            &gettext(locale, "More"),
-        );
+        let more = ui
+            .scope(|ui| {
+                // The one path out of the banned state stays fully bright,
+                // whatever the page around it is painted at.
+                ui.set_opacity(1.0);
+                theme::icon_button(
+                    ui,
+                    Icon::Ellipsis,
+                    26.0,
+                    palette.secondary,
+                    palette.text,
+                    &gettext(locale, "More"),
+                )
+            })
+            .inner;
         fastframe_ui::Menu::new().show(&more, |ui| {
             widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None)
         });
     });
     ui.add_space(20.0);
+}
+
+/// The banned-artist status pill: chrome, not a control. Built to the
+/// soft chip's metrics, never clickable, always drawn at full opacity.
+fn banned_badge(palette: &Palette, locale: crate::i18n::Locale, ui: &mut egui::Ui) {
+    let text = gettext(locale, "Artist hidden from mixes");
+    let font = theme::medium(13.0);
+    let galley = crate::bidi::layout(
+        ui.painter(),
+        &text,
+        font,
+        palette.secondary,
+        (ui.available_width() - 24.0 - 21.0).max(80.0),
+        1,
+        Some(crate::bidi::ELLIPSIS),
+    );
+    let size = egui::vec2(galley.size().x + 21.0 + 24.0, galley.size().y + 14.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, palette.surface);
+    Icon::EyeOff.image(palette.secondary, 15.0).paint_at(
+        ui,
+        egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 12.0 + 7.5, rect.center().y),
+            egui::Vec2::splat(15.0),
+        ),
+    );
+    ui.painter().galley(
+        egui::pos2(
+            rect.left() + 12.0 + 21.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        palette.secondary,
+    );
 }
 
 #[cfg(test)]
@@ -601,5 +687,39 @@ mod tests {
             ["8,123,456 monthly listeners", "1,200 followers", "indie"]
         );
         assert_eq!(texts(None), ["1,200 followers", "indie"]);
+    }
+
+    /// The badge is a labelled widget: its accessible name is the whole
+    /// message, so an icon-only regression cannot slip in.
+    #[test]
+    fn the_banned_badge_carries_the_whole_message_as_its_name() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        let palette = Palette::dark();
+        let locale = Locale::English;
+        let expected: String = gettext(locale, "Artist hidden from mixes").into();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            banned_badge(&palette, locale, ui);
+        });
+        output.textures_delta.clear();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .expect("the badge registers a widget");
+        let found = tree
+            .nodes
+            .iter()
+            .map(|(_, node)| format!("{:?} {:?}", node.role(), node.label()))
+            .collect::<Vec<_>>();
+        eprintln!("BADGE TREE: {found:?}");
+        // egui maps Role::Label to accesskit Role::Label and stores
+        // its text in value(), not label() (response.rs:976-981).
+        assert!(
+            tree.nodes.iter().any(|(_, node)| {
+                node.value() == Some(expected.as_str()) || node.label() == Some(expected.as_str())
+            }),
+            "the badge must announce its text, not just draw its icon"
+        );
     }
 }

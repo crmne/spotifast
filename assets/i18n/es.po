@@ -524,6 +524,26 @@ msgstr "Mostrar en esta playlist"
 msgid "Hide in this playlist"
 msgstr "Ocultar en esta playlist"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "Ocultar esta canción"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "Mostrar esta canción"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "No reproducir a este artista"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "Volver a reproducir a este artista"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "No aparece en recomendaciones"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "Ir a la radio de la canción"

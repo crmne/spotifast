@@ -510,7 +510,17 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             app.actions.push(Action::SettingsChanged);
         }
     }
-    let heart_width = if now.is_episode { 0.0 } else { 42.0 };
+    let hide_ctx = app.hide_in_playing_context();
+    // The X takes 30 px out of the heart's reserved zone. The text keeps
+    // 15 px to the X's glyph, while the X and the heart sit 30 px apart:
+    // the outer gap is always wider than the gap inside the pair.
+    let hide_w = if hide_ctx.is_some() && !now.is_episode && !now.uri.starts_with("spotify:local:")
+    {
+        30.0
+    } else {
+        0.0
+    };
+    let heart_width = if now.is_episode { 0.0 } else { 42.0 + hide_w };
     let text_left = cover_rect.right() + 12.0;
     let text_width = (region.right() - text_left - heart_width).max(40.0);
     let displayed_text_width: f32 = {
@@ -604,6 +614,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
 
     if !now.is_episode {
         let saved = app.is_saved(&now.uri).unwrap_or(false);
+        let hidden_here = hide_ctx
+            .as_ref()
+            .is_some_and(|playlist| app.hidden_in(playlist, &now.uri));
         // A liked heart stays green under the pointer, like shuffle.
         let (icon, color, hover, tooltip) = if saved {
             (
@@ -620,9 +633,52 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 gettext(app.locale, "Save to Liked Songs"),
             )
         };
-        // Sit the heart just past the actual text, not at the region's far
-        // edge, so it stays visually attached to the title.
-        let heart_x = (text_left + displayed_text_width + 21.0).min(region.right() - 21.0);
+        // The X sits 27 px after the text (a 15 px glyph gap), the heart
+        // 30 px after the X: closer to each other than to the title.
+        let heart_x = if hide_w > 0.0 {
+            (text_left + displayed_text_width + 27.0 + 30.0).min(region.right() - 21.0)
+        } else {
+            (text_left + displayed_text_width + 21.0).min(region.right() - 21.0)
+        };
+        // The hide control registers before the heart so Tab reaches it
+        // first; one click writes the ban, with no popup of its own.
+        if let Some(hide_uri) = hide_ctx.filter(|_| hide_w > 0.0) {
+            let hidden = app.hidden_in(&hide_uri, &now.uri);
+            let (icon, color, tooltip) = if hidden {
+                (
+                    Icon::CircleMinus,
+                    palette.danger,
+                    gettext(app.locale, "Show in this playlist"),
+                )
+            } else {
+                (
+                    Icon::XHide,
+                    palette.secondary,
+                    gettext(app.locale, "Hide in this playlist"),
+                )
+            };
+            let mut hide_ui = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(Rect::from_center_size(
+                        pos2(heart_x - 30.0, cy),
+                        Vec2::splat(30.0),
+                    ))
+                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+            );
+            if theme::icon_button(&mut hide_ui, icon, 17.0, color, palette.text, &tooltip).clicked()
+            {
+                app.actions.push(Action::SetHiddenInPlaylist {
+                    playlist_uri: hide_uri,
+                    track_uri: now.uri.clone(),
+                    hidden: !hidden,
+                });
+            }
+        }
+        // A hidden song shows its circle-minus instead of a heart: the two
+        // are never lit together.
+        if hidden_here {
+            return;
+        }
         let heart_rect = Rect::from_center_size(pos2(heart_x, cy), Vec2::splat(30.0));
         let mut heart_ui = ui.new_child(
             UiBuilder::new()

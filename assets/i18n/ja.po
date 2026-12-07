@@ -518,6 +518,26 @@ msgstr "このプレイリストで表示する"
 msgid "Hide in this playlist"
 msgstr "このプレイリストで非表示にする"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "この曲を非表示にする"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "この曲を表示する"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "このアーティストを再生しない"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "このアーティストを再度再生"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "おすすめに表示されません"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "曲のラジオへ移動"

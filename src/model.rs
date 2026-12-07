@@ -1329,6 +1329,8 @@ pub enum Action {
         track_uri: String,
         hidden: bool,
     },
+    /// Ban an artist, or let them play again ("Don't play this artist").
+    ToggleArtistBanned(String),
     RefreshQueue,
     CopyLink(String),
     /// Copy plain text, such as a song title or its artists.

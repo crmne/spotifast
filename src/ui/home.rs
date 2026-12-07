@@ -880,6 +880,7 @@ fn track_list(
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
     }
@@ -959,6 +960,7 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
     }

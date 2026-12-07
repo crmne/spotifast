@@ -113,6 +113,14 @@ const ASSUMED_CONTEXT_HOLD: Duration = Duration::from_secs(8);
 /// has not caught up yet. Spotify can take a moment to report a command it
 /// has already carried out.
 const PLAYBACK_HOLD: Duration = Duration::from_secs(6);
+/// Delay before reading the banned artists again after a failed read, and
+/// how many times that read is retried before waiting for a new session.
+const BANNED_ARTISTS_RETRY: Duration = Duration::from_secs(20);
+const BANNED_ARTISTS_RETRIES: u8 = 3;
+/// Delay before reading the hidden songs again after a failed read, and
+/// how many times that read is retried before waiting for a new session.
+const HIDDEN_SONGS_RETRY: Duration = Duration::from_secs(20);
+const HIDDEN_SONGS_RETRIES: u8 = 3;
 /// Delay before checking playback again after a command.
 const REMOTE_RECHECK: Duration = Duration::from_millis(1200);
 /// Least time between polls that Spotify's pushes ask for. Turning another
@@ -255,6 +263,29 @@ enum TrackConfirmation {
 struct QueueShufflePending {
     current_uri: Option<String>,
     context_uris: Vec<String>,
+    at: Instant,
+}
+
+/// What the newest queue read was taken under, kept with its sequence so a
+/// late answer is labeled with the context it was read for, not the one on
+/// show when it lands.
+#[derive(Clone, Debug)]
+struct QueueRead {
+    seq: u64,
+    /// The playback context shown when the read was sent, when one was
+    /// settled enough to name.
+    context: Option<String>,
+    /// The engine's track occurrence when the read was sent: an answer that
+    /// arrives after the engine moved on may describe the previous context.
+    track_sequence: u64,
+}
+
+/// Hidden context rows taken out of Next up and how many copies of each URI
+/// remain after the removal, scoped to the playing context.
+#[derive(Clone, Debug)]
+struct QueueHiddenPending {
+    context_uri: String,
+    remaining: std::collections::HashMap<String, usize>,
     at: Instant,
 }
 
@@ -635,6 +666,13 @@ pub struct App {
     queue_fetched_at: Option<Instant>,
     /// Latest queue request sequence. Older responses are discarded.
     queue_seq: u64,
+    /// The playback context the loaded queue belongs to, when known. Two
+    /// contexts can name the same song as current, so the song alone cannot
+    /// tell whose queue is on show (see `remove_upcoming`).
+    queue_context: Option<String>,
+    /// The context the newest queue read was sent for, kept with its
+    /// sequence until the answer lands.
+    queue_read: Option<QueueRead>,
     /// When to retry after a stale queue response.
     queue_recheck_at: Option<Instant>,
     queue_stale_retries: u8,
@@ -648,6 +686,9 @@ pub struct App {
     /// Songs taken out of Playing next one by one, and when, used to
     /// reject a fetch that still has one right after the queued rows.
     queue_removed: Option<(std::collections::HashSet<String>, Instant)>,
+    /// Hidden songs taken out of the context's upcoming rows, and when,
+    /// used to reject a fetch that still names one in that context.
+    queue_hidden_removed: Option<QueueHiddenPending>,
     /// What the window's title bar says, as last set.
     window_title: String,
 
@@ -689,6 +730,60 @@ pub struct App {
     pub hidden_songs_revision: u64,
     hidden_songs_generation: u64,
     hidden_songs_requested: bool,
+    /// A hidden songs read was sent and has not succeeded.
+    hidden_songs_owed: bool,
+    /// When the failed hidden songs read is tried again.
+    hidden_songs_retry_at: Option<Instant>,
+    /// How many times the failed hidden songs read was retried.
+    hidden_songs_retries: u8,
+    /// What Spotify last answered about each hidden song, by playlist and
+    /// track, which a refusal restores.
+    hidden_confirmed: HashSet<(String, String)>,
+    /// The newest choice for each hidden song, held while a write is on the
+    /// wire so it goes once the reply arrives.
+    hidden_desired: HashMap<(String, String), bool>,
+    /// Every hide write Spotify acknowledged, by song, with the
+    /// acknowledgement number it carries: a read sent before it cannot
+    /// undo it.
+    hidden_acks: HashMap<(String, String), (u64, bool)>,
+    hidden_ack_seq: u64,
+    /// The acknowledgement number when the hidden songs read was sent.
+    hidden_songs_read_ack: u64,
+    /// Hidden song writes on the wire, by song: one per song at a time, so a
+    /// reply is never older than the choice it answers.
+    hidden_writes: HashSet<(String, String)>,
+    /// Artists the account asked not to play, as artist URIs, as Spotify's
+    /// apps keep them in the "Don't play this artist" set.
+    pub banned_artists: HashSet<String>,
+    banned_artists_generation: u64,
+    banned_artists_requested: bool,
+    /// Whether a session read has answered, so a banned artist is never
+    /// shown as unbanned on a guess.
+    banned_artists_known: bool,
+    /// A ban read was sent and has not answered: the snapshot may be old, so
+    /// the network's return asks again even when one is known.
+    banned_artists_owed: bool,
+    /// The newest ban write sent for each artist. One write per artist is on
+    /// the wire at a time, so a reply is never older than the choice it
+    /// answers.
+    artist_ban_writes: HashMap<String, u64>,
+    artist_ban_write_seq: u64,
+    /// Every ban write Spotify acknowledged, by artist, with the
+    /// acknowledgement number it carries: a read sent before it cannot
+    /// undo it.
+    artist_ban_acks: HashMap<String, (u64, bool)>,
+    artist_ban_ack_seq: u64,
+    /// The acknowledgement number when the ban read was sent.
+    banned_artists_read_ack: u64,
+    /// What the user last chose for each artist, held while a write is on
+    /// the wire so the choice is sent once the reply arrives.
+    artist_ban_desired: HashMap<String, bool>,
+    /// The ban state Spotify last answered with, which a refusal restores.
+    artist_ban_confirmed: HashSet<String>,
+    /// When to read the banned artists again after a failed read, and how
+    /// many retries that read has already had.
+    banned_artists_retry_at: Option<Instant>,
+    banned_artists_retries: u8,
     pub track_cache: HashMap<String, Track>,
     track_requests: HashSet<String>,
     /// Album URIs already resolved or attempted through librespot this session.
@@ -798,6 +893,10 @@ pub struct App {
     /// asks Spotify to follow when it ends with nothing after it (see
     /// `autoplay_list`).
     local_list: Option<Vec<String>>,
+    /// The song that really ends `local_list`'s playback order, when the
+    /// loaded queue knows it: shuffle can end the list on another song than
+    /// the stored order names (see `autoplay_seed_tail`).
+    local_list_tail: Option<String>,
     /// Activated receiver waiting to appear in Spotify's device list.
     pending_transfer_to: Option<(String, Instant)>,
     /// When to take a confirming look at remote playback after a command.
@@ -873,6 +972,20 @@ pub struct App {
     intent_track: Option<TrackIntent>,
     /// The row the current song was started from, while it still plays.
     played_row: Option<PlayedRow>,
+    /// The URI of the current occurrence when it started from the manual
+    /// queue: hiding that song in the context playback reports must not skip
+    /// it. Any other occurrence leaves it empty.
+    manual_occurrence: Option<String>,
+    /// The manual origin a Next press replaced with its prediction. It
+    /// survives a refused Next, so hiding the song that still plays does not
+    /// skip it; a confirmed advance or another occurrence clears it.
+    manual_origin_before_next: Option<String>,
+    /// The manual queue rows Next presses consumed, oldest first, not yet
+    /// settled by their reply. A refused remote Next puts them back; a
+    /// confirmed advance settles the oldest record for the song that
+    /// started. The local engine's Next has no reply, so only the remote
+    /// refusal can restore them.
+    manual_row_before_next: Vec<(usize, String)>,
     /// The songs found in the local files folder, as the `spotify:local:`
     /// URIs a playlist lists them by; `None` until the folder is read.
     pub local_files: Option<(
@@ -1448,12 +1561,15 @@ impl App {
             },
             queue_fetched_at: None,
             queue_seq: 0,
+            queue_context: None,
+            queue_read: None,
             queue_recheck_at: None,
             queue_stale_retries: 0,
             queue_cleared: None,
             queue_shuffle_pending: None,
             queue_reorder_pending: None,
             queue_removed: None,
+            queue_hidden_removed: None,
             window_title: String::new(),
             library: Library::default(),
             liked_songs: crate::liked::LikedSongs::default(),
@@ -1483,6 +1599,29 @@ impl App {
             hidden_songs_revision: 0,
             hidden_songs_generation: 0,
             hidden_songs_requested: false,
+            hidden_songs_owed: false,
+            hidden_songs_retry_at: None,
+            hidden_songs_retries: 0,
+            hidden_confirmed: HashSet::new(),
+            hidden_desired: HashMap::new(),
+            hidden_acks: HashMap::new(),
+            hidden_ack_seq: 0,
+            hidden_songs_read_ack: 0,
+            hidden_writes: HashSet::new(),
+            banned_artists: HashSet::new(),
+            banned_artists_generation: 0,
+            banned_artists_requested: false,
+            banned_artists_known: false,
+            banned_artists_owed: false,
+            artist_ban_writes: HashMap::new(),
+            artist_ban_write_seq: 0,
+            artist_ban_acks: HashMap::new(),
+            artist_ban_ack_seq: 0,
+            banned_artists_read_ack: 0,
+            artist_ban_desired: HashMap::new(),
+            artist_ban_confirmed: HashSet::new(),
+            banned_artists_retry_at: None,
+            banned_artists_retries: 0,
             track_cache: HashMap::new(),
             track_requests: HashSet::new(),
             album_types_requested: HashSet::new(),
@@ -1541,6 +1680,7 @@ impl App {
             queued_play: None,
             liked_play_wait: None,
             local_list: None,
+            local_list_tail: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
             remote_pushed_at: None,
@@ -1582,6 +1722,9 @@ impl App {
             optimistic_playing: None,
             intent_track: None,
             played_row: None,
+            manual_occurrence: None,
+            manual_origin_before_next: None,
+            manual_row_before_next: Vec::new(),
             local_files: None,
             shuffle_wanted: session.shuffle_on,
             repeat_wanted: RepeatMode::from_api(&session.repeat),
@@ -2213,7 +2356,10 @@ impl App {
             let contradicted = self.remote.as_ref().is_some_and(|snapshot| {
                 snapshot.received_at > assumed.at
                     && snapshot.state.context.as_ref().is_some_and(|context| {
-                        crate::link::canonical_context_uri(&context.uri) != assumed.uri
+                        // An opaque context names nothing: it cannot
+                        // contradict the context we started playback from.
+                        !context.uri.starts_with("spotify:webapi:")
+                            && crate::link::canonical_context_uri(&context.uri) != assumed.uri
                     })
             });
             if held || self.remote_lags_local() || (!contradicted && self.believed_playing()) {
@@ -2890,6 +3036,50 @@ impl App {
                     .get()
                     .and_then(|playlists| playlists.iter().find(|playlist| playlist.id == id))
             })
+    }
+
+    /// Every copy of playlist `id` the library, search or a Home shelf
+    /// holds, in lookup order.
+    fn known_playlists<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Playlist> + 'a {
+        let library = self.library.playlists.get().into_iter().flatten();
+        let search = self
+            .search
+            .results
+            .get()
+            .and_then(|results| results.playlists.as_ref())
+            .into_iter()
+            .flat_map(|playlists| playlists.items.iter());
+        let made_for_you = self.home.made_for_you.get().into_iter().flatten();
+        let top_mixes = self.home.top_mixes.get().into_iter().flatten();
+        library
+            .chain(search)
+            .chain(made_for_you)
+            .chain(top_mixes)
+            .filter(move |playlist| playlist.id == id)
+    }
+
+    /// Whether a known copy of playlist `id` says Spotify owns it. The
+    /// open page's header is the strongest source; a sparse copy with no
+    /// owner never outvotes one that names it, and an explicit other
+    /// owner keeps the hide away.
+    fn known_playlist_is_spotify(&self, id: &str) -> bool {
+        if let Some(playlist) = self
+            .playlist_pages
+            .get(id)
+            .and_then(|page| page.playlist.get())
+            .filter(|playlist| playlist.owner.id.is_some())
+        {
+            return playlist.owner.id.as_deref() == Some("spotify");
+        }
+        let mut spotify = false;
+        for playlist in self.known_playlists(id) {
+            match playlist.owner.id.as_deref() {
+                Some("spotify") => spotify = true,
+                Some(_) => return false,
+                None => {}
+            }
+        }
+        spotify
     }
 
     pub fn known_album(&self, id: &str) -> Option<&Album> {
@@ -3759,7 +3949,28 @@ impl App {
                     if self.home.requested {
                         self.load_new_releases();
                     }
+                    // The debt is recorded first, so an offline read still
+                    // owes it when the network returns; a new session gets a
+                    // fresh budget, like the bans. The read from the old
+                    // session may never have answered: a reconnect starts a
+                    // fresh one, and an answer from the replaced engine no
+                    // longer matches.
+                    self.hidden_songs_generation = self.hidden_songs_generation.wrapping_add(1);
+                    self.hidden_songs_requested = false;
+                    self.hidden_songs_retry_at = None;
+                    self.hidden_songs_owed = true;
+                    self.hidden_songs_retries = 0;
                     self.load_hidden_songs();
+                    self.banned_artists_retries = 0;
+                    // The read from the old session may never have
+                    // answered: a reconnect starts a fresh one, and an
+                    // answer from the replaced engine no longer matches.
+                    // The debt is recorded first, so an offline reconnect
+                    // still owes it when the network returns.
+                    self.banned_artists_requested = false;
+                    self.banned_artists_generation += 1;
+                    self.banned_artists_owed = true;
+                    self.load_banned_artists();
                     if self.settings.soloist_enabled {
                         // Reads made before this separate approval could not
                         // use Spotify's session. Retry visible missing data.
@@ -3841,6 +4052,33 @@ impl App {
         }
         if self.playlists_unsettled() {
             self.load_playlists();
+        }
+        // An outage may have spent the ban retries or left the read
+        // unanswered. A read already on its way gets its budget back, so its
+        // failure still schedules the retry; with none in flight, an unknown
+        // state or an owed refresh asks again.
+        if self.banned_artists_requested {
+            self.banned_artists_retries = 0;
+            self.banned_artists_retry_at = None;
+        } else if !self.banned_artists_known || self.banned_artists_owed {
+            self.banned_artists_retries = 0;
+            self.banned_artists_retry_at = None;
+            self.load_banned_artists();
+        }
+        // The hidden songs read follows the same rule: one already on its
+        // way gets its budget back, and one that failed is asked again.
+        if self.hidden_songs_requested {
+            self.hidden_songs_retries = 0;
+            self.hidden_songs_retry_at = None;
+        } else if self.hidden_songs_owed {
+            self.hidden_songs_retries = 0;
+            self.hidden_songs_retry_at = None;
+            self.load_hidden_songs();
+        }
+        // A pending replacement read was lost to the outage: the queue
+        // surfaces refuse to fetch while it stays loading, so read it now.
+        if self.queue.is_loading() && self.queue_recheck_at.is_none() {
+            self.refresh_queue(true);
         }
         let page = self.page().clone();
         match page {
@@ -3993,6 +4231,9 @@ impl App {
         self.settled_remote_volume = None;
         self.local_transfer_sequence = None;
         self.queue_start_pending = None;
+        self.manual_occurrence = None;
+        self.manual_origin_before_next = None;
+        self.manual_row_before_next.clear();
         self.pending_album_queues.clear();
         self.pending_queue_batches.clear();
         self.last_album_queue = None;
@@ -4040,7 +4281,30 @@ impl App {
         self.album_pages.clear();
         self.hidden_songs.clear();
         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
+        // A read still on its way belongs to the old account: its answer
+        // must not land in the new one.
+        self.hidden_songs_generation = self.hidden_songs_generation.wrapping_add(1);
         self.hidden_songs_requested = false;
+        self.hidden_songs_owed = false;
+        self.hidden_songs_retry_at = None;
+        self.hidden_songs_retries = 0;
+        self.hidden_confirmed.clear();
+        self.hidden_desired.clear();
+        self.hidden_acks.clear();
+        self.hidden_writes.clear();
+        self.banned_artists.clear();
+        self.banned_artists_requested = false;
+        self.banned_artists_known = false;
+        self.banned_artists_owed = false;
+        // A read still on its way belongs to the old account: its answer
+        // must not land in the new one.
+        self.banned_artists_generation = self.banned_artists_generation.wrapping_add(1);
+        self.artist_ban_writes.clear();
+        self.artist_ban_acks.clear();
+        self.artist_ban_desired.clear();
+        self.artist_ban_confirmed.clear();
+        self.banned_artists_retry_at = None;
+        self.banned_artists_retries = 0;
         self.prerelease_request = None;
         self.artist_pages.clear();
         self.artist_prereleases.clear();
@@ -4066,6 +4330,9 @@ impl App {
         self.queue_shuffle_pending = None;
         self.queue_reorder_pending = None;
         self.queue_removed = None;
+        self.queue_hidden_removed = None;
+        self.queue_context = None;
+        self.queue_read = None;
         self.devices.clear();
         self.control_devices_stale = true;
         self.devices_fetched_at = None;
@@ -4218,13 +4485,14 @@ impl App {
             }
         }
         if let Some(seed) = autoplay_seed(
-            self.local_list.as_deref(),
+            self.autoplay_seed_tail(),
             self.settings.autoplay,
             &self.local,
             &state,
         ) {
             log::info!("the list ended; playing what Spotify follows {seed} with");
             self.local_list = None;
+            self.local_list_tail = None;
             self.backend.player(PlayerCommand::Load(LoadSpec {
                 context_uri: Some(seed),
                 play: true,
@@ -4235,6 +4503,11 @@ impl App {
         // Another device may have taken over while the last poll still
         // names this one.
         if self.local.is_active() && !state.is_active() {
+            self.queue_hidden_removed = None;
+            self.queue_context = None;
+            self.manual_occurrence = None;
+            self.manual_origin_before_next = None;
+            self.manual_row_before_next.clear();
             self.poll_remote_soon();
         }
         self.local = state;
@@ -4587,6 +4860,9 @@ impl App {
         // Queue consumption and saved session state follow confirmed playback,
         // not the song shown optimistically while a command is still pending.
         let Some(now) = self.now_playing_live() else {
+            self.manual_occurrence = None;
+            self.manual_origin_before_next = None;
+            self.manual_row_before_next.clear();
             return;
         };
         // A context no longer holding the resumed song, as a playlist does
@@ -4608,6 +4884,19 @@ impl App {
         if same_uri && !new_occurrence {
             return;
         }
+        // Playback confirmed an advance or another occurrence: a manual
+        // origin saved for a refused Next no longer names what plays.
+        self.manual_origin_before_next = None;
+        // One confirmed advance settles exactly one press: drop the oldest
+        // record for the song that started, and keep the others for their
+        // own replies.
+        if let Some(at) = self
+            .manual_row_before_next
+            .iter()
+            .position(|row| row.1 == now.uri)
+        {
+            self.manual_row_before_next.remove(at);
+        }
         // A new track is a new resume point.
         self.session_dirty = true;
         let queue_already_updated =
@@ -4618,6 +4907,16 @@ impl App {
             let queued = std::mem::take(&mut self.resume_queue);
             self.session_dirty = true;
             if now.local && self.resume_track.as_deref() == Some(now.uri.as_str()) {
+                // The restored rows change how a fetched queue is read:
+                // a read asked for before them no longer matches.
+                self.queue_seq += 1;
+                // That read was the one leaving the panel loading, and
+                // nothing else asks again: a restored local file sends no
+                // QueueAdded reply, and the queue surfaces refuse while it
+                // is loading. Schedule the replacement the pump sends.
+                if self.queue.is_loading() {
+                    self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                }
                 for uri in queued {
                     self.manual_queue.push(uri.clone());
                     // Spotify's queue refuses local files; the engine
@@ -4638,7 +4937,9 @@ impl App {
         // without consuming that queued copy. Explicit skips have already
         // consumed their rows; only an unrequested advance consumes one here.
         if !queue_already_updated && !repeating {
-            self.consume_manual_queue_head(&now.uri);
+            self.manual_occurrence = self
+                .consume_manual_queue_head(&now.uri)
+                .map(|_| now.uri.clone());
         }
         if !queue_already_updated
             && !repeating
@@ -4840,6 +5141,25 @@ impl App {
             ctx.request_repaint_after(wait);
         }
         let now = Instant::now();
+        if let Some(at) = self.banned_artists_retry_at {
+            if !self.network_reachable {
+                // Hold the retry: a request made offline would only spend it.
+            } else if now >= at {
+                self.load_banned_artists();
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
+        if let Some(at) = self.hidden_songs_retry_at {
+            if !self.network_reachable {
+                // Hold the retry: a request made offline would only spend it.
+            } else if now >= at {
+                self.hidden_songs_retry_at = None;
+                self.load_hidden_songs();
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
         if self.winamp_level_reassert > 0 {
             self.winamp_level_reassert -= 1;
             self.push_winamp_level(ctx);
@@ -4997,8 +5317,11 @@ impl App {
             }
             if let Some(due) = self.queue_recheck_at {
                 if Instant::now() >= due {
-                    self.queue_recheck_at = None;
-                    self.refresh_queue(true);
+                    // Keep the deadline while no request can be sent: the
+                    // network's return sends the read instead of losing it.
+                    if self.refresh_queue(true) {
+                        self.queue_recheck_at = None;
+                    }
                 } else {
                     ctx.request_repaint_after(
                         (due - Instant::now()).max(Duration::from_millis(50)),
@@ -7137,34 +7460,156 @@ impl App {
         });
     }
 
-    /// Reads the songs hidden in Spotify's playlists, once per playback
+    /// Reads the artists the account asked not to play, once per playback
     /// session.
+    fn load_banned_artists(&mut self) {
+        if self.banned_artists_requested || !self.local_ready || !self.network_reachable {
+            return;
+        }
+        self.banned_artists_requested = true;
+        // The answer may replace a snapshot that is still on show.
+        self.banned_artists_owed = true;
+        self.banned_artists_retry_at = None;
+        self.banned_artists_generation += 1;
+        // Writes acknowledged after this point are newer than the answer.
+        self.banned_artists_read_ack = self.artist_ban_ack_seq;
+        self.backend.api(ApiRequest::BannedArtists {
+            generation: self.banned_artists_generation,
+        });
+    }
+
+    /// Whether `artist_uri` is one the listener asked not to play.
+    pub fn is_artist_banned(&self, artist_uri: &str) -> bool {
+        self.banned_artists.contains(artist_uri)
+    }
+
+    /// Whether a session read has told us which artists are banned, so the
+    /// artist menu and the page dim never guess.
+    pub fn artist_bans_known(&self) -> bool {
+        self.banned_artists_known
+    }
+
+    /// Whether the artist's page shows the banned state: only on a read
+    /// answer, never on a guess.
+    pub fn artist_page_dimmed(&self, artist_uri: &str) -> bool {
+        self.banned_artists_known && self.is_artist_banned(artist_uri)
+    }
+
+    /// Marks an artist banned for the demo and its screenshots, as a
+    /// session read would, without needing one.
+    pub fn demo_ban_artist(&mut self, artist_uri: &str) {
+        self.banned_artists.insert(artist_uri.to_string());
+        self.banned_artists_known = true;
+    }
+
+    /// Toggles the ban at once and lets the session tell Spotify; a refusal
+    /// brings the artist back. One write per artist is on the wire at a
+    /// time: a second click updates the set at once but waits for the
+    /// reply, so a refusal can only ever restore what Spotify confirmed.
+    fn toggle_artist_banned(&mut self, artist_uri: String) {
+        let banned = !self.banned_artists.contains(&artist_uri);
+        if banned {
+            self.banned_artists.insert(artist_uri.clone());
+        } else {
+            self.banned_artists.remove(&artist_uri);
+        }
+        self.artist_ban_desired.insert(artist_uri.clone(), banned);
+        self.send_artist_ban(artist_uri, false);
+    }
+
+    /// Sends the wanted ban state when nothing is on the wire for the
+    /// artist and, unless `force`d, it differs from what Spotify confirmed.
+    /// A force follows a failed write whose outcome is unknown: Spotify may
+    /// hold that state, so the newest choice goes whatever was confirmed.
+    fn send_artist_ban(&mut self, artist_uri: String, force: bool) {
+        if self.artist_ban_writes.contains_key(&artist_uri) {
+            return;
+        }
+        let Some(&banned) = self.artist_ban_desired.get(&artist_uri) else {
+            return;
+        };
+        if !force && banned == self.artist_ban_confirmed.contains(&artist_uri) {
+            self.artist_ban_desired.remove(&artist_uri);
+            return;
+        }
+        self.artist_ban_write_seq = self.artist_ban_write_seq.wrapping_add(1);
+        let generation = self.artist_ban_write_seq;
+        self.artist_ban_writes
+            .insert(artist_uri.clone(), generation);
+        // The choice just sent is what the page shows while it is on the
+        // wire, including a choice re-sent after an earlier failure.
+        if banned {
+            self.banned_artists.insert(artist_uri.clone());
+        } else {
+            self.banned_artists.remove(&artist_uri);
+        }
+        self.backend.api(ApiRequest::SetArtistBanned {
+            artist_uri,
+            banned,
+            generation,
+        });
+    }
+
+    /// Reads the songs hidden in Spotify's playlists for the current playback
+    /// session; a caller that replaces a read in flight invalidates it first.
     fn load_hidden_songs(&mut self) {
-        if self.hidden_songs_requested || !self.local_ready {
+        if self.hidden_songs_requested || !self.local_ready || !self.network_reachable {
             return;
         }
         self.hidden_songs_requested = true;
+        // The answer may replace a snapshot that is still on show.
+        self.hidden_songs_owed = true;
+        self.hidden_songs_retry_at = None;
         self.hidden_songs_generation += 1;
+        // Writes acknowledged after this point are newer than the answer.
+        self.hidden_songs_read_ack = self.hidden_ack_seq;
         self.backend.api(ApiRequest::HiddenSongs {
             generation: self.hidden_songs_generation,
         });
     }
 
-    /// Whether `playlist_uri` offers "Hide in this playlist": Spotify offers
-    /// it on its own playlists, Discover Weekly and the other mixes made for
-    /// the listener, and only the playback session can change it.
+    /// Whether `playlist` offers "Hide in this playlist": Spotify offers it
+    /// on its own playlists, Discover Weekly and the other mixes made for
+    /// the listener, and only the playback session can change it. The
+    /// page's own header decides this, so it works where no lookup can; a
+    /// header that omits its owner falls back to the known copies, while an
+    /// explicit owner always wins.
+    pub fn can_hide_playlist(&self, playlist: &crate::api::models::Playlist) -> bool {
+        self.local_ready
+            && match playlist.owner.id.as_deref() {
+                Some(owner) => owner == "spotify",
+                None => crate::util::uri_id(&playlist.uri)
+                    .is_some_and(|id| self.known_playlist_is_spotify(id)),
+            }
+    }
+
+    /// The same predicate for a playlist only a URI names, resolved
+    /// through the library, search or a Home shelf.
     pub fn can_hide_in(&self, playlist_uri: &str) -> bool {
         self.local_ready
             && crate::util::uri_id(playlist_uri)
                 .filter(|_| playlist_uri.starts_with("spotify:playlist:"))
-                .and_then(|id| self.known_playlist(id))
-                .is_some_and(|playlist| playlist.owner.id.as_deref() == Some("spotify"))
+                .is_some_and(|id| self.known_playlist_is_spotify(id))
     }
 
     pub fn hidden_in(&self, playlist_uri: &str, track_uri: &str) -> bool {
         self.hidden_songs
             .get(playlist_uri)
             .is_some_and(|songs| songs.contains(track_uri))
+    }
+
+    /// `item` with a song hidden in `context_uri` marked unplayable, as the
+    /// tables show it: greyed, and out of a click's reach.
+    pub fn hidden_item(&self, context_uri: &str, item: &PlayableItem) -> PlayableItem {
+        match item {
+            PlayableItem::Track(track) if self.hidden_in(context_uri, &track.uri) => {
+                PlayableItem::Track(crate::api::models::Track {
+                    is_playable: Some(false),
+                    ..track.clone()
+                })
+            }
+            other => other.clone(),
+        }
     }
 
     fn mark_hidden(&mut self, playlist_uri: &str, track_uri: &str, hidden: bool) {
@@ -7183,14 +7628,244 @@ impl App {
         }
     }
 
-    /// Greys the row out at once and lets the session tell Spotify.
-    fn set_hidden_in_playlist(&mut self, playlist_uri: String, track_uri: String, hidden: bool) {
-        self.mark_hidden(&playlist_uri, &track_uri, hidden);
+    /// Sends the wanted hidden state when nothing is on the wire for the
+    /// song and, unless `force`d, it differs from what Spotify confirmed.
+    /// A force follows a failed write whose outcome is unknown: Spotify may
+    /// hold that state, so the newest choice goes whatever was confirmed.
+    fn send_hidden(&mut self, pair: (String, String), force: bool) {
+        if self.hidden_writes.contains(&pair) {
+            return;
+        }
+        let Some(&hidden) = self.hidden_desired.get(&pair) else {
+            return;
+        };
+        if !force && hidden == self.hidden_confirmed.contains(&pair) {
+            self.hidden_desired.remove(&pair);
+            return;
+        }
+        self.hidden_writes.insert(pair.clone());
+        // The choice just sent is what the page shows while it is on the
+        // wire, including a choice re-sent after an earlier failure.
+        self.mark_hidden(&pair.0, &pair.1, hidden);
         self.backend.api(ApiRequest::SetHiddenInPlaylist {
-            playlist_uri,
-            track_uri,
+            playlist_uri: pair.0,
+            track_uri: pair.1,
             hidden,
         });
+    }
+
+    fn is_playing_context(&self, context_uri: &str) -> bool {
+        self.playing_context_uri().as_deref() == Some(context_uri)
+            || self.hide_in_playing_context().as_deref() == Some(context_uri)
+    }
+
+    /// Greys the row out at once and lets the session tell Spotify. Hiding
+    /// the song that is playing from the very playlist it was hidden in
+    /// also moves to the next track at once, as Spotify does; unhiding and
+    /// every other row stay where they are, and a remembered song without
+    /// live playback is never stepped.
+    fn set_hidden_in_playlist(&mut self, playlist_uri: String, track_uri: String, hidden: bool) {
+        // Hiding the song that is playing from this very context moves on at
+        // once, from a row or the player bar alike. A remembered song with
+        // nothing live behind it matches no playing URI, so it never steps.
+        let playing_here = self.is_playing_context(&playlist_uri);
+        // The context can already name `playlist_uri` while the song still
+        // plays from where it was started (a play request waits for its
+        // first poll). The remembered row says where that was, and a row
+        // holding this song elsewhere means it does not play from here yet.
+        let started_here = self
+            .played_row
+            .as_ref()
+            .filter(|played| played.uri == track_uri)
+            .is_none_or(|played| played.context == playlist_uri);
+        let skips_playing_song = hidden
+            && !self.resume_only()
+            && playing_here
+            && started_here
+            && self.manual_occurrence.as_deref() != Some(track_uri.as_str())
+            && self.manual_origin_before_next.as_deref() != Some(track_uri.as_str())
+            && self.now_playing().is_some_and(|now| now.uri == track_uri);
+        self.mark_hidden(&playlist_uri, &track_uri, hidden);
+        // The engine keeps playing the list it was given: a song hidden
+        // while it waits in Next up is taken out of that queue too, so it
+        // does not play next. Only when this context is the one playing and
+        // the song really started from it.
+        if hidden && playing_here && started_here && matches!(self.target(), Target::Local) {
+            self.remove_upcoming(&playlist_uri, &track_uri);
+        }
+        let pair = (playlist_uri, track_uri);
+        self.hidden_desired.insert(pair.clone(), hidden);
+        self.send_hidden(pair, false);
+        if skips_playing_song {
+            self.actions.push(Action::Next);
+        }
+    }
+
+    /// Whether the loaded queue was read for `context_uri`. Both contexts can
+    /// name the same song as current, so only the read's own label tells.
+    fn queue_belongs_to(&self, context_uri: &str) -> bool {
+        match self.queue_context.as_deref() {
+            Some(loaded) => {
+                crate::link::canonical_context_uri(loaded)
+                    == crate::link::canonical_context_uri(context_uri)
+            }
+            // A plain list has no context of its own: the playing row check
+            // in `remove_upcoming` already proves the queue is the live one.
+            // With a context shown but no label, the queue's owner is unknown.
+            None => self.playing_context_uri().is_none(),
+        }
+    }
+
+    /// The song that really ends the stored autoplay list: the engine's
+    /// reported end when the loaded queue knows one, else the list's last
+    /// song. Shuffle can end the list on another song than the stored order
+    /// names. `None` when no tail is recorded and no list is stored or it
+    /// is empty.
+    fn autoplay_seed_tail(&self) -> Option<&str> {
+        if let Some(tail) = self.local_list_tail.as_deref() {
+            return Some(tail);
+        }
+        self.local_list.as_ref()?.last().map(String::as_str)
+    }
+
+    /// Keeps the autoplay seed on the song that really ends the engine's
+    /// order, when the loaded queue is the live one for this context.
+    fn note_local_list_tail(&mut self) {
+        if self.local_list.is_none() || !self.local.is_active() {
+            return;
+        }
+        let Some(current) = self.local.track.as_ref().map(|track| track.uri.clone()) else {
+            return;
+        };
+        if let Some(context) = self.playing_context_uri()
+            && !self.queue_belongs_to(&context)
+        {
+            // Another context's queue would name another end.
+            return;
+        }
+        let Loadable::Loaded(queue) = &self.queue else {
+            return;
+        };
+        if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(current.as_str()) {
+            return;
+        }
+        let at = Self::end_of_queued_rows(&queue.queue, &self.manual_queue);
+        let upcoming = &queue.queue[at..];
+        if upcoming.is_empty() {
+            // Nothing follows the current song: it ends the order.
+            self.local_list_tail = Some(current);
+            return;
+        }
+        // A preview can omit the rows after it: only one accounting for
+        // every stored row after the current song names its end.
+        let stored = self
+            .local_list
+            .as_ref()
+            .and_then(|list| stored_rows_after(list, &current));
+        if stored.is_some_and(|stored| upcoming.len() == stored) {
+            self.local_list_tail = upcoming.last().map(|item| item.uri().to_string());
+        }
+    }
+
+    /// Drops `uri` from the local engine's upcoming rows when the live queue
+    /// is the one it is playing, so a hidden song does not play next. The
+    /// upcoming rows carry their own offsets; the playing song is checked
+    /// against the queue's playing item first.
+    fn remove_upcoming(&mut self, context_uri: &str, uri: &str) {
+        // The shown queue may still be the previous context's: the rows and
+        // their offsets would then belong to another list.
+        if !self.queue_belongs_to(context_uri) {
+            return;
+        }
+        let Some(current) = self.current_track_uri() else {
+            return;
+        };
+        let Loadable::Loaded(queue) = &mut self.queue else {
+            return;
+        };
+        if Some(current.as_str()) != queue.currently_playing.as_ref().map(PlayableItem::uri) {
+            return;
+        }
+        let start = Self::end_of_queued_rows(&queue.queue, &self.manual_queue);
+        // Whether the shown queue accounts for every stored row after the
+        // current song, read before rows leave: only then does it name the
+        // real end.
+        let preview_is_complete = self.local_list.as_ref().is_some_and(|list| {
+            stored_rows_after(list, &current)
+                .is_some_and(|stored| queue.queue.len() - start == stored)
+        });
+        // Every context copy goes, not just the first: the same song can
+        // repeat in the list, and each copy would play.
+        let offsets: Vec<usize> = queue.queue[start..]
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.uri() == uri)
+            .map(|(rel, _)| start + rel)
+            .collect();
+        if offsets.is_empty() {
+            return;
+        }
+        // Autoplay follows the list's last song: a hidden song must not
+        // stay in the stored list, or playback would stop at its end.
+        if let Some(list) = &mut self.local_list {
+            let ctx_before: Vec<&str> =
+                queue.queue[start..].iter().map(PlayableItem::uri).collect();
+            remove_upcoming_from_local_list(list, &current, &ctx_before, uri);
+        }
+        // Removing from the back keeps the earlier offsets valid.
+        for &offset in offsets.iter().rev() {
+            queue.queue.remove(offset);
+        }
+        if self.local_list.is_some() {
+            // A complete queue is authoritative; an incomplete preview
+            // defers to a tail the stored list still holds. With neither,
+            // the stored list's new last song names the end, and an emptied
+            // list falls back to the song.
+            let kept = !preview_is_complete
+                && self.local_list_tail.as_ref().is_some_and(|tail| {
+                    self.local_list
+                        .as_ref()
+                        .is_some_and(|list| list.contains(tail))
+                });
+            if !kept {
+                self.local_list_tail = if preview_is_complete {
+                    queue.queue[start..]
+                        .last()
+                        .map(|item| item.uri().to_string())
+                } else {
+                    self.local_list
+                        .as_ref()
+                        .and_then(|list| list.last().cloned())
+                }
+                .or(Some(current));
+            }
+        }
+        // A queue read asked for after this removal can still name the row
+        // until the engine applies it: the marker rejects that answer.
+        let mut counts = std::collections::HashMap::new();
+        if let Some(earlier) = self.queue_hidden_removed.take()
+            && earlier.context_uri == context_uri
+            && earlier.at.elapsed() < PLAYBACK_HOLD
+        {
+            counts = earlier.remaining;
+        }
+        // No context copy of this song is left to come back.
+        counts.insert(uri.to_string(), 0);
+        self.queue_hidden_removed = Some(QueueHiddenPending {
+            context_uri: context_uri.to_string(),
+            remaining: counts,
+            at: Instant::now(),
+        });
+        self.queue_stale_retries = 0;
+        // A queue read asked for before this removal would bring the row
+        // back: its sequence no longer matches.
+        self.queue_seq += 1;
+        for &offset in offsets.iter().rev() {
+            self.backend.player(PlayerCommand::RemoveNextTrack {
+                index: offset,
+                uri: uri.to_string(),
+            });
+        }
     }
 
     /// Supersedes an older shelf request without clearing its visible cards.
@@ -7791,26 +8466,47 @@ impl App {
         self.backend.api(ApiRequest::Devices);
     }
 
-    fn refresh_queue(&mut self, force: bool) {
+    /// Reads the queue, and says whether the request was sent: a caller
+    /// holding a pending read keeps it when nothing went out.
+    fn refresh_queue(&mut self, force: bool) -> bool {
         if !self.is_connected() || !self.network_reachable {
-            return;
+            return false;
         }
         if self.resume_only() && matches!(self.queue, Loadable::Loaded(_)) {
             // Nothing is playing anywhere and the queue on show is the
             // remembered one; a fetch could only replace it with less.
-            return;
+            return false;
         }
         if self.queue.is_loading() && !force {
-            return;
+            return false;
         }
         if !matches!(self.queue, Loadable::Loaded(_)) {
             self.queue = Loadable::Loading;
         }
         self.queue_fetched_at = Some(Instant::now());
         self.queue_seq += 1;
+        // Keep what this answer is read for with its sequence: the context
+        // on show may move on before it lands.
+        let context = self.queue_read_context();
+        self.queue_read = Some(QueueRead {
+            seq: self.queue_seq,
+            context,
+            track_sequence: self.local.track_sequence,
+        });
         self.backend.api(ApiRequest::Queue {
             seq: self.queue_seq,
         });
+        true
+    }
+
+    /// The context a queue answer may be labeled with. While a play request
+    /// is still starting, the engine can answer with the previous context's
+    /// queue, and both name the same song as current, so nothing is named.
+    fn queue_read_context(&self) -> Option<String> {
+        if self.queue_start_pending.is_some() {
+            return None;
+        }
+        self.playing_context_uri()
     }
 
     /// A chosen row of Next up plays at once, and the rows above it go
@@ -7864,18 +8560,24 @@ impl App {
             self.refresh_queue(true);
             return;
         };
+        // The displayed manual queue occupies the prefix of Next up, whatever
+        // order Spotify shows it in, so the row's place says whether it is a
+        // hand-queued copy: a later copy of the same URI is the context's.
+        let chosen_manual = position < Self::end_of_queued_rows(&queue.queue, &self.manual_queue);
         let skips = position + 1;
         let mut items: Vec<_> = queue.queue.drain(..=position).collect();
         let chosen = items.pop().expect("the chosen row was just drained");
         let skipped: Vec<String> = items.iter().map(|item| item.uri().to_string()).collect();
+        let chosen_uri = chosen.uri().to_string();
         let mut consumed = skipped.clone();
-        consumed.push(chosen.uri().to_string());
+        consumed.push(chosen_uri.clone());
         queue.currently_playing = Some(chosen);
         for gone in &consumed {
             if let Some(at) = self.manual_queue.iter().position(|queued| queued == gone) {
                 self.remove_manual_queue_row(at);
             }
         }
+        self.manual_occurrence = chosen_manual.then(|| chosen_uri.clone());
         self.expect_track(uri.clone(), 0);
         self.queue_start_pending = Some(self.target());
         self.set_play_pending(vec![uri]);
@@ -8111,10 +8813,40 @@ impl App {
 
     /// Shows the head of Next up as playing before the engine confirms it.
     fn pop_queue_head(&mut self) {
+        // Next leaves the current occurrence whatever it was. A refused
+        // Next leaves it playing, so keep the origin it had until playback
+        // confirms the advance: only an origin naming the confirmed playing
+        // song is saved, and only while none is saved yet.
+        if self.manual_origin_before_next.is_none()
+            && let Some(origin) = &self.manual_occurrence
+            && self.last_now_playing_uri.as_deref() == Some(origin.as_str())
+        {
+            self.manual_origin_before_next = Some(origin.clone());
+        }
+        self.manual_occurrence = None;
         // A restored or stale queue has no trustworthy relationship to the
         // current player state. It can stay visible while the live queue is
         // fetched, but must not be used to guess where Next will land.
         let current = self.current_track_uri();
+        // Classify the row Next starts while the queue still shows it.
+        let starting = match &self.queue {
+            Loadable::Loaded(queue)
+                if current.as_deref()
+                    == queue.currently_playing.as_ref().map(PlayableItem::uri) =>
+            {
+                queue.queue.first().map(|item| item.uri().to_string())
+            }
+            _ => None,
+        };
+        if let Some(uri) = starting
+            && let Some(at) = self.consume_manual_queue_head(&uri)
+        {
+            // A refused remote Next leaves this row queued: keep where it
+            // was so the refusal can put it back. The local engine's Next
+            // has no reply, so nothing restores it there.
+            self.manual_row_before_next.push((at, uri.clone()));
+            self.manual_occurrence = Some(uri);
+        }
         let Loadable::Loaded(queue) = &mut self.queue else {
             return;
         };
@@ -8137,15 +8869,35 @@ impl App {
         {
             self.track_cache.entry(id.to_owned()).or_insert(track);
         }
-        self.consume_manual_queue_head(&uri);
         self.queue_start_pending = Some(self.target());
         self.expect_track(uri, 0);
     }
 
-    /// Consume one queued occurrence, retaining any later copy of this song.
-    fn consume_manual_queue_head(&mut self, uri: &str) {
-        if self.manual_queue.first().map(String::as_str) == Some(uri) {
-            self.remove_manual_queue_row(0);
+    /// Consume one queued occurrence for the advancing row `uri`, retaining
+    /// any later copy of this song. When the displayed queue names `uri` at
+    /// its head and the manual prefix reaches it, the row is manual wherever
+    /// its copy sits in `manual_queue`; a row the queue does not name keeps
+    /// the head comparison. Returns where the occurrence was removed from
+    /// the manual queue, if it was manual.
+    fn consume_manual_queue_head(&mut self, uri: &str) -> Option<usize> {
+        let inside_prefix = match &self.queue {
+            Loadable::Loaded(queue) => {
+                queue.queue.first().is_some_and(|item| item.uri() == uri)
+                    && Self::end_of_queued_rows(&queue.queue, &self.manual_queue) > 0
+            }
+            _ => false,
+        };
+        let at = if inside_prefix {
+            self.manual_queue.iter().position(|queued| queued == uri)
+        } else {
+            (self.manual_queue.first().map(String::as_str) == Some(uri)).then_some(0)
+        };
+        match at {
+            Some(at) => {
+                self.remove_manual_queue_row(at);
+                Some(at)
+            }
+            None => None,
         }
     }
 
@@ -8241,6 +8993,24 @@ impl App {
                 .is_some_and(|item| removed.contains(item.uri()))
         {
             return true;
+        }
+        // A hidden song still among the context's upcoming rows means the
+        // engine has not dropped it yet.
+        if let Some(pending) = &self.queue_hidden_removed
+            && pending.at.elapsed() < PLAYBACK_HOLD
+            && matches!(self.target(), Target::Local)
+            && self.is_playing_context(&pending.context_uri)
+        {
+            let at = Self::end_of_queued_rows(&fetched.queue, &self.manual_queue);
+            if pending.remaining.iter().any(|(uri, &expected_max)| {
+                fetched.queue[at..]
+                    .iter()
+                    .filter(|item| item.uri() == uri)
+                    .count()
+                    > expected_max
+            }) {
+                return true;
+            }
         }
         false
     }
@@ -8965,8 +9735,24 @@ impl App {
                     self.queue_shuffle_pending = None;
                     self.queue_reorder_pending = None;
                     self.queue_removed = None;
+                    self.queue_hidden_removed = None;
+                }
+                // The answer belongs to the context it was read for, and
+                // only while the engine still plays the same track
+                // occurrence: a queue that lags a load names the same song
+                // but not the same list.
+                if let Some(read) = self.queue_read.take().filter(|read| read.seq == seq) {
+                    self.queue_context = read
+                        .track_sequence
+                        .eq(&self.local.track_sequence)
+                        .then_some(read.context)
+                        .flatten();
                 }
                 self.queue = Loadable::from_result(result);
+                if self.queue.get().is_none() {
+                    self.queue_context = None;
+                }
+                self.note_local_list_tail();
                 self.reconcile_pending_queue();
                 if let Some(queue) = self.queue.get() {
                     let uris: Vec<String> = queue
@@ -9207,16 +9993,61 @@ impl App {
                 }
                 match result {
                     Ok(pairs) => {
+                        let read_ack = self.hidden_songs_read_ack;
+                        let mut confirmed: HashSet<(String, String)> = pairs.into_iter().collect();
+                        // A write Spotify acknowledged after this read was
+                        // sent is newer than its snapshot: its state stays
+                        // in the page and in the confirmed truth.
+                        for (pair, (ack, hidden)) in &self.hidden_acks {
+                            if *ack <= read_ack {
+                                continue;
+                            }
+                            if *hidden {
+                                confirmed.insert(pair.clone());
+                            } else {
+                                confirmed.remove(pair);
+                            }
+                        }
+                        self.hidden_confirmed = confirmed;
+                        // The page is the confirmed truth, then the clicks
+                        // made while the read was in flight, which still
+                        // outrank it.
                         let mut hidden: HashMap<String, HashSet<String>> = HashMap::new();
-                        for (playlist, track) in pairs {
-                            hidden.entry(playlist).or_default().insert(track);
+                        for (playlist, track) in &self.hidden_confirmed {
+                            hidden
+                                .entry(playlist.clone())
+                                .or_default()
+                                .insert(track.clone());
+                        }
+                        for (pair, wanted) in &self.hidden_desired {
+                            let songs = hidden.entry(pair.0.clone()).or_default();
+                            if *wanted {
+                                songs.insert(pair.1.clone());
+                            } else {
+                                songs.remove(&pair.1);
+                            }
                         }
                         self.hidden_songs = hidden;
                         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
+                        // Older acknowledgements can never be newer than a
+                        // later read, which captures the current number.
+                        self.hidden_acks.retain(|_, (ack, _)| *ack > read_ack);
+                        self.hidden_songs_owed = false;
+                        self.hidden_songs_requested = false;
+                        self.hidden_songs_retries = 0;
+                        self.hidden_songs_retry_at = None;
                     }
                     Err(error) => {
                         log::warn!("could not read the hidden songs: {error}");
                         self.hidden_songs_requested = false;
+                        // An outage is not a failed read: the network's
+                        // return asks again without spending the retries.
+                        if self.network_reachable
+                            && self.hidden_songs_retries < HIDDEN_SONGS_RETRIES
+                        {
+                            self.hidden_songs_retries += 1;
+                            self.hidden_songs_retry_at = Some(Instant::now() + HIDDEN_SONGS_RETRY);
+                        }
                     }
                 }
             }
@@ -9224,13 +10055,174 @@ impl App {
                 playlist_uri,
                 track_uri,
                 hidden,
-                result: Err(error),
+                result,
             } => {
-                // Spotify turned the change away: the row goes back.
-                self.mark_hidden(&playlist_uri, &track_uri, !hidden);
-                self.toast_error(error.to_string());
+                let pair = (playlist_uri, track_uri);
+                // No write on the wire for this song: a reply after an
+                // account reset cannot settle anything.
+                if !self.hidden_writes.remove(&pair) {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        // Spotify holds the change: it becomes the truth a
+                        // later refusal restores, and it outranks any read
+                        // sent before this acknowledgement.
+                        self.hidden_ack_seq = self.hidden_ack_seq.wrapping_add(1);
+                        self.hidden_acks
+                            .insert(pair.clone(), (self.hidden_ack_seq, hidden));
+                        if hidden {
+                            self.hidden_confirmed.insert(pair.clone());
+                        } else {
+                            self.hidden_confirmed.remove(&pair);
+                        }
+                    }
+                    Err(error) => {
+                        // The row goes back to what Spotify confirmed, and
+                        // the refused choice is not retried.
+                        let confirmed = self.hidden_confirmed.contains(&pair);
+                        self.mark_hidden(&pair.0, &pair.1, confirmed);
+                        let queued = self.hidden_desired.get(&pair).copied();
+                        if queued == Some(hidden) {
+                            self.hidden_desired.remove(&pair);
+                        }
+                        self.toast_error(error.to_string());
+                        // A choice made while this write was on the wire is
+                        // sent even when it matches the confirmed state: the
+                        // failed write may have reached Spotify, and then
+                        // only the newest choice says what should hold.
+                        if queued != Some(hidden) {
+                            self.send_hidden(pair, true);
+                        }
+                        if error.is_network() {
+                            // The write may have reached Spotify: read the
+                            // truth back, now or when the network returns.
+                            // An older read is replaced, and this one gets a
+                            // fresh retry budget.
+                            self.hidden_songs_generation =
+                                self.hidden_songs_generation.wrapping_add(1);
+                            self.hidden_songs_requested = false;
+                            self.hidden_songs_retries = 0;
+                            self.hidden_songs_owed = true;
+                            self.load_hidden_songs();
+                        }
+                        return;
+                    }
+                }
+                // A click made while this write was on the wire goes next.
+                self.send_hidden(pair, false);
             }
-            ApiResponse::HiddenInPlaylistSet { .. } => {}
+            ApiResponse::BannedArtists { generation, result } => {
+                if generation != self.banned_artists_generation {
+                    return;
+                }
+                match result {
+                    Ok(uris) => {
+                        self.banned_artists = uris.into_iter().collect();
+                        self.artist_ban_confirmed = self.banned_artists.clone();
+                        // A write Spotify acknowledged after this read was
+                        // sent is newer than its snapshot: its membership
+                        // stays in the page and in the confirmed truth.
+                        let read_ack = self.banned_artists_read_ack;
+                        let acknowledged: Vec<(String, bool)> = self
+                            .artist_ban_acks
+                            .iter()
+                            .filter(|(_, (ack, _))| *ack > read_ack)
+                            .map(|(artist_uri, (_, banned))| (artist_uri.clone(), *banned))
+                            .collect();
+                        for (artist_uri, banned) in acknowledged {
+                            if banned {
+                                self.banned_artists.insert(artist_uri.clone());
+                                self.artist_ban_confirmed.insert(artist_uri);
+                            } else {
+                                self.banned_artists.remove(&artist_uri);
+                                self.artist_ban_confirmed.remove(&artist_uri);
+                            }
+                        }
+                        // Older acknowledgements can never be newer than a
+                        // later read, which captures the current number.
+                        self.artist_ban_acks.retain(|_, (ack, _)| *ack > read_ack);
+                        // A click made while this read was in flight
+                        // still outranks it on the page; the confirmed
+                        // set stays what the session said.
+                        for (artist_uri, &banned) in &self.artist_ban_desired {
+                            if banned {
+                                self.banned_artists.insert(artist_uri.clone());
+                            } else {
+                                self.banned_artists.remove(artist_uri);
+                            }
+                        }
+                        self.banned_artists_known = true;
+                        self.banned_artists_owed = false;
+                        self.banned_artists_requested = false;
+                        self.banned_artists_retries = 0;
+                        self.banned_artists_retry_at = None;
+                    }
+                    Err(error) => {
+                        log::warn!("could not read the banned artists: {error}");
+                        self.banned_artists_requested = false;
+                        // An outage is not a failed read: the network's
+                        // return asks again without spending the retries.
+                        if self.network_reachable
+                            && self.banned_artists_retries < BANNED_ARTISTS_RETRIES
+                        {
+                            self.banned_artists_retries += 1;
+                            self.banned_artists_retry_at =
+                                Some(Instant::now() + BANNED_ARTISTS_RETRY);
+                        }
+                    }
+                }
+            }
+            ApiResponse::ArtistBannedSet {
+                artist_uri,
+                banned,
+                generation,
+                result,
+            } => {
+                if self.artist_ban_writes.get(&artist_uri) != Some(&generation) {
+                    return;
+                }
+                self.artist_ban_writes.remove(&artist_uri);
+                match result {
+                    Ok(()) => {
+                        // Spotify holds the change: it becomes the truth a
+                        // later refusal restores, and it outranks any read
+                        // sent before this acknowledgement.
+                        self.artist_ban_ack_seq = self.artist_ban_ack_seq.wrapping_add(1);
+                        self.artist_ban_acks
+                            .insert(artist_uri.clone(), (self.artist_ban_ack_seq, banned));
+                        if banned {
+                            self.artist_ban_confirmed.insert(artist_uri.clone());
+                        } else {
+                            self.artist_ban_confirmed.remove(&artist_uri);
+                        }
+                    }
+                    Err(error) => {
+                        // The artist goes back to what Spotify confirmed,
+                        // and the refused choice is not retried.
+                        if self.artist_ban_confirmed.contains(&artist_uri) {
+                            self.banned_artists.insert(artist_uri.clone());
+                        } else {
+                            self.banned_artists.remove(&artist_uri);
+                        }
+                        let queued = self.artist_ban_desired.get(&artist_uri).copied();
+                        if queued == Some(banned) {
+                            self.artist_ban_desired.remove(&artist_uri);
+                        }
+                        self.toast_error(error.to_string());
+                        // A choice made while this write was on the wire is
+                        // sent even when it matches the confirmed state: the
+                        // failed write may have reached Spotify, and then
+                        // only the newest choice says what should hold.
+                        if queued.is_some_and(|queued| queued != banned) {
+                            self.send_artist_ban(artist_uri, true);
+                        }
+                        return;
+                    }
+                }
+                // A click made while this write was on the wire goes next.
+                self.send_artist_ban(artist_uri, false);
+            }
             // A reload reads the playlists from the top again under a new
             // generation, so a page any earlier load asked for no longer
             // continues the list, whatever its offset. Within one load, only
@@ -10434,6 +11426,28 @@ impl App {
                         }) {
                             self.intent_track = None;
                         }
+                        // A refused Next leaves the song that played: put
+                        // the manual rows it consumed back where they were,
+                        // last consumed first, and read the queue again to
+                        // undo the optimistic pops.
+                        if action == RemoteAction::Next && !self.manual_row_before_next.is_empty() {
+                            for (at, uri) in self.manual_row_before_next.drain(..).rev() {
+                                let at = at.min(self.manual_queue.len());
+                                self.manual_queue.insert(at, uri);
+                                for addition in &mut self.pending_queue_adds {
+                                    if addition.manual_index >= at {
+                                        addition.manual_index += 1;
+                                    }
+                                }
+                            }
+                            // The pop optimistically started the row: a
+                            // refusal starts nothing, so retire its marker.
+                            if self.queue_start_pending.as_ref() == Some(&self.target()) {
+                                self.queue_start_pending = None;
+                            }
+                            self.session_dirty = true;
+                            self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                        }
                         let hint = remote_error_hint(
                             error.status(),
                             self.devices_failure,
@@ -11185,6 +12199,18 @@ impl App {
         self.supersede_play_search();
         // A play from a row names its row again after this.
         self.played_row = None;
+        // A refused play leaves the manual copy playing, so keep the origin
+        // it had until playback confirms the new occurrence: only an origin
+        // naming the confirmed playing song is saved, and only while none is
+        // saved yet.
+        if self.manual_origin_before_next.is_none()
+            && let Some(origin) = &self.manual_occurrence
+            && self.last_now_playing_uri.as_deref() == Some(origin.as_str())
+        {
+            self.manual_origin_before_next = Some(origin.clone());
+        }
+        self.manual_occurrence = None;
+        self.manual_row_before_next.clear();
         self.resume_load = None;
         self.start_play(request, shuffle_first);
     }
@@ -11263,6 +12289,7 @@ impl App {
         // starts first; otherwise choose a random starting track.
         let mut request = request;
         self.queue_shuffle_pending = None;
+        self.queue_hidden_removed = None;
         if shuffle_first {
             self.shuffle_wanted = true;
             self.shuffle_set_at = Some(Instant::now());
@@ -11348,6 +12375,15 @@ impl App {
                 let mut load = local_load(&request, shuffle);
                 load.repeat = Some(self.local_repeat());
                 self.local_list = autoplay_list(&load);
+                // Unshuffled, the engine plays the stored order, so its end
+                // is known at once. Shuffled, only the loaded queue knows it.
+                self.local_list_tail = if shuffle {
+                    None
+                } else {
+                    self.local_list
+                        .as_ref()
+                        .and_then(|list| list.last().cloned())
+                };
                 let shuffle_after = shuffle && load.shuffle.is_none() && !load.uris.is_empty();
                 self.backend.player(PlayerCommand::Load(load));
                 if shuffle_after {
@@ -12197,9 +13233,15 @@ impl App {
                 // Connect transfers the active device's full playback state.
                 // A Web API snapshot may be stale and cannot recreate its queue.
                 self.queue_start_pending = Some(Target::Local);
+                self.manual_occurrence = None;
+                self.manual_origin_before_next = None;
+                self.manual_row_before_next.clear();
                 self.resume_load = None;
                 self.local_transfer_sequence = Some(self.local.track_sequence);
                 self.local_list = None;
+                self.local_list_tail = None;
+                self.queue_hidden_removed = None;
+                self.queue_context = None;
                 self.resume_queue.clear();
                 self.queued_play = None;
                 self.intent_track = None;
@@ -12216,6 +13258,23 @@ impl App {
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
+        // The pending hide and the queue's label belong to the local queue
+        // until playback really leaves this computer: a failed transfer
+        // keeps rejecting lagging reads. `handle_local` clears them when
+        // the local player stops being active.
+        if self.target() != Target::Local {
+            self.queue_hidden_removed = None;
+            self.queue_context = None;
+        }
+        // A read asked for before the transfer could relabel the context
+        // after it: reject its whole answer, rows and label together, and
+        // ask again if the queue is left loading.
+        if self.queue_read.take().is_some() {
+            self.queue_seq += 1;
+            if self.queue.is_loading() {
+                self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+            }
+        }
         self.selected_device = Some(device_id.clone());
         self.backend.api(ApiRequest::Transfer { device_id, play });
     }
@@ -12494,6 +13553,14 @@ impl App {
             }
         }
         self.manual_queue.push(uri.to_string());
+        // A read asked for before this copy would take it for a context
+        // row: its sequence no longer matches.
+        self.queue_seq += 1;
+        // That read was the one leaving Next up loading, and nothing else
+        // asks again: the queue surfaces refuse while it is loading.
+        if self.queue.is_loading() {
+            self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+        }
         self.session_dirty = true;
     }
 
@@ -13527,7 +14594,29 @@ impl App {
                 // discard that expectation or a quick Next, Previous leaves
                 // the row marker stuck on the skipped-to song.
                 self.intent_track = None;
-                self.queue_start_pending = Some(self.target());
+                // Previous restarts the song after three seconds, as the
+                // pinned player does. A restart is the same occurrence: the
+                // manual origin stays and no new start is named, so a marker
+                // from an unrelated start keeps its own meaning. A step back
+                // starts another occurrence, whose origin playback reports.
+                if !self
+                    .now_playing()
+                    .is_some_and(|now| now.position_ms > RESTART_BEFORE_PREVIOUS)
+                {
+                    // A refused Previous leaves the manual copy playing, so
+                    // keep the origin it had until playback confirms the new
+                    // occurrence: only an origin naming the confirmed playing
+                    // song is saved, and only while none is saved yet.
+                    if self.manual_origin_before_next.is_none()
+                        && let Some(origin) = &self.manual_occurrence
+                        && self.last_now_playing_uri.as_deref() == Some(origin.as_str())
+                    {
+                        self.manual_origin_before_next = Some(origin.clone());
+                    }
+                    self.manual_occurrence = None;
+                    self.manual_row_before_next.clear();
+                    self.queue_start_pending = Some(self.target());
+                }
                 match self.target() {
                     Target::Local => self.backend.player(PlayerCommand::Previous),
                     Target::Remote(device_id) => self.remote(RemoteAction::Previous, device_id),
@@ -13998,7 +15087,12 @@ impl App {
                 track_uri,
                 hidden,
             } => self.set_hidden_in_playlist(playlist_uri, track_uri, hidden),
-            Action::RefreshQueue => self.refresh_queue(true),
+            Action::ToggleArtistBanned(artist_uri) => {
+                self.toggle_artist_banned(artist_uri);
+            }
+            Action::RefreshQueue => {
+                self.refresh_queue(true);
+            }
             Action::CopyLink(uri) => {
                 if let Some(url) = util::open_spotify_url(&uri) {
                     ctx.copy_text(url);
@@ -15238,6 +16332,65 @@ impl App {
             uri,
             editable_playlist: Some((id, playlist.snapshot_id.clone())),
         })
+    }
+
+    /// The playlist URI to hide the playing song from, when the bar may
+    /// offer it. The playing context is resolved through the library,
+    /// search, a Home shelf or an open page's own header; only a ready
+    /// playback session can write to it. Soloist's own player reports an
+    /// opaque `spotify:webapi:` context (and a poll can lack one), so an
+    /// unnamed context falls back to the row that started the song, never
+    /// to whatever page happens to be open.
+    pub fn hide_in_playing_context(&self) -> Option<String> {
+        match self.playing_context_uri() {
+            Some(uri) if !uri.starts_with("spotify:webapi:") => self.hide_in_named_context(uri),
+            _ => self.hide_in_started_context(),
+        }
+    }
+
+    /// The context the playing song was started from in this app, while its
+    /// row is still remembered: the only evidence of the source once the
+    /// player reports an opaque context. A song started elsewhere has no
+    /// row, and the bar offers nothing rather than hiding in the wrong
+    /// playlist.
+    fn hide_in_started_context(&self) -> Option<String> {
+        let track = self.current_track_uri()?;
+        let played = self
+            .played_row
+            .as_ref()
+            .filter(|played| played.uri == track)?;
+        self.hide_in_named_context(played.context.clone())
+    }
+
+    /// The named playing context, when the account can hide songs in it:
+    /// Spotify-owned playlists, and every album or artist page, whose own
+    /// context is the ban's key.
+    fn hide_in_named_context(&self, uri: String) -> Option<String> {
+        if uri.starts_with("spotify:album:") || uri.starts_with("spotify:artist:") {
+            return self
+                .local_ready
+                .then_some(uri)
+                .filter(|_| !self.playing_track_is_local());
+        }
+        if !uri.starts_with("spotify:playlist:") {
+            return None;
+        }
+        // A local file has no Spotify track URI, so the playcontextbans
+        // write would be meaningless for it.
+        if self.playing_track_is_local() {
+            return None;
+        }
+        let id = util::uri_id(&uri)?;
+        // The open page's own header read the owner; a shelf or search card
+        // can be sparse and carry none, so either may say Spotify's list,
+        // and the page is the fuller answer.
+        let hideable = self.local_ready && self.known_playlist_is_spotify(id);
+        hideable.then_some(uri)
+    }
+
+    fn playing_track_is_local(&self) -> bool {
+        self.current_track_uri()
+            .is_some_and(|track| track.starts_with("spotify:local:"))
     }
 
     /// The library's playlists that take songs, as id and name pairs.
@@ -16554,10 +17707,44 @@ fn autoplay_list(load: &LoadSpec) -> Option<Vec<String>> {
     }
 }
 
+/// How many stored rows follow the first occurrence of `current`, when the
+/// list holds it: a start in the middle leaves only those rows to preview.
+fn stored_rows_after(list: &[String], current: &str) -> Option<usize> {
+    let position = list.iter().position(|row| row == current)?;
+    Some(list.len() - 1 - position)
+}
+
+fn remove_upcoming_from_local_list(
+    list: &mut Vec<String>,
+    current: &str,
+    ctx_before: &[&str],
+    uri: &str,
+) {
+    if let Some(base) = list.windows(1 + ctx_before.len()).rposition(|window| {
+        window[0] == current
+            && window[1..]
+                .iter()
+                .map(String::as_str)
+                .eq(ctx_before.iter().copied())
+    }) {
+        // Every copy inside the context window goes; rows before and after
+        // it may be separately queued copies and stay.
+        for index in (base + 1..base + 1 + ctx_before.len()).rev() {
+            if list[index] == uri {
+                list.remove(index);
+            }
+        }
+    } else if list.last().is_some_and(|last| last == uri) {
+        // Without the window (a shuffled list) only the last song, the
+        // autoplay seed, is dropped: never another queued copy.
+        list.pop();
+    }
+}
+
 /// Returns the final track as the autoplay seed when a plain list, or a
 /// song on its own, ends.
 fn autoplay_seed(
-    list: Option<&[String]>,
+    tail: Option<&str>,
     autoplay: bool,
     before: &LocalState,
     after: &LocalState,
@@ -16570,7 +17757,7 @@ fn autoplay_seed(
         return None;
     }
     let track = before.track.as_ref()?;
-    if list?.last() != Some(&track.uri) || track.duration_ms == 0 {
+    if tail != Some(track.uri.as_str()) || track.duration_ms == 0 {
         return None;
     }
     let near_end = before.position_now() + 3_000 >= track.duration_ms;
@@ -21409,6 +22596,169 @@ mod tests {
         let requests = app.backend.take_queue_requests();
         assert_eq!(requests.len(), 1);
         assert!(!format!("{requests:?}").contains("spotify:local:"));
+    }
+
+    /// The restored rows change how a fetched queue is read: a read asked
+    /// for before the restore no longer matches.
+    #[test]
+    fn restoring_the_saved_queue_drops_an_older_queue_read() {
+        let mut app = headless_app();
+        app.resume_track = Some("spotify:track:abc".into());
+        app.resume_queue = vec!["spotify:track:q1".into()];
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:abc".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let seq = app.queue_seq;
+        app.on_now_playing_changed();
+        assert_eq!(app.manual_queue, ["spotify:track:q1"]);
+        assert!(
+            app.queue_seq > seq,
+            "a read from before the restore is superseded"
+        );
+    }
+
+    /// A restored saved queue invalidates the read on its way. When that
+    /// read was the one leaving Next up loading, a replacement is
+    /// scheduled: a restored local file sends no QueueAdded reply, and
+    /// the panel surfaces would not fetch again while it stays loading.
+    #[test]
+    fn restoring_the_saved_queue_replaces_an_in_flight_read() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.resume_track = Some("spotify:track:abc".into());
+        app.resume_queue = vec!["spotify:track:q1".into()];
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:abc".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.queue = Loadable::Loading;
+        let superseded = app.queue_seq;
+        app.on_now_playing_changed();
+        assert!(
+            app.queue_recheck_at.is_some(),
+            "the invalidated read is replaced"
+        );
+        // The pump sends that replacement once it is due, under a newer
+        // sequence, so the stale answer stays rejected.
+        app.queue_recheck_at = Some(Instant::now() - Duration::from_millis(1));
+        app.tick(&egui::Context::default());
+        assert!(
+            app.queue_seq > superseded,
+            "a replacement queue read was sent under a newer sequence"
+        );
+        assert!(
+            app.queue_fetched_at.is_some(),
+            "the replacement is a real read"
+        );
+        assert!(app.queue_recheck_at.is_none(), "the recheck is spent");
+    }
+
+    /// A loaded queue is not invalidated into a spinner: the restore
+    /// schedules no replacement read.
+    #[test]
+    fn restoring_the_saved_queue_keeps_a_loaded_queue() {
+        let mut app = headless_app();
+        app.resume_track = Some("spotify:track:abc".into());
+        app.resume_queue = vec!["spotify:track:q1".into()];
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:abc".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.queue = loaded_queue("spotify:track:abc", &["spotify:track:q1"]);
+        app.queue_recheck_at = None;
+        app.on_now_playing_changed();
+        assert!(
+            app.queue_recheck_at.is_none(),
+            "a loaded queue needs no replacement read"
+        );
+    }
+
+    /// An add invalidates a queue read on its way. When that read was the
+    /// one leaving Next up loading, a replacement is scheduled: the queue
+    /// surfaces refuse while it is loading.
+    #[test]
+    fn an_add_schedules_a_queue_recheck_while_loading() {
+        let mut app = headless_app();
+        app.queue = Loadable::Loading;
+        app.show_queued_song("spotify:track:q", "Q");
+        assert!(
+            app.queue_recheck_at.is_some(),
+            "the invalidated read is replaced"
+        );
+        // A loaded queue needs no replacement read.
+        app.queue = loaded_queue("spotify:track:a", &[]);
+        app.queue_recheck_at = None;
+        app.show_queued_song("spotify:track:q2", "Q2");
+        assert!(app.queue_recheck_at.is_none());
+    }
+
+    /// A replacement queue read that comes due while offline is not thrown
+    /// away: nothing is sent, and the network's return sends it under a
+    /// newer sequence.
+    #[test]
+    fn a_queue_recheck_due_while_offline_waits_for_the_network() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.network_reachable = false;
+        app.queue = Loadable::Loading;
+        let superseded = app.queue_seq;
+        app.queue_recheck_at = Some(Instant::now() - Duration::from_millis(1));
+        app.tick(&egui::Context::default());
+        assert_eq!(app.queue_seq, superseded, "nothing is sent while offline");
+        assert!(
+            app.queue_recheck_at.is_some(),
+            "the replacement read stays pending"
+        );
+        app.network_reachable = true;
+        app.on_network_restored();
+        app.tick(&egui::Context::default());
+        assert!(
+            app.queue_seq > superseded,
+            "the network's return sends the replacement"
+        );
+        assert!(app.queue_recheck_at.is_none(), "the recheck is spent");
+    }
+
+    /// A queue left loading is read again when the network returns, even
+    /// with no recheck scheduled: the panel would not fetch it itself.
+    #[test]
+    fn restoring_the_network_reads_a_loading_queue() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.queue = Loadable::Loading;
+        app.queue_recheck_at = None;
+        let before = app.queue_seq;
+        app.network_reachable = false;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(app.queue_seq > before, "the loading queue is read again");
+    }
+
+    /// A loaded queue needs nothing extra when the network returns.
+    #[test]
+    fn restoring_the_network_keeps_a_loaded_queue() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b"]);
+        app.queue_recheck_at = None;
+        let before = app.queue_seq;
+        app.network_reachable = false;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert_eq!(app.queue_seq, before, "a loaded queue sends nothing");
+        assert!(matches!(app.queue, Loadable::Loaded(_)));
     }
 
     /// A selected list row loads without shuffle, then enables shuffle.
@@ -37522,6 +38872,257 @@ mod tests {
         assert!(app.hidden_songs_revision > revision);
     }
 
+    /// A refused hide restores what Spotify confirmed, not the inverse of
+    /// the refused request: a Show clicked while the Hide was on the wire
+    /// ends unhidden after both replies.
+    #[test]
+    fn a_refused_hide_then_show_ends_on_the_confirmed_row() {
+        let mut app = headless_app();
+        let dw = "spotify:playlist:dw";
+        let pair = (dw.to_string(), "spotify:track:t".to_string());
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        assert!(app.hidden_in(dw, "spotify:track:t"));
+        assert!(app.hidden_writes.contains(&pair), "the hide is on the wire");
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: false,
+            },
+            &ctx,
+        );
+        assert!(!app.hidden_in(dw, "spotify:track:t"));
+        assert!(
+            app.hidden_writes.contains(&pair),
+            "the show waits for the hide's reply"
+        );
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: true,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(app.hidden_writes.contains(&pair), "the queued show is sent");
+        assert!(!app.hidden_in(dw, "spotify:track:t"));
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: false,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(!app.hidden_in(dw, "spotify:track:t"));
+        assert!(app.hidden_writes.is_empty());
+        assert!(!app.hidden_desired.contains_key(&pair));
+    }
+
+    /// A refused Show puts back the hide Spotify confirmed.
+    #[test]
+    fn a_refused_show_restores_a_confirmed_hide() {
+        let mut app = headless_app();
+        let dw = "spotify:playlist:dw";
+        let pair = (dw.to_string(), "spotify:track:t".to_string());
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: true,
+            result: Ok(()),
+        });
+        assert!(app.hidden_confirmed.contains(&pair));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: false,
+            },
+            &ctx,
+        );
+        assert!(!app.hidden_in(dw, "spotify:track:t"));
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: false,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(
+            app.hidden_in(dw, "spotify:track:t"),
+            "the confirmed hide is restored"
+        );
+        assert!(app.hidden_writes.is_empty());
+    }
+
+    /// #1503: a network failure leaves the write's outcome unknown, so the
+    /// hidden songs are read back; a definite refusal is not.
+    #[test]
+    fn an_ambiguous_hide_failure_reads_the_truth_back() {
+        let mut app = headless_app();
+        let dw = "spotify:playlist:dw";
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        let generation = app.hidden_songs_generation;
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: true,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert!(app.hidden_songs_requested, "the truth is read back");
+        assert!(app.hidden_songs_generation > generation);
+        let generation = app.hidden_songs_generation;
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:q".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:q".into(),
+            hidden: true,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(
+            app.hidden_songs_generation, generation,
+            "a definite refusal leaves Spotify's state known"
+        );
+    }
+
+    /// #1503: the read-back replaces a read already in flight and gets a
+    /// fresh retry budget; the old answer cannot settle the new debt.
+    #[test]
+    fn an_ambiguous_hide_failure_replaces_an_older_read() {
+        let mut app = headless_app();
+        let dw = "spotify:playlist:dw";
+        let ctx = egui::Context::default();
+        app.local_ready = true;
+        app.network_reachable = true;
+        app.load_hidden_songs();
+        let old = app.hidden_songs_generation;
+        app.hidden_songs_retries = HIDDEN_SONGS_RETRIES;
+        // The write's outcome is unknown while the network is down.
+        app.network_reachable = false;
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: true,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert!(
+            app.hidden_songs_generation > old,
+            "the older read is invalidated"
+        );
+        assert!(app.hidden_songs_owed, "the debt waits for the network");
+        assert_eq!(app.hidden_songs_retries, 0, "a fresh retry budget");
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation: old,
+            result: Ok(Vec::new()),
+        });
+        assert!(app.hidden_songs_owed, "the old read cannot clear the debt");
+    }
+
+    /// A read still on its way must not undo a hide it never saw: an
+    /// acknowledged write and a pending one both stay on the page, and only
+    /// the acknowledged one is confirmed truth.
+    #[test]
+    fn a_hidden_songs_read_keeps_newer_and_pending_hides() {
+        let mut app = headless_app();
+        let dw = "spotify:playlist:dw";
+        let pair_t = (dw.to_string(), "spotify:track:t".to_string());
+        let pair_q = (dw.to_string(), "spotify:track:q".to_string());
+        let ctx = egui::Context::default();
+        app.local_ready = true;
+        app.load_hidden_songs();
+        let generation = app.hidden_songs_generation;
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::HiddenInPlaylistSet {
+            playlist_uri: dw.into(),
+            track_uri: "spotify:track:t".into(),
+            hidden: true,
+            result: Ok(()),
+        });
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: dw.into(),
+                track_uri: "spotify:track:q".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(
+            app.hidden_in(dw, "spotify:track:t"),
+            "an acknowledged hide outranks the read"
+        );
+        assert!(
+            app.hidden_in(dw, "spotify:track:q"),
+            "a pending hide stays visible"
+        );
+        assert!(app.hidden_confirmed.contains(&pair_t));
+        assert!(!app.hidden_confirmed.contains(&pair_q));
+    }
+
+    /// A read still on its way belongs to the signed-out account: a reset
+    /// drops its answer.
+    #[test]
+    fn an_account_reset_discards_an_old_hidden_songs_read() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_hidden_songs();
+        let generation = app.hidden_songs_generation;
+        app.reset_data();
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation,
+            result: Ok(vec![(
+                "spotify:playlist:dw".into(),
+                "spotify:track:t".into(),
+            )]),
+        });
+        assert!(!app.hidden_in("spotify:playlist:dw", "spotify:track:t"));
+    }
+
     /// #779: the session's hidden songs replace what was known, and an
     /// answer to an older read is ignored.
     #[test]
@@ -37547,6 +39148,145 @@ mod tests {
         assert!(app.hidden_in("spotify:playlist:dw", "spotify:track:a"));
     }
 
+    /// #1503: a failed hidden songs read is retried, like the artist bans.
+    #[test]
+    fn a_failed_hidden_songs_read_retries_after_the_network_returns() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.network_reachable = true;
+        app.load_hidden_songs();
+        let generation = app.hidden_songs_generation;
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(app.hidden_songs_retries, 1);
+        assert!(app.hidden_songs_retry_at.is_some(), "a retry is planned");
+        app.hidden_songs_retry_at = Some(Instant::now() - Duration::from_millis(1));
+        app.tick(&egui::Context::default());
+        assert!(
+            app.hidden_songs_generation > generation,
+            "the retry sends the read again"
+        );
+    }
+
+    /// #1503: an outage holds the hidden songs retry until the network
+    /// returns, then asks again without spending the retries.
+    #[test]
+    fn an_offline_failure_waits_for_the_network() {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.local_ready = true;
+        app.network_reachable = true;
+        app.load_hidden_songs();
+        let generation = app.hidden_songs_generation;
+        app.network_reachable = false;
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert!(app.hidden_songs_retry_at.is_none(), "the outage holds it");
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(
+            app.hidden_songs_generation > generation,
+            "the owed read is sent when the network returns"
+        );
+    }
+
+    /// A new playback session renews the hidden songs retry budget, as it
+    /// renews the bans'.
+    #[test]
+    fn a_new_session_renews_the_hidden_songs_retry_budget() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.hidden_songs_retries = HIDDEN_SONGS_RETRIES;
+        app.hidden_songs_retry_at = None;
+        let generation = app.hidden_songs_generation;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert_eq!(app.hidden_songs_retries, 0, "a fresh budget");
+        assert!(
+            app.hidden_songs_requested && app.hidden_songs_generation > generation,
+            "the new session reads the hidden songs"
+        );
+    }
+
+    /// A reconnect starts a fresh hidden songs read, and its success frees
+    /// the slot for the next session.
+    #[test]
+    fn a_new_session_starts_a_fresh_hidden_songs_read() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        let generation = app.hidden_songs_generation;
+        assert!(app.hidden_songs_requested);
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(!app.hidden_songs_requested, "the read is settled");
+        app.handle_playback(LocalPlayback::Unavailable);
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert!(app.hidden_songs_generation > generation);
+        assert!(app.hidden_songs_requested);
+    }
+
+    /// A reconnect replaces an old read: its answer cannot clear the new
+    /// debt.
+    #[test]
+    fn a_stale_hidden_songs_read_after_reconnect_does_not_clear_the_new_debt() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        let stale = app.hidden_songs_generation;
+        app.handle_playback(LocalPlayback::Unavailable);
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert!(app.hidden_songs_owed);
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation: stale,
+            result: Ok(Vec::new()),
+        });
+        assert!(app.hidden_songs_owed, "the stale answer is ignored");
+        assert!(
+            app.hidden_songs_requested,
+            "the new read is still in flight"
+        );
+    }
+
+    /// A Ready that is no edge sends no extra hidden songs read.
+    #[test]
+    fn a_second_ready_without_an_edge_sends_no_hidden_songs_read() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        let generation = app.hidden_songs_generation;
+        // A failed read leaves the slot free.
+        app.handle_api(ApiResponse::HiddenSongs {
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        let generation = app.hidden_songs_generation;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert_eq!(app.hidden_songs_generation, generation);
+        assert!(!app.hidden_songs_requested);
+    }
+
     /// #779: Spotify offers hiding on its own playlists only, and only the
     /// playback session can do it.
     #[test]
@@ -37570,13 +39310,4087 @@ mod tests {
             },
             ..Default::default()
         };
-        app.home.made_for_you = Loadable::Loaded(vec![spotify, mine]);
+        app.home.made_for_you = Loadable::Loaded(vec![spotify, mine.clone()]);
         app.local_ready = false;
         assert!(!app.can_hide_in("spotify:playlist:dw"));
         app.local_ready = true;
         assert!(app.can_hide_in("spotify:playlist:dw"));
         assert!(!app.can_hide_in("spotify:playlist:mine"));
         assert!(!app.can_hide_in("spotify:album:dw"));
+        // A playlist that exists only as an open page: the lookup cannot
+        // see it, but the header-threading predicate can.
+        let radar = Playlist {
+            id: "rr".into(),
+            uri: "spotify:playlist:rr".into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!app.can_hide_in("spotify:playlist:rr"));
+        assert!(app.can_hide_playlist(&radar));
+        assert!(!app.can_hide_playlist(&mine));
+    }
+
+    /// One sparse entry must not shadow a shelf that names the owner: the
+    /// player bar resolves ownership across every known copy.
+    #[test]
+    fn a_sparse_library_entry_does_not_shadow_a_spotify_owner() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let playlist = |owner: Option<&str>| Playlist {
+            id: "p".into(),
+            uri: "spotify:playlist:p".into(),
+            owner: crate::api::models::Owner {
+                id: owner.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![playlist(None)]);
+        app.home.made_for_you = Loadable::Loaded(vec![playlist(Some("spotify"))]);
+        assert_eq!(
+            app.hide_in_named_context("spotify:playlist:p".into())
+                .as_deref(),
+            Some("spotify:playlist:p")
+        );
+        assert!(app.can_hide_in("spotify:playlist:p"));
+    }
+
+    /// A missing owner is unknown, not Spotify's, and an explicit other
+    /// owner keeps the hide away wherever it is found.
+    #[test]
+    fn a_known_playlist_hides_only_for_a_spotify_owner() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let playlist = |owner: Option<&str>| Playlist {
+            id: "p".into(),
+            uri: "spotify:playlist:p".into(),
+            owner: crate::api::models::Owner {
+                id: owner.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![playlist(None)]);
+        app.home.made_for_you = Loadable::Loaded(vec![playlist(None)]);
+        assert_eq!(app.hide_in_named_context("spotify:playlist:p".into()), None);
+        // An explicit other owner is not turned hideable by a sparse copy.
+        app.search.results = Loadable::Loaded(SearchResults {
+            playlists: Some(crate::api::models::Page {
+                items: vec![playlist(Some("someone"))],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(app.hide_in_named_context("spotify:playlist:p".into()), None);
+        assert!(!app.can_hide_in("spotify:playlist:p"));
+    }
+
+    /// The open page's header is the strongest source, even when the other
+    /// copies carry no owner.
+    #[test]
+    fn an_open_page_owner_outranks_sparse_entries() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let playlist = |owner: Option<&str>| Playlist {
+            id: "p".into(),
+            uri: "spotify:playlist:p".into(),
+            owner: crate::api::models::Owner {
+                id: owner.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![playlist(None)]);
+        app.home.made_for_you = Loadable::Loaded(vec![playlist(None)]);
+        app.playlist_pages.insert(
+            "p".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(playlist(Some("spotify"))),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            app.hide_in_named_context("spotify:playlist:p".into())
+                .as_deref(),
+            Some("spotify:playlist:p")
+        );
+    }
+
+    /// `can_hide_playlist` is the page header's own predicate: Spotify as
+    /// the owner and a playback session ready to act, no lookup involved.
+    #[test]
+    fn can_hide_playlist_needs_spotify_owner_and_a_ready_session() {
+        let mut app = headless_app();
+        let owned_by = |owner: Option<&str>| Playlist {
+            id: "rr".into(),
+            uri: "spotify:playlist:rr".into(),
+            owner: crate::api::models::Owner {
+                id: owner.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let radar = owned_by(Some("spotify"));
+        assert!(app.can_hide_playlist(&radar));
+        app.local_ready = false;
+        assert!(!app.can_hide_playlist(&radar));
+        app.local_ready = true;
+        assert!(!app.can_hide_playlist(&owned_by(Some("someone"))));
+        assert!(!app.can_hide_playlist(&owned_by(None)));
+    }
+
+    /// A header that omits its owner falls back to the known copies of the
+    /// playlist, while an explicit owner always wins.
+    #[test]
+    fn can_hide_playlist_uses_known_copies_only_without_an_owner() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let header = |owner: Option<&str>| Playlist {
+            id: "dw".into(),
+            uri: "spotify:playlist:dw".into(),
+            owner: crate::api::models::Owner {
+                id: owner.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            !app.can_hide_playlist(&header(None)),
+            "nothing known says Spotify owns it"
+        );
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        assert!(
+            app.can_hide_playlist(&header(None)),
+            "a known copy says Spotify owns it"
+        );
+        assert!(
+            !app.can_hide_playlist(&header(Some("someone"))),
+            "an explicit other owner stays authoritative"
+        );
+        assert!(app.can_hide_playlist(&header(Some("spotify"))));
+    }
+
+    /// Release Radar opened directly exists only as a page: no library,
+    /// search or Home shelf holds it, so the lookup alone cannot offer
+    /// hiding, while the page's own header decides it can (#779).
+    #[test]
+    fn unlisted_release_radar_page_offers_hiding_from_its_own_header() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let radar = Playlist {
+            id: "rr".into(),
+            uri: "spotify:playlist:rr".into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!app.can_hide_in("spotify:playlist:rr"));
+        assert!(app.can_hide_playlist(&radar));
+        // Once a shelf does hold the playlist, the lookup agrees.
+        app.home.made_for_you = Loadable::Loaded(vec![radar]);
+        assert!(app.can_hide_in("spotify:playlist:rr"));
+    }
+
+    /// #779 §11.9: the bar resolves the playing context through an open
+    /// page no shelf holds, and only a ready session can hide.
+    #[test]
+    fn hide_in_playing_context_resolves_the_open_page_of_the_playing_playlist() {
+        let mut app = headless_app();
+        app.playlist_pages.insert(
+            "rr".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(Playlist {
+                    id: "rr".into(),
+                    uri: "spotify:playlist:rr".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("spotify".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:rr".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.local_ready = false;
+        assert_eq!(app.hide_in_playing_context(), None);
+        app.local_ready = true;
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:playlist:rr")
+        );
+    }
+
+    /// #779 §11.9: only Spotify's own playlists offer hiding from the bar.
+    #[test]
+    fn hide_in_playing_context_refuses_other_owners() {
+        let owned_by = |owner: Option<&str>| Playlist {
+            id: "pl".into(),
+            uri: "spotify:playlist:pl".into(),
+            owner: crate::api::models::Owner {
+                id: owner.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for playlist in [owned_by(Some("someone")), owned_by(None)] {
+            let mut app = headless_app();
+            app.local_ready = true;
+            app.playlist_pages.insert(
+                "pl".into(),
+                PlaylistPage {
+                    playlist: Loadable::Loaded(playlist),
+                    ..Default::default()
+                },
+            );
+            app.assumed_context = Some(AssumedContext {
+                uri: "spotify:playlist:pl".into(),
+                shuffle: None,
+                at: Instant::now(),
+            });
+            assert_eq!(app.hide_in_playing_context(), None);
+        }
+    }
+
+    /// #779: an album is a context of its own, so it can hide its songs;
+    /// a local file has nothing to hide from.
+    #[test]
+    fn hide_in_playing_context_names_album_contexts_and_skips_local_tracks() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![Playlist {
+            id: "rr".into(),
+            uri: "spotify:playlist:rr".into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:album:rr".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:album:rr"),
+            "an album context hides its own songs"
+        );
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:rr".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert!(
+            app.hide_in_playing_context().is_some(),
+            "an ordinary track of the playlist can hide"
+        );
+        app.frame_now = Some(NowPlaying {
+            local: true,
+            device_name: None,
+            device_kind: None,
+            uri: "spotify:local:file:mine".into(),
+            id: None,
+            title: String::new(),
+            artists: Vec::new(),
+            subtitle: String::new(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 0,
+            position_ms: 0,
+            playing: true,
+            loading: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            volume_percent: 50,
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: false,
+        });
+        assert_eq!(app.hide_in_playing_context(), None);
+    }
+
+    /// #779 §11.9: a playlist a Home shelf holds offers hiding even when
+    /// no page was ever opened.
+    #[test]
+    fn hide_in_playing_context_reads_the_home_shelf_without_a_page() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![Playlist {
+            id: "dw".into(),
+            uri: "spotify:playlist:dw".into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:playlist:dw")
+        );
+    }
+
+    /// The playing song, as the bar sees it, in tests of the open-page
+    /// fallback below.
+    fn now_playing_uri(uri: &str) -> NowPlaying {
+        NowPlaying {
+            local: false,
+            device_name: None,
+            device_kind: None,
+            uri: uri.into(),
+            id: None,
+            title: String::new(),
+            artists: Vec::new(),
+            subtitle: String::new(),
+            album_name: String::new(),
+            album_id: None,
+            show_id: None,
+            art_url: None,
+            art_small: None,
+            duration_ms: 0,
+            position_ms: 0,
+            playing: true,
+            loading: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            volume_percent: 50,
+            can_control: true,
+            can_set_volume: true,
+            is_episode: false,
+            resuming: false,
+        }
+    }
+
+    /// One loaded playlist row holding `uri`.
+    fn page_row(uri: &str) -> crate::api::models::PlaylistItem {
+        crate::api::models::PlaylistItem {
+            item: Some(crate::api::models::PlayableItem::Track(
+                crate::api::models::Track {
+                    uri: uri.into(),
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        }
+    }
+
+    /// #779: Soloist reports an opaque `spotify:webapi:` context, so the
+    /// row the song was started from decides the ban's playlist. An open
+    /// page alone is no evidence and never takes its place.
+    #[test]
+    fn webapi_context_falls_back_to_the_row_that_started_the_song() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.playlist_pages.insert(
+            "rr".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(Playlist {
+                    id: "rr".into(),
+                    uri: "spotify:playlist:rr".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("spotify".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                items: crate::model::PagedList {
+                    items: vec![page_row("spotify:track:song")],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.history = vec![Page::Playlist("rr".into())];
+        app.history_index = 0;
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:webapi:7JiCMd08xi4qL5r7mzJpnT".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:song"));
+        assert_eq!(
+            app.hide_in_playing_context(),
+            None,
+            "the open page alone does not say where the song is playing from"
+        );
+        app.played_row = Some(PlayedRow {
+            context: "spotify:playlist:rr".into(),
+            view: false,
+            index: 0,
+            uri: "spotify:track:song".into(),
+        });
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:playlist:rr")
+        );
+        // Without a context at all, the same row still decides.
+        app.assumed_context = None;
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:playlist:rr")
+        );
+    }
+
+    /// #779: the fallback still refuses a playlist Spotify does not own.
+    #[test]
+    fn webapi_fallback_refuses_a_page_spotify_does_not_own() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.playlist_pages.insert(
+            "mine".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(Playlist {
+                    id: "mine".into(),
+                    uri: "spotify:playlist:mine".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("someone".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                items: crate::model::PagedList {
+                    items: vec![page_row("spotify:track:song")],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.history = vec![Page::Playlist("mine".into())];
+        app.history_index = 0;
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:webapi:7JiCMd08xi4qL5r7mzJpnT".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:song"));
+        app.played_row = Some(PlayedRow {
+            context: "spotify:playlist:mine".into(),
+            view: false,
+            index: 0,
+            uri: "spotify:track:song".into(),
+        });
+        assert_eq!(app.hide_in_playing_context(), None);
+    }
+
+    /// #779: the fallback names the playlist only for the song the started
+    /// row actually holds.
+    #[test]
+    fn webapi_fallback_requires_the_playing_song_in_the_started_row() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.playlist_pages.insert(
+            "rr".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(Playlist {
+                    id: "rr".into(),
+                    uri: "spotify:playlist:rr".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("spotify".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                items: crate::model::PagedList {
+                    items: vec![page_row("spotify:track:another")],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.history = vec![Page::Playlist("rr".into())];
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:webapi:7JiCMd08xi4qL5r7mzJpnT".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:song"));
+        app.played_row = Some(PlayedRow {
+            context: "spotify:playlist:rr".into(),
+            view: false,
+            index: 0,
+            uri: "spotify:track:another".into(),
+        });
+        assert_eq!(app.hide_in_playing_context(), None);
+    }
+
+    /// An opaque context cannot contradict the context playback was
+    /// started from: the bar keeps offering Hide after the first song.
+    #[test]
+    fn an_opaque_context_does_not_replace_the_started_context() {
+        let mut app = headless_app();
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:artist:art".into(),
+            shuffle: None,
+            at: Instant::now() - std::time::Duration::from_secs(60),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:b"));
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(queued_song("spotify:track:b")),
+                context: Some(crate::api::models::Context {
+                    uri: "spotify:webapi:7JiCMd08xi4qL5r7mzJpnT".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:artist:art"),
+            "an opaque poll leaves the context the song started from"
+        );
+    }
+
+    /// #779: an album context is not unknown, so the open page never takes
+    /// the ban's place for it: it never borrows the open playlist page's URI.
+    #[test]
+    fn an_album_context_never_falls_back_to_the_open_page() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.playlist_pages.insert(
+            "rr".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(Playlist {
+                    id: "rr".into(),
+                    uri: "spotify:playlist:rr".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("spotify".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                items: crate::model::PagedList {
+                    items: vec![page_row("spotify:track:song")],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.history = vec![Page::Playlist("rr".into())];
+        app.history_index = 0;
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:album:rr".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:song"));
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:album:rr"),
+            "an album context uses itself, not the open playlist page"
+        );
+    }
+
+    /// #779 regression: a Home shelf entry can be sparse (no owner) while
+    /// the open page holds the full header; playing from that page must
+    /// still offer hiding, and the sparse card must not veto it.
+    #[test]
+    fn a_sparse_shelf_entry_does_not_hide_the_open_page_header() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        // The shelf lists Discover Weekly sparsely: the card carries no
+        // owner, so the lookup alone would refuse it.
+        app.home.made_for_you = Loadable::Loaded(vec![Playlist {
+            id: "dw".into(),
+            uri: "spotify:playlist:dw".into(),
+            ..Default::default()
+        }]);
+        // The open page read the full header: Spotify owns it.
+        app.playlist_pages.insert(
+            "dw".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(spotify_owned_dw()),
+                ..Default::default()
+            },
+        );
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        assert_eq!(
+            app.hide_in_playing_context().as_deref(),
+            Some("spotify:playlist:dw")
+        );
+    }
+
+    /// A Made for you shelf holding Spotify's own `dw`, as the skip tests
+    /// below see it.
+    fn spotify_owned_dw() -> Playlist {
+        Playlist {
+            id: "dw".into(),
+            uri: "spotify:playlist:dw".into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// #779: hiding the song that is playing from the very playlist it was
+    /// hidden in moves on to the next track at once, as Spotify does.
+    #[test]
+    fn hiding_the_playing_song_skips_to_the_next_track() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.hidden_in("spotify:playlist:dw", "spotify:track:t"));
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the song playing from the hidden playlist is skipped at once"
+        );
+    }
+
+    /// A play request can name the new context before its first song
+    /// starts: the song still playing from the old context is not skipped
+    /// by hiding it in the new one.
+    #[test]
+    fn hiding_does_not_skip_a_song_started_from_another_context() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        // The song was started from another playlist, and the request for
+        // `dw` has not replaced it yet.
+        app.played_row = Some(PlayedRow {
+            context: "spotify:playlist:old".into(),
+            view: false,
+            index: 0,
+            uri: "spotify:track:t".into(),
+        });
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the old context still owns the playing song"
+        );
+    }
+
+    /// Starts `uri` as a copy from the manual queue, the way a natural
+    /// advance does, while the playlist `spotify:playlist:dw` stays the
+    /// context playback reports.
+    fn start_a_manual_copy(app: &mut App, uri: &str) {
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:before".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        app.on_now_playing_changed();
+        app.manual_queue = vec![uri.into()];
+        app.queue = loaded_queue("spotify:track:before", &[uri]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: uri.into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+    }
+
+    /// #1503 K: the manual copy is its own occurrence. Hiding the song from
+    /// the playlist that playback still reports must not skip that copy.
+    #[test]
+    fn hiding_a_manually_queued_copy_does_not_skip_it() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        assert!(app.manual_queue.is_empty(), "the queued copy was consumed");
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.hidden_in("spotify:playlist:dw", "spotify:track:t"));
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the playing song is the manually queued copy, not a row of the playlist"
+        );
+    }
+
+    /// #1503 K: a Next the engine refuses leaves the manually started
+    /// occurrence playing, so hiding it must not skip it.
+    #[test]
+    fn a_refused_next_keeps_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.queue = loaded_queue("spotify:track:t", &["spotify:track:u"]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.apply(Action::Next, &egui::Context::default());
+        // The engine refused the Next: the same song keeps playing.
+        app.intent_track = None;
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the refused Next left the manually started occurrence playing"
+        );
+    }
+
+    /// #1503 K: once the engine confirms the Next, the saved origin is
+    /// gone: hiding the new song in the playlist skips it.
+    #[test]
+    fn a_confirmed_next_drops_the_saved_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.queue = loaded_queue("spotify:track:t", &["spotify:track:u"]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.apply(Action::Next, &egui::Context::default());
+        // The engine starts `u` as a new occurrence.
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:u".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:u".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the confirmed advance is not the manual occurrence any more"
+        );
+    }
+
+    /// #1503 K: a refused Previous leaves the manual copy playing, so
+    /// hiding it must not skip it.
+    #[test]
+    fn a_refused_previous_keeps_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.apply(Action::Previous, &egui::Context::default());
+        // The step back was refused: the manual copy keeps playing.
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the refused Previous left the manually started occurrence playing"
+        );
+    }
+
+    /// #1503 K: once a step back really starts another occurrence, the
+    /// saved origin is gone: hiding the new song skips it.
+    #[test]
+    fn a_confirmed_previous_clears_the_saved_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.apply(Action::Previous, &egui::Context::default());
+        // The engine starts a context copy of another song.
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:u".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        assert!(
+            app.manual_origin_before_next.is_none(),
+            "the confirmed step back cleared the saved origin"
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:u".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the confirmed step back is not the manual occurrence any more"
+        );
+    }
+
+    /// #1503 K: starting the song from its row makes it that row's
+    /// occurrence, not the manual copy: hiding it in the playlist skips.
+    #[test]
+    fn starting_the_song_from_its_row_clears_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Context {
+                    uri: "spotify:playlist:dw".into(),
+                    editable_playlist: None,
+                },
+                uri: "spotify:track:t".into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+        let mut from_row = app.local.clone();
+        from_row.track_sequence += 1;
+        app.handle_local(from_row);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the song now plays from the playlist row, so hiding it skips"
+        );
+    }
+
+    /// #1503 K: a refused play leaves the manual copy playing, so hiding it
+    /// must not skip it either.
+    #[test]
+    fn a_refused_play_keeps_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Context {
+                    uri: "spotify:playlist:dw".into(),
+                    editable_playlist: None,
+                },
+                uri: "spotify:track:t".into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+        // The play was refused: the manual copy keeps playing.
+        app.intent_track = None;
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the refused play left the manually started occurrence playing"
+        );
+    }
+
+    /// #1503: a refused remote Next leaves the song that played, so the
+    /// manual row it consumed goes back where it was.
+    #[test]
+    fn a_refused_next_restores_the_manual_row() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:b".to_string()],
+            "the row Next consumed left the manual queue"
+        );
+        app.session_dirty = false;
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:b".to_string(), "spotify:track:c".to_string()],
+            "the refused Next never played the row, so it stays queued"
+        );
+        assert!(app.session_dirty);
+        app.backend.shutdown();
+    }
+
+    /// #1503: a refused Next started nothing, so its optimistic marker is
+    /// gone: the next natural start still consumes the restored row.
+    #[test]
+    fn a_refused_next_retires_its_start_marker() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:b".to_string(), "spotify:track:c".to_string()]
+        );
+        // Playback later starts the restored row on its own.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:b")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_now_playing_changed();
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:c".to_string()],
+            "the natural start consumed the restored row"
+        );
+    }
+
+    /// #1503: two quick Next presses consume two manual rows; a refusal
+    /// puts both back in their original order.
+    #[test]
+    fn a_refused_next_restores_every_consumed_row() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        app.apply(Action::Next, &egui::Context::default());
+        assert!(app.manual_queue.is_empty(), "both rows were consumed");
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:b".to_string(), "spotify:track:c".to_string()],
+            "both refused rows go back where they were"
+        );
+        // A confirmed start of b consumes it from the queue: only the
+        // refused row stays queued.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:b")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_now_playing_changed();
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:c".to_string()],
+            "the played row is consumed, the refused one stays queued"
+        );
+        app.backend.shutdown();
+    }
+
+    /// #1503: a confirmed start settles exactly one press, so a later error
+    /// restores only the row still waiting for its reply.
+    #[test]
+    fn a_confirmed_next_reply_settles_the_played_row_first() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        app.apply(Action::Next, &egui::Context::default());
+        // Playback confirms the song of the second press before its reply.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:b")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_now_playing_changed();
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:c".to_string()],
+            "only the unsettled row is restored"
+        );
+        app.backend.shutdown();
+    }
+
+    /// #1503: the same song queued twice is two presses: one confirmation
+    /// settles one copy, and the other record survives for its own reply.
+    #[test]
+    fn a_confirmed_next_settles_one_copy_of_the_same_song() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:b".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        app.apply(Action::Next, &egui::Context::default());
+        assert!(app.manual_queue.is_empty(), "both copies were consumed");
+        // Playback confirms one copy: only one press is settled.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:b")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_now_playing_changed();
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(
+            app.manual_queue,
+            vec!["spotify:track:b".to_string()],
+            "the other copy is still queued"
+        );
+        app.backend.shutdown();
+    }
+
+    /// #1503: once a refusal restored the rows, another error has nothing
+    /// left to put back.
+    #[test]
+    fn a_second_refusal_does_not_restore_again() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        app.apply(Action::Next, &egui::Context::default());
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        let restored = app.manual_queue.clone();
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert_eq!(app.manual_queue, restored, "nothing is restored twice");
+        app.backend.shutdown();
+    }
+
+    /// #1503: once playback confirms the advance, a stray remote Next error
+    /// must not put the consumed row back.
+    #[test]
+    fn a_confirmed_next_does_not_restore_the_manual_row() {
+        let mut app = headless_app();
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.selected_device = Some("sonos".into());
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.apply(Action::Next, &egui::Context::default());
+        // The engine starts the song the Next named.
+        let mut started = app.local.clone();
+        started.connected = true;
+        started.playback = Playback::Playing;
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:c".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: Err(crate::api::ApiError::Network("x".into())),
+        });
+        assert!(
+            !app.manual_queue.iter().any(|uri| uri == "spotify:track:c"),
+            "the confirmed advance keeps the row consumed"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Clicks `uri`'s row in Next up, with `manual` waiting in the manual
+    /// queue and `next` as the shown queue, while `spotify:playlist:dw`
+    /// stays the context playback reports.
+    fn click_a_queue_row(app: &mut App, manual: &[&str], next: &[&str], uri: &str, index: u32) {
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.manual_queue = manual.iter().map(|uri| uri.to_string()).collect();
+        app.queue = loaded_queue("spotify:track:a", next);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        // The player bar can name the clicked row at once only when the
+        // song's details are known, as they are for a row shown from a page.
+        if let Some(id) = crate::util::uri_id(uri) {
+            app.track_cache.insert(
+                id.to_string(),
+                Track {
+                    uri: uri.into(),
+                    ..Default::default()
+                },
+            );
+        }
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: uri.into(),
+                index,
+            },
+            &egui::Context::default(),
+        );
+    }
+
+    /// #1503 K: clicking the row of a hand-queued copy makes it the current
+    /// occurrence, so hiding its song from the playlist must not skip it.
+    #[test]
+    fn clicking_the_manual_queue_row_keeps_its_origin() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b", "spotify:track:c"],
+            &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+            "spotify:track:c",
+            1,
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:c".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the playing song is the hand-queued copy, not a row of the playlist"
+        );
+    }
+
+    /// #1503 K: a context row chosen from Next up is not a hand-queued copy:
+    /// hiding it in the playlist still skips.
+    #[test]
+    fn clicking_a_context_queue_row_still_skips_when_hidden() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b"],
+            &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+            "spotify:track:d",
+            2,
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:d".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the chosen row came from the context, so hiding it skips"
+        );
+    }
+
+    /// #1503 K: the manual queue is the prefix of Next up in order, so the
+    /// first of two copies with the same URI is the hand-queued one:
+    /// hiding it in the playlist must not skip it.
+    #[test]
+    fn clicking_the_manual_queue_copy_of_a_repeated_song_keeps_its_origin() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b"],
+            &[
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+                "spotify:track:d",
+            ],
+            "spotify:track:b",
+            0,
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the first copy is the hand-queued one"
+        );
+    }
+
+    /// #1503 K: the second copy of the same URI is a context occurrence,
+    /// whatever the manual queue holds: hiding it in the playlist skips.
+    #[test]
+    fn clicking_a_later_context_copy_of_a_queued_song_still_skips_when_hidden() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b"],
+            &[
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+                "spotify:track:d",
+            ],
+            "spotify:track:b",
+            2,
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the second copy came from the context, so hiding it skips"
+        );
+    }
+
+    /// #1503 K: Spotify may show the hand-queued rows in another order, so
+    /// the displayed prefix, not `manual_queue` order, says what is manual:
+    /// C at the top is still the queued copy and hiding it does not skip.
+    #[test]
+    fn clicking_a_manual_row_reordered_by_spotify_keeps_its_origin() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b", "spotify:track:c"],
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+            "spotify:track:c",
+            0,
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:c".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "C is inside the displayed manual prefix"
+        );
+    }
+
+    /// #1503 K: a row past the displayed manual prefix is the context's,
+    /// so hiding it in the playlist skips.
+    #[test]
+    fn clicking_a_context_row_after_reordered_manual_rows_still_skips_when_hidden() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b", "spotify:track:c"],
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+            "spotify:track:d",
+            2,
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:d".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "D is past the displayed manual prefix"
+        );
+    }
+
+    /// #1503 K: the origin names the occurrence it was set for. When the
+    /// engine starts another song than the queue row promised, hiding that
+    /// song in the playlist still skips.
+    #[test]
+    fn a_stale_manual_origin_does_not_suppress_a_later_skip() {
+        let mut app = headless_app();
+        click_a_queue_row(
+            &mut app,
+            &["spotify:track:b", "spotify:track:c"],
+            &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+            "spotify:track:c",
+            1,
+        );
+        // The engine reports another song than the chosen row: the origin
+        // still names `c`, which is not playing.
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:u".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:u".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the origin belongs to `c`, not to the song now playing"
+        );
+    }
+
+    /// #1503 K: three seconds in, Previous restarts the song; the same
+    /// occurrence keeps its manual origin, so hiding it does not skip.
+    #[test]
+    fn previous_restarting_the_song_keeps_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        if let Some(track) = app.local.track.as_mut() {
+            track.duration_ms = 200_000;
+        }
+        app.local.position_ms = 10_000;
+        app.local.position_at = Some(Instant::now());
+        app.apply(Action::Previous, &egui::Context::default());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "a restart is the same manually queued occurrence"
+        );
+    }
+
+    /// #1503 K: at the start of the song Previous steps back instead of
+    /// restarting, so the same URI reported again is another occurrence:
+    /// hiding it in the playlist skips.
+    #[test]
+    fn previous_to_a_context_copy_of_the_same_song_clears_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        // Below the restart threshold, as the pinned player decides it.
+        app.local.position_ms = 0;
+        app.local.position_at = None;
+        app.apply(Action::Previous, &egui::Context::default());
+        // The engine reports the same song as a new occurrence.
+        let mut started = app.local.clone();
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the context copy is not the manual occurrence"
+        );
+    }
+
+    /// #1503 K: Previous that starts another song replaces the occurrence:
+    /// hiding the new song in the playlist still skips.
+    #[test]
+    fn previous_to_another_song_still_skips_when_hidden() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        app.apply(Action::Previous, &egui::Context::default());
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:u".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:u".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the origin belongs to `t`, not to the song now playing"
+        );
+    }
+
+    /// #1503 K: Previous at the start of a song restarts it, which starts no
+    /// new occurrence: the manually queued song that begins next is still
+    /// recognised, so hiding it does not skip it.
+    #[test]
+    fn a_manually_queued_song_after_a_restart_is_still_manual() {
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:a".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        app.on_now_playing_changed();
+        app.manual_queue = vec!["spotify:track:b".into()];
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b"]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        // Ten seconds in, Previous restarts A instead of stepping back.
+        app.local.position_ms = 10_000;
+        app.local.position_at = Some(Instant::now());
+        app.apply(Action::Previous, &egui::Context::default());
+        // The engine moves on to the manually queued B.
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:b".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "B was queued by hand, so hiding it does not skip it"
+        );
+    }
+
+    /// The displayed manual prefix decides for Next too: popping C while
+    /// `manual_queue` is `[B, C]` consumes C, not B.
+    #[test]
+    fn next_into_a_reordered_manual_row_keeps_its_origin() {
+        let mut app = headless_app();
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.apply(Action::Next, &egui::Context::default());
+        assert_eq!(
+            app.manual_queue,
+            ["spotify:track:b"],
+            "C was the displayed manual head"
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:c".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "C was manually queued, so hiding it does not skip it"
+        );
+    }
+
+    /// A natural advance into a displayed manual row consumes that row, not
+    /// the head of `manual_queue`.
+    #[test]
+    fn a_natural_advance_into_a_reordered_manual_row_keeps_its_origin() {
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:a".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        app.on_now_playing_changed();
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:c".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        assert_eq!(
+            app.manual_queue,
+            ["spotify:track:b"],
+            "C was the displayed manual head"
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:c".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "C was manually queued, so hiding it does not skip it"
+        );
+    }
+
+    /// A copy past the displayed manual prefix is the context's, even when
+    /// `manual_queue` holds the same URI: hiding it skips.
+    #[test]
+    fn a_copy_after_the_manual_prefix_still_skips() {
+        let mut app = headless_app();
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:a".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        app.on_now_playing_changed();
+        app.manual_queue = vec!["spotify:track:b".into(), "spotify:track:c".into()];
+        app.queue = loaded_queue(
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+        );
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        let mut started = app.local.clone();
+        started.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:d".into(),
+            ..Default::default()
+        });
+        started.track_sequence += 1;
+        app.handle_local(started);
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:d".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "D is past the displayed manual prefix"
+        );
+    }
+
+    /// #1503 K: the next natural occurrence is not the manual copy, so its
+    /// origin is gone and hiding that song still skips.
+    #[test]
+    fn a_context_advance_clears_the_manual_origin() {
+        let mut app = headless_app();
+        start_a_manual_copy(&mut app, "spotify:track:t");
+        let mut context_next = app.local.clone();
+        context_next.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:u".into(),
+            ..Default::default()
+        });
+        context_next.track_sequence += 1;
+        app.handle_local(context_next);
+        assert!(app.manual_queue.is_empty());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:u".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the new occurrence came from the context, not the manual queue"
+        );
+    }
+
+    /// A song hidden while it waits in the local engine's Next up leaves
+    /// that queue, so it does not play next.
+    #[test]
+    fn hiding_an_upcoming_song_drops_it_from_the_local_queue() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b", "spotify:track:c"]);
+        app.queue_context = Some("spotify:playlist:dw".into());
+        app.local_list = Some(vec![
+            "spotify:track:a".into(),
+            "spotify:track:b".into(),
+            "spotify:track:c".into(),
+        ]);
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:a"),
+            "the queue is the live one"
+        );
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:playlist:dw"),
+            "the song plays from the context it is hidden in"
+        );
+        assert!(
+            app.hidden_in("spotify:playlist:dw", "spotify:track:b"),
+            "the hide reached the marker"
+        );
+        assert!(
+            matches!(app.target(), Target::Local),
+            "the engine is the target"
+        );
+        assert!(
+            app.played_row.is_none(),
+            "no earlier row claims the playing song"
+        );
+        let (queue_current, _) = queue_uris(&app);
+        assert_eq!(
+            queue_current.as_deref(),
+            Some("spotify:track:a"),
+            "the queue starts at the playing song"
+        );
+        let (_, next) = queue_uris(&app);
+        assert_eq!(
+            next,
+            vec!["spotify:track:c"],
+            "the hidden song left the engine's queue"
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(["spotify:track:a".to_string(), "spotify:track:c".to_string()].as_slice()),
+            "autoplay follows the last song that remains"
+        );
+        // A queue read asked for after the removal still names the row
+        // until the engine applies it: the marker keeps it out of Next up.
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:c"],
+            "a read from before the engine applied the removal cannot bring it back"
+        );
+    }
+
+    fn spotify_owned_playlist(id: &str) -> Playlist {
+        Playlist {
+            id: id.into(),
+            uri: format!("spotify:playlist:{id}"),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn setup_local_hide_app(
+        context_id: &str,
+        current: &str,
+        upcoming: &[&str],
+        local_list: Vec<&str>,
+    ) -> App {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.local_device_id = Some("this-computer".into());
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: current.into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.frame_now = Some(now_playing_uri(current));
+        app.queue = loaded_queue(current, upcoming);
+        // The queue on show was read for the context the app plays from.
+        app.queue_context = Some(format!("spotify:playlist:{context_id}"));
+        app.local_list = Some(local_list.into_iter().map(String::from).collect());
+        app.home.made_for_you = Loadable::Loaded(vec![
+            spotify_owned_playlist("dw"),
+            spotify_owned_playlist("rr"),
+        ]);
+        app.assumed_context = Some(AssumedContext {
+            uri: format!("spotify:playlist:{context_id}"),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app
+    }
+
+    /// A queue preview may be only a prefix: it must not replace the known
+    /// end of the stored list with its last visible row.
+    #[test]
+    fn a_queue_preview_does_not_replace_the_autoplay_tail() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.local_list_tail = Some("spotify:track:c".into());
+        app.note_local_list_tail();
+        assert_eq!(
+            app.local_list_tail.as_deref(),
+            Some("spotify:track:c"),
+            "a prefix does not name the end"
+        );
+    }
+
+    /// A complete preview accounts for the whole stored list, so its last row
+    /// is the real end, shuffled or not.
+    #[test]
+    fn a_complete_queue_preview_names_the_autoplay_tail() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.local.shuffle = true;
+        app.local_list_tail = Some("spotify:track:z".into());
+        app.note_local_list_tail();
+        assert_eq!(
+            app.local_list_tail.as_deref(),
+            Some("spotify:track:c"),
+            "the complete preview names the real end"
+        );
+    }
+
+    /// Nothing follows the current song: it is the authoritative end.
+    #[test]
+    fn an_empty_queue_makes_the_playing_song_the_tail() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &[],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.local_list_tail = Some("spotify:track:c".into());
+        app.note_local_list_tail();
+        assert_eq!(
+            app.local_list_tail.as_deref(),
+            Some("spotify:track:a"),
+            "nothing follows the current song"
+        );
+    }
+
+    /// A start in the middle of the stored list leaves only the rows after
+    /// it to preview: a complete one still names the real end.
+    #[test]
+    fn a_complete_preview_after_a_mid_list_start_names_the_tail() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec![
+                "spotify:track:b",
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+            ],
+        );
+        app.note_local_list_tail();
+        assert_eq!(
+            app.local_list_tail.as_deref(),
+            Some("spotify:track:c"),
+            "the complete preview names the end after a"
+        );
+    }
+
+    /// The same mid-list start with a partial preview keeps the known tail.
+    #[test]
+    fn a_partial_preview_after_a_mid_list_start_keeps_the_tail() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec![
+                "spotify:track:b",
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+            ],
+        );
+        app.local_list_tail = Some("spotify:track:c".into());
+        app.note_local_list_tail();
+        assert_eq!(app.local_list_tail.as_deref(), Some("spotify:track:c"));
+    }
+
+    /// The autoplay seed comes from the stored order, not the visible queue
+    /// prefix: hiding a row before the tail keeps the stored end.
+    #[test]
+    fn hiding_before_the_tail_keeps_the_stored_lists_end() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:d",
+            ],
+        );
+        app.local_list_tail = Some("spotify:track:d".into());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.local_list_tail.as_deref(),
+            Some("spotify:track:d"),
+            "the stored list still ends on d"
+        );
+    }
+
+    /// Hiding the stored tail names the list's new last song.
+    #[test]
+    fn hiding_the_tail_names_the_stored_lists_new_end() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.local_list_tail = Some("spotify:track:c".into());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:c".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.local_list_tail.as_deref(), Some("spotify:track:b"));
+    }
+
+    /// A stored list emptied by the hide falls back to the playing song.
+    #[test]
+    fn hiding_the_only_stored_song_falls_back_to_the_current() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec!["spotify:track:b"],
+        );
+        app.local_list_tail = Some("spotify:track:b".into());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.autoplay_seed_tail(), Some("spotify:track:a"));
+    }
+
+    /// With no stored list and no recorded tail there is nothing to seed.
+    #[test]
+    fn no_stored_list_and_no_tail_has_no_autoplay_seed() {
+        let app = headless_app();
+        assert_eq!(app.autoplay_seed_tail(), None);
+    }
+
+    /// A hide during a mid-list start uses the complete preview's new end.
+    #[test]
+    fn hiding_with_a_mid_list_start_uses_the_complete_preview() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:d", "spotify:track:b"],
+            vec![
+                "spotify:track:b",
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+            ],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.local_list_tail.as_deref(), Some("spotify:track:d"));
+    }
+
+    /// A complete preview outranks a tail URI that survives elsewhere in the
+    /// stored list: with duplicates the popped row may not be the kept tail.
+    #[test]
+    fn a_complete_preview_outranks_a_duplicate_kept_tail() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:d", "spotify:track:b"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:b"],
+        );
+        app.local_list_tail = Some("spotify:track:b".into());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.local_list_tail.as_deref(), Some("spotify:track:d"));
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_clears_marker_on_confirming_response() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                ],
+            }),
+        });
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+        assert_eq!(app.queue_stale_retries, 1);
+        assert!(app.queue_recheck_at.is_some());
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![queued_song("spotify:track:c")],
+            }),
+        });
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+        assert!(app.queue_hidden_removed.is_none());
+        assert_eq!(app.queue_stale_retries, 0);
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_resets_marker_on_start_play() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+
+        app.start_play(PlayRequest::context("spotify:playlist:rr"), false);
+        assert!(app.queue_hidden_removed.is_none());
+
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:d".into(),
+            ..Default::default()
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:d"));
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:d")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:e"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:e"]
+        );
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_ignores_marker_when_context_changes_without_start_play() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:rr".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:d".into(),
+            ..Default::default()
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:d"));
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:d")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:e"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:e"]
+        );
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_does_not_inherit_marker_from_previous_context() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:rr".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:d".into(),
+            ..Default::default()
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:d"));
+        app.queue = loaded_queue(
+            "spotify:track:d",
+            &["spotify:track:x", "spotify:track:b", "spotify:track:y"],
+        );
+        app.queue_context = Some("spotify:playlist:rr".into());
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:rr".into(),
+                track_uri: "spotify:track:x".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:y"]
+        );
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:d")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:y"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:y"]
+        );
+        assert!(app.queue_hidden_removed.is_none());
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_resets_marker_on_deactivation() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+        app.local.playback = Playback::Stopped;
+        app.local.track = None;
+        app.transfer("this-computer".into());
+        assert!(app.queue_hidden_removed.is_none());
+
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+        app.transfer_remote("phone".into(), true);
+        assert!(
+            app.queue_hidden_removed.is_some(),
+            "the local player still owns playback"
+        );
+        app.handle_local(LocalState {
+            playback: Playback::Stopped,
+            ..Default::default()
+        });
+        assert!(app.queue_hidden_removed.is_none());
+
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+        app.handle_local(LocalState {
+            playback: Playback::Stopped,
+            ..Default::default()
+        });
+        assert!(app.queue_hidden_removed.is_none());
+    }
+
+    /// A transfer to another device keeps the pending hide until playback
+    /// really leaves this computer: a lagging read still cannot restore the
+    /// hidden row.
+    #[test]
+    fn a_transfer_keeps_the_pending_hide_while_local_still_plays() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+        app.transfer_remote("phone".into(), true);
+        assert!(
+            app.queue_hidden_removed.is_some(),
+            "the local player still owns playback"
+        );
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:c"],
+            "the lagging hidden row is rejected"
+        );
+        // Playback really leaving the local device clears it.
+        app.handle_local(LocalState {
+            playback: Playback::Stopped,
+            ..Default::default()
+        });
+        assert!(app.queue_hidden_removed.is_none());
+    }
+
+    /// A queue answer read before a transfer cannot relabel the context
+    /// after it: the read it belonged to is dropped.
+    #[test]
+    fn a_transfer_drops_a_pre_transfer_queue_label() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec!["spotify:track:a", "spotify:track:b"],
+        );
+        app.queue_context = Some("spotify:playlist:dw".into());
+        let seq = app.queue_seq;
+        app.queue_read = Some(QueueRead {
+            seq,
+            context: Some("spotify:playlist:other".into()),
+            track_sequence: app.local.track_sequence,
+        });
+        app.transfer_remote("phone".into(), true);
+        app.handle_api(ApiResponse::Queue {
+            seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:q1"),
+                    queued_song("spotify:track:q2"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b"],
+            "the late answer cannot replace the rows"
+        );
+        assert_eq!(
+            app.queue_context.as_deref(),
+            Some("spotify:playlist:dw"),
+            "the late answer cannot relabel the context"
+        );
+    }
+
+    /// A transfer that invalidates a read leaves a loading queue waiting:
+    /// a replacement read is scheduled.
+    #[test]
+    fn a_transfer_schedules_a_queue_recheck_while_loading() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec!["spotify:track:a", "spotify:track:b"],
+        );
+        let seq = app.queue_seq;
+        app.queue_read = Some(QueueRead {
+            seq,
+            context: None,
+            track_sequence: app.local.track_sequence,
+        });
+        app.queue = Loadable::Loading;
+        app.transfer_remote("phone".into(), true);
+        assert_eq!(app.queue_seq, seq + 1, "the late answer is rejected");
+        assert!(
+            app.queue_recheck_at.is_some(),
+            "the replacement read is scheduled"
+        );
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_keeps_marker_when_unhidden_immediately() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: false,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                ],
+            }),
+        });
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+        assert!(app.queue_hidden_removed.is_some());
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![queued_song("spotify:track:c")],
+            }),
+        });
+        assert!(app.queue_hidden_removed.is_none());
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_targets_context_after_manual_queue() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &[
+                "spotify:track:b",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+                "spotify:track:d",
+            ],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+                "spotify:track:d",
+            ],
+        );
+        app.manual_queue = vec!["spotify:track:b".into()];
+        app.backend.take_player_commands();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        // The separately queued copy stays; both context copies go.
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c", "spotify:track:d"]
+        );
+        // Highest offset first, so each index still names its row.
+        assert_eq!(
+            app.backend.take_player_commands(),
+            vec![
+                PlayerCommand::RemoveNextTrack {
+                    index: 3,
+                    uri: "spotify:track:b".into(),
+                },
+                PlayerCommand::RemoveNextTrack {
+                    index: 1,
+                    uri: "spotify:track:b".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(
+                ["spotify:track:a", "spotify:track:c", "spotify:track:d"]
+                    .map(String::from)
+                    .as_slice()
+            )
+        );
+        // The answer still naming both context copies is stale.
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:d"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c", "spotify:track:d"]
+        );
+        assert_eq!(app.queue_stale_retries, 1);
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                    queued_song("spotify:track:d"),
+                ],
+            }),
+        });
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c", "spotify:track:d"]
+        );
+        assert!(app.queue_hidden_removed.is_none());
+
+        // Positive control: no context copy to remove, so nothing is sent.
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:c"],
+        );
+        app.manual_queue = vec!["spotify:track:b".into()];
+        app.backend.take_player_commands();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c"]
+        );
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(app.queue_hidden_removed.is_none());
+    }
+
+    /// The stored autoplay list drops every context copy of a hidden song,
+    /// not just the first one.
+    #[test]
+    fn hiding_an_upcoming_song_drops_every_copy_from_the_auto_list() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &[
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+                "spotify:track:d",
+            ],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+                "spotify:track:d",
+            ],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(
+                ["spotify:track:a", "spotify:track:c", "spotify:track:d"]
+                    .map(String::from)
+                    .as_slice()
+            )
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:c", "spotify:track:d"]
+        );
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_preserves_duplicates_and_autoplay_seed() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec!["spotify:track:a", "spotify:track:b"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        let (playing_a, stopped_a) = near_end_states("spotify:track:a");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_a, &stopped_a).as_deref(),
+            Some("spotify:track:a")
+        );
+
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:b"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:b"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            queue_uris(&app).1.is_empty(),
+            "both context copies were removed"
+        );
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: Vec::new(),
+            }),
+        });
+        assert!(app.queue_hidden_removed.is_none());
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_a, &stopped_a).as_deref(),
+            Some("spotify:track:a")
+        );
+
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c", "spotify:track:b"],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:b",
+            ],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+        // A read still naming a context copy is not taken yet.
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:c"),
+                    queued_song("spotify:track:b"),
+                ],
+            }),
+        });
+        assert!(app.queue_hidden_removed.is_some());
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![queued_song("spotify:track:c")],
+            }),
+        });
+        assert!(app.queue_hidden_removed.is_none());
+        let (playing_b, stopped_b) = near_end_states("spotify:track:b");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_b, &stopped_b).as_deref(),
+            None
+        );
+
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b"],
+            vec!["spotify:track:b", "spotify:track:a", "spotify:track:b"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(["spotify:track:b".to_string(), "spotify:track:a".to_string()].as_slice())
+        );
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_a, &stopped_a).as_deref(),
+            Some("spotify:track:a")
+        );
+    }
+
+    /// A queue read while playlist P plays belongs to P. Starting playlist Q
+    /// at the same song leaves both queues naming the same current row, so a
+    /// hide from Q must not edit P's queue. Once Q's own queue is loaded, the
+    /// same hide removes the row there.
+    #[test]
+    fn hiding_from_a_new_context_waits_for_its_queue() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.local_device_id = Some("this-computer".into());
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.home.made_for_you = Loadable::Loaded(vec![
+            spotify_owned_playlist("dw"),
+            spotify_owned_playlist("rr"),
+        ]);
+        // P (dw) plays, and its queue is read and loaded.
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.refresh_queue(true);
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                    queued_song("spotify:track:d"),
+                ],
+            }),
+        });
+        // The control: a hide from P still edits P's queue.
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:d".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c"]
+        );
+        assert!(app.backend.take_player_commands().iter().any(|command| {
+            matches!(command, PlayerCommand::RemoveNextTrack { index: 2, uri }
+                if uri == "spotify:track:d")
+        }));
+
+        // Q (rr) starts at the same song A; its queue is not loaded yet.
+        app.start_play(PlayRequest::context("spotify:playlist:rr"), false);
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:playlist:rr")
+        );
+        app.backend.take_player_commands();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:rr".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c"],
+            "P's queue is not edited for Q"
+        );
+        assert!(
+            !app.backend
+                .take_player_commands()
+                .iter()
+                .any(|command| matches!(command, PlayerCommand::RemoveNextTrack { .. })),
+            "no offset from P is sent for Q"
+        );
+
+        // The engine starts Q's A, and Q's queue is read and loaded.
+        app.handle_local(LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:a".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            track_sequence: 2,
+            ..Default::default()
+        });
+        app.refresh_queue(true);
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                ],
+            }),
+        });
+        // The same hide now edits Q's queue and sends its offset.
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:rr".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &ctx,
+        );
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+        assert!(app.backend.take_player_commands().iter().any(|command| {
+            matches!(command, PlayerCommand::RemoveNextTrack { index: 0, uri }
+                if uri == "spotify:track:b")
+        }));
+    }
+
+    /// A plain list has no context of its own: hiding a row from the playlist
+    /// it was started from still edits the live engine queue.
+    #[test]
+    fn hiding_an_upcoming_song_from_a_plain_list_still_edits_the_queue() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.frame_now = Some(now_playing_uri("spotify:track:a"));
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b", "spotify:track:c"]);
+        app.played_row = Some(PlayedRow {
+            context: "spotify:playlist:dw".into(),
+            view: false,
+            index: 0,
+            uri: "spotify:track:a".into(),
+        });
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.backend.take_player_commands();
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+        assert_eq!(
+            app.backend.take_player_commands(),
+            vec![PlayerCommand::RemoveNextTrack {
+                index: 0,
+                uri: "spotify:track:b".into(),
+            }]
+        );
+    }
+
+    /// The same song near its end while playing, and stopped after it ended.
+    fn near_end_states(uri: &str) -> (LocalState, LocalState) {
+        let track = Some(crate::player::LocalTrack {
+            uri: uri.into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        let playing = LocalState {
+            playback: Playback::Playing,
+            track: track.clone(),
+            position_ms: 198_500,
+            connected: true,
+            ..LocalState::default()
+        };
+        let stopped = LocalState {
+            playback: Playback::Stopped,
+            track,
+            connected: true,
+            ..LocalState::default()
+        };
+        (playing, stopped)
+    }
+
+    /// Shuffled playback can end on another song than the stored autoplay
+    /// list names. Hiding the stored tail must leave the seed on the song
+    /// that really ends the order, or autoplay stops after it.
+    #[test]
+    fn hiding_the_shuffled_tail_keeps_autoplay_on_the_real_last_song() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:c", "spotify:track:b", "spotify:track:d"],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:d",
+            ],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:d".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:c", "spotify:track:b"]
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(
+                ["spotify:track:a", "spotify:track:b", "spotify:track:c"]
+                    .map(String::from)
+                    .as_slice()
+            )
+        );
+        // The engine ends on B, not on the list's C.
+        let (playing_b, stopped_b) = near_end_states("spotify:track:b");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_b, &stopped_b).as_deref(),
+            Some("spotify:track:b")
+        );
+        // The hidden song never seeds.
+        let (playing_d, stopped_d) = near_end_states("spotify:track:d");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_d, &stopped_d),
+            None
+        );
+
+        // The engine's own end report seeds autoplay from B.
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:b".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        app.local.position_ms = 198_500;
+        app.local.position_at = None;
+        app.local.playback = Playback::Playing;
+        app.backend.take_player_commands();
+        app.handle_local(LocalState {
+            connected: true,
+            playback: Playback::Stopped,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:b".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(
+            app.backend
+                .take_player_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    PlayerCommand::Load(spec)
+                        if spec.context_uri.as_deref() == Some("spotify:track:b") && spec.autoplay
+                )),
+            "B is the real end, so its end asks Spotify what follows B"
+        );
+    }
+
+    /// Hiding a song that is not the end leaves the seed on the real end,
+    /// even when the stored list's last song is another one.
+    #[test]
+    fn hiding_a_song_before_the_end_keeps_the_autoplay_seed() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:d", "spotify:track:b", "spotify:track:c"],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:d",
+            ],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:d", "spotify:track:c"]
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(
+                [
+                    "spotify:track:a",
+                    "spotify:track:b",
+                    "spotify:track:c",
+                    "spotify:track:d"
+                ]
+                .map(String::from)
+                .as_slice()
+            ),
+            "the original order is kept when it does not match playback"
+        );
+        // The engine ends on C, not on the stored list's D.
+        let (playing_c, stopped_c) = near_end_states("spotify:track:c");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_c, &stopped_c).as_deref(),
+            Some("spotify:track:c")
+        );
+        let (playing_d, stopped_d) = near_end_states("spotify:track:d");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_d, &stopped_d),
+            None,
+            "a song before the end cannot seed"
+        );
+    }
+
+    /// Without shuffle the stored order is the playback order, so the last
+    /// song remains the seed.
+    #[test]
+    fn hiding_an_upcoming_song_keeps_the_plain_list_seed() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
+            vec![
+                "spotify:track:a",
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:d",
+            ],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:c".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:d"]
+        );
+        assert_eq!(
+            app.local_list.as_deref(),
+            Some(
+                ["spotify:track:a", "spotify:track:b", "spotify:track:d"]
+                    .map(String::from)
+                    .as_slice()
+            )
+        );
+        let (playing_d, stopped_d) = near_end_states("spotify:track:d");
+        assert_eq!(
+            autoplay_seed(app.autoplay_seed_tail(), true, &playing_d, &stopped_d).as_deref(),
+            Some("spotify:track:d")
+        );
+    }
+
+    #[test]
+    fn hiding_an_upcoming_song_resets_stale_retries() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.queue_stale_retries = QUEUE_STALE_RETRIES - 1;
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.queue_stale_retries, 0);
+
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(Queue {
+                currently_playing: Some(queued_song("spotify:track:a")),
+                queue: vec![
+                    queued_song("spotify:track:b"),
+                    queued_song("spotify:track:c"),
+                ],
+            }),
+        });
+        assert_eq!(app.queue_stale_retries, 1);
+        assert_eq!(queue_uris(&app).1, vec!["spotify:track:c"]);
+    }
+
+    /// A manual queue copy changes which fetched rows are queued ones: a
+    /// read asked for before it cannot confirm a pending removal.
+    #[test]
+    fn a_manual_queue_copy_does_not_hide_a_pending_removal() {
+        let mut app = setup_local_hide_app(
+            "dw",
+            "spotify:track:a",
+            &["spotify:track:b", "spotify:track:c"],
+            vec!["spotify:track:a", "spotify:track:b", "spotify:track:c"],
+        );
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:b".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.queue_hidden_removed.is_some());
+        // A queue poll asked for before the manual copy.
+        let seq = app.queue_seq;
+        app.show_queued_song("spotify:track:b", "B");
+        assert_eq!(app.manual_queue, ["spotify:track:b"]);
+        // The engine has not applied the hide yet: B is still in the
+        // context, right after the copy queued by hand.
+        let fetched = Queue {
+            currently_playing: Some(queued_song("spotify:track:a")),
+            queue: vec![
+                queued_song("spotify:track:b"),
+                queued_song("spotify:track:c"),
+            ],
+        };
+        app.handle_api(ApiResponse::Queue {
+            seq,
+            result: Ok(fetched.clone()),
+        });
+        assert!(
+            app.queue_hidden_removed.is_some(),
+            "an older read cannot confirm the removal"
+        );
+        assert_eq!(
+            app.queue_stale_retries, 0,
+            "the older read is superseded, not retried"
+        );
+        // The same rows under the current sequence confirm it.
+        app.handle_api(ApiResponse::Queue {
+            seq: app.queue_seq,
+            result: Ok(fetched),
+        });
+        assert!(app.queue_hidden_removed.is_none());
+    }
+
+    /// #779: a row that is not the playing one stays in its place.
+    #[test]
+    fn hiding_a_row_that_is_not_playing_does_not_skip() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:other".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.hidden_in("spotify:playlist:dw", "spotify:track:other"));
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next))
+        );
+    }
+
+    /// #779: bringing a song back never moves the player.
+    #[test]
+    fn unhiding_the_playing_song_does_not_skip() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: false,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next))
+        );
+    }
+
+    /// #779: the playing song hidden from a playlist it is not playing
+    /// from keeps playing to its end.
+    #[test]
+    fn hiding_the_playing_song_of_another_playlist_does_not_skip() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:elsewhere".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "only the playlist the song plays from is skipped"
+        );
+    }
+
+    /// #779: a remembered song with nothing live behind it is a preview,
+    /// not playback; hiding it never steps the remembered list.
+    #[test]
+    fn hiding_a_remembered_song_without_live_playback_does_not_skip() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.home.made_for_you = Loadable::Loaded(vec![spotify_owned_dw()]);
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:dw".into(),
+            shuffle: None,
+            at: Instant::now(),
+        });
+        app.resume_track = Some("spotify:track:t".into());
+        app.frame_now = Some(now_playing_uri("spotify:track:t"));
+        app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:dw".into(),
+                track_uri: "spotify:track:t".into(),
+                hidden: true,
+            },
+            &egui::Context::default(),
+        );
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Next)),
+            "the remembered song stays paused where it was"
+        );
+    }
+
+    /// "Don't play this artist": the menu's state flips at once, and a
+    /// refusal brings the artist back.
+    #[test]
+    fn banning_an_artist_toggles_the_set_and_a_refusal_undoes_it() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let artist = "spotify:artist:a";
+        assert!(!app.is_artist_banned(artist));
+        app.apply(
+            Action::ToggleArtistBanned(artist.into()),
+            &egui::Context::default(),
+        );
+        assert!(app.is_artist_banned(artist), "the menu state flips at once");
+        app.apply(
+            Action::ToggleArtistBanned(artist.into()),
+            &egui::Context::default(),
+        );
+        assert!(!app.is_artist_banned(artist), "and back on a second click");
+        // A refused ban rolls the artist out of the set again.
+        app.apply(
+            Action::ToggleArtistBanned(artist.into()),
+            &egui::Context::default(),
+        );
+        assert!(app.is_artist_banned(artist));
+        let generation = *app.artist_ban_writes.get(artist).unwrap();
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: true,
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(!app.is_artist_banned(artist), "Spotify turned the ban away");
+    }
+
+    /// Writes for one artist are serialized: a click made while a write is
+    /// on the wire waits for its reply, so a refusal can only restore what
+    /// Spotify confirmed, never undo a newer choice.
+    #[test]
+    fn a_click_during_a_ban_write_goes_after_the_reply() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let artist = "spotify:artist:a";
+        let toggle = |app: &mut App| {
+            app.apply(
+                Action::ToggleArtistBanned(artist.into()),
+                &egui::Context::default(),
+            );
+        };
+        toggle(&mut app); // hide: sent
+        let first = *app.artist_ban_writes.get(artist).unwrap();
+        toggle(&mut app); // show: waits
+        assert_eq!(
+            app.artist_ban_writes.get(artist),
+            Some(&first),
+            "one write per artist is on the wire"
+        );
+        assert!(!app.is_artist_banned(artist), "the click shows at once");
+        // The hide succeeds, so the waiting show goes next.
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: true,
+            generation: first,
+            result: Ok(()),
+        });
+        let second = *app.artist_ban_writes.get(artist).unwrap();
+        assert!(second > first);
+        assert!(!app.is_artist_banned(artist));
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: false,
+            generation: second,
+            result: Ok(()),
+        });
+        assert!(app.artist_ban_writes.is_empty());
+    }
+
+    /// A refused write restores what Spotify confirmed and drops the
+    /// refused choice; a choice made meanwhile still goes.
+    #[test]
+    fn a_refused_ban_write_restores_the_confirmed_state() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let artist = "spotify:artist:a";
+        let toggle = |app: &mut App| {
+            app.apply(
+                Action::ToggleArtistBanned(artist.into()),
+                &egui::Context::default(),
+            );
+        };
+        toggle(&mut app); // hide: sent
+        let first = *app.artist_ban_writes.get(artist).unwrap();
+        toggle(&mut app); // show: waits
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: true,
+            generation: first,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(!app.is_artist_banned(artist), "Spotify refused the hide");
+        // The waiting show is sent anyway: the failed hide may have
+        // reached Spotify, so the newest choice has to be enforced.
+        let second = *app.artist_ban_writes.get(artist).unwrap();
+        assert!(second > first);
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: false,
+            generation: second,
+            result: Ok(()),
+        });
+        assert!(!app.is_artist_banned(artist));
+        assert!(app.artist_ban_writes.is_empty());
+        // A click during a write that Spotify accepts is still sent when it
+        // differs from the confirmed state.
+        toggle(&mut app); // hide: sent
+        let third = *app.artist_ban_writes.get(artist).unwrap();
+        toggle(&mut app); // show: waits
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: true,
+            generation: third,
+            result: Ok(()),
+        });
+        assert!(
+            app.artist_ban_writes.contains_key(artist),
+            "the waiting show goes after the successful hide"
+        );
+    }
+
+    /// The session's banned artists replace what was known, and an answer
+    /// to an older read is ignored.
+    #[test]
+    fn banned_artists_come_from_the_latest_read() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.load_banned_artists();
+        assert_eq!(app.banned_artists_generation, generation, "read once");
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(vec!["spotify:artist:a".into(), "spotify:artist:b".into()]),
+        });
+        assert!(app.is_artist_banned("spotify:artist:a"));
+        app.handle_api(ApiResponse::BannedArtists {
+            generation: generation - 1,
+            result: Ok(Vec::new()),
+        });
+        assert!(
+            app.is_artist_banned("spotify:artist:b"),
+            "an older read cannot clear the set"
+        );
+    }
+
+    /// One temporary error must not leave the artist controls missing for
+    /// the rest of the session: the failed read schedules a bounded retry.
+    #[test]
+    fn a_failed_banned_artists_read_schedules_a_retry() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(!app.banned_artists_requested, "a retry may be sent");
+        assert_eq!(app.banned_artists_retries, 1);
+        assert!(app.banned_artists_retry_at.is_some());
+        // The timer fires and the read is sent again.
+        app.load_banned_artists();
+        let retry = app.banned_artists_generation;
+        assert!(retry > generation);
+        app.handle_api(ApiResponse::BannedArtists {
+            generation: retry,
+            result: Ok(vec!["spotify:artist:a".into()]),
+        });
+        assert_eq!(
+            app.banned_artists_retries, 0,
+            "a good read ends the retries"
+        );
+        assert!(app.banned_artists_retry_at.is_none());
+    }
+
+    /// An outage holds the ban retry: nothing is sent, no retry is spent,
+    /// and the network's return starts the read again with a fresh budget.
+    #[test]
+    fn an_outage_holds_the_ban_retry_until_the_network_returns() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(app.banned_artists_retries, 1);
+        app.network_reachable = false;
+        app.banned_artists_retry_at = Some(Instant::now() - Duration::from_millis(1));
+        app.tick(&egui::Context::default());
+        assert_eq!(
+            app.banned_artists_generation, generation,
+            "nothing is sent offline"
+        );
+        assert_eq!(app.banned_artists_retries, 1, "the outage spends no retry");
+        assert!(
+            app.banned_artists_retry_at.is_some(),
+            "the retry waits for the network"
+        );
+        app.banned_artists_requested = true;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(
+            app.banned_artists_retries, 1,
+            "an error while offline spends no retry"
+        );
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(
+            app.banned_artists_generation > generation,
+            "a fresh read is sent"
+        );
+        assert_eq!(app.banned_artists_retries, 0, "a fresh budget");
+    }
+
+    /// A budget spent while offline does not leave the ban state unknown
+    /// for the session: the network's return asks again.
+    #[test]
+    fn a_ban_read_with_no_retries_left_is_asked_again_when_the_network_returns() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.network_reachable = false;
+        app.banned_artists_requested = false;
+        app.banned_artists_retries = BANNED_ARTISTS_RETRIES;
+        app.banned_artists_retry_at = None;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(
+            app.banned_artists_generation > generation,
+            "a fresh read is sent"
+        );
+        assert_eq!(app.banned_artists_retries, 0, "the budget is renewed");
+        assert!(app.banned_artists_requested);
+    }
+
+    /// A known ban list needs nothing when the network returns.
+    #[test]
+    fn a_known_ban_list_is_not_read_again_when_the_network_returns() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.banned_artists_known = true;
+        app.banned_artists_requested = false;
+        app.banned_artists_retry_at = None;
+        let generation = app.banned_artists_generation;
+        app.network_reachable = false;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert_eq!(app.banned_artists_generation, generation);
+    }
+
+    /// A refresh that failed while offline is still owed when the network
+    /// returns, even though an older snapshot is known: its membership may
+    /// be stale.
+    #[test]
+    fn an_interrupted_ban_refresh_is_retried_when_the_network_returns() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        // An older snapshot is on show.
+        app.banned_artists_known = true;
+        app.banned_artists.insert("spotify:artist:old".into());
+        // A reconnect starts a refresh, which fails while offline.
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.network_reachable = false;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert!(
+            !app.banned_artists_requested,
+            "the read is no longer pending"
+        );
+        // The network returns without another playback reconnect.
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(
+            app.banned_artists_generation > generation,
+            "the owed refresh is sent even though a snapshot is known"
+        );
+        assert_eq!(app.banned_artists_retries, 0, "a fresh budget");
+    }
+
+    /// A read that answered is not refreshed just because connectivity
+    /// changed: the known set is current.
+    #[test]
+    fn a_successful_ban_refresh_is_not_read_again_when_the_network_returns() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.banned_artists_known = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(vec!["spotify:artist:a".into()]),
+        });
+        app.network_reachable = false;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert_eq!(
+            app.banned_artists_generation, generation,
+            "a read that answered is not owed again"
+        );
+    }
+
+    /// A reconnect while offline still owes the ban read: the new session
+    /// may replace the known snapshot, so the network's return sends it.
+    #[test]
+    fn an_offline_reconnect_keeps_the_ban_refresh_owed() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        // A successful read leaves nothing owed.
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(vec!["spotify:artist:a".into()]),
+        });
+        assert!(app.banned_artists_known);
+        assert!(!app.banned_artists_owed);
+        // The engine reconnects while offline: no read can be sent.
+        app.network_reachable = false;
+        app.handle_playback(LocalPlayback::Unavailable);
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert!(!app.banned_artists_requested, "nothing is sent offline");
+        assert!(app.banned_artists_owed, "the refresh stays owed");
+        // The network returns: the owed read goes with a fresh budget.
+        let owed_generation = app.banned_artists_generation;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(
+            app.banned_artists_generation > owed_generation,
+            "a fresh read is sent"
+        );
+        assert_eq!(app.banned_artists_retries, 0);
+        assert!(app.banned_artists_requested);
+    }
+
+    /// A read in flight when the network returns gets its budget back, so
+    /// its failure still schedules the retry.
+    #[test]
+    fn a_restored_network_renews_the_budget_of_the_read_in_flight() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.network_reachable = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        // The budget was already spent when this read went out.
+        app.banned_artists_retries = BANNED_ARTISTS_RETRIES;
+        app.banned_artists_retry_at = None;
+        app.network_reachable = false;
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert_eq!(
+            app.banned_artists_retries, 0,
+            "the in-flight read gets a fresh budget"
+        );
+        // It fails while the network is up: the policy schedules its retry.
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(app.banned_artists_retries, 1);
+        assert!(app.banned_artists_retry_at.is_some());
+        // The due retry sends a new read.
+        app.banned_artists_retry_at = Some(Instant::now() - Duration::from_millis(1));
+        app.tick(&egui::Context::default());
+        assert!(app.banned_artists_generation > generation);
+    }
+
+    /// A successful answer ends the read in flight, and the cleared flag
+    /// does not hide a later debt.
+    #[test]
+    fn a_successful_ban_read_clears_the_in_flight_flag() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(vec!["spotify:artist:a".into()]),
+        });
+        assert!(!app.banned_artists_requested, "the answer ends the read");
+        assert!(app.banned_artists_known);
+        assert!(!app.banned_artists_owed);
+        // A fresh debt still asks for a read: the cleared flag is not a
+        // lost debt.
+        app.network_reachable = false;
+        app.handle_playback(LocalPlayback::Unavailable);
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert!(app.banned_artists_owed);
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(
+            app.banned_artists_generation > generation,
+            "the owed read is sent"
+        );
+    }
+
+    /// A read sent by the replaced engine cannot clear the refresh the new
+    /// one owes: its generation no longer matches.
+    #[test]
+    fn a_replaced_engines_ban_read_cannot_clear_the_refresh() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.auth = AuthStatus::Connected {
+            username: "test".into(),
+        };
+        // A read from the old engine is in flight.
+        app.load_banned_artists();
+        let old_generation = app.banned_artists_generation;
+        app.banned_artists_known = true;
+        // The engine is replaced while offline.
+        app.network_reachable = false;
+        app.handle_playback(LocalPlayback::Unavailable);
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert!(app.banned_artists_owed, "the refresh stays owed");
+        // The old read answers successfully under its own generation.
+        app.handle_api(ApiResponse::BannedArtists {
+            generation: old_generation,
+            result: Ok(vec!["spotify:artist:old".into()]),
+        });
+        assert!(
+            app.banned_artists_owed,
+            "the replaced engine's answer does not clear the debt"
+        );
+        // The network returns: a fresh read is sent.
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(app.banned_artists_generation > old_generation);
+    }
+
+    /// A read still on its way when the account data resets must not land
+    /// in the new account.
+    #[test]
+    fn a_ban_read_from_before_the_reset_is_dropped() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.reset_data();
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(vec!["spotify:artist:a".into()]),
+        });
+        assert!(!app.is_artist_banned("spotify:artist:a"));
+        assert!(!app.artist_bans_known());
+    }
+
+    /// A reconnect starts a fresh ban read: the one from the old session
+    /// may never have answered.
+    #[test]
+    fn a_reconnected_engine_reads_the_banned_artists_again() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_banned_artists();
+        assert!(app.banned_artists_requested);
+        let mut generation = app.banned_artists_generation;
+        for lost in [
+            LocalPlayback::Unavailable,
+            LocalPlayback::Failed("connection lost".into()),
+        ] {
+            app.handle_playback(lost);
+            app.handle_playback(LocalPlayback::Ready {
+                device_id: "here".into(),
+            });
+            assert!(app.banned_artists_requested, "the fresh read is on its way");
+            assert!(
+                app.banned_artists_generation > generation,
+                "a fresh read was sent"
+            );
+            generation = app.banned_artists_generation;
+        }
+        // A duplicate Ready does not read again.
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert_eq!(app.banned_artists_generation, generation);
+    }
+
+    /// A click made while a ban read is in flight outranks the answer on
+    /// the page, which still becomes the confirmed truth.
+    #[test]
+    fn a_pending_hide_choice_survives_the_read_answer() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.toggle_artist_banned("spotify:artist:a".into());
+        assert!(app.is_artist_banned("spotify:artist:a"));
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(
+            app.is_artist_banned("spotify:artist:a"),
+            "the pending hide survives the older read"
+        );
+        assert!(
+            !app.artist_ban_confirmed.contains("spotify:artist:a"),
+            "the confirmed set stays what the session said"
+        );
+    }
+
+    /// The same for a click that shows a banned artist again.
+    #[test]
+    fn a_pending_show_choice_survives_the_read_answer() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.banned_artists.insert("spotify:artist:a".into());
+        app.artist_ban_confirmed.insert("spotify:artist:a".into());
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.toggle_artist_banned("spotify:artist:a".into());
+        assert!(!app.is_artist_banned("spotify:artist:a"));
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(vec!["spotify:artist:a".into()]),
+        });
+        assert!(
+            !app.is_artist_banned("spotify:artist:a"),
+            "the pending show survives the older read"
+        );
+        assert!(
+            app.artist_ban_confirmed.contains("spotify:artist:a"),
+            "the confirmed set stays what the session said"
+        );
+    }
+
+    /// A hide Spotify acknowledged after the read was sent is newer than
+    /// that read's snapshot: the badge and the menu must not go back to
+    /// shown.
+    #[test]
+    fn an_acknowledged_hide_survives_an_older_ban_read() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        let artist = "spotify:artist:a";
+        app.toggle_artist_banned(artist.into());
+        let write = *app.artist_ban_writes.get(artist).unwrap();
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: true,
+            generation: write,
+            result: Ok(()),
+        });
+        assert!(
+            !app.artist_ban_desired.contains_key(artist),
+            "the acknowledgment settles the pending choice"
+        );
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(app.is_artist_banned(artist), "the menu keeps saying hidden");
+        assert!(
+            app.artist_ban_confirmed.contains(artist),
+            "the confirmed set keeps the acknowledgment"
+        );
+    }
+
+    /// Without an acknowledgment the snapshot is still the truth.
+    #[test]
+    fn a_ban_read_answer_replaces_unacknowledged_membership() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let artist = "spotify:artist:a";
+        app.banned_artists.insert(artist.into());
+        app.artist_ban_confirmed.insert(artist.into());
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(!app.is_artist_banned(artist));
+        assert!(!app.artist_ban_confirmed.contains(artist));
+    }
+
+    /// An acknowledgment from before the read started is not newer than
+    /// its snapshot, so it does not pin stale state.
+    #[test]
+    fn a_ban_read_answer_replaces_an_older_acknowledgment() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        let artist = "spotify:artist:a";
+        app.toggle_artist_banned(artist.into());
+        let write = *app.artist_ban_writes.get(artist).unwrap();
+        app.handle_api(ApiResponse::ArtistBannedSet {
+            artist_uri: artist.into(),
+            banned: true,
+            generation: write,
+            result: Ok(()),
+        });
+        assert!(app.artist_ban_confirmed.contains(artist));
+        app.load_banned_artists();
+        let generation = app.banned_artists_generation;
+        app.handle_api(ApiResponse::BannedArtists {
+            generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(!app.is_artist_banned(artist));
+        assert!(!app.artist_ban_confirmed.contains(artist));
+    }
+
+    /// §28.3: the page dims only on a read answer, never on a guess.
+    #[test]
+    fn the_artist_page_dims_only_on_a_read_answer() {
+        let mut app = headless_app();
+        app.banned_artists.insert("spotify:artist:a".into());
+        assert!(
+            !app.artist_page_dimmed("spotify:artist:a"),
+            "never dim before the set was read"
+        );
+        // A successful read makes the set known, even when it is empty.
+        app.handle_api(ApiResponse::BannedArtists {
+            generation: app.banned_artists_generation,
+            result: Ok(Vec::new()),
+        });
+        assert!(app.artist_bans_known());
+        assert!(!app.artist_page_dimmed("spotify:artist:b"));
+        app.banned_artists.insert("spotify:artist:a".into());
+        assert!(app.artist_page_dimmed("spotify:artist:a"));
     }
 
     /// Without a session read, Your top mixes has nothing to show and no
@@ -37791,27 +43605,28 @@ mod tests {
             ..LocalState::default()
         };
         let list: Vec<String> = vec!["spotify:track:first".into(), "spotify:track:last".into()];
+        let tail = list.last().map(String::as_str);
         assert_eq!(
-            autoplay_seed(Some(&list), true, &playing, &stopped).as_deref(),
+            autoplay_seed(tail, true, &playing, &stopped).as_deref(),
             Some("spotify:track:last")
         );
-        assert_eq!(autoplay_seed(Some(&list), false, &playing, &stopped), None);
+        assert_eq!(autoplay_seed(tail, false, &playing, &stopped), None);
         assert_eq!(autoplay_seed(None, true, &playing, &stopped), None);
         let mid_song = LocalState {
             position_ms: 60_000,
             ..playing.clone()
         };
-        assert_eq!(autoplay_seed(Some(&list), true, &mid_song, &stopped), None);
+        assert_eq!(autoplay_seed(tail, true, &mid_song, &stopped), None);
         let not_last = LocalState {
             track: track("spotify:track:first"),
             ..playing.clone()
         };
-        assert_eq!(autoplay_seed(Some(&list), true, &not_last, &stopped), None);
+        assert_eq!(autoplay_seed(tail, true, &not_last, &stopped), None);
         let dropped = LocalState {
             connected: false,
             ..stopped.clone()
         };
-        assert_eq!(autoplay_seed(Some(&list), true, &playing, &dropped), None);
+        assert_eq!(autoplay_seed(tail, true, &playing, &dropped), None);
     }
 
     /// #1393: a song on its own whose autoplay request failed as it started
@@ -37846,14 +43661,15 @@ mod tests {
             connected: true,
             ..LocalState::default()
         };
+        let tail = list
+            .as_deref()
+            .and_then(|list| list.last())
+            .map(String::as_str);
         assert_eq!(
-            autoplay_seed(list.as_deref(), true, &playing, &stopped).as_deref(),
+            autoplay_seed(tail, true, &playing, &stopped).as_deref(),
             Some("spotify:track:last")
         );
-        assert_eq!(
-            autoplay_seed(list.as_deref(), false, &playing, &stopped),
-            None
-        );
+        assert_eq!(autoplay_seed(tail, false, &playing, &stopped), None);
         let tracks = local_load(
             &PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()]),
             false,

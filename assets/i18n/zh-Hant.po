@@ -518,6 +518,26 @@ msgstr "在這個播放清單中顯示"
 msgid "Hide in this playlist"
 msgstr "在這個播放清單中隱藏"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "隱藏此歌曲"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "顯示此歌曲"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "不要播放這位藝人"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "重新播放這位藝人"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "不會出現在推薦中"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "前往歌曲電台"

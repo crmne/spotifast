@@ -1,4 +1,4 @@
-//! Shared palette, typography, icons, and base widgets.
+﻿//! Shared palette, typography, icons, and base widgets.
 //!
 //! Inter provides real font weights, and Lucide provides a consistent icon set.
 //! All colors use [`Palette`] so light, dark, and album-art-tinted themes stay
@@ -261,6 +261,21 @@ pub const COMPACT_ROW_HEIGHT: f32 = 48.0;
 /// The compact track list: one line, no cover.
 pub const THIN_ROW_HEIGHT: f32 = 36.0;
 pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
+/// The opacity a banned artist's page is painted at: a paint effect only,
+/// every control stays enabled. The two themes cannot share one number,
+/// because blending toward a near-white background loses contrast faster
+/// than blending toward near-black.
+pub const BANNED_PAGE_DIM_DARK: f32 = 0.50;
+pub const BANNED_PAGE_DIM_LIGHT: f32 = 0.55;
+
+/// The banned-artist page dim for `palette`'s theme.
+pub fn banned_page_dim(palette: &Palette) -> f32 {
+    if palette.dark {
+        BANNED_PAGE_DIM_DARK
+    } else {
+        BANNED_PAGE_DIM_LIGHT
+    }
+}
 /// The narrowest either right-hand panel goes. The queue and the lyrics
 /// take the same edge and swap places there, so a width that suits one
 /// has to suit the other, or the window would jump on the swap.
@@ -487,6 +502,7 @@ fastframe_icons::icons! {
         ChevronUp => lucide "chevron-up",
         CircleAlert => lucide "circle-alert",
         CircleCheck => lucide "circle-check",
+        CircleMinus => "circle-minus",
         CirclePlay => "circle-play",
         CirclePlus => "circle-plus",
         CircleX => lucide "circle-x",
@@ -563,6 +579,7 @@ fastframe_icons::icons! {
         Watch => "watch",
         WifiOff => "wifi-off",
         X => lucide "x",
+        XHide => "x-hide",
         Zap => "zap",
     }
 }
@@ -1209,6 +1226,14 @@ pub(crate) mod tests {
         assert_ne!(hover, Color32::WHITE);
         assert_eq!((hover.r(), hover.g()), (0xff, 0x00), "{hover:?}");
         assert!(hover.b() >= 0x3c && hover.b() < 0x50, "{hover:?}");
+    }
+
+    /// The banned-page dim is pinned per theme, so no one can tune one
+    /// theme without noticing the other.
+    #[test]
+    fn the_banned_page_dim_is_pinned_per_theme() {
+        assert_eq!(banned_page_dim(&Palette::dark()), 0.50);
+        assert_eq!(banned_page_dim(&Palette::light()), 0.55);
     }
 
     /// The logo drawn in the app is the app icon's own picture, not a
