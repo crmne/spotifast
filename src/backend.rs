@@ -1987,9 +1987,10 @@ struct Worker {
     search_tasks: Vec<tokio::task::AbortHandle>,
     /// The last play sent to a device, until Spotify answers it.
     play_unanswered: Option<watch::Receiver<()>>,
-    /// A transfer to this computer waits for that play. A transfer to
-    /// another device asked for meanwhile takes its place.
-    transfer_held: bool,
+    /// A transfer to this computer waits for that play, named here until
+    /// it is due. A transfer to another device asked for meanwhile takes
+    /// its place.
+    transfer_held: Option<watch::Receiver<()>>,
     /// A user changed engine-affecting settings while the current connection
     /// attempt was in flight. Its result is stale and must not be installed.
     engine_restart_pending: bool,
@@ -2113,7 +2114,7 @@ impl Worker {
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
             play_unanswered: None,
-            transfer_held: false,
+            transfer_held: None,
             engine_restart_pending: false,
             signed_in: false,
             premium: None,
@@ -3601,7 +3602,7 @@ impl Worker {
         self.resume = None;
         self.resume_verify = None;
         // Its notice may be queued already, and has nothing to run.
-        self.transfer_held = false;
+        self.transfer_held = None;
         self.waiting_for_network = false;
         self.cancel_engine_retry();
         self.authorize_if_rejected = false;
@@ -5149,7 +5150,7 @@ impl Worker {
             return (None, None);
         }
         if matches!(request, ApiRequest::Transfer { .. }) {
-            self.transfer_held = false;
+            self.transfer_held = None;
         }
         let adds = matches!(
             request,
@@ -5225,7 +5226,7 @@ impl Worker {
 
     /// Holds a transfer to this computer until `play` is answered.
     fn hold_transfer(&mut self, play: watch::Receiver<()>) {
-        self.transfer_held = true;
+        self.transfer_held = Some(play.clone());
         let commands = self.commands.clone();
         let mut session = self.session.subscribe();
         tokio::spawn(async move {
@@ -5241,11 +5242,20 @@ impl Worker {
 
     /// Sends the held transfer to this computer on, unless a transfer to
     /// another device took its place: that one would otherwise end with
-    /// playback back here.
+    /// playback back here. A play still unanswered once the wait runs out
+    /// is not waited for again.
     fn held_transfer_due(&mut self) {
-        if std::mem::take(&mut self.transfer_held) {
-            self.player_command(PlayerCommand::Transfer);
+        let Some(waited) = self.transfer_held.take() else {
+            return;
+        };
+        if self
+            .play_unanswered
+            .as_ref()
+            .is_some_and(|play| play.same_channel(&waited))
+        {
+            self.play_unanswered = None;
         }
+        self.player_command(PlayerCommand::Transfer);
     }
 
     /// The play a transfer to this computer waits for. A transfer takes
@@ -10695,6 +10705,28 @@ mod tests {
         // #then the transfer here runs only when nothing took its place
         assert!(transfer_here_runs(false), "nothing else was chosen");
         assert!(!transfer_here_runs(true), "the speaker took its place");
+    }
+
+    /// A transfer here held behind a play Spotify never answers goes once
+    /// its wait runs out, instead of waiting behind that play again.
+    #[test]
+    fn a_held_transfer_goes_when_the_play_it_waited_for_stays_unanswered() {
+        let (runtime, mut worker, events) = super::authorization_tests::worker("held-stalled");
+        // #given a transfer here held behind a play that is never answered
+        let play = speaker_play();
+        let _answered = worker.play_order(&play).1.expect("the play holds back");
+        {
+            let _entered = runtime.enter();
+            worker.player_command(PlayerCommand::Transfer);
+        }
+        assert!(events.try_recv().is_err(), "the transfer is held");
+        // #when its wait runs out with the play still unanswered
+        {
+            let _entered = runtime.enter();
+            worker.held_transfer_due();
+        }
+        // #then the transfer runs: with no engine here, it says so
+        assert!(events.try_recv().is_ok());
     }
 
     #[test]
