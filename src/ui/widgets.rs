@@ -593,7 +593,9 @@ pub fn menu_item_key(
     }
     let mut clicked = ui.add(item).clicked() && enabled;
     let ctx = ui.ui().ctx().clone();
-    ctx.data_mut(|data| data.insert_temp(menu_keys_open_id(), ctx.cumulative_pass_nr()));
+    // Read first: asking the context inside its own data lock would hang.
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(menu_keys_open_id(), pass));
     if enabled
         && !clicked
         && ctx.data(|data| data.get_temp::<(egui::Key, bool)>(menu_key_pressed_id()))
