@@ -346,7 +346,17 @@ fn advance_sleep_timer(
             ),
             Some(track) => {
                 let remaining = track.duration_ms.saturating_sub(track.position_ms);
-                if remaining == 0 {
+                // A remote Repeat One can report the same URI near position
+                // zero before we inspect the old deadline. Its position should
+                // be no further into the new play than the time past that end.
+                let remote_repeat_at_end = !track.local
+                    && track.repeat == RepeatMode::Track
+                    && end.is_some_and(|end| {
+                        now.checked_duration_since(end).is_some_and(|past_end| {
+                            u128::from(track.position_ms) <= past_end.as_millis()
+                        })
+                    });
+                if remaining == 0 || remote_repeat_at_end {
                     (None, true)
                 } else {
                     let end = now + Duration::from_millis(u64::from(remaining));
@@ -17030,6 +17040,65 @@ mod tests {
         }
         track.position_ms = track.duration_ms;
         assert!(advance_sleep_timer(expired, now, Some(&track), Some(1)).1);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn sleep_timer_stops_remote_repeat_one_after_the_first_play() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let mut track = app.now_playing_live().unwrap();
+        track.local = false;
+        track.repeat = RepeatMode::Track;
+        let now = Instant::now();
+        let timer = SleepTimer::Track {
+            uri: track.uri.clone(),
+            sequence: None,
+            end: Some(now),
+        };
+
+        track.position_ms = 0;
+        assert!(
+            !advance_sleep_timer(
+                timer.clone(),
+                now - Duration::from_millis(1),
+                Some(&track),
+                None,
+            )
+            .1,
+            "a seek before the deadline must not pause early"
+        );
+
+        track.position_ms = 750;
+        let (next, fired) = advance_sleep_timer(
+            timer.clone(),
+            now + Duration::from_secs(1),
+            Some(&track),
+            None,
+        );
+        assert!(fired, "the repeated play must stop at the first deadline");
+        assert!(next.is_none());
+
+        track.position_ms = 30_000;
+        let (next, fired) = advance_sleep_timer(
+            timer.clone(),
+            now + Duration::from_secs(1),
+            Some(&track),
+            None,
+        );
+        assert!(!fired, "a backward seek must move the deadline");
+        assert!(matches!(next, Some(SleepTimer::Track { end: Some(_), .. })));
+
+        track.position_ms = 750;
+        track.repeat = RepeatMode::Off;
+        let (_, fired) =
+            advance_sleep_timer(timer, now + Duration::from_secs(1), Some(&track), None);
+        assert!(!fired);
         app.backend.shutdown();
     }
 
