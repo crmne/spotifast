@@ -73,6 +73,9 @@ pub struct Prerelease {
     pub uri: String,
     pub album: Album,
     pub release_unix: Option<i64>,
+    /// When the app received this page. A countdown read before its release
+    /// instant goes stale once that instant passes (#1494).
+    pub read_unix: Option<i64>,
     pub tracks: Vec<Option<Track>>,
     pub saved: Option<bool>,
     pub saving: bool,
@@ -330,6 +333,16 @@ impl Prerelease {
             seconds % 3600 / 60,
             seconds % 60,
         ])
+    }
+
+    /// Whether the release instant has passed since this page was read: its
+    /// preview then still shows the album as unreleased, and the album is to
+    /// be read again (#1494). A page read after the release keeps showing.
+    pub fn released_since_read(&self, now: i64) -> bool {
+        matches!(
+            (self.read_unix, self.release_unix),
+            (Some(read), Some(release)) if read < release && release <= now
+        )
     }
 }
 

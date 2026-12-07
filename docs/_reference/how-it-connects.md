@@ -839,6 +839,11 @@ are different IDs. Pathfinder `getAlbum` reads the ordered track preview and
 playability using Login5 and the client token through the existing configured
 HTTP client. These reads do not use Web API quota. Hidden positions
 remain visible, and unavailable rows never enter playback or shuffle lists.
+A countdown page read before its release instant is kept until that instant
+passes. Opening the album afterwards, from the library or anywhere else, or
+leaving the page open as the countdown ends, replaces it with the ordinary
+album page and its one normal album read, so the released songs play without
+a restart.
 
 Collection membership uses `/collection/v2/contains`. Pressing Pre-save or
 Pre-saved sends one explicit `/collection/v2/write` for the resolved album URI and

@@ -3025,7 +3025,14 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
 }
 
 pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
-    if !app.album_pages.contains_key(id) {
+    // A countdown that ends while shown gives way to the released album.
+    let now = jiff::Timestamp::now().as_second();
+    let released = app.album_pages.get(id).is_some_and(|page| {
+        page.prerelease
+            .as_ref()
+            .is_some_and(|data| data.released_since_read(now))
+    });
+    if released || !app.album_pages.contains_key(id) {
         app.ensure_loaded(Page::Album(id.to_string()));
     }
     let Some(page) = app.album_pages.remove(id) else {
