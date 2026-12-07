@@ -1830,6 +1830,19 @@ impl Backend {
     }
 }
 
+/// A test drops its app without `App::shutdown`, and the worker holds a
+/// sender of its own, so each test's backend thread and runtime otherwise
+/// live until the test binary exits. Enough of them and macOS refuses to
+/// start another thread.
+#[cfg(test)]
+impl Drop for Backend {
+    fn drop(&mut self) {
+        if self.thread.take().is_some() {
+            let _ = self.commands.send(Command::Shutdown);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AlbumTypeRequest {
     uri: String,
