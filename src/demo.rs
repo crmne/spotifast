@@ -7054,6 +7054,68 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Hovering the player bar's play button with a custom dark theme fills
+    /// it in the theme's text colour, never a hard-coded white (#1426).
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_play_buttons_hover_follows_a_custom_theme() {
+        let (ctx, mut app) = accessible_app("player-bar-play-hover");
+        app.palette = crate::theme::Palette {
+            text: egui::Color32::from_rgb(0xff, 0x00, 0x3c),
+            accent: egui::Color32::from_rgb(0xff, 0x00, 0x3c),
+            accent_hover: egui::Color32::from_rgb(0xff, 0x29, 0x5b),
+            on_accent: egui::Color32::from_rgb(0x06, 0x04, 0x00),
+            ..crate::theme::Palette::dark()
+        };
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, pos: egui::Pos2| {
+            time += 1.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| crate::ui::player_bar::show(app, ui),
+            );
+            output.textures_delta.clear();
+            // The play disc is the bar's only circle this large.
+            fn discs(shape: &egui::epaint::Shape, found: &mut Vec<egui::Color32>) {
+                match shape {
+                    egui::epaint::Shape::Circle(circle) if circle.radius > 17.0 => {
+                        found.push(circle.fill);
+                    }
+                    egui::epaint::Shape::Vec(shapes) => {
+                        shapes.iter().for_each(|shape| discs(shape, found));
+                    }
+                    _ => {}
+                }
+            }
+            let mut found = Vec::new();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| discs(&clipped.shape, &mut found));
+            found
+        };
+
+        // #when the pointer rests on the play button
+        let play = egui::pos2(640.0, 800.0 - crate::theme::PLAYER_BAR_HEIGHT / 2.0 - 10.0);
+        for _ in 0..3 {
+            draw(&mut app, play);
+        }
+        let fills = draw(&mut app, play);
+
+        // #then the disc grows in the theme's own hover, not white
+        assert_eq!(fills, vec![app.palette.text_hover()]);
+        assert_ne!(fills[0], egui::Color32::WHITE);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn loading_collections_keep_their_hero_layout() {
         fn playlist(app: &mut App, ui: &mut egui::Ui) {

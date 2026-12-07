@@ -85,6 +85,27 @@ impl Palette {
         }
     }
 
+    /// The hover fill of a disc filled with `text`, such as the play button.
+    /// On a dark palette it is `text` a quarter brighter in linear light,
+    /// capped at full brightness: the built-in dark text becomes white, and a
+    /// theme's own text colour stays its colour (#1426). On a light palette
+    /// it is `text` itself.
+    pub fn text_hover(&self) -> Color32 {
+        if !self.dark {
+            return self.text;
+        }
+        // Premultiplied, so full brightness is the text's own alpha.
+        let text = egui::Rgba::from(self.text);
+        let brighter = |channel: f32| (channel * 1.25).min(text.a());
+        egui::Rgba::from_rgba_premultiplied(
+            brighter(text.r()),
+            brighter(text.g()),
+            brighter(text.b()),
+            text.a(),
+        )
+        .into()
+    }
+
     /// A colour derived from album art, softened so it can sit behind text.
     pub fn tint_from_art(&self, rgb: [u8; 3]) -> Color32 {
         let [r, g, b] = rgb.map(|c| c as f32 / 255.0);
@@ -1171,6 +1192,24 @@ pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The play disc's hover follows the palette's text (#1426): the
+    /// built-in dark theme's is white as it always was, a custom theme's
+    /// stays that theme's colour, and a light palette keeps its text.
+    #[test]
+    fn the_play_discs_hover_follows_the_palettes_text() {
+        assert_eq!(Palette::dark().text_hover(), Color32::WHITE);
+        assert_eq!(Palette::light().text_hover(), Palette::light().text);
+
+        let red = Palette {
+            text: Color32::from_rgb(0xff, 0x00, 0x3c),
+            ..Palette::dark()
+        };
+        let hover = red.text_hover();
+        assert_ne!(hover, Color32::WHITE);
+        assert_eq!((hover.r(), hover.g()), (0xff, 0x00), "{hover:?}");
+        assert!(hover.b() >= 0x3c && hover.b() < 0x50, "{hover:?}");
+    }
 
     /// The logo drawn in the app is the app icon's own picture, not a
     /// disc in the theme's accent colour: it uploads the icon's pixels.

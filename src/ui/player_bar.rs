@@ -826,11 +826,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         } else {
             Icon::PlayFilled
         };
-        let hover = if palette.dark {
-            egui::Color32::WHITE
-        } else {
-            palette.text
-        };
+        let hover = palette.text_hover();
         let id = transport_id(ui, "play");
         if theme::circle_button_in_cell(
             ui,
