@@ -339,6 +339,14 @@ pub enum ApiRequest {
         query: String,
         serial: u64,
     },
+    /// The next page of one kind of result (`kind` as the search request's
+    /// `type` names it), for a search page filtered to that kind.
+    SearchMore {
+        query: String,
+        kind: String,
+        offset: u32,
+        serial: u64,
+    },
     /// Search for one kind of thing and report the best match, to play it:
     /// how `spotifast play-search` plays a song by its name.
     PlaySearch {
@@ -600,6 +608,13 @@ pub enum ApiResponse {
         query: String,
         serial: u64,
         result: ApiResult<Page<Playlist>>,
+    },
+    SearchMore {
+        query: String,
+        kind: String,
+        offset: u32,
+        serial: u64,
+        result: ApiResult<SearchResults>,
     },
     /// The URI of the best match for a [`ApiRequest::PlaySearch`], or `None`
     /// when nothing matched.
@@ -2572,6 +2587,11 @@ impl Worker {
                     }
                 }
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
+                // A newer search cancels a page still loading for the old one.
+                Command::Api(request @ ApiRequest::SearchMore { .. }) => {
+                    let task = self.dispatch(request);
+                    self.search_tasks.push(task);
+                }
                 Command::Api(request) => {
                     if let ApiRequest::PlaybackState { seq } = &request {
                         self.connect.poll_sent(*seq, self.cluster_playing());
@@ -5311,8 +5331,12 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         }
         ApiRequest::SearchCatalogue { .. } => Operation::CatalogSearch,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
-        ApiRequest::PlaySearch { kind, .. } if kind == "playlist" => Operation::PlaylistSearch,
-        ApiRequest::PlaySearch { .. } => Operation::CatalogSearch,
+        ApiRequest::PlaySearch { kind, .. } | ApiRequest::SearchMore { kind, .. }
+            if kind == "playlist" =>
+        {
+            Operation::PlaylistSearch
+        }
+        ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
         ApiRequest::Playlist { id, .. } => Operation::PlaylistMetadata(api.playlist_access(id)),
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
@@ -5364,6 +5388,10 @@ fn observe_playlists(api: &ApiGateway, response: &ApiResponse) {
         }
         | ApiResponse::PlaylistCreated(Ok(playlist)) => api.observe_playlist(playlist),
         ApiResponse::Search {
+            result: Ok(results),
+            ..
+        }
+        | ApiResponse::SearchMore {
             result: Ok(results),
             ..
         } => {
@@ -6072,6 +6100,18 @@ async fn handle(
                 }
             }),
             query,
+            serial,
+        },
+        ApiRequest::SearchMore {
+            query,
+            kind,
+            offset,
+            serial,
+        } => ApiResponse::SearchMore {
+            result: routed!(search_page(&query, &[kind.as_str()], offset)),
+            query,
+            kind,
+            offset,
             serial,
         },
         ApiRequest::SearchPlaylists { query, serial } => ApiResponse::SearchPlaylists {

@@ -39,6 +39,10 @@ own among them. [How it connects](/how-it-connects/) explains which connection
 each feature uses.
 
 Spotify allows a registration like yours ten search results at a time for each type.
+The All tab shows that first set; choose Songs, Artists, Albums, Playlists,
+Podcasts or Episodes to see more of that kind as you scroll. Spotify leaves
+its own playlists, such as its curated ones, out of a search from a
+registration like yours, so a set of playlists can hold fewer than ten.
 
 ## If you signed in before 0.14.2 {#shared-app}
 

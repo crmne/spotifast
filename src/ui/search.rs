@@ -78,6 +78,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         SearchFilter::Podcasts => shows_grid(app, ui, &results),
         SearchFilter::Episodes => episodes(app, ui, &results, usize::MAX),
     }
+    if app.search.filter != SearchFilter::All {
+        // Spotify answers a personal app ten of each kind at a time; a page
+        // filtered to one kind continues as it scrolls, as library lists do.
+        if app.search.more.is_some() {
+            widgets::loading_row(ui, &palette, app.locale);
+        }
+        let can_load = app.can_load_more_search().is_some();
+        widgets::load_more_when_near_end(ui, app, Page::Search, can_load);
+    }
 }
 
 fn recent(app: &mut App, ui: &mut egui::Ui) {

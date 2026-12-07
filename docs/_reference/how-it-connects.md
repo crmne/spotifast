@@ -187,7 +187,14 @@ songs never appear under its name. The loading indicator remains until both
 parts finish. A personal app answers
 with ten results for each type where the shared app answers with twenty, because
 Development Mode rejects the larger page. With only one grant, one request
-asks for all six types.
+asks for all six types. A search page filtered to one type asks
+for the next page of that type, from the next offset, as it scrolls near the
+end, one page at a time and only once both halves have answered, up to
+Spotify's last offset of 1000 or a page that adds nothing new; All shows
+the first page only. Spotify
+answers a null in place of each playlist it withholds from the app, such as
+its own playlists from a personal app created since November 2024. Spotifast
+drops these, so a page can show fewer playlists than its limit.
 
 Since 0.8.0, verified Premium accounts using a shared grant see a
 one-time introduction to their own app. Setup and dismissal are remembered in

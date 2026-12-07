@@ -46,6 +46,8 @@ const REMOTE_FRESH: Duration = Duration::from_secs(60);
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
+/// Spotify's search answers offsets up to 1000 and no further.
+const MAX_SEARCH_OFFSET: u32 = 1000;
 /// How long a suspend or the end of the session waits for pending file
 /// writes. fastframe-power holds the system back for 1.5 s before a
 /// suspend (3 s at the end of a session), so a longer wait would only
@@ -7509,8 +7511,40 @@ impl App {
                     });
                 }
             }
+            Page::Search => self.load_more_search(),
             _ => {}
         }
+    }
+
+    /// The next page of the kind of result the search page is filtered to.
+    /// It waits for both halves of the search, so a late half cannot replace
+    /// pages already added, and stops at an error or Spotify's last offset.
+    pub(crate) fn can_load_more_search(&self) -> Option<(&'static str, u32)> {
+        let search = &self.search;
+        if search.more.is_some()
+            || search.error.is_some()
+            || search.catalogue_pending
+            || search.playlists_pending
+            || search.results_serial != search.serial
+        {
+            return None;
+        }
+        let kind = search.filter.kind()?;
+        let offset = search.results.get()?.next_offset(kind)?;
+        (offset < MAX_SEARCH_OFFSET).then_some((kind, offset))
+    }
+
+    fn load_more_search(&mut self) {
+        let Some((kind, offset)) = self.can_load_more_search() else {
+            return;
+        };
+        self.search.more = Some((kind, offset));
+        self.backend.api(ApiRequest::SearchMore {
+            query: self.search.committed.clone(),
+            kind: kind.to_string(),
+            offset,
+            serial: self.search.serial,
+        });
     }
 
     /// Scrolling for rows that can't be read until Spotify's snapshot catches
@@ -8226,6 +8260,7 @@ impl App {
         self.search.error = None;
         self.search.catalogue_pending = !query.is_empty();
         self.search.playlists_pending = false;
+        self.search.more = None;
         // Results and their query change together. In particular, a failed
         // new query must never inherit the previous query's songs.
         self.search.results = if query.is_empty() {
@@ -10043,6 +10078,41 @@ impl App {
                         self.remember_search(&query);
                     }
                     Err(error) => self.search_failed(&gettext(self.locale, "Playlists"), error),
+                }
+            }
+            ApiResponse::SearchMore {
+                query,
+                kind,
+                offset,
+                serial,
+                result,
+            } => {
+                if serial != self.search.serial
+                    || query != self.search.committed
+                    || self
+                        .search
+                        .more
+                        .is_none_or(|more| more != (kind.as_str(), offset))
+                {
+                    return;
+                }
+                self.search.more = None;
+                match result {
+                    Ok(more) => {
+                        let uris = more
+                            .tracks
+                            .iter()
+                            .flat_map(|page| page.items.iter())
+                            .map(|track| track.uri.clone())
+                            .collect();
+                        self.request_contains(uris);
+                        if let Some(results) = self.search.results.get_mut()
+                            && results.next_offset(&kind) == Some(offset)
+                        {
+                            results.append(&kind, more);
+                        }
+                    }
+                    Err(error) => self.search_failed(&gettext(self.locale, "Search"), error),
                 }
             }
             ApiResponse::Search {
@@ -24052,6 +24122,116 @@ mod tests {
             assert_eq!(shown.tracks.as_ref().unwrap().items.len(), 1);
             assert_eq!(shown.playlists.as_ref().unwrap().items[0].id, "p");
         }
+    }
+
+    /// Spotify answers a personal app at most ten of each kind, and leaves a
+    /// null in place of each playlist it withholds (#1451). A page filtered
+    /// to one kind continues from the next offset as it scrolls.
+    #[test]
+    fn a_filtered_search_loads_results_past_the_first_ten() {
+        let mut app = test_app("search-more");
+        app.network_reachable = true;
+        let playlists = |ids: &[&str], offset: u32, more: bool| crate::api::models::Page {
+            items: ids
+                .iter()
+                .map(|id| Playlist {
+                    id: (*id).into(),
+                    uri: format!("spotify:playlist:{id}"),
+                    ..Playlist::default()
+                })
+                .collect(),
+            total: 25,
+            limit: 10,
+            offset,
+            next: more.then(|| "next page".into()),
+        };
+        let serial = searching(&mut app, "radiohead");
+        app.handle_api(ApiResponse::Search {
+            query: "radiohead".into(),
+            serial,
+            result: Ok(catalogue_answer()),
+        });
+        // Nine of ten: Spotify withheld one.
+        let first: Vec<String> = (0..9).map(|n| format!("p{n}")).collect();
+        let first: Vec<&str> = first.iter().map(String::as_str).collect();
+        app.handle_api(ApiResponse::SearchPlaylists {
+            query: "radiohead".into(),
+            serial,
+            result: Ok(playlists(&first, 0, true)),
+        });
+
+        app.load_more(Page::Search);
+        assert_eq!(app.search.more, None, "All shows the first page only");
+
+        app.search.filter = SearchFilter::Playlists;
+        app.load_more(Page::Search);
+        assert_eq!(app.search.more, Some(("playlist", 10)));
+        app.load_more(Page::Search);
+        assert_eq!(
+            app.search.more,
+            Some(("playlist", 10)),
+            "one page at a time"
+        );
+
+        // An answer for another search is not added.
+        app.handle_api(ApiResponse::SearchMore {
+            query: "portishead".into(),
+            kind: "playlist".into(),
+            offset: 10,
+            serial,
+            result: Ok(SearchResults {
+                playlists: Some(playlists(&["other"], 10, true)),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.search.more, Some(("playlist", 10)));
+
+        app.handle_api(ApiResponse::SearchMore {
+            query: "radiohead".into(),
+            kind: "playlist".into(),
+            offset: 10,
+            serial,
+            result: Ok(SearchResults {
+                playlists: Some(playlists(&["p8", "p10", "p11"], 10, false)),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.search.more, None);
+        let shown: Vec<&str> = app
+            .search
+            .results
+            .get()
+            .and_then(|results| results.playlists.as_ref())
+            .unwrap()
+            .items
+            .iter()
+            .map(|playlist| playlist.id.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p10", "p11"
+            ],
+            "a repeated playlist shows once"
+        );
+        app.load_more(Page::Search);
+        assert_eq!(app.search.more, None, "Spotify has no more");
+        assert_eq!(app.can_load_more_search(), None);
+
+        // A new search starts again from its first page.
+        let serial = searching(&mut app, "portishead");
+        app.handle_api(ApiResponse::Search {
+            query: "portishead".into(),
+            serial,
+            result: Ok(catalogue_answer()),
+        });
+        app.handle_api(ApiResponse::SearchPlaylists {
+            query: "portishead".into(),
+            serial,
+            result: Ok(playlists(&first, 0, true)),
+        });
+        app.load_more(Page::Search);
+        assert_eq!(app.search.more, Some(("playlist", 10)));
     }
 
     #[test]

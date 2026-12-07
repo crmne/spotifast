@@ -813,6 +813,20 @@ impl SearchFilter {
             Self::Episodes => gettext(locale, "Episodes"),
         }
     }
+
+    /// The kind of result the filter shows, as the search request's `type`
+    /// names it. All shows a few of each, and loads no more.
+    pub fn kind(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Songs => Some("track"),
+            Self::Artists => Some("artist"),
+            Self::Albums => Some("album"),
+            Self::Playlists => Some("playlist"),
+            Self::Podcasts => Some("show"),
+            Self::Episodes => Some("episode"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -825,6 +839,8 @@ pub struct SearchState {
     pub playlists: Option<(u64, crate::api::models::Page<Playlist>)>,
     pub catalogue_pending: bool,
     pub playlists_pending: bool,
+    /// The kind and offset of a further page of results being loaded.
+    pub more: Option<(&'static str, u32)>,
     pub error: Option<String>,
     pub filter: SearchFilter,
     pub typed_at: Option<Instant>,

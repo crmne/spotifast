@@ -1229,15 +1229,26 @@ impl ApiClient {
     // ---- catalog -----------------------------------------------------------
 
     pub async fn search(&self, query: &str, types: &[&str]) -> Result<SearchResults> {
-        self.get(
-            "/search",
-            &[
-                ("q", query.to_string()),
-                ("type", types.join(",")),
-                ("limit", self.search_limit.to_string()),
-            ],
-        )
-        .await
+        self.search_page(query, types, 0).await
+    }
+
+    /// One page of search results. A personal app gets at most ten of each
+    /// type per request; later ones come from `offset`.
+    pub async fn search_page(
+        &self,
+        query: &str,
+        types: &[&str],
+        offset: u32,
+    ) -> Result<SearchResults> {
+        let mut params = vec![
+            ("q", query.to_string()),
+            ("type", types.join(",")),
+            ("limit", self.search_limit.to_string()),
+        ];
+        if offset > 0 {
+            params.push(("offset", offset.to_string()));
+        }
+        self.get("/search", &params).await
     }
 
     pub async fn artist(&self, id: &str) -> Result<Artist> {
