@@ -5147,6 +5147,19 @@ impl Worker {
         if matches!(request, ApiRequest::Transfer { .. }) {
             self.transfer_held = false;
         }
+        let adds = matches!(
+            request,
+            ApiRequest::AddToQueue { .. } | ApiRequest::AddManyToQueue { .. }
+        );
+        if adds {
+            // An addition waits for the play too, but holds no control back:
+            // a selection is sent a request per song.
+            let after = self
+                .play_unanswered
+                .clone()
+                .filter(|play| play.has_changed().is_ok());
+            return (after, None);
+        }
         // A play already answered holds nothing back.
         let after = self
             .play_unanswered
@@ -10551,6 +10564,44 @@ mod tests {
             assert!(waiting.await.is_err(), "the pause has not gone yet");
             drop(pause_sent);
             assert!(after.changed().await.is_err(), "the pause has gone");
+        });
+    }
+
+    /// Songs added to the queue while a play is unanswered go after it,
+    /// but a pause pressed while they are being added waits only for the
+    /// play, not for every song.
+    #[test]
+    fn a_queue_addition_does_not_hold_controls_back() {
+        let (runtime, mut worker, _events) = super::authorization_tests::worker("play-adds");
+        let play = speaker_play();
+        let adds = ApiRequest::AddManyToQueue {
+            request: 1,
+            uris: vec!["spotify:track:b".into(), "spotify:track:c".into()],
+            device_id: Some("speaker".into()),
+        };
+        let pause = ApiRequest::Remote {
+            action: RemoteAction::Pause,
+            device_id: Some("speaker".into()),
+            play: None,
+            position_ms: 0,
+            percent: 0,
+            flag: false,
+            repeat: String::new(),
+        };
+        // #given an unanswered play and songs added behind it
+        let answered = worker.play_order(&play).1.expect("the play holds back");
+        let (added_after, adding) = worker.play_order(&adds);
+        assert!(adding.is_none(), "the addition holds nothing back");
+        let mut added_after = added_after.expect("the addition waits for the play");
+        // #when a pause follows
+        let mut after = worker.play_order(&pause).0.expect("the pause waits");
+        // #then both go once the play is answered
+        runtime.block_on(async {
+            let waiting = tokio::time::timeout(Duration::from_millis(20), after.changed());
+            assert!(waiting.await.is_err(), "the play is still unanswered");
+            drop(answered);
+            assert!(added_after.changed().await.is_err(), "the songs go");
+            assert!(after.changed().await.is_err(), "the pause goes too");
         });
     }
 
