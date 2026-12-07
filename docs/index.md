@@ -20,9 +20,9 @@ hero:
   text: "Spotify, native and fast."
   tagline: Spotify's desktop app runs inside a copy of Chromium. Spotifast is a lightweight Spotify client for Linux, macOS and Windows, written in Rust, with a ten-band equalizer, Winamp skins and MilkDrop built in.
   download:
-    macos: https://github.com/crmne/spotifast/releases/download/v0.17.3/spotifast-v0.17.3-macos-universal.dmg
-    windows: https://github.com/crmne/spotifast/releases/download/v0.17.3/spotifast-v0.17.3-x86_64-pc-windows-msvc.msi
-    windows_arm: https://github.com/crmne/spotifast/releases/download/v0.17.3/spotifast-v0.17.3-aarch64-pc-windows-msvc.msi
+    macos: https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-macos-universal.dmg
+    windows: https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-x86_64-pc-windows-msvc.msi
+    windows_arm: https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-aarch64-pc-windows-msvc.msi
     linux_command: curl -fsSL https://spotifast.rocks/install | sh
   actions:
     - star: true
