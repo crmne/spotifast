@@ -5738,8 +5738,9 @@ mod tests {
         timed(&ctx, &mut app, 41.1, pointer_click(far, Primary));
         assert!(!app.immersive());
         assert!(!app.milkdrop_behind_lyrics(), "off as it was, not toggled");
-        let text = timed(&ctx, &mut app, 41.2, Vec::new());
+        let (text, cursor) = timed_output(&ctx, &mut app, 41.2, Vec::new());
         assert!(text.iter().any(|text| one_line(text) == LINE));
+        assert_ne!(cursor, egui::CursorIcon::None, "the click is input");
 
         // With the backdrop on, it stays on.
         app.actions.push(Action::ToggleLyricsMilkdrop);

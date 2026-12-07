@@ -491,6 +491,20 @@ mod tests {
                         column,
                     ));
                     assert!(at_full.len() > 1, "{line} wraps in {column} px");
+                    // At its full size the line has the rows `layout` gives it.
+                    let wrapped = rows(&layout(
+                        painter,
+                        line,
+                        full.clone(),
+                        Color32::WHITE,
+                        column,
+                        usize::MAX,
+                        None,
+                    ));
+                    assert_eq!(wrapped.len(), at_full.len(), "{line} in {column} px");
+                    for (row, kept) in wrapped.iter().zip(&at_full) {
+                        assert_eq!(row.trim(), kept.trim(), "{line} in {column} px");
+                    }
                     for step in 0..=30 {
                         let size = 44.0 * (1.0 + 0.15 * step as f32 / 30.0);
                         let galley = layout_on_rows_of(

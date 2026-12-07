@@ -74,6 +74,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     #[cfg(feature = "milkdrop")]
     if app.immersive() {
+        // The click that leaves is input too: full screen lyrics come back
+        // with their controls showing.
+        lyrics::forget_fullscreen_controls(ctx);
         if lyrics::immersive(app, ui) {
             player_bar::show(app, ui);
         }
