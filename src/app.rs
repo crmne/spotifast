@@ -10755,8 +10755,12 @@ impl App {
                                 // A Next up click that went nowhere, or
                                 // only partway: its spinner goes, a song
                                 // it got to is the one playing, and its
-                                // rows come back.
+                                // rows come back. The click took that
+                                // song's row out already, so no later
+                                // copy of it leaves the queue.
+                                self.queue_start_pending = Some(self.target());
                                 self.on_now_playing_changed();
+                                self.queue_start_pending = None;
                                 self.refresh_queue(true);
                             }
                         }
@@ -23038,8 +23042,8 @@ mod tests {
 
     /// A skip the device refuses partway leaves the song it got to as the
     /// one playing, lyrics and all, though Spotify reported that song while
-    /// the skip held the screen. One refused before it moved changes
-    /// nothing.
+    /// the skip held the screen, and a later queued copy of that song stays
+    /// queued. One refused before it moved changes nothing.
     #[test]
     fn a_queue_skip_refused_partway_shows_the_song_it_got_to() {
         let ctx = egui::Context::default();
@@ -23051,10 +23055,15 @@ mod tests {
                 received_at: Instant::now(),
             });
             app.last_now_playing_uri = Some("spotify:track:a".into());
-            app.queue = loaded_queue(
-                "spotify:track:a",
-                &["spotify:track:b", "spotify:track:c", "spotify:track:d"],
-            );
+            let next = [
+                "spotify:track:b",
+                "spotify:track:c",
+                "spotify:track:d",
+                "spotify:track:b",
+                "spotify:track:e",
+            ];
+            app.queue = loaded_queue("spotify:track:a", &next);
+            app.manual_queue = next.iter().copied().map(String::from).collect();
             app.apply(
                 Action::PlayFromRow {
                     context: RowContext::Queue,
@@ -23076,6 +23085,11 @@ mod tests {
             });
             assert!(app.queue_skip.is_none());
             assert_eq!(app.last_now_playing_uri.as_deref(), Some(reached));
+            assert_eq!(
+                app.manual_queue,
+                ["spotify:track:b", "spotify:track:e"],
+                "the later copy of b stays queued"
+            );
             app.refresh_frame_now();
             assert_eq!(app.current_track_uri().as_deref(), Some(reached));
         }
