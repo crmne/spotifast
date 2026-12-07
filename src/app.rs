@@ -10352,6 +10352,10 @@ impl App {
                         if action == RemoteAction::Previous {
                             self.pending_remote_previous = None;
                         }
+                        // A new poll replaces the mode the device refused.
+                        if matches!(action, RemoteAction::Repeat { .. }) {
+                            self.remote_recheck_at = Some(Instant::now());
+                        }
                         // A newer choice is not this command's to drop.
                         if let RemoteAction::Repeat { request } = action
                             && self
@@ -12281,9 +12285,15 @@ impl App {
     /// The repeat mode the button shows and cycles from: the one just
     /// chosen, else the song shown's, else the chosen player's own.
     pub(crate) fn playback_repeat(&self, now: Option<&NowPlaying>) -> RepeatMode {
+        let reported_by = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.device.as_ref())
+            .and_then(|device| device.id.clone());
         let actual = match (now, self.target(), &self.remote) {
             (Some(now), _, _) => now.repeat,
-            (None, Target::Remote(_), Some(remote)) => {
+            // Another device's mode says nothing about the one chosen.
+            (None, Target::Remote(id), Some(remote)) if id == reported_by => {
                 RepeatMode::from_api(&remote.state.repeat_state)
             }
             (None, _, _) => self.local_repeat(),
@@ -21452,6 +21462,7 @@ mod tests {
         );
         app.apply(Action::CycleRepeat, &ctx);
         assert_eq!(app.now_playing().unwrap().repeat, RepeatMode::Track);
+        app.remote = Some(playing(RepeatMode::Off));
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Repeat { request: first },
             result: Err(crate::api::ApiError::Network("offline".into())),
@@ -21474,6 +21485,10 @@ mod tests {
         app.repeat_wanted = RepeatMode::Track;
         app.remote = Some(RemoteSnapshot {
             state: PlaybackState {
+                device: Some(Device {
+                    id: Some("sonos".into()),
+                    ..Default::default()
+                }),
                 repeat_state: RepeatMode::Off.api_name().into(),
                 ..Default::default()
             },
@@ -21485,6 +21500,13 @@ mod tests {
             RepeatMode::Off,
             "the device's mode, not the saved one"
         );
+        app.selected_device = Some("kitchen".into());
+        assert_eq!(
+            app.playback_repeat(None),
+            RepeatMode::Track,
+            "another device's mode says nothing about this one"
+        );
+        app.selected_device = Some("sonos".into());
         app.track_cache.insert(
             "c".into(),
             Track {
@@ -21502,6 +21524,7 @@ mod tests {
         // Playback on a device the snapshot gives no id.
         app.selected_device = None;
         if let Some(remote) = &mut app.remote {
+            remote.state.device = None;
             remote.state.is_playing = true;
         }
         assert_eq!(app.target(), Target::Remote(None));
