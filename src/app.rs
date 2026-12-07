@@ -3799,6 +3799,10 @@ impl App {
                                 self.request_lyrics();
                             }
                         }
+                        // Lyrics read ahead without the session are asked
+                        // for again, unless they were found.
+                        self.adjacent_lyrics
+                            .retain(|(_, state)| matches!(state, Loadable::Loaded(Some(_))));
                     }
                 }
                 self.replay_queued_play();
@@ -4938,21 +4942,10 @@ impl App {
         {
             return;
         }
-        let uri = track.uri.clone();
-        let query = crate::lyrics::Query {
-            artist: track
-                .artists
-                .first()
-                .map(|artist| artist.name.clone())
-                .unwrap_or_default(),
-            title: track.name.clone(),
-            album: track
-                .album
-                .as_ref()
-                .map(|album| album.name.clone())
-                .unwrap_or_default(),
-            duration_ms: track.duration_ms,
+        let Some(query) = Self::read_ahead_query(track) else {
+            return;
         };
+        let uri = track.uri.clone();
         let local_file = self.local_file(&uri).map(std::path::Path::to_path_buf);
         self.remember_next_lyrics(uri.clone());
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
@@ -4960,6 +4953,26 @@ impl App {
             query,
             local_file,
         })));
+    }
+
+    /// The lyrics lookup for the next song, read ahead. A song added by its
+    /// link alone has no artist or length in the queue yet, and a lookup
+    /// without them could only find nothing: it is looked up as it plays.
+    fn read_ahead_query(track: &crate::api::models::Track) -> Option<crate::lyrics::Query> {
+        let artist = track.artists.first()?;
+        if track.duration_ms == 0 {
+            return None;
+        }
+        Some(crate::lyrics::Query {
+            artist: artist.name.clone(),
+            title: track.name.clone(),
+            album: track
+                .album
+                .as_ref()
+                .map(|album| album.name.clone())
+                .unwrap_or_default(),
+            duration_ms: track.duration_ms,
+        })
     }
 
     /// Pushes the Winamp window's always-on-top level to the live window.
@@ -18570,6 +18583,30 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A song added by its link alone is not read ahead: its queue entry
+    /// has no artist or length, so the lookup waits until it plays.
+    #[test]
+    fn lyrics_are_read_ahead_only_for_a_described_song() {
+        let described = crate::api::models::Track {
+            name: "Song".into(),
+            uri: "spotify:track:b".into(),
+            duration_ms: 180_000,
+            artists: vec![crate::api::models::ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let query = App::read_ahead_query(&described).expect("a described song");
+        assert_eq!(query.artist, "Artist");
+        assert_eq!(query.duration_ms, 180_000);
+        let link_only = crate::api::models::Track {
+            uri: "spotify:track:b".into(),
+            ..Default::default()
+        };
+        assert!(App::read_ahead_query(&link_only).is_none());
+    }
+
     #[test]
     fn track_change_requests_lyrics_with_fullscreen_queue_open() {
         let mut app = headless_app();
@@ -25906,6 +25943,14 @@ mod tests {
         app.show_friends_panel = true;
         app.friends = Loadable::Failed("no session".into());
         app.lyrics = Loadable::Loaded(None);
+        // Lyrics read ahead before the session could be asked.
+        app.adjacent_lyrics = vec![
+            (
+                "spotify:track:a".into(),
+                Loadable::Loaded(Some(crate::lyrics::Lyrics::default())),
+            ),
+            ("spotify:track:b".into(), Loadable::Loaded(None)),
+        ];
         let generation = app.friends_generation;
         app.handle_playback(LocalPlayback::Ready {
             device_id: "built-in".into(),
@@ -25916,6 +25961,12 @@ mod tests {
         assert!(app.friends_in_flight);
         assert!(app.friends.is_loading());
         assert!(matches!(app.lyrics, Loadable::NotLoaded));
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(held, ["spotify:track:a"], "only lyrics found are kept");
         app.receive_friends(generation, Err("stale missing-session error".into()));
         assert!(app.friends.is_loading());
         let retried = app.friends_generation;
