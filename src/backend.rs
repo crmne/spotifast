@@ -44,6 +44,10 @@ const MAX_PENDING_ALBUM_TYPES: usize = 50;
 const AUDIOBOOK_BATCH: usize = 50;
 /// How long resolving a radio station and its songs may take.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
+/// The longest a command waits for the play sent before it. A play is
+/// answered in a second or two, but one to a speaker has no deadline of its
+/// own, and a stalled one must not hold every later control back.
+const PLAY_ORDER_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The songs in `folder` and its subfolders by the `spotify:local:` URIs
 /// they play for, found exactly as the player finds them, so the songs a
@@ -5220,7 +5224,7 @@ impl Worker {
     }
 
     /// Holds a transfer to this computer until `play` is answered.
-    fn hold_transfer(&mut self, mut play: watch::Receiver<()>) {
+    fn hold_transfer(&mut self, play: watch::Receiver<()>) {
         self.transfer_held = true;
         let commands = self.commands.clone();
         let mut session = self.session.subscribe();
@@ -5228,7 +5232,7 @@ impl Worker {
             tokio::select! {
                 biased;
                 _ = session.changed() => {}
-                _ = play.changed() => {
+                () = wait_for_play(Some(play)) => {
                     let _ = commands.send(Command::HeldTransferDue);
                 }
             }
@@ -5304,9 +5308,7 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
-                    if let Some(mut play) = after {
-                        let _ = play.changed().await;
-                    }
+                    wait_for_play(after).await;
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
@@ -5355,6 +5357,14 @@ impl Worker {
             let _ = events.send(Event::Accent { url, palette });
             waker.wake();
         });
+    }
+}
+
+/// Waits until the play `after` names is answered, for at most
+/// [`PLAY_ORDER_TIMEOUT`].
+async fn wait_for_play(after: Option<watch::Receiver<()>>) {
+    if let Some(mut play) = after {
+        let _ = tokio::time::timeout(PLAY_ORDER_TIMEOUT, play.changed()).await;
     }
 }
 
@@ -10523,6 +10533,21 @@ mod tests {
             matches!(worker.play_order(&ApiRequest::Devices), (None, None)),
             "a read never waits"
         );
+    }
+
+    /// A play whose answer stalls holds the commands after it back only for
+    /// a while, and an answered one not at all.
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_play_holds_later_commands_back_only_for_a_while() {
+        let (answered, unanswered) = watch::channel(());
+        let started = tokio::time::Instant::now();
+        wait_for_play(Some(unanswered.clone())).await;
+        assert!(started.elapsed() >= PLAY_ORDER_TIMEOUT);
+
+        drop(answered);
+        let started = tokio::time::Instant::now();
+        wait_for_play(Some(unanswered)).await;
+        assert!(started.elapsed() < PLAY_ORDER_TIMEOUT);
     }
 
     /// A pause pressed before a newer play, while an older play is still
