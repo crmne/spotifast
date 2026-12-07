@@ -140,6 +140,12 @@ not consume a queue row or restore an older queue saved on this computer.
    landed after twelve seconds gives way to what Spotify reports, and so
    does one whose device is no longer the one playing: another device
    chosen or reported playing, or this computer's player taking over.
+   Previous ends the wait at once, and so does a skip the device refuses:
+   the song it got to is then the one playing, and the queue shows what
+   Spotify reports. For the same twelve seconds, a queue Spotify still
+   lists from the song before the click, or from one passed on the way,
+   does not bring back the rows taken out, even once the chosen song
+   plays.
 
 6. **Starting a playlist or album keeps your songs.** The rows underneath
    change to the new collection; your songs stay under **Playing next**
