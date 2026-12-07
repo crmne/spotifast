@@ -128,6 +128,8 @@ impl OutputVolume {
 struct State {
     child: AtomicU32,
     routed: AtomicBool,
+    /// The system can't capture Soloist, which plays on by itself.
+    capture_lost: AtomicBool,
     stop: AtomicBool,
     failed: AtomicBool,
     /// Why the route failed, for the log and for nothing else.
@@ -155,6 +157,7 @@ impl State {
         Self {
             child: AtomicU32::new(0),
             routed: AtomicBool::new(false),
+            capture_lost: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             fault: Mutex::new(None),
@@ -362,6 +365,9 @@ impl Bridge {
     }
     pub fn routed(&self) -> bool {
         self.state.routed.load(Ordering::Acquire)
+    }
+    pub fn capture_lost(&self) -> bool {
+        self.state.capture_lost.load(Ordering::Acquire)
     }
     /// A confirmed Mac route can raise the source without exposing dry audio.
     /// Windows observes only; Linux already locks source gain in PipeWire.

@@ -805,6 +805,8 @@ pub struct App {
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
+    /// The system can't capture this Soloist's sound (`Update::CaptureLost`).
+    soloist_capture_lost: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
@@ -1723,6 +1725,7 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
+            soloist_capture_lost: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
             soloist_onboarding,
@@ -2556,8 +2559,17 @@ impl App {
     }
 
     /// Windows process capture can observe audio without processing its output.
+    /// It reports its route only at Soloist's first audible sound, so on
+    /// Windows the visualizers are offered once Soloist is ready: the music
+    /// may be on a speaker elsewhere until then, and MilkDrop's button must
+    /// not wait for Soloist to have played on this computer. A Windows that
+    /// can't capture it has nothing to show.
     pub fn visualizers_available(&self) -> bool {
-        !self.settings.soloist_enabled || self.soloist_audio
+        !self.settings.soloist_enabled
+            || self.soloist_audio
+            || (cfg!(all(target_os = "windows", feature = "soloist-native-audio"))
+                && !self.soloist_capture_lost
+                && matches!(self.soloist_status, crate::soloist::Status::Ready { .. }))
     }
 
     pub fn visualizer_sounding(&self, now: Option<&NowPlaying>) -> bool {
@@ -4041,6 +4053,7 @@ impl App {
                         self.save_session();
                     }
                     self.soloist_audio = false;
+                    self.soloist_capture_lost = false;
                     self.clear_soloist_target();
                     self.backend.send(Command::SoloistDevice(None));
                 }
@@ -4058,6 +4071,7 @@ impl App {
                 }
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
+            Update::CaptureLost => self.soloist_capture_lost = true,
             Update::OutputVolume => self.session_dirty = true,
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
@@ -31512,6 +31526,48 @@ mod tests {
         assert!(
             app.audio_processing_available(),
             "built-in player remains available"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn windows_offers_visualizers_once_soloist_is_ready_before_its_first_sound() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-visualizers-before-sound");
+        app.backend.set_offline(true);
+        app.settings.soloist_enabled = true;
+        assert!(
+            !app.visualizers_available(),
+            "a starting Soloist has no sound"
+        );
+        // Ready while the music plays on another speaker: the capture has
+        // heard nothing from Soloist yet.
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        assert!(!app.soloist_audio);
+        assert_eq!(
+            app.visualizers_available(),
+            cfg!(all(target_os = "windows", feature = "soloist-native-audio"))
+        );
+        assert!(!app.audio_processing_available());
+        app.on_soloist(Update::Status(Status::Starting));
+        assert!(
+            !app.visualizers_available(),
+            "a restarting Soloist hides them"
+        );
+        // Windows 10 can't capture Soloist, so there will be no picture.
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.on_soloist(Update::CaptureLost);
+        assert!(
+            !app.visualizers_available(),
+            "no capture, so nothing to show"
         );
         app.backend.shutdown();
     }

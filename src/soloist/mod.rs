@@ -154,6 +154,8 @@ impl Status {
 pub enum Update {
     Status(Status),
     Audio(bool),
+    /// The system can't capture Soloist's sound, as on Windows 10.
+    CaptureLost,
     OutputVolume,
     Changed {
         queue: bool,
@@ -729,6 +731,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         }));
         let mut audio_tick = tokio::time::interval(Duration::from_millis(250));
         let mut audio_routed = false;
+        let mut capture_lost = false;
         let mut repairs = audio::Repairs::default();
         let mut rebuilt_at: Option<Instant> = None;
         let mut source_volume = volume::SourceVolume::default();
@@ -779,6 +782,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                     }
                     if bridge.routed() != audio_routed { audio_routed = bridge.routed(); notify(Update::Audio(audio_routed)); }
+                    if bridge.capture_lost() && !capture_lost { capture_lost = true; notify(Update::CaptureLost); }
                 }
                 exit = child.wait() => {
                     let exit = exit?;
@@ -853,7 +857,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                                 logged_in = authenticated;
                                 if logged_in {
                                     notify(Update::Status(Status::Ready { name: name.into(), version: build.version.clone(), expires: build.built + 90 * install::DAY }));
-                                    if let Some(bridge) = &bridge { notify(Update::Audio(bridge.routed())); }
+                                    if let Some(bridge) = &bridge {
+                                        notify(Update::Audio(bridge.routed()));
+                                        if bridge.capture_lost() { notify(Update::CaptureLost); }
+                                    }
                                     reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                                 }
                                 else { client.bind(None); notify(Update::Status(Status::Pairing { name: name.into(), version: build.version.clone() })); }

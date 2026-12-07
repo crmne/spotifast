@@ -196,6 +196,7 @@ mod adapter {
             // failure path sends event 3 and waits for child shutdown instead.
             if status != 0 && !worker.stop.load(Ordering::Acquire) {
                 log::warn!("Soloist native audio capture unavailable (OS code {status}); using its ordinary output");
+                worker.capture_lost.store(true, Ordering::Release);
             }
             // No visual samples from the old child survive a reconnect.
             unsafe { &*context.audio.get() }.tap.clear();
