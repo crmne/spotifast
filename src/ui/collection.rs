@@ -4135,6 +4135,111 @@ mod tests {
         )), "a jump must request the distant rows, not the next sequential page");
     }
 
+    /// A playlist or album page draws its songs in a table, where a song
+    /// that cannot play fades in every cell, as it does in the song lists.
+    #[test]
+    fn a_table_fades_every_cell_of_a_song_that_cannot_play() {
+        let mut app = test_app();
+        app.backend.set_offline(true);
+        let song = |name: &str, album: &str, is_playable| crate::api::models::PlaylistItem {
+            item: Some(PlayableItem::Track(Track {
+                uri: format!("spotify:track:{name}"),
+                name: name.into(),
+                duration_ms: 200_000,
+                artists: vec![ArtistRef {
+                    name: format!("{name} artist"),
+                    ..Default::default()
+                }],
+                album: Some(Album {
+                    id: album.into(),
+                    name: album.into(),
+                    ..Default::default()
+                }),
+                is_playable,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        app.playlist_pages.insert(
+            "fading".into(),
+            PlaylistPage {
+                playlist: Loadable::Loaded(Playlist {
+                    id: "fading".into(),
+                    name: "Fading".into(),
+                    uri: "spotify:playlist:fading".into(),
+                    tracks: Some(crate::api::models::TrackCount { total: 2 }),
+                    ..Default::default()
+                }),
+                items: PagedList {
+                    items: vec![
+                        song("Kept", "Shown", None),
+                        song("Gone", "Faded", Some(false)),
+                    ],
+                    total: Some(2),
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::apply(&ctx, &app.palette);
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 800.0))),
+                    events: vec![egui::Event::PointerGone],
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .animated(false)
+                        .show(ui, |ui| playlist(&mut app, ui, "fading"));
+                },
+            );
+            frame.textures_delta.clear();
+            shapes = frame.shapes;
+        }
+        // The strongest alpha each piece of text is drawn with.
+        let strengths = shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => {
+                    let alpha = text
+                        .galley
+                        .rows
+                        .iter()
+                        .flat_map(|placed| placed.row.visuals.mesh.vertices.iter())
+                        .map(|vertex| match vertex.color {
+                            egui::Color32::PLACEHOLDER => {
+                                text.override_text_color.unwrap_or(text.fallback_color)
+                            }
+                            color => color,
+                        })
+                        .map(|color| color.a())
+                        .max()?;
+                    Some((text.galley.text().to_string(), alpha))
+                }
+                _ => None,
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for (shown, faded) in [
+            ("Kept", "Gone"),
+            ("Kept artist", "Gone artist"),
+            ("Shown", "Faded"),
+        ] {
+            let (Some(&before), Some(&after)) = (strengths.get(shown), strengths.get(faded)) else {
+                panic!("{shown} and {faded} are drawn: {strengths:?}");
+            };
+            assert!(
+                f32::from(after) <= f32::from(before) * widgets::UNAVAILABLE_ROW_OPACITY + 1.0,
+                "{faded} fades with its row: {before} -> {after}"
+            );
+        }
+    }
+
     /// A playlist with hidden songs plays the rows on screen, so each row
     /// looks up its place in that list. An empty slot and a song without a
     /// URI both show as Unavailable and play nothing; the rows below them
