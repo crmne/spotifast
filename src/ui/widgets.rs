@@ -439,6 +439,59 @@ pub fn menu_item_enabled(
     menu_item_response(ui, palette, icon, label, enabled, false).1
 }
 
+/// A menu entry with a key of its own while the menu is open, shown at its
+/// right edge as in Spotify: Q for Add to queue, Alt+A for the artist. The
+/// key does the same as a click. It is left alone while a field is being
+/// typed in.
+pub fn menu_item_key(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    enabled: bool,
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+) -> bool {
+    let (response, mut clicked) = menu_item_response(ui, palette, icon, label, enabled, false);
+    if ui.is_rect_visible(response.rect) {
+        let hint = if modifiers.alt {
+            format!("Alt {}", key.name())
+        } else {
+            key.name().to_string()
+        };
+        let galley = crate::bidi::layout(
+            ui.painter(),
+            &hint,
+            theme::regular(12.0),
+            palette.dim,
+            60.0,
+            1,
+            None,
+        );
+        let rect = Rect::from_min_max(
+            pos2(
+                response.rect.right() - 10.0 - galley.size().x,
+                response.rect.center().y - galley.size().y / 2.0,
+            ),
+            pos2(
+                response.rect.right() - 10.0,
+                response.rect.center().y + galley.size().y / 2.0,
+            ),
+        );
+        ui.painter()
+            .galley(crate::bidi::galley_pos(rect, &galley), galley, palette.dim);
+    }
+    if enabled
+        && !clicked
+        && !ui.ctx().text_edit_focused()
+        && ui.input_mut(|input| input.consume_key(modifiers, key))
+    {
+        ui.close();
+        clicked = true;
+    }
+    clicked
+}
+
 /// A menu item that may be highlighted as the keyboard's choice, as the
 /// pointer would highlight it. Returns its response and whether it was
 /// clicked.
@@ -1210,12 +1263,14 @@ fn item_menu_at(
             items: vec![item.clone()],
         });
     }
-    if menu_item_enabled(
+    if menu_item_key(
         ui,
         &palette,
         Some(Icon::ListEnd),
         &gettext(locale, "Add to queue"),
         queueable,
+        egui::Modifiers::NONE,
+        egui::Key::Q,
     ) {
         app.actions.push(Action::AddToQueue {
             uri: uri.clone(),
@@ -1247,7 +1302,15 @@ fn item_menu_at(
         } else {
             (Icon::Heart, gettext(locale, "Save to Liked Songs"))
         };
-        if menu_item(ui, &palette, Some(icon), &text) {
+        if menu_item_key(
+            ui,
+            &palette,
+            Some(icon),
+            &text,
+            true,
+            egui::Modifiers::NONE,
+            egui::Key::L,
+        ) {
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
         add_to_playlist_menu(ui, app, std::slice::from_ref(item));
@@ -1342,11 +1405,14 @@ fn item_menu_at(
     menu_separator(ui, &palette);
     match item {
         PlayableItem::Track(track) => {
-            if menu_item(
+            if menu_item_key(
                 ui,
                 &palette,
                 Some(Icon::Radio),
                 &gettext(locale, "Go to song radio"),
+                true,
+                egui::Modifiers::NONE,
+                egui::Key::R,
             ) {
                 app.actions.push(Action::OpenSongRadio {
                     uri: uri.clone(),
@@ -1359,11 +1425,14 @@ fn item_menu_at(
                 .filter(|artist| artist.id.is_some())
                 .collect();
             if artists.len() == 1 {
-                if menu_item(
+                if menu_item_key(
                     ui,
                     &palette,
                     Some(Icon::User),
                     &gettext(locale, "Go to artist"),
+                    true,
+                    egui::Modifiers::ALT,
+                    egui::Key::A,
                 ) {
                     app.actions.push(Action::Open(Page::Artist(
                         artists[0].id.clone().unwrap_or_default(),
@@ -1384,11 +1453,14 @@ fn item_menu_at(
             }
             if let Some(album) = &track.album
                 && !album.id.is_empty()
-                && menu_item(
+                && menu_item_key(
                     ui,
                     &palette,
                     Some(Icon::Disc),
                     &gettext(locale, "Go to album"),
+                    true,
+                    egui::Modifiers::NONE,
+                    egui::Key::A,
                 )
             {
                 app.actions
