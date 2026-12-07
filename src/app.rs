@@ -21499,7 +21499,12 @@ mod tests {
         app.apply(Action::CycleRepeat, &ctx);
         assert_eq!(app.playback_repeat(Some(&resumable)), RepeatMode::Context);
 
+        // Playback on a device the snapshot gives no id.
         app.selected_device = None;
+        if let Some(remote) = &mut app.remote {
+            remote.state.is_playing = true;
+        }
+        assert_eq!(app.target(), Target::Remote(None));
         app.set_repeat(RepeatMode::Track);
         assert!(app.pending_repeat.is_none());
     }
