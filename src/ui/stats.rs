@@ -221,11 +221,13 @@ fn bars(
         }
     }
     if let Some(index) = hovered {
-        response.on_hover_text(
-            gettext(locale, "{when}: {count} plays")
-                .replace("{when}", &name(index))
-                .replace("{count}", &values[index].to_string()),
-        );
+        // Beside the pointer, not fixed where the first bar's tip appeared.
+        let text = gettext(locale, "{when}: {count} plays")
+            .replace("{when}", &name(index))
+            .replace("{count}", &values[index].to_string());
+        egui::Tooltip::for_widget(&response)
+            .at_pointer()
+            .show(|ui| ui.label(text));
     }
     ui.add_space(22.0);
 }
