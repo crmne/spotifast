@@ -6087,7 +6087,7 @@ mod tests {
                 },
             );
             let view = |table: &KeyboardTable| {
-                let id = egui::Id::new("table-view-cache").with(&page);
+                let id = egui::Id::unique("table-view-cache").with(&page);
                 let entry = table
                     .ctx
                     .data(|d| d.get_temp::<std::sync::Arc<TableCache>>(id))
