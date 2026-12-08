@@ -36,6 +36,10 @@ pub struct Listen {
     /// The song's length, which stands for the time it was listened to.
     #[serde(default)]
     pub ms: u32,
+    /// The cover to show beside it. Plays counted before covers were kept
+    /// have none.
+    #[serde(default)]
+    pub art: String,
 }
 
 /// The stretch of time a summary covers, counted back from now.
@@ -64,6 +68,8 @@ pub struct Ranked {
     pub name: String,
     /// What goes beside the name: a song's artists, an album's artist.
     pub detail: String,
+    /// A cover for it, from one of its plays, if any kept one.
+    pub art: String,
     pub plays: usize,
 }
 
@@ -148,6 +154,12 @@ impl Stats {
                 .map(|album| album.name.clone())
                 .unwrap_or_default(),
             ms: track.duration_ms,
+            art: track
+                .album
+                .as_ref()
+                .and_then(|album| album.images.first())
+                .map(|image| image.url.clone())
+                .unwrap_or_default(),
         });
         if self.listens.len() > KEPT {
             let extra = self.listens.len() - KEPT;
@@ -180,7 +192,7 @@ impl Stats {
             summary.listened_ms += u64::from(listen.ms);
             let by = listen.artists.join(", ");
             for artist in &listen.artists {
-                count(&mut artists, artist.clone(), artist, "");
+                count(&mut artists, artist.clone(), artist, "", &listen.art);
             }
             if !listen.title.is_empty() {
                 let key = if listen.uri.is_empty() {
@@ -188,12 +200,12 @@ impl Stats {
                 } else {
                     listen.uri.clone()
                 };
-                count(&mut songs, key, &listen.title, &by);
+                count(&mut songs, key, &listen.title, &by, &listen.art);
             }
             if !listen.album.is_empty() {
                 let first = listen.artists.first().map(String::as_str).unwrap_or("");
                 let key = format!("{}\u{0}{first}", listen.album);
-                count(&mut albums, key, &listen.album, first);
+                count(&mut albums, key, &listen.album, first, &listen.art);
             }
         }
         summary.artists = ranked(artists);
@@ -204,13 +216,19 @@ impl Stats {
 }
 
 /// Adds one play to `name`'s tally under `key`.
-fn count(tally: &mut HashMap<String, Ranked>, key: String, name: &str, detail: &str) {
+fn count(tally: &mut HashMap<String, Ranked>, key: String, name: &str, detail: &str, art: &str) {
     tally
         .entry(key)
-        .and_modify(|ranked| ranked.plays += 1)
+        .and_modify(|ranked| {
+            ranked.plays += 1;
+            if ranked.art.is_empty() {
+                ranked.art = art.to_string();
+            }
+        })
         .or_insert_with(|| Ranked {
             name: name.to_string(),
             detail: detail.to_string(),
+            art: art.to_string(),
             plays: 1,
         });
 }

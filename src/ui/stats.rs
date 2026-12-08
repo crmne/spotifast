@@ -13,7 +13,8 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-const ROW_HEIGHT: f32 = 30.0;
+const ROW_HEIGHT: f32 = 48.0;
+const COVER: f32 = 38.0;
 
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -161,8 +162,22 @@ fn ranking(ui: &mut egui::Ui, app: &App, title: &str, rows: &[Ranked]) {
             palette.secondary,
         );
         // The name and what goes beside it stay left of the count.
+        let cover = egui::Rect::from_min_size(
+            pos2(rect.left() + 38.0, middle - COVER / 2.0),
+            vec2(COVER, COVER),
+        );
+        widgets::paint_cover(
+            ui,
+            &palette,
+            (!row.art.is_empty()).then_some(row.art.as_str()),
+            cover,
+            6.0,
+            Icon::Music,
+            Some(app.backend.art()),
+        );
+        let painter = ui.painter();
         let text_rect = egui::Rect::from_min_max(
-            pos2(rect.left() + 40.0, rect.top()),
+            pos2(cover.right() + 12.0, rect.top()),
             pos2(count.left() - 12.0, rect.bottom()),
         );
         let clipped = painter.with_clip_rect(text_rect);
