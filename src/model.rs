@@ -128,6 +128,8 @@ pub enum Page {
     /// seed's URI.
     Radio(String),
     Queue,
+    /// What was listened to most this week, month or year.
+    Stats,
     Settings,
 }
 
@@ -150,6 +152,7 @@ impl Page {
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
+            Page::Stats => "stats".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -166,6 +169,7 @@ impl Page {
             "podcasts" => Page::Podcasts,
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
+            "stats" => Page::Stats,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -1452,6 +1456,7 @@ pub enum Action {
     ClearAudioCache,
     /// Clear local play history.
     ClearPlayHistory,
+    ClearStats,
     /// Open or close the Winamp window.
     ToggleWinampWindow,
     /// The pointer or a key on a view of a Windows Media Player skin.

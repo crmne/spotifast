@@ -4930,3 +4930,51 @@ msgstr "Förlustfri"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Minska låttextrörelse"
+
+msgid "Listening statistics"
+msgstr ""
+
+msgid "Songs played in Spotifast. Counting started when this page first appeared."
+msgstr ""
+
+msgid "Week"
+msgstr ""
+
+msgid "Month"
+msgstr ""
+
+msgid "Year"
+msgstr ""
+
+msgid "All time"
+msgstr ""
+
+msgid "No plays yet"
+msgstr ""
+
+msgid "Songs you play here are counted after about 30 seconds."
+msgstr ""
+
+msgid "{hours} h {minutes} min"
+msgstr ""
+
+msgid "Plays: {count}"
+msgstr ""
+
+msgid "Listened for about {time}"
+msgstr ""
+
+msgid "Top artists"
+msgstr ""
+
+msgid "Top songs"
+msgstr ""
+
+msgid "Top albums"
+msgstr ""
+
+msgid "Reset statistics"
+msgstr ""
+
+msgid "Statistics reset"
+msgstr ""

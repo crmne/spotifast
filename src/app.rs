@@ -660,6 +660,8 @@ pub struct App {
     pub home: HomeData,
     /// Local play history. See [`crate::history`].
     pub plays: crate::history::History,
+    /// Every counted play, for the listening statistics.
+    pub stats: crate::stats::Stats,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
     /// Current track timing used to decide when a play counts.
@@ -1275,6 +1277,7 @@ impl App {
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
         let plays = crate::history::History::load(&dirs.history_file());
+        let stats = crate::stats::Stats::load(&dirs.stats_file());
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
         if let Ok(mut shared) = eq.lock() {
@@ -1498,6 +1501,7 @@ impl App {
             liked_recheck_at: None,
             home: HomeData::default(),
             plays,
+            stats,
             files: fastframe_file::Writer::new(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -4033,7 +4037,7 @@ impl App {
                 }
             }
             Page::ArtistLiked(_) => self.ensure_liked_songs(),
-            Page::Settings => {}
+            Page::Stats | Page::Settings => {}
         }
     }
 
@@ -7074,6 +7078,7 @@ impl App {
             }
             Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
+            Page::Stats => {}
         }
     }
 
@@ -14687,6 +14692,11 @@ impl App {
                 self.rebuild_recents();
                 self.toast(gettext(self.locale, "Play history cleared"));
             }
+            Action::ClearStats => {
+                self.stats.clear();
+                self.stats.save(&self.files, &self.dirs.stats_file());
+                self.toast(gettext(self.locale, "Statistics reset"));
+            }
             Action::ClearAudioCache => {
                 if !self.clearing_audio_cache {
                     self.clearing_audio_cache = true;
@@ -15580,6 +15590,7 @@ impl App {
                 Event::Suspending(ack) | Event::EndingSession(ack) => {
                     self.save_state();
                     self.plays.save(&self.files, &self.dirs.history_file());
+                    self.stats.save(&self.files, &self.dirs.stats_file());
                     // The system may stop for good after this: the writes
                     // reach the disk before it is told to go ahead, within
                     // the time the system is held for.
@@ -15755,8 +15766,11 @@ impl App {
             return;
         }
         listening.recorded = true;
-        self.plays
-            .record(crate::history::played_track(&now), jiff::Timestamp::now());
+        let track = crate::history::played_track(&now);
+        let at = jiff::Timestamp::now();
+        self.stats.record(&track, at);
+        self.stats.save(&self.files, &self.dirs.stats_file());
+        self.plays.record(track, at);
         self.plays.save(&self.files, &self.dirs.history_file());
         self.rebuild_recents();
     }

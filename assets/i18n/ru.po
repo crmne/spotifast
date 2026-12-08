@@ -4987,3 +4987,51 @@ msgstr "Без потерь"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Уменьшить анимацию текста"
+
+msgid "Listening statistics"
+msgstr "Статистика прослушиваний"
+
+msgid "Songs played in Spotifast. Counting started when this page first appeared."
+msgstr "Песни, сыгранные в Spotifast. Счёт начался с момента появления этой страницы."
+
+msgid "Week"
+msgstr "Неделя"
+
+msgid "Month"
+msgstr "Месяц"
+
+msgid "Year"
+msgstr "Год"
+
+msgid "All time"
+msgstr "Всё время"
+
+msgid "No plays yet"
+msgstr "Пока нет прослушиваний"
+
+msgid "Songs you play here are counted after about 30 seconds."
+msgstr "Песни, которые вы слушаете здесь, учитываются примерно через 30 секунд."
+
+msgid "{hours} h {minutes} min"
+msgstr "{hours} ч {minutes} мин"
+
+msgid "Plays: {count}"
+msgstr "Прослушиваний: {count}"
+
+msgid "Listened for about {time}"
+msgstr "Слушали около {time}"
+
+msgid "Top artists"
+msgstr "Топ исполнителей"
+
+msgid "Top songs"
+msgstr "Топ песен"
+
+msgid "Top albums"
+msgstr "Топ альбомов"
+
+msgid "Reset statistics"
+msgstr "Сбросить статистику"
+
+msgid "Statistics reset"
+msgstr "Статистика сброшена"

@@ -1,0 +1,187 @@
+//! The listening statistics page: what was played most in the last week,
+//! month or year, or ever, from [`crate::stats`].
+
+use std::sync::Arc;
+
+use egui::{Align2, Id, Sense, pos2, vec2};
+
+use crate::app::App;
+use crate::i18n::gettext;
+use crate::model::Action;
+use crate::stats::{Period, Ranked, Summary};
+use crate::theme::{self, Icon};
+
+use super::widgets;
+
+const ROW_HEIGHT: f32 = 30.0;
+
+pub fn page(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.add_space(12.0);
+    theme::text(
+        ui,
+        gettext(locale, "Listening statistics").to_string(),
+        theme::bold(30.0),
+        palette.text,
+    );
+    ui.add_space(4.0);
+    theme::text(
+        ui,
+        gettext(
+            locale,
+            "Songs played in Spotifast. Counting started when this page first appeared.",
+        )
+        .to_string(),
+        theme::regular(13.5),
+        palette.secondary,
+    );
+    ui.add_space(18.0);
+
+    let period_id = Id::new("stats-period");
+    let mut period = ui
+        .data(|data| data.get_temp::<Period>(period_id))
+        .unwrap_or(Period::Week);
+    let week = gettext(locale, "Week").to_string();
+    let month = gettext(locale, "Month").to_string();
+    let year = gettext(locale, "Year").to_string();
+    let all = gettext(locale, "All time").to_string();
+    let options = [
+        (Period::Week, week.as_str()),
+        (Period::Month, month.as_str()),
+        (Period::Year, year.as_str()),
+        (Period::All, all.as_str()),
+    ];
+    if let Some(chosen) = widgets::chips(ui, &palette, &options, period) {
+        period = chosen;
+        ui.data_mut(|data| data.insert_temp(period_id, period));
+    }
+    ui.add_space(18.0);
+
+    // Counted again when the log grows or a few minutes pass, not every frame.
+    let now = jiff::Timestamp::now().as_second();
+    let key = (period, app.stats.len(), now / 300);
+    let cache_id = Id::new("stats-summary");
+    let cached = ui
+        .data(|data| data.get_temp::<((Period, usize, i64), Arc<Summary>)>(cache_id))
+        .filter(|(cached_key, _)| *cached_key == key)
+        .map(|(_, summary)| summary);
+    let summary = match cached {
+        Some(summary) => summary,
+        None => {
+            let summary = Arc::new(app.stats.summary(period, now));
+            let stored = (key, Arc::clone(&summary));
+            ui.data_mut(|data| data.insert_temp(cache_id, stored));
+            summary
+        }
+    };
+
+    if summary.plays == 0 {
+        widgets::empty_state(
+            ui,
+            &palette,
+            Icon::Clock,
+            &gettext(locale, "No plays yet"),
+            &gettext(
+                locale,
+                "Songs you play here are counted after about 30 seconds.",
+            ),
+        );
+    } else {
+        let minutes = summary.listened_ms / 60_000;
+        let listened = if minutes >= 60 {
+            gettext(locale, "{hours} h {minutes} min")
+                .replace("{hours}", &(minutes / 60).to_string())
+                .replace("{minutes}", &(minutes % 60).to_string())
+        } else {
+            gettext(locale, "{minutes} min").replace("{minutes}", &minutes.to_string())
+        };
+        theme::text(
+            ui,
+            gettext(locale, "Plays: {count}").replace("{count}", &summary.plays.to_string()),
+            theme::semibold(18.0),
+            palette.text,
+        );
+        ui.add_space(2.0);
+        theme::text(
+            ui,
+            gettext(locale, "Listened for about {time}").replace("{time}", &listened),
+            theme::regular(14.0),
+            palette.secondary,
+        );
+        ui.add_space(24.0);
+        ranking(ui, app, &gettext(locale, "Top artists"), &summary.artists);
+        ranking(ui, app, &gettext(locale, "Top songs"), &summary.songs);
+        ranking(ui, app, &gettext(locale, "Top albums"), &summary.albums);
+    }
+
+    if !app.stats.is_empty() {
+        ui.add_space(8.0);
+        if theme::soft_button(
+            ui,
+            &palette,
+            None,
+            &gettext(locale, "Reset statistics"),
+            false,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::ClearStats);
+        }
+    }
+    ui.add_space(24.0);
+}
+
+/// One ranking: a heading and its rows, numbered, with the play count at the
+/// end.
+fn ranking(ui: &mut egui::Ui, app: &App, title: &str, rows: &[Ranked]) {
+    if rows.is_empty() {
+        return;
+    }
+    let palette = app.palette;
+    theme::text(ui, title.to_string(), theme::bold(20.0), palette.text);
+    ui.add_space(8.0);
+    for (index, row) in rows.iter().enumerate() {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let painter = ui.painter();
+        let middle = rect.center().y;
+        painter.text(
+            pos2(rect.left() + 8.0, middle),
+            Align2::LEFT_CENTER,
+            (index + 1).to_string(),
+            theme::regular(14.0),
+            palette.dim,
+        );
+        let count = painter.text(
+            pos2(rect.right() - 8.0, middle),
+            Align2::RIGHT_CENTER,
+            format!("{}\u{d7}", row.plays),
+            theme::regular(14.0),
+            palette.secondary,
+        );
+        // The name and what goes beside it stay left of the count.
+        let text_rect = egui::Rect::from_min_max(
+            pos2(rect.left() + 40.0, rect.top()),
+            pos2(count.left() - 12.0, rect.bottom()),
+        );
+        let clipped = painter.with_clip_rect(text_rect);
+        let name = clipped.text(
+            pos2(text_rect.left(), middle),
+            Align2::LEFT_CENTER,
+            &row.name,
+            theme::medium(14.5),
+            palette.text,
+        );
+        if !row.detail.is_empty() {
+            clipped.text(
+                pos2(name.right() + 10.0, middle),
+                Align2::LEFT_CENTER,
+                &row.detail,
+                theme::regular(13.0),
+                palette.dim,
+            );
+        }
+    }
+    ui.add_space(22.0);
+}
