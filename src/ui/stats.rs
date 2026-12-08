@@ -6,10 +6,10 @@ use std::sync::Arc;
 use egui::{Align2, Id, Sense, pos2, vec2};
 
 use crate::app::App;
-use crate::i18n::gettext;
+use crate::i18n::{Locale, gettext};
 use crate::model::{Action, Page};
 use crate::stats::{Period, Ranked, Summary, TOP};
-use crate::theme::{self, Icon};
+use crate::theme::{self, Icon, Palette};
 
 use super::widgets;
 
@@ -40,24 +40,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     );
     ui.add_space(18.0);
 
-    let period_id = Id::new("stats-period");
-    let mut period = ui
-        .data(|data| data.get_temp::<Period>(period_id))
-        .unwrap_or(Period::Week);
-    let week = gettext(locale, "Week").to_string();
-    let month = gettext(locale, "Month").to_string();
-    let year = gettext(locale, "Year").to_string();
-    let all = gettext(locale, "All time").to_string();
-    let options = [
-        (Period::Week, week.as_str()),
-        (Period::Month, month.as_str()),
-        (Period::Year, year.as_str()),
-        (Period::All, all.as_str()),
-    ];
-    if let Some(chosen) = widgets::chips(ui, &palette, &options, period) {
-        period = chosen;
-        ui.data_mut(|data| data.insert_temp(period_id, period));
-    }
+    let period = period_chips(ui, &palette, locale);
     ui.add_space(18.0);
 
     // Counted again when the log grows or a few minutes pass, not every frame.
@@ -133,6 +116,11 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             &hours,
             |hour| format!("{hour}:00"),
         );
+        // The chips again, so the period can be changed down here too.
+        ui.push_id("stats-period-low", |ui| {
+            period_chips(ui, &palette, locale);
+        });
+        ui.add_space(14.0);
         let bucket_values: Vec<u32> = summary.activity.iter().map(|bar| bar.plays).collect();
         let every = bucket_values.len().div_ceil(8).max(1);
         let ticks: Vec<String> = summary
@@ -337,6 +325,30 @@ fn genres(ui: &mut egui::Ui, app: &mut App, artists: &[Ranked]) {
         painter.rect_filled(fill, 5.0, palette.accent);
     }
     ui.add_space(22.0);
+}
+
+/// The week, month, year and all-time chips; the one chosen is kept in the
+/// context, so every copy of the row on the page shows and sets the same.
+fn period_chips(ui: &mut egui::Ui, palette: &Palette, locale: Locale) -> Period {
+    let period_id = Id::new("stats-period");
+    let mut period = ui
+        .data(|data| data.get_temp::<Period>(period_id))
+        .unwrap_or(Period::Week);
+    let week = gettext(locale, "Week").to_string();
+    let month = gettext(locale, "Month").to_string();
+    let year = gettext(locale, "Year").to_string();
+    let all = gettext(locale, "All time").to_string();
+    let options = [
+        (Period::Week, week.as_str()),
+        (Period::Month, month.as_str()),
+        (Period::Year, year.as_str()),
+        (Period::All, all.as_str()),
+    ];
+    if let Some(chosen) = widgets::chips(ui, palette, &options, period) {
+        period = chosen;
+        ui.data_mut(|data| data.insert_temp(period_id, period));
+    }
+    period
 }
 
 /// What a ranking lists, which decides what a click on a row does.
