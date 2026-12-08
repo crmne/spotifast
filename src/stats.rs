@@ -90,6 +90,10 @@ pub struct Summary {
     pub artists: Vec<Ranked>,
     pub songs: Vec<Ranked>,
     pub albums: Vec<Ranked>,
+    /// Plays by the hour of the day, in local time, from midnight.
+    pub hours: [u32; 24],
+    /// Plays by the day of the week, Monday first, in local time.
+    pub weekdays: [u32; 7],
 }
 
 /// The plays counted here, oldest first.
@@ -198,6 +202,7 @@ impl Stats {
     pub fn summary(&self, period: Period, now: i64) -> Summary {
         let since = period.seconds().map(|seconds| now - seconds);
         let mut summary = Summary::default();
+        let zone = jiff::tz::TimeZone::system();
         let mut artists: HashMap<String, Ranked> = HashMap::new();
         let mut songs: HashMap<String, Ranked> = HashMap::new();
         let mut albums: HashMap<String, Ranked> = HashMap::new();
@@ -208,6 +213,12 @@ impl Stats {
         {
             summary.plays += 1;
             summary.listened_ms += u64::from(listen.ms);
+            if let Ok(at) = jiff::Timestamp::from_second(listen.at) {
+                let local = at.to_zoned(zone.clone());
+                summary.hours[local.hour() as usize % 24] += 1;
+                let day = local.weekday().to_monday_zero_offset() as usize;
+                summary.weekdays[day % 7] += 1;
+            }
             let by = listen.artists.join(", ");
             for (index, artist) in listen.artists.iter().enumerate() {
                 let id = listen.artist_ids.get(index).map_or("", String::as_str);

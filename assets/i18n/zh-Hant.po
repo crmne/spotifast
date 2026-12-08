@@ -4817,3 +4817,33 @@ msgstr ""
 
 msgid "Show fewer"
 msgstr ""
+
+msgid "By hour of day"
+msgstr ""
+
+msgid "By day of week"
+msgstr ""
+
+msgid "{when}: {count} plays"
+msgstr ""
+
+msgid "Mon"
+msgstr ""
+
+msgid "Tue"
+msgstr ""
+
+msgid "Wed"
+msgstr ""
+
+msgid "Thu"
+msgstr ""
+
+msgid "Fri"
+msgstr ""
+
+msgid "Sat"
+msgstr ""
+
+msgid "Sun"
+msgstr ""

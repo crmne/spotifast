@@ -5041,3 +5041,33 @@ msgstr "Показать все ({count})"
 
 msgid "Show fewer"
 msgstr "Свернуть"
+
+msgid "By hour of day"
+msgstr "По часам суток"
+
+msgid "By day of week"
+msgstr "По дням недели"
+
+msgid "{when}: {count} plays"
+msgstr "{when}: {count} раз"
+
+msgid "Mon"
+msgstr "Пн"
+
+msgid "Tue"
+msgstr "Вт"
+
+msgid "Wed"
+msgstr "Ср"
+
+msgid "Thu"
+msgstr "Чт"
+
+msgid "Fri"
+msgstr "Пт"
+
+msgid "Sat"
+msgstr "Сб"
+
+msgid "Sun"
+msgstr "Вс"

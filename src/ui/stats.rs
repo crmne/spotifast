@@ -15,6 +15,7 @@ use super::widgets;
 
 const ROW_HEIGHT: f32 = 48.0;
 const COVER: f32 = 38.0;
+const CHART_HEIGHT: f32 = 90.0;
 
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -111,9 +112,44 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
         ui.add_space(24.0);
-        ranking(ui, app, Kind::Artist, &summary.artists);
         ranking(ui, app, Kind::Song, &summary.songs);
+        ranking(ui, app, Kind::Artist, &summary.artists);
         ranking(ui, app, Kind::Album, &summary.albums);
+        let hours: Vec<String> = (0..24)
+            .map(|hour| {
+                if hour % 6 == 0 {
+                    hour.to_string()
+                } else {
+                    String::new()
+                }
+            })
+            .collect();
+        bars(
+            ui,
+            app,
+            &gettext(locale, "By hour of day"),
+            &summary.hours,
+            &hours,
+            |hour| format!("{hour}:00"),
+        );
+        let days = [
+            gettext(locale, "Mon"),
+            gettext(locale, "Tue"),
+            gettext(locale, "Wed"),
+            gettext(locale, "Thu"),
+            gettext(locale, "Fri"),
+            gettext(locale, "Sat"),
+            gettext(locale, "Sun"),
+        ]
+        .map(|day| day.to_string());
+        bars(
+            ui,
+            app,
+            &gettext(locale, "By day of week"),
+            &summary.weekdays,
+            &days,
+            |day| days[day].clone(),
+        );
     }
 
     if !app.stats.is_empty() {
@@ -131,6 +167,67 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     ui.add_space(24.0);
+}
+
+/// A bar chart of plays: one bar per value, the busiest in the accent colour,
+/// `labels` under the bars, and the play count of the bar under the pointer
+/// shown beside its name from `name`.
+fn bars(
+    ui: &mut egui::Ui,
+    app: &App,
+    title: &str,
+    values: &[u32],
+    labels: &[String],
+    name: impl Fn(usize) -> String,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
+    theme::text(ui, title.to_string(), theme::bold(20.0), palette.text);
+    ui.add_space(8.0);
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width().min(720.0), CHART_HEIGHT + 22.0),
+        Sense::hover(),
+    );
+    let max = values.iter().copied().max().unwrap_or(0).max(1);
+    let slot = rect.width() / values.len() as f32;
+    let painter = ui.painter();
+    let hovered = response
+        .hover_pos()
+        .map(|pos| ((pos.x - rect.left()) / slot) as usize)
+        .filter(|index| *index < values.len());
+    for (index, value) in values.iter().enumerate() {
+        let height = (*value as f32 / max as f32 * CHART_HEIGHT).max(2.0);
+        let x = rect.left() + index as f32 * slot;
+        let bar = egui::Rect::from_min_max(
+            pos2(x + slot * 0.15, rect.top() + CHART_HEIGHT - height),
+            pos2(x + slot * 0.85, rect.top() + CHART_HEIGHT),
+        );
+        let color = if *value == max {
+            palette.accent
+        } else if hovered == Some(index) {
+            palette.accent_hover
+        } else {
+            palette.surface_active
+        };
+        painter.rect_filled(bar, 3.0, color);
+        if let Some(label) = labels.get(index).filter(|label| !label.is_empty()) {
+            painter.text(
+                pos2(x + slot / 2.0, rect.bottom() - 8.0),
+                Align2::CENTER_CENTER,
+                label,
+                theme::regular(12.0),
+                palette.dim,
+            );
+        }
+    }
+    if let Some(index) = hovered {
+        response.on_hover_text(
+            gettext(locale, "{when}: {count} plays")
+                .replace("{when}", &name(index))
+                .replace("{count}", &values[index].to_string()),
+        );
+    }
+    ui.add_space(22.0);
 }
 
 /// What a ranking lists, which decides what a click on a row does.
