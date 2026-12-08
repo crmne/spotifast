@@ -568,27 +568,36 @@ enum Outcome {
 
 /// On Windows, Soloist opens the output that is the default when it starts
 /// and keeps it: neither a new default nor the volume mixer moves it (#1214).
-/// Spotifast starts it again on the new default instead.
+/// Spotifast starts it again on the new default instead. Only when its output
+/// is gone does Soloist open the current default itself, as it plays.
 #[derive(Debug, Default)]
 struct DefaultOutput {
     launched: Option<fastframe_audio::DeviceId>,
+    /// The default last seen is not the one the player was started on.
+    away: bool,
+    /// The player played while away, so it may have left its first output.
+    strayed: bool,
 }
 impl DefaultOutput {
     fn new(launched: Option<fastframe_audio::DeviceId>) -> Self {
-        Self { launched }
+        Self {
+            launched,
+            ..Self::default()
+        }
     }
     /// Whether the player should start again for the default seen `now`.
     /// No default, or one Spotifast could not read, never restarts it; a
-    /// default first seen after launch is only remembered.
+    /// default first seen after launch is only remembered. A player that
+    /// strayed starts again even once its first output is the default again.
     fn moved(&mut self, now: Option<fastframe_audio::DeviceId>) -> bool {
         let Some(now) = now else { return false };
-        match &self.launched {
-            Some(launched) => *launched != now,
-            None => {
-                self.launched = Some(now);
-                false
-            }
-        }
+        self.away = *self.launched.get_or_insert_with(|| now.clone()) != now;
+        self.away || self.strayed
+    }
+    /// The player says it plays. A pause can follow before the next check, so
+    /// this is remembered until the player starts again.
+    fn played(&mut self) {
+        self.strayed |= self.away;
     }
 }
 
@@ -1016,6 +1025,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                                 if unproven { prove(root, build).await?; unproven = false; }
                             }
                             if let Some(status) = message["status"].as_str() { playing = matches!(status, "playing" | "buffering"); }
+                            if playing { output.played(); }
                         }
                         idle = !active || player_idle;
                         if matches!(kind, "track_changed" | "playback_changed" | "device_changed" | "context_changed" | "options_changed" | "queue_changed" | "position_sync" | "volume_changed") {
@@ -1428,6 +1438,25 @@ mod tests {
         // Unplugging everything, or a listing that failed, is not a move.
         assert!(!output.moved(None));
         assert!(output.moved(id("headphones")));
+    }
+
+    #[test]
+    fn a_player_that_played_elsewhere_starts_again_once_its_output_is_back() {
+        let id = |id: &str| Some(fastframe_audio::DeviceId::new(id));
+        let mut output = DefaultOutput::new(id("bluetooth"));
+        output.played();
+        assert!(!output.moved(id("bluetooth")));
+        // Off and on again during a pause: the player never left it.
+        assert!(output.moved(id("speakers")));
+        assert!(!output.moved(id("bluetooth")));
+        output.played();
+        assert!(!output.moved(id("bluetooth")));
+        // Played on the speakers, and paused before the next check.
+        assert!(output.moved(id("speakers")));
+        output.played();
+        assert!(output.moved(id("bluetooth")));
+        assert!(!output.moved(None));
+        assert!(output.moved(id("bluetooth")));
     }
 
     #[test]
