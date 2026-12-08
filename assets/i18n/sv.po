@@ -5023,3 +5023,9 @@ msgstr ""
 
 msgid "From your most played artists, as Spotify lists them."
 msgstr ""
+
+msgid "New to you: {artists} artists, {songs} songs"
+msgstr ""
+
+msgid "New artists and songs show once the statistics are older than the period."
+msgstr ""

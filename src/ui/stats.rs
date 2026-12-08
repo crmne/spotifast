@@ -94,6 +94,28 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             theme::regular(14.0),
             palette.secondary,
         );
+        ui.add_space(2.0);
+        if let Some((artists, songs)) = summary.discoveries {
+            theme::text(
+                ui,
+                gettext(locale, "New to you: {artists} artists, {songs} songs")
+                    .replace("{artists}", &artists.to_string())
+                    .replace("{songs}", &songs.to_string()),
+                theme::regular(14.0),
+                palette.secondary,
+            );
+        } else if period != Period::All {
+            theme::text(
+                ui,
+                gettext(
+                    locale,
+                    "New artists and songs show once the statistics are older than the period.",
+                )
+                .to_string(),
+                theme::regular(13.0),
+                palette.dim,
+            );
+        }
         ui.add_space(24.0);
         ranking(ui, app, Kind::Song, &summary.songs);
         ranking(ui, app, Kind::Artist, &summary.artists);

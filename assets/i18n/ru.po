@@ -5080,3 +5080,9 @@ msgstr "Жанры"
 
 msgid "From your most played artists, as Spotify lists them."
 msgstr "По самым прослушиваемым исполнителям, как их указывает Spotify."
+
+msgid "New to you: {artists} artists, {songs} songs"
+msgstr "Новое для вас: исполнителей — {artists}, песен — {songs}"
+
+msgid "New artists and songs show once the statistics are older than the period."
+msgstr "Новые исполнители и песни появятся, когда статистика станет старше выбранного периода."

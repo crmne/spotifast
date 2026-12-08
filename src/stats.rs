@@ -115,6 +115,9 @@ pub struct Summary {
     /// Plays over the period, oldest bar first: by day for a week or month,
     /// by week for a year, by month for all time.
     pub activity: Vec<Bucket>,
+    /// Artists and songs first heard in the period, or `None` when the log
+    /// is not older than the period and cannot tell new from old.
+    pub discoveries: Option<(usize, usize)>,
 }
 
 /// The plays counted here, oldest first.
@@ -236,6 +239,20 @@ impl Stats {
         let today_number = day_number(&zone, today.timestamp());
         let today_month = month_number(&today);
         let mut ages: HashMap<i64, u32> = HashMap::new();
+        // What was played before the period, to tell what is new in it. Only
+        // known when the log reaches back before the period began.
+        let mut before = since
+            .filter(|since| self.listens.first().is_some_and(|first| first.at < *since))
+            .map(|since| {
+                let mut artists = std::collections::HashSet::new();
+                let mut songs = std::collections::HashSet::new();
+                for listen in self.listens.iter().take_while(|listen| listen.at < since) {
+                    artists.extend(listen.artists.iter().cloned());
+                    songs.insert(song_key(listen));
+                }
+                (artists, songs)
+            });
+        let mut found = (0, 0);
         let mut artists: HashMap<String, Ranked> = HashMap::new();
         let mut songs: HashMap<String, Ranked> = HashMap::new();
         let mut albums: HashMap<String, Ranked> = HashMap::new();
@@ -261,16 +278,22 @@ impl Stats {
                 summary.weekdays[day % 7] += 1;
             }
             let by = listen.artists.join(", ");
+            if let Some((seen_artists, seen_songs)) = before.as_mut() {
+                for artist in &listen.artists {
+                    if seen_artists.insert(artist.clone()) {
+                        found.0 += 1;
+                    }
+                }
+                if seen_songs.insert(song_key(listen)) {
+                    found.1 += 1;
+                }
+            }
             for (index, artist) in listen.artists.iter().enumerate() {
                 let id = listen.artist_ids.get(index).map_or("", String::as_str);
                 count(&mut artists, artist.clone(), artist, "", &listen.art, id);
             }
             if !listen.title.is_empty() {
-                let key = if listen.uri.is_empty() {
-                    format!("{}\u{0}{by}", listen.title)
-                } else {
-                    listen.uri.clone()
-                };
+                let key = song_key(listen);
                 count(
                     &mut songs,
                     key,
@@ -302,10 +325,21 @@ impl Stats {
             .rev()
             .map(|age| bucket(&today, step, age, ages.get(&age).copied().unwrap_or(0)))
             .collect();
+        summary.discoveries = before.map(|_| found);
         summary.artists = ranked(artists);
         summary.songs = ranked(songs);
         summary.albums = ranked(albums);
         summary
+    }
+}
+
+/// What tells one song from another: its URI, or its title and artists for a
+/// play that kept none.
+fn song_key(listen: &Listen) -> String {
+    if listen.uri.is_empty() {
+        format!("{}\u{0}{}", listen.title, listen.artists.join(", "))
+    } else {
+        listen.uri.clone()
     }
 }
 
