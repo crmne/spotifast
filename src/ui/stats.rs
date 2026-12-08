@@ -132,6 +132,28 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             &hours,
             |hour| format!("{hour}:00"),
         );
+        let bucket_values: Vec<u32> = summary.activity.iter().map(|bar| bar.plays).collect();
+        let every = bucket_values.len().div_ceil(8).max(1);
+        let ticks: Vec<String> = summary
+            .activity
+            .iter()
+            .enumerate()
+            .map(|(index, bar)| {
+                if index % every == 0 {
+                    bar.short.clone()
+                } else {
+                    String::new()
+                }
+            })
+            .collect();
+        bars(
+            ui,
+            app,
+            &gettext(locale, "Over time"),
+            &bucket_values,
+            &ticks,
+            |index| summary.activity[index].label.clone(),
+        );
         let days = [
             gettext(locale, "Mon"),
             gettext(locale, "Tue"),

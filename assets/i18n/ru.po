@@ -5071,3 +5071,6 @@ msgstr "Сб"
 
 msgid "Sun"
 msgstr "Вс"
+
+msgid "Over time"
+msgstr "По времени"

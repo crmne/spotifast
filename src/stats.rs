@@ -68,6 +68,24 @@ impl Period {
     }
 }
 
+/// How long one bar of the activity chart stands for.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Day,
+    Week,
+    Month,
+}
+
+/// One bar of the activity chart: a stretch of time and its plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bucket {
+    /// The stretch in full, for the tooltip.
+    pub label: String,
+    /// Where it starts, for the axis.
+    pub short: String,
+    pub plays: u32,
+}
+
 /// A name and how often it was played.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranked {
@@ -94,6 +112,9 @@ pub struct Summary {
     pub hours: [u32; 24],
     /// Plays by the day of the week, Monday first, in local time.
     pub weekdays: [u32; 7],
+    /// Plays over the period, oldest bar first: by day for a week or month,
+    /// by week for a year, by month for all time.
+    pub activity: Vec<Bucket>,
 }
 
 /// The plays counted here, oldest first.
@@ -203,6 +224,18 @@ impl Stats {
         let since = period.seconds().map(|seconds| now - seconds);
         let mut summary = Summary::default();
         let zone = jiff::tz::TimeZone::system();
+        let (step, wanted) = match period {
+            Period::Week => (Step::Day, 7),
+            Period::Month => (Step::Day, 30),
+            Period::Year => (Step::Week, 52),
+            Period::All => (Step::Month, 120),
+        };
+        let today = jiff::Timestamp::from_second(now)
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+            .to_zoned(zone.clone());
+        let today_number = day_number(&zone, today.timestamp());
+        let today_month = month_number(&today);
+        let mut ages: HashMap<i64, u32> = HashMap::new();
         let mut artists: HashMap<String, Ranked> = HashMap::new();
         let mut songs: HashMap<String, Ranked> = HashMap::new();
         let mut albums: HashMap<String, Ranked> = HashMap::new();
@@ -215,6 +248,14 @@ impl Stats {
             summary.listened_ms += u64::from(listen.ms);
             if let Ok(at) = jiff::Timestamp::from_second(listen.at) {
                 let local = at.to_zoned(zone.clone());
+                let age = match step {
+                    Step::Day => today_number - day_number(&zone, at),
+                    Step::Week => (today_number - day_number(&zone, at)) / 7,
+                    Step::Month => today_month - month_number(&local),
+                };
+                if (0..wanted).contains(&age) {
+                    *ages.entry(age).or_default() += 1;
+                }
                 summary.hours[local.hour() as usize % 24] += 1;
                 let day = local.weekday().to_monday_zero_offset() as usize;
                 summary.weekdays[day % 7] += 1;
@@ -252,10 +293,62 @@ impl Stats {
                 );
             }
         }
+        // Months of all time run back to the first play, not the full count.
+        let bars = match step {
+            Step::Month => ages.keys().max().map_or(1, |oldest| oldest + 1),
+            _ => wanted,
+        };
+        summary.activity = (0..bars)
+            .rev()
+            .map(|age| bucket(&today, step, age, ages.get(&age).copied().unwrap_or(0)))
+            .collect();
         summary.artists = ranked(artists);
         summary.songs = ranked(songs);
         summary.albums = ranked(albums);
         summary
+    }
+}
+
+/// The local day a moment falls on, counted from the Unix epoch.
+fn day_number(zone: &jiff::tz::TimeZone, at: jiff::Timestamp) -> i64 {
+    let local = at.as_second() + i64::from(zone.to_offset(at).seconds());
+    local.div_euclid(DAY)
+}
+
+fn month_number(local: &jiff::Zoned) -> i64 {
+    i64::from(local.year()) * 12 + i64::from(local.month()) - 1
+}
+
+/// The bar `age` steps before today's, with `plays` in it.
+fn bucket(today: &jiff::Zoned, step: Step, age: i64, plays: u32) -> Bucket {
+    let date = today.date();
+    let day = |date: Option<jiff::civil::Date>| {
+        date.map(|date| date.strftime("%d.%m").to_string())
+            .unwrap_or_default()
+    };
+    let (label, short) = match step {
+        Step::Day => {
+            let shown = day(date.checked_sub(jiff::Span::new().days(age)).ok());
+            (shown.clone(), shown)
+        }
+        Step::Week => {
+            let last = day(date.checked_sub(jiff::Span::new().days(age * 7)).ok());
+            let first = day(date.checked_sub(jiff::Span::new().days(age * 7 + 6)).ok());
+            (format!("{first}\u{2013}{last}"), first)
+        }
+        Step::Month => {
+            let shown = date
+                .first_of_month()
+                .checked_sub(jiff::Span::new().months(age))
+                .map(|date| date.strftime("%m.%Y").to_string())
+                .unwrap_or_default();
+            (shown.clone(), shown)
+        }
+    };
+    Bucket {
+        label,
+        short,
+        plays,
     }
 }
 

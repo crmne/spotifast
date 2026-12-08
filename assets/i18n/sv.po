@@ -5014,3 +5014,6 @@ msgstr ""
 
 msgid "Sun"
 msgstr ""
+
+msgid "Over time"
+msgstr ""
