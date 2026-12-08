@@ -14718,7 +14718,8 @@ impl App {
             }
             Action::ClearStats => {
                 self.stats.clear();
-                self.stats.save(&self.files, &self.dirs.stats_file());
+                self.stats.settle();
+        self.stats.save(&self.files, &self.dirs.stats_file());
                 self.toast(gettext(self.locale, "Statistics reset"));
             }
             Action::ClearAudioCache => {
@@ -15614,7 +15615,8 @@ impl App {
                 Event::Suspending(ack) | Event::EndingSession(ack) => {
                     self.save_state();
                     self.plays.save(&self.files, &self.dirs.history_file());
-                    self.stats.save(&self.files, &self.dirs.stats_file());
+                    self.stats.settle();
+        self.stats.save(&self.files, &self.dirs.stats_file());
                     // The system may stop for good after this: the writes
                     // reach the disk before it is told to go ahead, within
                     // the time the system is held for.
@@ -15755,11 +15757,16 @@ impl App {
     fn note_listening(&mut self) {
         let Some(now) = self.now_playing_live() else {
             self.listening = None;
+            self.stats.settle();
+            self.stats.save(&self.files, &self.dirs.stats_file());
             return;
         };
         let listening = match &mut self.listening {
             Some(held) if held.uri == now.uri => held,
             _ => {
+                // The song before is over: its listened time is final.
+                self.stats.settle();
+                self.stats.save(&self.files, &self.dirs.stats_file());
                 self.listening = Some(Listening {
                     uri: now.uri.clone(),
                     listened: std::time::Duration::ZERO,
@@ -15778,14 +15785,17 @@ impl App {
             (true, None) => listening.playing_since = Some(Instant::now()),
             _ => {}
         }
-        if listening.recorded {
-            return;
-        }
         let listened = listening.listened
             + listening
                 .playing_since
                 .map(|since| since.elapsed())
                 .unwrap_or_default();
+        if listening.recorded {
+            // Keep the played song's listened time up to date in memory.
+            self.stats
+                .set_heard(&listening.uri, listened.as_millis() as u64);
+            return;
+        }
         if listened < crate::history::counts_after(now.duration_ms) {
             return;
         }
@@ -15793,6 +15803,8 @@ impl App {
         let track = crate::history::played_track(&now);
         let at = jiff::Timestamp::now();
         self.stats.record(&track, at);
+        self.stats.set_heard(&now.uri, listened.as_millis() as u64);
+        self.stats.settle();
         self.stats.save(&self.files, &self.dirs.stats_file());
         self.plays.record(track, at);
         self.plays.save(&self.files, &self.dirs.history_file());

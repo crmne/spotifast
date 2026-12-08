@@ -46,6 +46,10 @@ pub struct Listen {
     pub artist_ids: Vec<String>,
     #[serde(default)]
     pub album_id: String,
+    /// Milliseconds actually listened to, once known. Plays counted before
+    /// this was kept have 0, and count as the whole song.
+    #[serde(default)]
+    pub heard: u32,
 }
 
 /// The stretch of time a summary covers, counted back from now.
@@ -130,6 +134,8 @@ pub struct Stats {
     listens: Vec<Listen>,
     /// Set when the in-memory list differs from the file.
     dirty: bool,
+    /// Set when the last play's listened time changed since the last save.
+    heard_pending: bool,
     /// Set by the file writer when a handed-over write failed.
     failed: Arc<AtomicBool>,
 }
@@ -203,6 +209,7 @@ impl Stats {
                 .as_ref()
                 .map(|album| album.name.clone())
                 .unwrap_or_default(),
+            heard: 0,
             ms: track.duration_ms,
             art: track
                 .album
@@ -216,6 +223,26 @@ impl Stats {
             self.listens.drain(..extra);
         }
         self.dirty = true;
+    }
+
+    /// Records how long of the last play, if it is of `uri`, was listened to.
+    /// It changes with every pass while the song plays, so the file is not
+    /// written for it until [`Stats::settle`].
+    pub fn set_heard(&mut self, uri: &str, ms: u64) {
+        if let Some(last) = self.listens.last_mut().filter(|last| last.uri == uri) {
+            let ms = u32::try_from(ms).unwrap_or(u32::MAX).min(last.ms.max(1));
+            if last.heard != ms {
+                last.heard = ms;
+                self.heard_pending = true;
+            }
+        }
+    }
+
+    /// Makes a listened time set since the last save count as a change to save.
+    pub fn settle(&mut self) {
+        if std::mem::take(&mut self.heard_pending) {
+            self.dirty = true;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -267,7 +294,11 @@ impl Stats {
             .filter(|listen| since.is_none_or(|since| listen.at >= since))
         {
             summary.plays += 1;
-            summary.listened_ms += u64::from(listen.ms);
+            summary.listened_ms += u64::from(if listen.heard > 0 {
+                listen.heard
+            } else {
+                listen.ms
+            });
             if let Ok(at) = jiff::Timestamp::from_second(listen.at) {
                 let local = at.to_zoned(zone.clone());
                 days.push(day_number(&zone, at));
