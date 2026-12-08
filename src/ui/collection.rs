@@ -2179,7 +2179,8 @@ fn first_shift_press(input: &mut egui::InputState, key: egui::Key) -> bool {
 /// Starts loading the covers of the rows in `near`, the rows on screen and
 /// a screenful past each edge, so a scroll finds them ready: through the
 /// same artwork loader as the covers drawn, with its limits on fetches and
-/// memory. Once for each range the table reports, not every frame.
+/// memory. Once for each range the table reports, not every frame, and
+/// not at all on a metered connection, as the queue and the Library grids.
 fn prefetch_covers(
     ui: &egui::Ui,
     app: &App,
@@ -2188,6 +2189,9 @@ fn prefetch_covers(
     item_index: &dyn Fn(usize) -> Option<usize>,
     items: &[TableItem],
 ) {
+    if app.metered() {
+        return;
+    }
     let asked_id = rows_id.with("covers-asked");
     let asked = ui.data(|data| data.get_temp::<std::ops::Range<usize>>(asked_id));
     if asked.as_ref() == Some(&near) {
