@@ -7,8 +7,8 @@ use egui::{Align2, Id, Sense, pos2, vec2};
 
 use crate::app::App;
 use crate::i18n::gettext;
-use crate::model::Action;
-use crate::stats::{Period, Ranked, Summary};
+use crate::model::{Action, Page};
+use crate::stats::{Period, Ranked, Summary, TOP};
 use crate::theme::{self, Icon};
 
 use super::widgets;
@@ -111,9 +111,9 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
         ui.add_space(24.0);
-        ranking(ui, app, &gettext(locale, "Top artists"), &summary.artists);
-        ranking(ui, app, &gettext(locale, "Top songs"), &summary.songs);
-        ranking(ui, app, &gettext(locale, "Top albums"), &summary.albums);
+        ranking(ui, app, Kind::Artist, &summary.artists);
+        ranking(ui, app, Kind::Song, &summary.songs);
+        ranking(ui, app, Kind::Album, &summary.albums);
     }
 
     if !app.stats.is_empty() {
@@ -133,19 +133,49 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(24.0);
 }
 
+/// What a ranking lists, which decides what a click on a row does.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Artist,
+    Song,
+    Album,
+}
+
 /// One ranking: a heading and its rows, numbered, with the play count at the
-/// end.
-fn ranking(ui: &mut egui::Ui, app: &App, title: &str, rows: &[Ranked]) {
+/// end. A click opens the artist or album, or plays the song. Only the first
+/// few rows show until the ranking is asked to show them all.
+fn ranking(ui: &mut egui::Ui, app: &mut App, kind: Kind, rows: &[Ranked]) {
     if rows.is_empty() {
         return;
     }
     let palette = app.palette;
-    theme::text(ui, title.to_string(), theme::bold(20.0), palette.text);
+    let locale = app.locale;
+    let title = match kind {
+        Kind::Artist => gettext(locale, "Top artists"),
+        Kind::Song => gettext(locale, "Top songs"),
+        Kind::Album => gettext(locale, "Top albums"),
+    }
+    .to_string();
+    theme::text(ui, title.clone(), theme::bold(20.0), palette.text);
     ui.add_space(8.0);
-    for (index, row) in rows.iter().enumerate() {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
-        let painter = ui.painter();
+    let all_id = Id::new(("stats-all", title.as_str()));
+    let all = ui
+        .data(|data| data.get_temp::<bool>(all_id))
+        .unwrap_or(false);
+    let shown = if all { rows.len() } else { rows.len().min(TOP) };
+    for (index, row) in rows.iter().take(shown).enumerate() {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+        // A long ranking paints only the rows in view.
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let clickable = !row.id.is_empty();
+        if clickable && response.hovered() {
+            ui.painter().rect_filled(rect, 8.0, palette.surface_hover);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let painter = ui.painter().clone();
         let middle = rect.center().y;
         painter.text(
             pos2(rect.left() + 8.0, middle),
@@ -161,7 +191,6 @@ fn ranking(ui: &mut egui::Ui, app: &App, title: &str, rows: &[Ranked]) {
             theme::regular(14.0),
             palette.secondary,
         );
-        // The name and what goes beside it stay left of the count.
         let cover = egui::Rect::from_min_size(
             pos2(rect.left() + 38.0, middle - COVER / 2.0),
             vec2(COVER, COVER),
@@ -175,7 +204,7 @@ fn ranking(ui: &mut egui::Ui, app: &App, title: &str, rows: &[Ranked]) {
             Icon::Music,
             Some(app.backend.art()),
         );
-        let painter = ui.painter();
+        // The name and what goes beside it stay left of the count.
         let text_rect = egui::Rect::from_min_max(
             pos2(cover.right() + 12.0, rect.top()),
             pos2(count.left() - 12.0, rect.bottom()),
@@ -196,6 +225,27 @@ fn ranking(ui: &mut egui::Ui, app: &App, title: &str, rows: &[Ranked]) {
                 theme::regular(13.0),
                 palette.dim,
             );
+        }
+        if clickable && response.clicked() {
+            app.actions.push(match kind {
+                Kind::Artist => Action::Open(Page::Artist(row.id.clone())),
+                Kind::Album => Action::Open(Page::Album(row.id.clone())),
+                Kind::Song => Action::PlayUris {
+                    uris: vec![row.id.clone()],
+                    index: 0,
+                },
+            });
+        }
+    }
+    if rows.len() > TOP {
+        let label = if all {
+            gettext(locale, "Show fewer").to_string()
+        } else {
+            gettext(locale, "Show all ({count})").replace("{count}", &rows.len().to_string())
+        };
+        ui.add_space(4.0);
+        if theme::soft_button(ui, &palette, None, &label, false).clicked() {
+            ui.data_mut(|data| data.insert_temp(all_id, !all));
         }
     }
     ui.add_space(22.0);

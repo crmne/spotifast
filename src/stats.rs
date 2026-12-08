@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 /// Most plays kept, about twenty years of heavy listening.
 const KEPT: usize = 200_000;
 
-/// How many names each ranking lists.
-const TOP: usize = 10;
+/// How many names a ranking lists before it is asked to list them all.
+pub const TOP: usize = 10;
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -40,6 +40,12 @@ pub struct Listen {
     /// have none.
     #[serde(default)]
     pub art: String,
+    /// Spotify's ids, to open the artists and the album from the page.
+    /// Plays counted before they were kept have none.
+    #[serde(default)]
+    pub artist_ids: Vec<String>,
+    #[serde(default)]
+    pub album_id: String,
 }
 
 /// The stretch of time a summary covers, counted back from now.
@@ -70,6 +76,9 @@ pub struct Ranked {
     pub detail: String,
     /// A cover for it, from one of its plays, if any kept one.
     pub art: String,
+    /// What opens or plays it: an artist's or album's id, a song's URI.
+    /// Empty when no play of it kept one.
+    pub id: String,
     pub plays: usize,
 }
 
@@ -138,16 +147,25 @@ impl Stats {
 
     /// Writes down that `track` was played at `at`.
     pub fn record(&mut self, track: &crate::api::models::Track, at: jiff::Timestamp) {
+        let named: Vec<_> = track
+            .artists
+            .iter()
+            .filter(|artist| !artist.name.is_empty())
+            .collect();
         self.listens.push(Listen {
             at: at.as_second(),
             uri: track.uri.clone(),
             title: track.name.clone(),
-            artists: track
-                .artists
+            artists: named.iter().map(|artist| artist.name.clone()).collect(),
+            artist_ids: named
                 .iter()
-                .map(|artist| artist.name.clone())
-                .filter(|name| !name.is_empty())
+                .map(|artist| artist.id.clone().unwrap_or_default())
                 .collect(),
+            album_id: track
+                .album
+                .as_ref()
+                .map(|album| album.id.clone())
+                .unwrap_or_default(),
             album: track
                 .album
                 .as_ref()
@@ -191,8 +209,9 @@ impl Stats {
             summary.plays += 1;
             summary.listened_ms += u64::from(listen.ms);
             let by = listen.artists.join(", ");
-            for artist in &listen.artists {
-                count(&mut artists, artist.clone(), artist, "", &listen.art);
+            for (index, artist) in listen.artists.iter().enumerate() {
+                let id = listen.artist_ids.get(index).map_or("", String::as_str);
+                count(&mut artists, artist.clone(), artist, "", &listen.art, id);
             }
             if !listen.title.is_empty() {
                 let key = if listen.uri.is_empty() {
@@ -200,12 +219,26 @@ impl Stats {
                 } else {
                     listen.uri.clone()
                 };
-                count(&mut songs, key, &listen.title, &by, &listen.art);
+                count(
+                    &mut songs,
+                    key,
+                    &listen.title,
+                    &by,
+                    &listen.art,
+                    &listen.uri,
+                );
             }
             if !listen.album.is_empty() {
                 let first = listen.artists.first().map(String::as_str).unwrap_or("");
                 let key = format!("{}\u{0}{first}", listen.album);
-                count(&mut albums, key, &listen.album, first, &listen.art);
+                count(
+                    &mut albums,
+                    key,
+                    &listen.album,
+                    first,
+                    &listen.art,
+                    &listen.album_id,
+                );
             }
         }
         summary.artists = ranked(artists);
@@ -216,7 +249,14 @@ impl Stats {
 }
 
 /// Adds one play to `name`'s tally under `key`.
-fn count(tally: &mut HashMap<String, Ranked>, key: String, name: &str, detail: &str, art: &str) {
+fn count(
+    tally: &mut HashMap<String, Ranked>,
+    key: String,
+    name: &str,
+    detail: &str,
+    art: &str,
+    id: &str,
+) {
     tally
         .entry(key)
         .and_modify(|ranked| {
@@ -224,20 +264,23 @@ fn count(tally: &mut HashMap<String, Ranked>, key: String, name: &str, detail: &
             if ranked.art.is_empty() {
                 ranked.art = art.to_string();
             }
+            if ranked.id.is_empty() {
+                ranked.id = id.to_string();
+            }
         })
         .or_insert_with(|| Ranked {
             name: name.to_string(),
             detail: detail.to_string(),
             art: art.to_string(),
+            id: id.to_string(),
             plays: 1,
         });
 }
 
-/// The most played first, then by name, as many as a ranking lists.
+/// The most played first, then by name.
 fn ranked(tally: HashMap<String, Ranked>) -> Vec<Ranked> {
     let mut list: Vec<Ranked> = tally.into_values().collect();
     list.sort_by(|a, b| b.plays.cmp(&a.plays).then_with(|| a.name.cmp(&b.name)));
-    list.truncate(TOP);
     list
 }
 

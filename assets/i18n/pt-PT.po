@@ -5026,3 +5026,9 @@ msgstr ""
 
 msgid "Statistics reset"
 msgstr ""
+
+msgid "Show all ({count})"
+msgstr ""
+
+msgid "Show fewer"
+msgstr ""

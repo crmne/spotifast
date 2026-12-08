@@ -5035,3 +5035,9 @@ msgstr "Сбросить статистику"
 
 msgid "Statistics reset"
 msgstr "Статистика сброшена"
+
+msgid "Show all ({count})"
+msgstr "Показать все ({count})"
+
+msgid "Show fewer"
+msgstr "Свернуть"
