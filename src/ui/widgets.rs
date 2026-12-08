@@ -4391,7 +4391,7 @@ mod tests {
             for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
                 for enabled in [true, false] {
                     let ctx = egui::Context::default();
-                    let id = egui::Id::new("hover-preview");
+                    let id = egui::Id::unique("hover-preview");
                     let palette = if dark {
                         Palette::dark()
                     } else {
@@ -4459,7 +4459,7 @@ mod tests {
         for palette in [Palette::dark(), Palette::light()] {
             for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
                 let ctx = egui::Context::default();
-                let id = egui::Id::new("thumb");
+                let id = egui::Id::unique("thumb");
                 let frame = |pointer: Option<egui::Pos2>| {
                     let mut output = ctx.run_ui(
                         egui::RawInput {
