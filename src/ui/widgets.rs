@@ -858,12 +858,12 @@ const HEART_MENU_WHEEL: &str = "heart-menu-wheel";
 /// once a frame, before anything is drawn.
 pub(crate) fn hold_wheel_for_heart_menu(ctx: &egui::Context) {
     let open = ctx
-        .data(|data| data.get_temp::<egui::Id>(egui::Id::new(HEART_MENU_OPEN)))
+        .data(|data| data.get_temp::<egui::Id>(egui::Id::unique(HEART_MENU_OPEN)))
         .is_some_and(|id| egui::Popup::is_id_open(ctx, id));
     let wheel = open.then(|| {
         ctx.input_mut(|input| std::mem::replace(&mut input.smooth_scroll_delta, Vec2::ZERO))
     });
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new(HEART_MENU_WHEEL), wheel));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(HEART_MENU_WHEEL), wheel));
 }
 
 /// A heart's menu for `item`, opened by the heart's `response`: a
@@ -888,9 +888,9 @@ pub(crate) fn heart_menu(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(menu_frame(&palette))
         .show(|ui| {
-            ui.data_mut(|data| data.insert_temp(egui::Id::new(HEART_MENU_OPEN), popup_id));
+            ui.data_mut(|data| data.insert_temp(egui::Id::unique(HEART_MENU_OPEN), popup_id));
             let wheel = ui
-                .data(|data| data.get_temp::<Option<Vec2>>(egui::Id::new(HEART_MENU_WHEEL)))
+                .data(|data| data.get_temp::<Option<Vec2>>(egui::Id::unique(HEART_MENU_WHEEL)))
                 .flatten();
             if let Some(wheel) = wheel {
                 ui.input_mut(|input| input.smooth_scroll_delta = wheel);
