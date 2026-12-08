@@ -5074,3 +5074,9 @@ msgstr "Вс"
 
 msgid "Over time"
 msgstr "По времени"
+
+msgid "Genres"
+msgstr "Жанры"
+
+msgid "From your most played artists, as Spotify lists them."
+msgstr "По самым прослушиваемым исполнителям, как их указывает Spotify."

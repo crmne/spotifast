@@ -5049,3 +5049,9 @@ msgstr ""
 
 msgid "Over time"
 msgstr ""
+
+msgid "Genres"
+msgstr ""
+
+msgid "From your most played artists, as Spotify lists them."
+msgstr ""

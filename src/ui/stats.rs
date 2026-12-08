@@ -115,6 +115,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         ranking(ui, app, Kind::Song, &summary.songs);
         ranking(ui, app, Kind::Artist, &summary.artists);
         ranking(ui, app, Kind::Album, &summary.albums);
+        genres(ui, app, &summary.artists);
         let hours: Vec<String> = (0..24)
             .map(|hour| {
                 if hour % 6 == 0 {
@@ -250,6 +251,90 @@ fn bars(
         egui::Tooltip::for_widget(&response)
             .at_pointer()
             .show(|ui| ui.label(text));
+    }
+    ui.add_space(22.0);
+}
+
+/// How many of the most played artists the genres are counted from.
+const GENRE_ARTISTS: usize = 15;
+/// How many genres are listed.
+const GENRES_SHOWN: usize = 8;
+
+/// The genres of the most played artists, weighted by how often each artist
+/// was played, as bars. Spotify gives the genres per artist, so they are asked
+/// for the top artists only; the section shows once some have arrived.
+fn genres(ui: &mut egui::Ui, app: &mut App, artists: &[Ranked]) {
+    let top: Vec<&Ranked> = artists
+        .iter()
+        .take(GENRE_ARTISTS)
+        .filter(|artist| !artist.id.is_empty())
+        .collect();
+    let ids: Vec<String> = top.iter().map(|artist| artist.id.clone()).collect();
+    app.request_artist_genres(&ids);
+    let mut tally: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for artist in &top {
+        if let Some(Some(list)) = app.artist_genres.get(&artist.id) {
+            for genre in list {
+                *tally.entry(genre.as_str()).or_default() += artist.plays;
+            }
+        }
+    }
+    if tally.is_empty() {
+        return;
+    }
+    let mut list: Vec<(&str, usize)> = tally.into_iter().collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    list.truncate(GENRES_SHOWN);
+    let palette = app.palette;
+    let locale = app.locale;
+    let most = list.first().map_or(1, |(_, plays)| *plays).max(1);
+    theme::text(
+        ui,
+        gettext(locale, "Genres").to_string(),
+        theme::bold(20.0),
+        palette.text,
+    );
+    ui.add_space(2.0);
+    theme::text(
+        ui,
+        gettext(
+            locale,
+            "From your most played artists, as Spotify lists them.",
+        )
+        .to_string(),
+        theme::regular(13.0),
+        palette.dim,
+    );
+    ui.add_space(8.0);
+    let width = ui.available_width().min(720.0);
+    for (genre, plays) in list {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
+        let painter = ui.painter();
+        let middle = rect.center().y;
+        let mut name = genre.to_string();
+        if let Some(first) = name.get(..1) {
+            name = first.to_uppercase() + &name[1..];
+        }
+        painter.text(
+            pos2(rect.left() + 8.0, middle),
+            Align2::LEFT_CENTER,
+            name,
+            theme::medium(14.0),
+            palette.text,
+        );
+        let track = egui::Rect::from_min_max(
+            pos2(rect.left() + 200.0, middle - 5.0),
+            pos2(rect.right() - 8.0, middle + 5.0),
+        );
+        painter.rect_filled(track, 5.0, palette.surface);
+        let fill = egui::Rect::from_min_size(
+            track.min,
+            vec2(
+                (track.width() * plays as f32 / most as f32).max(6.0),
+                track.height(),
+            ),
+        );
+        painter.rect_filled(fill, 5.0, palette.accent);
     }
     ui.add_space(22.0);
 }
