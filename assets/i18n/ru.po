@@ -5086,3 +5086,9 @@ msgstr "Новое для вас: исполнителей — {artists}, пес
 
 msgid "New artists and songs show once the statistics are older than the period."
 msgstr "Новые исполнители и песни появятся, когда статистика станет старше выбранного периода."
+
+msgid "Longest streak: {days} days in a row"
+msgstr "Самая длинная серия: дней подряд — {days}"
+
+msgid "Current streak: {days} days"
+msgstr "Текущая серия: дней — {days}"

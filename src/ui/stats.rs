@@ -95,6 +95,24 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
         ui.add_space(2.0);
+        theme::text(
+            ui,
+            gettext(locale, "Longest streak: {days} days in a row")
+                .replace("{days}", &summary.longest_streak.to_string()),
+            theme::regular(14.0),
+            palette.secondary,
+        );
+        if summary.current_streak > 0 {
+            ui.add_space(2.0);
+            theme::text(
+                ui,
+                gettext(locale, "Current streak: {days} days")
+                    .replace("{days}", &summary.current_streak.to_string()),
+                theme::regular(14.0),
+                palette.secondary,
+            );
+        }
+        ui.add_space(2.0);
         if let Some((artists, songs)) = summary.discoveries {
             theme::text(
                 ui,

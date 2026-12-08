@@ -118,6 +118,10 @@ pub struct Summary {
     /// Artists and songs first heard in the period, or `None` when the log
     /// is not older than the period and cannot tell new from old.
     pub discoveries: Option<(usize, usize)>,
+    /// The most days in a row with a play, and the run that reaches today
+    /// (or yesterday, while today has no play yet), within the period.
+    pub longest_streak: u32,
+    pub current_streak: u32,
 }
 
 /// The plays counted here, oldest first.
@@ -253,6 +257,7 @@ impl Stats {
                 (artists, songs)
             });
         let mut found = (0, 0);
+        let mut days: Vec<i64> = Vec::new();
         let mut artists: HashMap<String, Ranked> = HashMap::new();
         let mut songs: HashMap<String, Ranked> = HashMap::new();
         let mut albums: HashMap<String, Ranked> = HashMap::new();
@@ -265,6 +270,7 @@ impl Stats {
             summary.listened_ms += u64::from(listen.ms);
             if let Ok(at) = jiff::Timestamp::from_second(listen.at) {
                 let local = at.to_zoned(zone.clone());
+                days.push(day_number(&zone, at));
                 let age = match step {
                     Step::Day => today_number - day_number(&zone, at),
                     Step::Week => (today_number - day_number(&zone, at)) / 7,
@@ -325,6 +331,22 @@ impl Stats {
             .rev()
             .map(|age| bucket(&today, step, age, ages.get(&age).copied().unwrap_or(0)))
             .collect();
+        days.sort_unstable();
+        days.dedup();
+        let mut run = 0u32;
+        let mut previous = None;
+        for day in &days {
+            run = if previous == Some(day - 1) {
+                run + 1
+            } else {
+                1
+            };
+            previous = Some(*day);
+            summary.longest_streak = summary.longest_streak.max(run);
+            if *day >= today_number - 1 {
+                summary.current_streak = run;
+            }
+        }
         summary.discoveries = before.map(|_| found);
         summary.artists = ranked(artists);
         summary.songs = ranked(songs);

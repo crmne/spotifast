@@ -4955,3 +4955,9 @@ msgstr ""
 
 msgid "New artists and songs show once the statistics are older than the period."
 msgstr ""
+
+msgid "Longest streak: {days} days in a row"
+msgstr ""
+
+msgid "Current streak: {days} days"
+msgstr ""
