@@ -16325,6 +16325,19 @@ impl App {
     /// is the song's own, so a slow start does not shorten it; a song that
     /// never reports one is stopped by time.
     fn stop_guess_snippet(&mut self) {
+        // Leaving the page mid-round would show the song everywhere else, so
+        // the round ends: the song is paused and the game is dropped.
+        if self.guess.hides_song() && *self.page() != Page::Guess {
+            let song = self.guess.question.as_ref().map(|q| q.song.uri.clone());
+            let playing = self
+                .now_playing_live()
+                .is_some_and(|now| now.playing && Some(&now.uri) == song.as_ref());
+            self.guess = crate::guess::Game::default();
+            if playing {
+                self.toggle_play();
+            }
+            return;
+        }
         if !self.guess.hides_song() || self.guess.stopped {
             return;
         }
