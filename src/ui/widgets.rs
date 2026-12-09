@@ -1341,6 +1341,21 @@ fn item_menu_at(
         let has_title = !track.name.is_empty();
         let has_artists = !artists.is_empty();
         if has_title || has_artists {
+            let yt_query = if has_title && has_artists {
+                format!("{artists} - {}", track.name)
+            } else if has_title {
+                track.name.clone()
+            } else {
+                artists.clone()
+            };
+            if menu_item(
+                ui,
+                &palette,
+                Some(Icon::Copy),
+                &gettext(locale, "Copy YouTube Music link"),
+            ) {
+                app.actions.push(Action::CopyYouTubeMusicLink(yt_query));
+            }
             menu_submenu(
                 ui,
                 &palette,

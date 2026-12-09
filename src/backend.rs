@@ -761,6 +761,8 @@ pub enum Command {
         generation: u64,
         update: crate::soloist::Update,
     },
+    /// Look up a song on YouTube Music and return its watch URL.
+    ResolveYouTubeMusicLink(String),
     OpenThemesFolder,
     /// Read or change the login registration, off the UI thread: it reads
     /// and writes a file, the registry or D-Bus, and the Flatpak portal may
@@ -1039,6 +1041,8 @@ pub struct LyricsRequest {
 
 pub enum Event {
     Soloist(crate::soloist::Update),
+    /// A YouTube Music watch URL resolved for a song, or an error message.
+    YouTubeMusicLinkResolved(Result<String, String>),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
     LocalFilesFolderChosen(Option<std::path::PathBuf>),
@@ -2696,6 +2700,7 @@ impl Worker {
                     self.emit(Event::Api(response));
                 }
                 Command::Accent { url } => self.accent(url),
+                Command::ResolveYouTubeMusicLink(query) => self.resolve_youtube_music_link(query),
                 Command::WebSignedIn {
                     source,
                     token,
@@ -5253,6 +5258,91 @@ impl Worker {
             waker.wake();
         });
     }
+
+    fn resolve_youtube_music_link(&self, query: String) {
+        let http = self.http.client();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let result = match http {
+                Ok(client) => lookup_youtube_music_link(&client, &query).await,
+                Err(error) => Err(error),
+            };
+            let _ = events.send(Event::YouTubeMusicLinkResolved(result));
+            waker.wake();
+        });
+    }
+}
+
+async fn lookup_youtube_music_link(
+    client: &reqwest::Client,
+    query: &str,
+) -> Result<String, String> {
+    // First try YouTube Music's "Songs" filter for the official audio track,
+    // then fall back to an unfiltered YouTube Music search.
+    if let Some(id) = search_youtube_music(client, query, true).await? {
+        return Ok(format!("https://music.youtube.com/watch?v={id}"));
+    }
+    if let Some(id) = search_youtube_music(client, query, false).await? {
+        return Ok(format!("https://music.youtube.com/watch?v={id}"));
+    }
+    Err("Not found on YouTube Music".into())
+}
+
+async fn search_youtube_music(
+    client: &reqwest::Client,
+    query: &str,
+    songs_only: bool,
+) -> Result<Option<String>, String> {
+    let mut payload = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241201.01.00"
+            }
+        },
+        "query": query
+    });
+    if songs_only {
+        payload["params"] = serde_json::Value::String("EgWKAQIIAWoMEAMQBBAJEAoQBRAV".into());
+    }
+    let response = client
+        .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .header("Origin", "https://music.youtube.com")
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        .timeout(Duration::from_secs(10))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| error.without_url().to_string())?;
+    let body = response
+        .text()
+        .await
+        .map_err(|error| error.without_url().to_string())?;
+    Ok(extract_youtube_video_id(&body))
+}
+
+fn extract_youtube_video_id(body: &str) -> Option<String> {
+    const NEEDLE: &str = "\"videoId\":\"";
+    let mut rest = body;
+    while let Some(pos) = rest.find(NEEDLE) {
+        let after = &rest[pos + NEEDLE.len()..];
+        let bytes = after.as_bytes();
+        if bytes.len() >= 12
+            && bytes[11] == b'"'
+            && bytes[..11]
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+            && let Ok(id) = std::str::from_utf8(&bytes[..11])
+        {
+            return Some(id.to_string());
+        }
+        rest = after;
+    }
+    None
 }
 
 fn friendly_connect_error(error: &anyhow::Error) -> String {

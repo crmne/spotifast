@@ -1331,6 +1331,10 @@ pub enum Action {
     },
     RefreshQueue,
     CopyLink(String),
+    /// Look up the song on YouTube Music and copy its watch link.
+    CopyYouTubeMusicLink(String),
+    /// Finish copying a resolved YouTube Music link (or show an error toast).
+    FinishCopyYouTubeMusicLink(Result<String, String>),
     /// Copy plain text, such as a song title or its artists.
     CopyText(String),
     /// Copy picked songs' links, one per line, and remember the songs so a
