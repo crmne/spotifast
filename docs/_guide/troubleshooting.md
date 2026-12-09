@@ -160,3 +160,31 @@ your Client ID has used up the allowance Spotify gives it. Requests with it
 fail until Spotify resets it, so try again later. If you registered several,
 they share one allowance for your account, so another registration doesn't
 help.
+
+## The window stays black {#black-window}
+
+On Windows, Spotifast opens and shows its title bar, but everything below it
+stays black. The log shows no error: Spotifast draws each frame, but the
+graphics driver never shows them.
+
+This has happened on laptops with two graphics cards, when Windows starts
+Spotifast on the AMD integrated one with an older driver
+([#306](https://github.com/crmne/spotifast/issues/306),
+[#1293](https://github.com/crmne/spotifast/issues/1293)). The line starting
+with `OpenGL renderer:` in `spotifast.log` (see
+[where things live](/settings-and-files/#where-things-live)) names the card
+Spotifast draws with.
+
+Either of these fixes it:
+
+- **Update the AMD graphics driver** from
+  [AMD's driver page](https://www.amd.com/en/support/download/drivers.html).
+  The driver Windows Update installs can be years old. If the window is still
+  black after updating, remove the old driver with Display Driver Uninstaller,
+  then install the new one.
+- **Run Spotifast on the other graphics card.** In Windows, open
+  **Settings → System → Display → Graphics**, add `spotifast.exe` (the
+  installer puts it in `%LOCALAPPDATA%\Programs\Spotifast`), and choose
+  **High performance**. Quit Spotifast from the tray icon, then start it
+  again. The `OpenGL renderer:` line now names the other card. That card uses
+  more battery.
