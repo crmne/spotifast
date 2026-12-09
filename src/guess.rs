@@ -196,34 +196,41 @@ fn make_question(
     }
     let song = source[rand::random_range(0..source.len())].clone();
     let label = song.label();
-    // The others in a random order, those by the song's artist first as far
-    // as the level asks for.
-    let mut others: Vec<(bool, u32, String)> = pool
+    // The others in a random order. Answers in another writing system than
+    // the song's would give it away (the one Japanese name among Latin ones),
+    // so those come last. Then those by the song's artist, as far as the
+    // level asks for.
+    let writing = script(&label);
+    let mut others: Vec<(bool, bool, u32, String)> = pool
         .iter()
         .filter(|other| other.label() != label)
         .map(|other| {
+            let name = other.label();
             (
                 !song.lead.is_empty() && other.lead == song.lead,
+                script(&name) == writing,
                 rand::random::<u32>(),
-                other.label(),
+                name,
             )
         })
         .collect();
-    others.sort_by_key(|(_, order, _)| *order);
+    others.sort_by_key(|(_, _, order, _)| *order);
     let mut picked: Vec<String> = Vec::new();
-    for (same, _, other) in &others {
-        if *same && picked.len() < difficulty.same_artist() && !picked.contains(other) {
-            picked.push(other.clone());
+    let take = |picked: &mut Vec<String>, limit: usize, keep: &dyn Fn(bool, bool) -> bool| {
+        for (artist, same_script, _, name) in &others {
+            if picked.len() >= limit {
+                break;
+            }
+            if keep(*artist, *same_script) && !picked.contains(name) {
+                picked.push(name.clone());
+            }
         }
-    }
-    for (_, _, other) in &others {
-        if picked.len() == wanted {
-            break;
-        }
-        if !picked.contains(other) {
-            picked.push(other.clone());
-        }
-    }
+    };
+    take(&mut picked, difficulty.same_artist(), &|artist, same| {
+        artist && same
+    });
+    take(&mut picked, wanted, &|_, same| same);
+    take(&mut picked, wanted, &|_, _| true);
     if picked.len() < wanted {
         return None;
     }
@@ -237,6 +244,34 @@ fn make_question(
         options,
         correct,
     })
+}
+
+/// The writing system a name is mostly in, to tell names that look alike from
+/// names that do not.
+fn script(name: &str) -> u8 {
+    let mut found = 0;
+    for letter in name.chars().filter(|letter| letter.is_alphabetic()) {
+        let code = letter as u32;
+        let this = match code {
+            0x3040..=0x30ff => 1,                   // Hiragana, Katakana
+            0xac00..=0xd7af | 0x1100..=0x11ff => 2, // Hangul
+            0x4e00..=0x9fff | 0x3400..=0x4dbf => 3, // Han
+            0x0400..=0x04ff => 4,                   // Cyrillic
+            0x0600..=0x06ff => 5,                   // Arabic
+            0x0e00..=0x0e7f => 6,                   // Thai
+            0x0590..=0x05ff => 7,                   // Hebrew
+            0x0370..=0x03ff => 8,                   // Greek
+            _ => 0,                                 // Latin and the rest
+        };
+        // Kana in a name makes it Japanese, whatever Han it also holds.
+        if this == 1 {
+            return 1;
+        }
+        if found == 0 {
+            found = this;
+        }
+    }
+    found
 }
 
 /// Where in a song of `duration_ms` the snippet of `snippet_ms` starts: past
@@ -299,6 +334,29 @@ mod tests {
         // The level is kept when a game starts over.
         game.begin(&songs).unwrap();
         assert_eq!(game.difficulty, Difficulty::Hard);
+    }
+
+    #[test]
+    fn a_name_in_another_script_is_not_picked_while_others_will_do() {
+        assert_eq!(script("Song \u{2014} Artist"), 0);
+        assert_ne!(script("\u{5922}\u{3092}\u{898b}\u{305f}"), script("Dream"));
+        // Kana makes a name Japanese even with Han in it.
+        assert_eq!(script("\u{5922}\u{306e}\u{3088}\u{3046}"), 1);
+        let mut songs = pool(12);
+        songs[0].title = "\u{30e6}\u{30e1}".into();
+        songs[0].lead = "\u{30a2}".into();
+        for _ in 0..30 {
+            let mut game = Game::default();
+            let question = game.begin(&songs).unwrap();
+            let japanese = question.options[question.correct] == songs[0].label();
+            let shown = question
+                .options
+                .iter()
+                .filter(|option| **option == songs[0].label())
+                .count();
+            // The one Japanese song shows only as the answer to itself.
+            assert!(japanese || shown == 0, "{:?}", question.options);
+        }
     }
 
     #[test]
