@@ -61,6 +61,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let now = app.now_playing();
+            // While a song is being guessed, the bar must not give it away.
+            let now = if app.guess.hides_song() && *app.page() == crate::model::Page::Guess {
+                now.map(|now| NowPlaying {
+                    title: "???".into(),
+                    artists: Vec::new(),
+                    subtitle: String::new(),
+                    album_name: String::new(),
+                    album_id: None,
+                    show_id: None,
+                    art_url: None,
+                    art_small: None,
+                    ..now
+                })
+            } else {
+                now
+            };
             // The whole bar, margins included, behind everything else.
             let behind = rect.expand2(vec2(16.0, 0.0));
             if visualizer(app, ui, behind, now.as_ref()) {

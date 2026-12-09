@@ -30,6 +30,7 @@ pub mod settings;
 pub mod show;
 pub mod sidebar;
 pub mod skin_cards;
+pub mod guess;
 pub mod stats;
 mod soloist;
 pub mod topbar;
@@ -649,7 +650,12 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             let page = app.page().clone();
             let overview = matches!(
                 page,
-                Page::Home | Page::Search | Page::Settings | Page::Queue | Page::Stats
+                Page::Home
+                    | Page::Search
+                    | Page::Settings
+                    | Page::Queue
+                    | Page::Stats
+                    | Page::Guess
             );
             // The wash belongs to the page's hero, so it scrolls away with
             // it. The page's offset is known once it has been laid out, so
@@ -723,6 +729,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),
                                 Page::Stats => stats::page(app, ui),
+                                Page::Guess => guess::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }
                         });

@@ -662,6 +662,8 @@ pub struct App {
     pub plays: crate::history::History,
     /// Every counted play, for the listening statistics.
     pub stats: crate::stats::Stats,
+    /// The Guess the song game.
+    pub guess: crate::guess::Game,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
     /// Current track timing used to decide when a play counts.
@@ -1505,6 +1507,7 @@ impl App {
             home: HomeData::default(),
             plays,
             stats,
+            guess: crate::guess::Game::default(),
             files: fastframe_file::Writer::new(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -4041,7 +4044,7 @@ impl App {
                 }
             }
             Page::ArtistLiked(_) => self.ensure_liked_songs(),
-            Page::Stats | Page::Settings => {}
+            Page::Stats | Page::Guess | Page::Settings => {}
         }
     }
 
@@ -7084,6 +7087,7 @@ impl App {
             Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
             Page::Stats => {}
+            Page::Guess => self.ensure_liked_songs(),
         }
     }
 
@@ -12224,7 +12228,10 @@ impl App {
             | Action::PlayEpisode { .. }
             | Action::PlayFromRow { .. }
             | Action::ShufflePlay(_)
-            | Action::FairShuffle(_) => true,
+            | Action::FairShuffle(_)
+            | Action::GuessStart
+            | Action::GuessNext
+            | Action::GuessReplay => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
             Action::Previous => {
                 let position = if self.resume_only() {
@@ -13343,6 +13350,9 @@ impl App {
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
                     | Action::FairShuffle(_)
+                    | Action::GuessStart
+                    | Action::GuessNext
+                    | Action::GuessReplay
             );
         if self.soloist_waiting()
             && !held
@@ -13356,6 +13366,9 @@ impl App {
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
                     | Action::FairShuffle(_)
+                    | Action::GuessStart
+                    | Action::GuessNext
+                    | Action::GuessReplay
                     | Action::TogglePlay
                     | Action::Next
                     | Action::Previous
@@ -14740,8 +14753,25 @@ impl App {
             Action::ClearStats => {
                 self.stats.clear();
                 self.stats.settle();
-        self.stats.save(&self.files, &self.dirs.stats_file());
+                self.stats.save(&self.files, &self.dirs.stats_file());
                 self.toast(gettext(self.locale, "Statistics reset"));
+            }
+            Action::GuessStart => {
+                let pool = self.guess_pool();
+                let question = self.guess.begin(&pool);
+                self.play_guess(question);
+            }
+            Action::GuessNext => {
+                let pool = self.guess_pool();
+                let question = self.guess.next(&pool);
+                self.play_guess(question);
+            }
+            Action::GuessAnswer(picked) => {
+                self.guess.answer(picked);
+            }
+            Action::GuessReplay => {
+                let question = self.guess.question.clone();
+                self.play_guess(question);
             }
             Action::ClearAudioCache => {
                 if !self.clearing_audio_cache {
@@ -15428,6 +15458,7 @@ impl App {
         self.handle_notch_commands();
         self.tick(ctx);
         self.note_listening();
+        self.stop_guess_snippet();
         // MilkDrop runs in a child process and can outlive the main window.
         // Poll it before applying actions because its keys produce actions.
         #[cfg(feature = "milkdrop")]
@@ -15637,7 +15668,7 @@ impl App {
                     self.save_state();
                     self.plays.save(&self.files, &self.dirs.history_file());
                     self.stats.settle();
-        self.stats.save(&self.files, &self.dirs.stats_file());
+                    self.stats.save(&self.files, &self.dirs.stats_file());
                     // The system may stop for good after this: the writes
                     // reach the disk before it is told to go ahead, within
                     // the time the system is held for.
@@ -16191,6 +16222,74 @@ impl App {
 }
 
 impl App {
+    /// The loaded Liked Songs the game can ask about.
+    pub(crate) fn guess_pool(&self) -> Vec<crate::guess::Candidate> {
+        self.library
+            .liked
+            .items
+            .iter()
+            .map(|item| &item.track)
+            .filter(|track| {
+                track.uri.starts_with("spotify:track:")
+                    && !track.is_local
+                    && track.is_playable != Some(false)
+                    && track.duration_ms >= 30_000
+                    && !track.name.is_empty()
+            })
+            .map(|track| crate::guess::Candidate {
+                uri: track.uri.clone(),
+                title: track.name.clone(),
+                artists: track
+                    .artists
+                    .iter()
+                    .map(|artist| artist.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                duration_ms: track.duration_ms,
+            })
+            .collect()
+    }
+
+    /// Plays the snippet of a game round: the song from where the round
+    /// starts it, without Spotify's shuffle moving it.
+    fn play_guess(&mut self, question: Option<crate::guess::Question>) {
+        let Some(question) = question else {
+            return;
+        };
+        self.guess.stopped = false;
+        self.guess.started_at = Some(Instant::now());
+        self.set_shuffle(false);
+        let mut request = PlayRequest::tracks(vec![question.song.uri.clone()]).starting_at_index(0);
+        request.position_ms = question.start_ms;
+        self.play_request(request, false);
+    }
+
+    /// Pauses a round's snippet once it has played long enough. The position
+    /// is the song's own, so a slow start does not shorten it; a song that
+    /// never reports one is stopped by time.
+    fn stop_guess_snippet(&mut self) {
+        if !self.guess.hides_song() || self.guess.stopped {
+            return;
+        }
+        let (Some(question), Some(started)) = (&self.guess.question, self.guess.started_at) else {
+            return;
+        };
+        let Some(now) = self.now_playing_live() else {
+            return;
+        };
+        if now.uri != question.song.uri || !now.playing {
+            return;
+        }
+        let end = question.start_ms.saturating_add(crate::guess::SNIPPET_MS);
+        let overdue = started.elapsed()
+            > std::time::Duration::from_millis(u64::from(crate::guess::SNIPPET_MS) + 8_000);
+        if now.position_ms >= end || overdue {
+            self.guess.stopped = true;
+            self.toggle_play();
+        }
+    }
+
     fn ensure_liked_songs(&mut self) {
         if self.liked_songs.cache_loading || self.liked_songs.refreshing() {
             return;

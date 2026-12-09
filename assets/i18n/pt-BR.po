@@ -5070,3 +5070,48 @@ msgstr ""
 
 msgid "Fair shuffle"
 msgstr ""
+
+msgid "Guess the song"
+msgstr ""
+
+msgid "A few seconds of a song from your Liked Songs play. Pick its name from four."
+msgstr ""
+
+msgid "Game over: {score} of {total}"
+msgstr ""
+
+msgid "Not enough songs yet"
+msgstr ""
+
+msgid "Your Liked Songs are loading."
+msgstr ""
+
+msgid "The game needs at least four songs in your Liked Songs."
+msgstr ""
+
+msgid "Songs to play with: {count}"
+msgstr ""
+
+msgid "Play again"
+msgstr ""
+
+msgid "Start game"
+msgstr ""
+
+msgid "Round {round} of {total}"
+msgstr ""
+
+msgid "Score: {score}"
+msgstr ""
+
+msgid "Right!"
+msgstr ""
+
+msgid "Not quite."
+msgstr ""
+
+msgid "Finish"
+msgstr ""
+
+msgid "Next song"
+msgstr ""

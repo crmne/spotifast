@@ -1,0 +1,255 @@
+//! The "Guess the song" game: a few seconds of a song from Liked Songs play,
+//! and the player picks its name from four.
+//!
+//! This module holds the rules and the state; the page is in
+//! [`crate::ui::guess`], and starting the playback is the app's.
+
+use std::time::Instant;
+
+/// How much of a song plays, in milliseconds.
+pub const SNIPPET_MS: u32 = 8_000;
+/// How many songs a game asks about.
+pub const ROUNDS: usize = 10;
+/// Fewest songs a game can be made from: the answer and three others.
+pub const MIN_POOL: usize = 4;
+
+/// A song the game can ask about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub uri: String,
+    pub title: String,
+    pub artists: String,
+    pub duration_ms: u32,
+}
+
+impl Candidate {
+    /// What an answer shows for it.
+    pub fn label(&self) -> String {
+        if self.artists.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} \u{2014} {}", self.title, self.artists)
+        }
+    }
+}
+
+/// One round: the song, where its snippet starts, and four answers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub song: Candidate,
+    pub start_ms: u32,
+    pub options: Vec<String>,
+    /// The index in `options` of the song's own label.
+    pub correct: usize,
+}
+
+/// Where a game stands.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Phase {
+    /// Nothing started, or the game was left.
+    #[default]
+    Idle,
+    /// A snippet plays and the answer is open.
+    Listening,
+    /// The answer was given: the index picked.
+    Answered(usize),
+    /// All rounds asked.
+    Done,
+}
+
+#[derive(Default)]
+pub struct Game {
+    pub phase: Phase,
+    /// Rounds asked so far, the current one included.
+    pub round: usize,
+    pub score: usize,
+    pub question: Option<Question>,
+    /// Songs already asked this game.
+    asked: Vec<String>,
+    /// Set when the last start found too few songs to play with.
+    pub too_few: bool,
+    /// Set once the snippet was stopped, so it is stopped once.
+    pub stopped: bool,
+    /// When the round's playback was asked for.
+    pub started_at: Option<Instant>,
+}
+
+impl Game {
+    /// Whether the song's name is hidden: while the snippet is being guessed.
+    pub fn hides_song(&self) -> bool {
+        self.phase == Phase::Listening
+    }
+
+    /// Starts over from the first round, with `pool` as the songs to use.
+    /// Returns the question to play, or `None` with `too_few` set.
+    pub fn begin(&mut self, pool: &[Candidate]) -> Option<Question> {
+        *self = Game::default();
+        self.next(pool)
+    }
+
+    /// Moves to the next round, or to the end after the last.
+    pub fn next(&mut self, pool: &[Candidate]) -> Option<Question> {
+        if self.round >= ROUNDS {
+            self.phase = Phase::Done;
+            self.question = None;
+            return None;
+        }
+        let fresh: Vec<&Candidate> = pool
+            .iter()
+            .filter(|song| !self.asked.contains(&song.uri))
+            .collect();
+        // With every song asked, the game goes on from the whole pool.
+        let source: Vec<&Candidate> = if fresh.is_empty() {
+            pool.iter().collect()
+        } else {
+            fresh
+        };
+        let Some(question) = make_question(&source, pool) else {
+            self.too_few = true;
+            self.phase = Phase::Idle;
+            self.question = None;
+            return None;
+        };
+        self.too_few = false;
+        self.round += 1;
+        self.asked.push(question.song.uri.clone());
+        self.phase = Phase::Listening;
+        self.stopped = false;
+        self.started_at = Some(Instant::now());
+        self.question = Some(question.clone());
+        Some(question)
+    }
+
+    /// Takes an answer for the open round. Returns whether it was right, or
+    /// `None` when no round was open.
+    pub fn answer(&mut self, picked: usize) -> Option<bool> {
+        if self.phase != Phase::Listening {
+            return None;
+        }
+        let right = self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.correct == picked);
+        if right {
+            self.score += 1;
+        }
+        self.phase = Phase::Answered(picked);
+        Some(right)
+    }
+}
+
+/// A question about one of `source`, with wrong answers from `pool`.
+fn make_question(source: &[&Candidate], pool: &[Candidate]) -> Option<Question> {
+    if source.is_empty() || pool.len() < MIN_POOL {
+        return None;
+    }
+    let song = source[rand::random_range(0..source.len())].clone();
+    let label = song.label();
+    let mut others: Vec<String> = Vec::new();
+    // Start somewhere in the pool so the wrong answers vary, and take the
+    // first three different from the song and from each other.
+    let from = rand::random_range(0..pool.len());
+    for offset in 0..pool.len() {
+        let other = pool[(from + offset) % pool.len()].label();
+        if other != label && !others.contains(&other) {
+            others.push(other);
+        }
+        if others.len() == 3 {
+            break;
+        }
+    }
+    if others.len() < 3 {
+        return None;
+    }
+    let correct = rand::random_range(0..4);
+    let mut options = others;
+    options.insert(correct, label);
+    Some(Question {
+        start_ms: snippet_start(song.duration_ms),
+        song,
+        options,
+        correct,
+    })
+}
+
+/// Where in a song of `duration_ms` the snippet starts: past the intro, and
+/// early enough that all of it plays.
+fn snippet_start(duration_ms: u32) -> u32 {
+    let latest = duration_ms.saturating_sub(SNIPPET_MS + 5_000);
+    if latest < 10_000 {
+        return 0;
+    }
+    rand::random_range(duration_ms / 8..=latest.max(duration_ms / 8)).min(latest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pool(count: usize) -> Vec<Candidate> {
+        (0..count)
+            .map(|index| Candidate {
+                uri: format!("spotify:track:{index}"),
+                title: format!("Song {index}"),
+                artists: format!("Artist {index}"),
+                duration_ms: 200_000,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_question_has_four_different_answers_and_one_is_the_song() {
+        let songs = pool(10);
+        let mut game = Game::default();
+        let question = game.begin(&songs).unwrap();
+        assert_eq!(question.options.len(), 4);
+        assert_eq!(question.options[question.correct], question.song.label());
+        let mut unique = question.options.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 4);
+        assert!(question.start_ms + SNIPPET_MS < question.song.duration_ms);
+        assert_eq!(game.phase, Phase::Listening);
+        assert!(game.hides_song());
+    }
+
+    #[test]
+    fn too_few_songs_make_no_game() {
+        let mut game = Game::default();
+        assert!(game.begin(&pool(3)).is_none());
+        assert!(game.too_few);
+        assert_eq!(game.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn a_right_answer_scores_and_the_game_ends_after_the_last_round() {
+        let songs = pool(20);
+        let mut game = Game::default();
+        game.begin(&songs).unwrap();
+        for round in 1..=ROUNDS {
+            let correct = game.question.as_ref().unwrap().correct;
+            assert_eq!(game.answer(correct), Some(true));
+            assert_eq!(game.answer(correct), None);
+            assert_eq!(game.round, round);
+            game.next(&songs);
+        }
+        assert_eq!(game.phase, Phase::Done);
+        assert_eq!(game.score, ROUNDS);
+    }
+
+    #[test]
+    fn a_wrong_answer_does_not_score() {
+        let songs = pool(10);
+        let mut game = Game::default();
+        let question = game.begin(&songs).unwrap();
+        let wrong = (question.correct + 1) % 4;
+        assert_eq!(game.answer(wrong), Some(false));
+        assert_eq!(game.score, 0);
+        assert!(!game.hides_song());
+    }
+
+    #[test]
+    fn a_short_song_starts_at_the_beginning() {
+        assert_eq!(snippet_start(20_000), 0);
+    }
+}

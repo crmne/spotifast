@@ -548,6 +548,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         if super::widgets::menu_item(
                             ui,
                             &palette,
+                            Some(Icon::Music),
+                            &gettext(locale, "Guess the song"),
+                        ) {
+                            app.actions.push(Action::Open(Page::Guess));
+                        }
+                        if super::widgets::menu_item(
+                            ui,
+                            &palette,
                             Some(Icon::Info),
                             &gettext(locale, "Keyboard shortcuts"),
                         ) {

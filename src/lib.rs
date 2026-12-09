@@ -17,6 +17,7 @@ pub mod device_history;
 pub mod emoji;
 pub mod eq;
 pub mod history;
+pub mod guess;
 pub mod stats;
 pub mod http;
 #[cfg(target_os = "linux")]

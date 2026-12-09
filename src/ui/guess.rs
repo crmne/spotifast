@@ -1,0 +1,187 @@
+//! The Guess the song page: a snippet of a Liked Song plays and its name is
+//! picked from four. The rules are in [`crate::guess`].
+
+use egui::{Align2, Sense, pos2, vec2};
+
+use crate::app::App;
+use crate::guess::{MIN_POOL, Phase, ROUNDS};
+use crate::i18n::gettext;
+use crate::model::Action;
+use crate::theme::{self, Icon};
+
+use super::widgets;
+
+const OPTION_HEIGHT: f32 = 52.0;
+
+pub fn page(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    ui.add_space(12.0);
+    theme::text(
+        ui,
+        gettext(locale, "Guess the song").to_string(),
+        theme::bold(30.0),
+        palette.text,
+    );
+    ui.add_space(4.0);
+    theme::text(
+        ui,
+        gettext(
+            locale,
+            "A few seconds of a song from your Liked Songs play. Pick its name from four.",
+        )
+        .to_string(),
+        theme::regular(13.5),
+        palette.secondary,
+    );
+    ui.add_space(20.0);
+
+    match app.guess.phase.clone() {
+        Phase::Idle | Phase::Done => {
+            if app.guess.phase == Phase::Done {
+                theme::text(
+                    ui,
+                    gettext(locale, "Game over: {score} of {total}")
+                        .replace("{score}", &app.guess.score.to_string())
+                        .replace("{total}", &ROUNDS.to_string()),
+                    theme::semibold(22.0),
+                    palette.text,
+                );
+                ui.add_space(14.0);
+            }
+            let songs = app.guess_pool().len();
+            if songs < MIN_POOL {
+                let loading = app.library.liked.loading;
+                widgets::empty_state(
+                    ui,
+                    &palette,
+                    Icon::Music,
+                    &gettext(locale, "Not enough songs yet"),
+                    &if loading {
+                        gettext(locale, "Your Liked Songs are loading.").to_string()
+                    } else {
+                        gettext(
+                            locale,
+                            "The game needs at least four songs in your Liked Songs.",
+                        )
+                        .to_string()
+                    },
+                );
+                return;
+            }
+            theme::text(
+                ui,
+                gettext(locale, "Songs to play with: {count}")
+                    .replace("{count}", &songs.to_string()),
+                theme::regular(14.0),
+                palette.secondary,
+            );
+            ui.add_space(12.0);
+            let label = if app.guess.phase == Phase::Done {
+                gettext(locale, "Play again")
+            } else {
+                gettext(locale, "Start game")
+            };
+            if theme::soft_button(ui, &palette, Some(Icon::Play), &label, false).clicked() {
+                app.actions.push(Action::GuessStart);
+            }
+        }
+        phase => {
+            let Some(question) = app.guess.question.clone() else {
+                return;
+            };
+            theme::text(
+                ui,
+                gettext(locale, "Round {round} of {total}")
+                    .replace("{round}", &app.guess.round.to_string())
+                    .replace("{total}", &ROUNDS.to_string()),
+                theme::semibold(18.0),
+                palette.text,
+            );
+            ui.add_space(2.0);
+            theme::text(
+                ui,
+                gettext(locale, "Score: {score}").replace("{score}", &app.guess.score.to_string()),
+                theme::regular(14.0),
+                palette.secondary,
+            );
+            ui.add_space(16.0);
+            let answered = match phase {
+                Phase::Answered(picked) => Some(picked),
+                _ => None,
+            };
+            if answered.is_none() {
+                if theme::soft_button(
+                    ui,
+                    &palette,
+                    Some(Icon::Play),
+                    &gettext(locale, "Play again"),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::GuessReplay);
+                }
+                ui.add_space(12.0);
+            }
+            let width = ui.available_width().min(560.0);
+            for (index, option) in question.options.iter().enumerate() {
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(width, OPTION_HEIGHT), Sense::click());
+                let (fill, text) = match answered {
+                    Some(_) if index == question.correct => (palette.accent, palette.on_accent),
+                    Some(picked) if index == picked => (palette.danger, palette.on_accent),
+                    Some(_) => (palette.surface, palette.dim),
+                    None if response.hovered() => (palette.surface_hover, palette.text),
+                    None => (palette.surface, palette.text),
+                };
+                ui.painter().rect_filled(rect, 10.0, fill);
+                let clipped = ui.painter().with_clip_rect(rect.shrink2(vec2(14.0, 0.0)));
+                clipped.text(
+                    pos2(rect.left() + 14.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    option,
+                    theme::medium(14.5),
+                    text,
+                );
+                if answered.is_none() {
+                    if response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if response.clicked() {
+                        app.actions.push(Action::GuessAnswer(index));
+                    }
+                }
+                ui.add_space(8.0);
+            }
+            if let Some(picked) = answered {
+                ui.add_space(6.0);
+                let right = picked == question.correct;
+                theme::text(
+                    ui,
+                    if right {
+                        gettext(locale, "Right!").to_string()
+                    } else {
+                        gettext(locale, "Not quite.").to_string()
+                    },
+                    theme::semibold(18.0),
+                    if right {
+                        palette.accent
+                    } else {
+                        palette.danger
+                    },
+                );
+                ui.add_space(10.0);
+                let label = if app.guess.round >= ROUNDS {
+                    gettext(locale, "Finish")
+                } else {
+                    gettext(locale, "Next song")
+                };
+                if theme::soft_button(ui, &palette, Some(Icon::Play), &label, false).clicked() {
+                    app.actions.push(Action::GuessNext);
+                }
+            }
+        }
+    }
+    ui.add_space(24.0);
+}

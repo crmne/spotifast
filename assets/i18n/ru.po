@@ -5095,3 +5095,48 @@ msgstr "Текущая серия: дней — {days}"
 
 msgid "Fair shuffle"
 msgstr "Честный шаффл"
+
+msgid "Guess the song"
+msgstr "Угадай песню"
+
+msgid "A few seconds of a song from your Liked Songs play. Pick its name from four."
+msgstr "Играет несколько секунд песни из ваших «Понравившихся». Выберите её название из четырёх."
+
+msgid "Game over: {score} of {total}"
+msgstr "Игра окончена: {score} из {total}"
+
+msgid "Not enough songs yet"
+msgstr "Пока мало песен"
+
+msgid "Your Liked Songs are loading."
+msgstr "Ваши «Понравившиеся» загружаются."
+
+msgid "The game needs at least four songs in your Liked Songs."
+msgstr "Для игры нужно хотя бы четыре песни в «Понравившихся»."
+
+msgid "Songs to play with: {count}"
+msgstr "Песен для игры: {count}"
+
+msgid "Play again"
+msgstr "Ещё раз"
+
+msgid "Start game"
+msgstr "Начать игру"
+
+msgid "Round {round} of {total}"
+msgstr "Раунд {round} из {total}"
+
+msgid "Score: {score}"
+msgstr "Счёт: {score}"
+
+msgid "Right!"
+msgstr "Верно!"
+
+msgid "Not quite."
+msgstr "Не угадали."
+
+msgid "Finish"
+msgstr "Завершить"
+
+msgid "Next song"
+msgstr "Следующая песня"
