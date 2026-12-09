@@ -16338,7 +16338,20 @@ impl App {
             }
             return;
         }
-        if !self.guess.hides_song() || self.guess.stopped {
+        if !self.guess.hides_song() {
+            return;
+        }
+        if self.guess.stopped {
+            // The snippet is over: playing on from the player bar would let
+            // the song be heard past it, so it is paused again. "Play again"
+            // starts the snippet anew.
+            let song = self.guess.question.as_ref().map(|q| q.song.uri.clone());
+            if self
+                .now_playing_live()
+                .is_some_and(|now| now.playing && Some(&now.uri) == song.as_ref())
+            {
+                self.toggle_play();
+            }
             return;
         }
         let (Some(question), Some(started)) = (&self.guess.question, self.guess.started_at) else {
