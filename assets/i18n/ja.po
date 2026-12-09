@@ -2219,6 +2219,10 @@ msgid "Check for updates"
 msgstr "アップデートを確認"
 
 #: src/ui/settings.rs:2501 src/ui/dialogs.rs:153 src/ui/keys.rs:418
+#: src/ui/topbar.rs:513
+msgid "Open profile"
+msgstr "プロフィールを開く"
+
 #: src/ui/topbar.rs:519
 msgid "Keyboard shortcuts"
 msgstr "キーボードショートカット"
