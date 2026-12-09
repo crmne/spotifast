@@ -516,7 +516,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 &gettext(locale, "Open profile"),
                             )
                         {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(profile_url(&id)));
+                            app.actions.push(Action::OpenUrl(profile_url(&id)));
                         }
                         if super::widgets::menu_item(
                             ui,
