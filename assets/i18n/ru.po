@@ -5143,3 +5143,6 @@ msgstr "Следующая песня"
 
 msgid "Loading all your Liked Songs…"
 msgstr "Загружаю все ваши «Понравившиеся»…"
+
+msgid "Fair shuffle: click to turn off"
+msgstr "Честный шаффл: нажмите, чтобы выключить"

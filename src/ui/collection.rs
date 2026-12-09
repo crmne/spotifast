@@ -406,31 +406,57 @@ pub fn actions_row(
                 }
             }
             let shuffle = app.playing_context_shuffle();
-            if theme::icon_button(
+            // A second press turns the fair shuffle on, and a third turns
+            // shuffle off. Radios, shows and the like have no fair shuffle.
+            let can_fair = actions.save_radio.is_none()
+                && (uri.ends_with(":collection")
+                    || uri.starts_with("spotify:playlist:")
+                    || uri.starts_with("spotify:album:"));
+            let fair = can_fair && app.fair_context.as_deref() == Some(uri.as_str());
+            let lit = shuffle || fair;
+            let tooltip = if fair {
+                gettext(locale, "Fair shuffle: click to turn off")
+            } else if shuffle && can_fair {
+                gettext(locale, "Fair shuffle")
+            } else if shuffle {
+                gettext(locale, "Shuffle off")
+            } else {
+                gettext(locale, "Shuffle")
+            };
+            let response = theme::icon_button(
                 ui,
                 Icon::Shuffle,
                 26.0,
-                if shuffle {
+                if lit {
                     palette.accent
                 } else {
                     palette.secondary
                 },
                 // Keep shuffle green under the pointer, or turning it on
                 // looks like nothing happened until the pointer leaves.
-                if shuffle {
+                if lit {
                     palette.accent_hover
                 } else {
                     palette.text
                 },
-                &if shuffle {
-                    gettext(locale, "Shuffle off")
+                &tooltip,
+            );
+            if fair {
+                // A dot under the icon tells the fair shuffle from the plain.
+                ui.painter().circle_filled(
+                    response.rect.center_bottom() + egui::vec2(0.0, 1.0),
+                    2.0,
+                    palette.accent,
+                );
+            }
+            if response.clicked() {
+                app.actions.push(if fair {
+                    Action::SetShuffle(false)
+                } else if shuffle && can_fair {
+                    Action::FairShuffle(uri.clone())
                 } else {
-                    gettext(locale, "Shuffle")
-                },
-            )
-            .clicked()
-            {
-                app.actions.push(Action::SetShuffle(!shuffle));
+                    Action::SetShuffle(!shuffle)
+                });
             }
         }
         if let Some((uri, saved)) = &actions.saved {

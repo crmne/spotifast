@@ -5012,3 +5012,6 @@ msgstr ""
 
 msgid "Loading all your Liked Songs…"
 msgstr ""
+
+msgid "Fair shuffle: click to turn off"
+msgstr ""

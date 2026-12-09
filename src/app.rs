@@ -667,6 +667,9 @@ pub struct App {
     /// Set while all of Liked Songs is being loaded for a feature that needs
     /// every song, not only those scrolled to.
     liked_all_wanted: bool,
+    /// The context a fair shuffle is playing, until something else plays or
+    /// shuffle is changed by hand.
+    pub fair_context: Option<String>,
     /// A fair shuffle of Liked Songs waiting for them all to load.
     fair_shuffle_waiting: Option<String>,
     /// Writes settings, session and history off the UI thread.
@@ -1514,6 +1517,7 @@ impl App {
             stats,
             guess: crate::guess::Game::default(),
             liked_all_wanted: false,
+            fair_context: None,
             fair_shuffle_waiting: None,
             files: fastframe_file::Writer::new(),
             listening: None,
@@ -11308,6 +11312,7 @@ impl App {
         }
         // Whatever starts now outranks a play-search still in flight.
         self.supersede_play_search();
+        self.fair_context = None;
         // A play from a row names its row again after this.
         self.played_row = None;
         self.resume_load = None;
@@ -13660,6 +13665,7 @@ impl App {
                 self.set_shuffle(false);
                 let (uris, index) = cap_uris(&ordered, 0);
                 self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
+                self.fair_context = Some(uri);
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
@@ -13747,9 +13753,13 @@ impl App {
                 let shuffle = self
                     .now_playing()
                     .map_or(self.shuffle_wanted, |now| now.shuffle);
+                self.fair_context = None;
                 self.set_shuffle(!shuffle);
             }
-            Action::SetShuffle(shuffle) => self.set_shuffle(shuffle),
+            Action::SetShuffle(shuffle) => {
+                self.fair_context = None;
+                self.set_shuffle(shuffle);
+            }
             Action::CycleRepeat => {
                 let mode = self.now_playing().map(|now| now.repeat).unwrap_or_default();
                 self.set_repeat(mode.next());
