@@ -1572,6 +1572,16 @@ pub fn context_menu_items(
     {
         app.actions.push(Action::ShufflePlay(uri.to_string()));
     }
+    if matches!(kind, "playlist" | "album")
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Shuffle),
+            &gettext(locale, "Fair shuffle"),
+        )
+    {
+        app.actions.push(Action::FairShuffle(uri.to_string()));
+    }
     if kind == "album"
         && menu_item(
             ui,

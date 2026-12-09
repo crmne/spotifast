@@ -1208,6 +1208,9 @@ pub enum Action {
         index: u32,
     },
     ShufflePlay(String),
+    /// Plays a playlist, album or Liked Songs in an order that puts what was
+    /// played longest ago first (see `Stats::fair_order`).
+    FairShuffle(String),
     TogglePlay,
     Next,
     Previous,

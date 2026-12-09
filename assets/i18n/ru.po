@@ -5092,3 +5092,6 @@ msgstr "Самая длинная серия: дней подряд — {days}"
 
 msgid "Current streak: {days} days"
 msgstr "Текущая серия: дней — {days}"
+
+msgid "Fair shuffle"
+msgstr "Честный шаффл"

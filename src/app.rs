@@ -12223,7 +12223,8 @@ impl App {
             | Action::PlayUris { .. }
             | Action::PlayEpisode { .. }
             | Action::PlayFromRow { .. }
-            | Action::ShufflePlay(_) => true,
+            | Action::ShufflePlay(_)
+            | Action::FairShuffle(_) => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
             Action::Previous => {
                 let position = if self.resume_only() {
@@ -13341,6 +13342,7 @@ impl App {
                     | Action::PlayUris { .. }
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
+                    | Action::FairShuffle(_)
             );
         if self.soloist_waiting()
             && !held
@@ -13353,6 +13355,7 @@ impl App {
                     | Action::PlayUris { .. }
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
+                    | Action::FairShuffle(_)
                     | Action::TogglePlay
                     | Action::Next
                     | Action::Previous
@@ -13603,6 +13606,24 @@ impl App {
                 // The random starting song is picked in `play_request`,
                 // which every shuffled play goes through.
                 self.play_request(PlayRequest::context(uri), true);
+            }
+            Action::FairShuffle(uri) => {
+                let songs: Vec<String> = self
+                    .context_track_uris(&uri)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|song| song.starts_with("spotify:track:"))
+                    .collect();
+                if songs.is_empty() {
+                    // Nothing loaded to order: shuffle as Spotify does.
+                    self.play_request(PlayRequest::context(uri), true);
+                    return;
+                }
+                let ordered = self.stats.fair_order(songs);
+                // Spotify's own shuffle would undo the order.
+                self.set_shuffle(false);
+                let (uris, index) = cap_uris(&ordered, 0);
+                self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {

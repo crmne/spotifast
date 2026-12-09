@@ -5035,3 +5035,6 @@ msgstr ""
 
 msgid "Current streak: {days} days"
 msgstr ""
+
+msgid "Fair shuffle"
+msgstr ""

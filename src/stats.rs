@@ -253,6 +253,42 @@ impl Stats {
         self.dirty = true;
     }
 
+    /// `songs` in an order that puts what was played longest ago first, and
+    /// what was never played (here) before that, with enough chance in it that
+    /// two calls differ. A song's place is its rank by last play, spread over
+    /// the list, plus a random push of up to a third of the list's length.
+    pub fn fair_order(&self, songs: Vec<String>) -> Vec<String> {
+        let mut last: HashMap<&str, i64> = HashMap::new();
+        for listen in &self.listens {
+            last.insert(listen.uri.as_str(), listen.at);
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut songs: Vec<String> = songs
+            .into_iter()
+            .filter(|uri| seen.insert(uri.clone()))
+            .collect();
+        let mut keyed: Vec<(i64, u32, String)> = songs
+            .drain(..)
+            .map(|uri| {
+                (
+                    last.get(uri.as_str()).copied().unwrap_or(i64::MIN),
+                    rand::random::<u32>(),
+                    uri,
+                )
+            })
+            .collect();
+        // Never-played songs tie, and the random number orders them.
+        keyed.sort_by_key(|(at, tie, _)| (*at, *tie));
+        let count = keyed.len().max(1) as f32;
+        let mut placed: Vec<(f32, String)> = keyed
+            .into_iter()
+            .enumerate()
+            .map(|(rank, (_, _, uri))| (rank as f32 / count + rand::random_range(0.0..0.3), uri))
+            .collect();
+        placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        placed.into_iter().map(|(_, uri)| uri).collect()
+    }
+
     /// What `period` ending at `now` (Unix seconds) held.
     pub fn summary(&self, period: Period, now: i64) -> Summary {
         let since = period.seconds().map(|seconds| now - seconds);
@@ -502,6 +538,16 @@ mod tests {
 
     fn at(seconds: i64) -> jiff::Timestamp {
         jiff::Timestamp::from_second(seconds).unwrap()
+    }
+
+    #[test]
+    fn a_fair_order_puts_the_longest_unplayed_first() {
+        let mut stats = Stats::default();
+        let now = 100 * DAY;
+        stats.record(&track("a", "One", &["X"], "Album"), at(now - DAY));
+        stats.record(&track("b", "Two", &["Y"], "Other"), at(now - 30 * DAY));
+        let order = stats.fair_order(vec!["a".into(), "b".into(), "c".into(), "a".into()]);
+        assert_eq!(order, ["c", "b", "a"]);
     }
 
     #[test]
