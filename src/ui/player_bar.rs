@@ -885,7 +885,10 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
     let hidden = ui.opacity() == 0.0;
 
-    let shuffle_color = if shuffle { palette.accent } else { dim };
+    // A fair shuffle plays in order, so Spotify's shuffle reads as off.
+    let fair = app.fair_context.is_some();
+    let lit = shuffle || fair;
+    let shuffle_color = if lit { palette.accent } else { dim };
     let id = transport_id(ui, "shuffle");
     let shuffle_button = theme::icon_button_in_cell(
         ui,
@@ -894,24 +897,39 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         Icon::Shuffle,
         17.0,
         shuffle_color,
-        if shuffle {
+        if lit {
             palette.accent_hover
         } else {
             palette.text
         },
         hidden,
-        &gettext(app.locale, "Shuffle"),
+        &if fair {
+            gettext(app.locale, "Fair shuffle: click to turn off")
+        } else {
+            gettext(app.locale, "Shuffle")
+        },
     );
+    if fair && !hidden {
+        ui.painter().circle_filled(
+            shuffle_button.rect.center_bottom() - vec2(0.0, 3.0),
+            2.0,
+            palette.accent,
+        );
+    }
     shuffle_button.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::CheckBox,
             ui.is_enabled(),
-            shuffle,
+            lit,
             gettext(app.locale, "Shuffle"),
         )
     });
     if shuffle_button.clicked() {
-        app.actions.push(Action::ToggleShuffle);
+        app.actions.push(if fair {
+            Action::SetShuffle(false)
+        } else {
+            Action::ToggleShuffle
+        });
     }
 
     let id = transport_id(ui, "previous");
