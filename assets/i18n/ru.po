@@ -5140,3 +5140,6 @@ msgstr "Завершить"
 
 msgid "Next song"
 msgstr "Следующая песня"
+
+msgid "Loading all your Liked Songs…"
+msgstr "Загружаю все ваши «Понравившиеся»…"

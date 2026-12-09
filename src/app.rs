@@ -664,6 +664,11 @@ pub struct App {
     pub stats: crate::stats::Stats,
     /// The Guess the song game.
     pub guess: crate::guess::Game,
+    /// Set while all of Liked Songs is being loaded for a feature that needs
+    /// every song, not only those scrolled to.
+    liked_all_wanted: bool,
+    /// A fair shuffle of Liked Songs waiting for them all to load.
+    fair_shuffle_waiting: Option<String>,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
     /// Current track timing used to decide when a play counts.
@@ -1508,6 +1513,8 @@ impl App {
             plays,
             stats,
             guess: crate::guess::Game::default(),
+            liked_all_wanted: false,
+            fair_shuffle_waiting: None,
             files: fastframe_file::Writer::new(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -7087,7 +7094,10 @@ impl App {
             Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
             Page::Stats => {}
-            Page::Guess => self.ensure_liked_songs(),
+            Page::Guess => {
+                self.ensure_liked_songs();
+                self.liked_all_wanted = true;
+            }
         }
     }
 
@@ -13621,6 +13631,19 @@ impl App {
                 self.play_request(PlayRequest::context(uri), true);
             }
             Action::FairShuffle(uri) => {
+                // Liked Songs load as they are scrolled to; a fair order needs
+                // them all, so the rest load first and the shuffle follows.
+                if uri.ends_with(":collection")
+                    && !self.library.liked.is_complete()
+                    && self.library.liked.error.is_none()
+                    && self.network_reachable
+                {
+                    self.ensure_liked_songs();
+                    self.liked_all_wanted = true;
+                    self.fair_shuffle_waiting = Some(uri);
+                    self.toast(gettext(self.locale, "Loading all your Liked Songs…"));
+                    return;
+                }
                 let songs: Vec<String> = self
                     .context_track_uris(&uri)
                     .unwrap_or_default()
@@ -15459,6 +15482,7 @@ impl App {
         self.tick(ctx);
         self.note_listening();
         self.stop_guess_snippet();
+        self.keep_loading_liked();
         // MilkDrop runs in a child process and can outlive the main window.
         // Poll it before applying actions because its keys produce actions.
         #[cfg(feature = "milkdrop")]
@@ -16222,6 +16246,28 @@ impl App {
 }
 
 impl App {
+    /// While a feature wants every Liked Song, asks for the next page until
+    /// they are all here, then runs what waited for them.
+    fn keep_loading_liked(&mut self) {
+        if !self.liked_all_wanted {
+            return;
+        }
+        let liked = &self.library.liked;
+        if liked.is_complete() || liked.error.is_some() || !self.network_reachable {
+            self.liked_all_wanted = false;
+            if liked.is_complete()
+                && let Some(uri) = self.fair_shuffle_waiting.take()
+            {
+                self.actions.push(Action::FairShuffle(uri));
+            }
+            self.fair_shuffle_waiting = None;
+            return;
+        }
+        if liked.can_load_more() && self.liked_songs.cache_checked {
+            self.load_more(Page::LikedSongs);
+        }
+    }
+
     /// The loaded Liked Songs the game can ask about.
     pub(crate) fn guess_pool(&self) -> Vec<crate::guess::Candidate> {
         self.library

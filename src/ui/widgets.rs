@@ -1572,7 +1572,7 @@ pub fn context_menu_items(
     {
         app.actions.push(Action::ShufflePlay(uri.to_string()));
     }
-    if matches!(kind, "playlist" | "album")
+    if (matches!(kind, "playlist" | "album") || uri.ends_with(":collection"))
         && menu_item(
             ui,
             &palette,
