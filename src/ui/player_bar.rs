@@ -925,10 +925,17 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         )
     });
     if shuffle_button.clicked() {
-        app.actions.push(if fair {
-            Action::SetShuffle(false)
-        } else {
-            Action::ToggleShuffle
+        // Off, then shuffle, then the fair shuffle of what is playing from,
+        // then off again, as the button in a list's header goes.
+        let context = app.playing_context_uri().filter(|uri| {
+            uri.ends_with(":collection")
+                || uri.starts_with("spotify:playlist:")
+                || uri.starts_with("spotify:album:")
+        });
+        app.actions.push(match context {
+            _ if fair => Action::SetShuffle(false),
+            Some(uri) if shuffle => Action::FairShuffle(uri),
+            _ => Action::ToggleShuffle,
         });
     }
 
