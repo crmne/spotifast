@@ -246,7 +246,7 @@ msgstr "Selesai"
 #: src/ui/player_bar.rs:765 src/ui/player_bar.rs:772 src/ui/collection.rs:427
 #: src/ui/new_releases.rs:146
 msgid "Shuffle"
-msgstr "Aktifkan Shuffle"
+msgstr "Acak"
 
 #: src/ui/player_bar.rs:786
 msgid "Previous"
