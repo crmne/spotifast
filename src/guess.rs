@@ -101,6 +101,12 @@ pub enum Phase {
 #[derive(Default)]
 pub struct Game {
     pub difficulty: Difficulty,
+    /// The name is typed instead of picked from answers.
+    pub typed: bool,
+    /// A snippet length the player set, over the level's own.
+    pub custom_snippet_ms: Option<u32>,
+    /// Whether the last answer was right, for the typed kind to show.
+    pub last_right: Option<bool>,
     pub phase: Phase,
     /// Rounds asked so far, the current one included.
     pub round: usize,
@@ -122,11 +128,19 @@ impl Game {
         self.phase == Phase::Listening
     }
 
+    /// How much of a song plays: what the player set, or the level's own.
+    pub fn snippet_ms(&self) -> u32 {
+        self.custom_snippet_ms
+            .unwrap_or_else(|| self.difficulty.snippet_ms())
+    }
+
     /// Starts over from the first round, with `pool` as the songs to use.
     /// Returns the question to play, or `None` with `too_few` set.
     pub fn begin(&mut self, pool: &[Candidate]) -> Option<Question> {
         *self = Game {
             difficulty: self.difficulty,
+            typed: self.typed,
+            custom_snippet_ms: self.custom_snippet_ms,
             ..Game::default()
         };
         self.next(pool)
@@ -149,7 +163,13 @@ impl Game {
         } else {
             fresh
         };
-        let Some(question) = make_question(&source, pool, self.difficulty) else {
+        let Some(question) = make_question(
+            &source,
+            pool,
+            self.difficulty,
+            self.typed,
+            self.snippet_ms(),
+        ) else {
             self.too_few = true;
             self.phase = Phase::Idle;
             self.question = None;
@@ -179,8 +199,86 @@ impl Game {
             self.score += 1;
         }
         self.phase = Phase::Answered(picked);
+        self.last_right = Some(right);
         Some(right)
     }
+
+    /// Takes a typed name for the open round. Returns whether it was right,
+    /// or `None` when no round was open.
+    pub fn answer_text(&mut self, text: &str) -> Option<bool> {
+        if self.phase != Phase::Listening {
+            return None;
+        }
+        let right = self
+            .question
+            .as_ref()
+            .is_some_and(|question| name_matches(text, &question.song.title));
+        if right {
+            self.score += 1;
+        }
+        self.phase = Phase::Answered(0);
+        self.last_right = Some(right);
+        Some(right)
+    }
+
+    /// Gives up the open round: it counts as wrong and shows the song.
+    pub fn give_up(&mut self) {
+        if self.phase == Phase::Listening {
+            self.phase = Phase::Answered(usize::MAX);
+            self.last_right = Some(false);
+        }
+    }
+}
+
+/// Whether a typed name is the title: the same letters and digits whatever the
+/// case and punctuation, with the "(feat. ...)" or "- Remastered" tail left
+/// out, and one slip of the keys allowed in about six letters.
+fn name_matches(typed: &str, title: &str) -> bool {
+    let typed = squash(typed);
+    if typed.is_empty() {
+        return false;
+    }
+    let full = squash(title);
+    let head = title.split(['(', '[']).next().unwrap_or(title);
+    let short = squash(head.split(" - ").next().unwrap_or(head));
+    let close = |name: &str| {
+        let slips = name.chars().count() / 6;
+        distance(&typed, name) <= slips
+    };
+    [full, short]
+        .iter()
+        .filter(|name| !name.is_empty())
+        .any(|name| typed == *name || close(name))
+}
+
+/// Lower case letters and digits only, words joined by one space.
+fn squash(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// How many single-letter changes turn `a` into `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (previous + usize::from(x != y))
+                .min(row[j] + 1)
+                .min(above + 1);
+            previous = above;
+        }
+    }
+    row[b.len()]
 }
 
 /// A question about one of `source`, with wrong answers from `pool`: at
@@ -189,9 +287,12 @@ fn make_question(
     source: &[&Candidate],
     pool: &[Candidate],
     difficulty: Difficulty,
+    typed: bool,
+    snippet_ms: u32,
 ) -> Option<Question> {
-    let wanted = difficulty.options() - 1;
-    if source.is_empty() || pool.len() < difficulty.options() {
+    // Typed, there are no answers to give: the song alone is asked about.
+    let wanted = if typed { 0 } else { difficulty.options() - 1 };
+    if source.is_empty() || pool.len() < wanted + 1 {
         return None;
     }
     let song = source[rand::random_range(0..source.len())].clone();
@@ -236,10 +337,14 @@ fn make_question(
     }
     let correct = rand::random_range(0..=wanted);
     let mut options = picked;
-    options.insert(correct, label);
+    if typed {
+        options.clear();
+    } else {
+        options.insert(correct, label);
+    }
     Some(Question {
-        start_ms: snippet_start(song.duration_ms, difficulty.snippet_ms()),
-        snippet_ms: difficulty.snippet_ms(),
+        start_ms: snippet_start(song.duration_ms, snippet_ms),
+        snippet_ms,
         song,
         options,
         correct,
@@ -357,6 +462,37 @@ mod tests {
             // The one Japanese song shows only as the answer to itself.
             assert!(japanese || shown == 0, "{:?}", question.options);
         }
+    }
+
+    #[test]
+    fn a_typed_name_may_differ_in_case_punctuation_and_a_tail() {
+        assert!(name_matches("dream", "Dream"));
+        assert!(name_matches("  DREAM!! ", "Dream (feat. Someone)"));
+        assert!(name_matches("dream", "Dream - Remastered 2011"));
+        assert!(name_matches("dreem machine", "Dream Machine"));
+        assert!(!name_matches("nightmare", "Dream"));
+        assert!(!name_matches("", "Dream"));
+    }
+
+    #[test]
+    fn a_typed_game_asks_without_answers_and_scores_a_right_name() {
+        let songs = pool(2);
+        let mut game = Game {
+            typed: true,
+            custom_snippet_ms: Some(3_000),
+            ..Game::default()
+        };
+        let question = game.begin(&songs).unwrap();
+        assert!(question.options.is_empty());
+        assert_eq!(question.snippet_ms, 3_000);
+        let title = question.song.title.clone();
+        assert_eq!(game.answer_text(&title), Some(true));
+        assert_eq!(game.score, 1);
+        assert!(game.typed);
+        game.next(&songs);
+        game.give_up();
+        assert_eq!(game.last_right, Some(false));
+        assert_eq!(game.score, 1);
     }
 
     #[test]

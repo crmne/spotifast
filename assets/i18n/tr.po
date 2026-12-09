@@ -5123,3 +5123,33 @@ msgstr ""
 
 msgid "2.5 seconds, six answers, most by the same artist."
 msgstr ""
+
+msgid "Pick from answers"
+msgstr ""
+
+msgid "Type the name"
+msgstr ""
+
+msgid "Four answers."
+msgstr ""
+
+msgid "Four answers, some by the same artist."
+msgstr ""
+
+msgid "Six answers, most by the same artist."
+msgstr ""
+
+msgid "How much plays:"
+msgstr ""
+
+msgid "It was: {song}"
+msgstr ""
+
+msgid "The song's name"
+msgstr ""
+
+msgid "Check"
+msgstr ""
+
+msgid "I don't know"
+msgstr ""

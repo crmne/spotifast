@@ -14802,6 +14802,10 @@ impl App {
             Action::GuessAnswer(picked) => {
                 self.guess.answer(picked);
             }
+            Action::GuessType(text) => {
+                self.guess.answer_text(&text);
+            }
+            Action::GuessGiveUp => self.guess.give_up(),
             Action::GuessReplay => {
                 let question = self.guess.question.clone();
                 self.play_guess(question);

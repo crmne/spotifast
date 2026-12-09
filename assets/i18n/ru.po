@@ -5164,3 +5164,33 @@ msgstr "5 секунд, четыре варианта, часть от того 
 
 msgid "2.5 seconds, six answers, most by the same artist."
 msgstr "2,5 секунды, шесть вариантов, почти все от того же исполнителя."
+
+msgid "Pick from answers"
+msgstr "Выбор из вариантов"
+
+msgid "Type the name"
+msgstr "Ввод названия"
+
+msgid "Four answers."
+msgstr "Четыре варианта."
+
+msgid "Four answers, some by the same artist."
+msgstr "Четыре варианта, часть от того же исполнителя."
+
+msgid "Six answers, most by the same artist."
+msgstr "Шесть вариантов, почти все от того же исполнителя."
+
+msgid "How much plays:"
+msgstr "Сколько играет:"
+
+msgid "It was: {song}"
+msgstr "Это была: {song}"
+
+msgid "The song's name"
+msgstr "Название песни"
+
+msgid "Check"
+msgstr "Проверить"
+
+msgid "I don't know"
+msgstr "Не знаю"

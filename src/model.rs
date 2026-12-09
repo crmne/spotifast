@@ -1468,6 +1468,10 @@ pub enum Action {
     GuessStart,
     /// Gives the answer at this position for the open round.
     GuessAnswer(usize),
+    /// Gives the typed name for the open round.
+    GuessType(String),
+    /// Gives up the open round.
+    GuessGiveUp,
     /// Goes on to the next round.
     GuessNext,
     /// Plays the open round's snippet again.
