@@ -4875,7 +4875,7 @@ msgstr ""
 msgid "Guess the song"
 msgstr ""
 
-msgid "A few seconds of a song from your Liked Songs play. Pick its name from four."
+msgid "A few seconds of a song from your Liked Songs play. Pick its name from the answers."
 msgstr ""
 
 msgid "Game over: {score} of {total}"
@@ -4887,7 +4887,7 @@ msgstr ""
 msgid "Your Liked Songs are loading."
 msgstr ""
 
-msgid "The game needs at least four songs in your Liked Songs."
+msgid "The game needs at least six songs in your Liked Songs."
 msgstr ""
 
 msgid "Songs to play with: {count}"
@@ -4921,4 +4921,22 @@ msgid "Loading all your Liked Songs…"
 msgstr ""
 
 msgid "Fair shuffle: click to turn off"
+msgstr ""
+
+msgid "Easy"
+msgstr ""
+
+msgid "Medium"
+msgstr ""
+
+msgid "Hard"
+msgstr ""
+
+msgid "8 seconds, four answers."
+msgstr ""
+
+msgid "5 seconds, four answers, some by the same artist."
+msgstr ""
+
+msgid "2.5 seconds, six answers, most by the same artist."
 msgstr ""

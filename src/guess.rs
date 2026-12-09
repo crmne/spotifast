@@ -6,12 +6,50 @@
 
 use std::time::Instant;
 
-/// How much of a song plays, in milliseconds.
-pub const SNIPPET_MS: u32 = 8_000;
+/// How hard a game is: a shorter snippet, and wrong answers that are harder
+/// to tell from the right one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Difficulty {
+    /// Eight seconds and four answers picked at random.
+    #[default]
+    Easy,
+    /// Five seconds, and some answers are by the same artist.
+    Medium,
+    /// Two and a half seconds, six answers, most by the same artist.
+    Hard,
+}
+
+impl Difficulty {
+    /// How much of a song plays, in milliseconds.
+    pub fn snippet_ms(self) -> u32 {
+        match self {
+            Difficulty::Easy => 8_000,
+            Difficulty::Medium => 5_000,
+            Difficulty::Hard => 2_500,
+        }
+    }
+
+    pub fn options(self) -> usize {
+        match self {
+            Difficulty::Hard => 6,
+            _ => 4,
+        }
+    }
+
+    /// The most wrong answers that are by the song's own artist.
+    fn same_artist(self) -> usize {
+        match self {
+            Difficulty::Easy => 0,
+            Difficulty::Medium => 2,
+            Difficulty::Hard => 5,
+        }
+    }
+}
 /// How many songs a game asks about.
 pub const ROUNDS: usize = 10;
-/// Fewest songs a game can be made from: the answer and three others.
-pub const MIN_POOL: usize = 4;
+/// Fewest songs a game can be made from: the answer and five others, for
+/// the hardest level.
+pub const MIN_POOL: usize = 6;
 
 /// A song the game can ask about.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +57,8 @@ pub struct Candidate {
     pub uri: String,
     pub title: String,
     pub artists: String,
+    /// The first artist alone, for finding songs by the same one.
+    pub lead: String,
     pub duration_ms: u32,
 }
 
@@ -38,6 +78,7 @@ impl Candidate {
 pub struct Question {
     pub song: Candidate,
     pub start_ms: u32,
+    pub snippet_ms: u32,
     pub options: Vec<String>,
     /// The index in `options` of the song's own label.
     pub correct: usize,
@@ -59,6 +100,7 @@ pub enum Phase {
 
 #[derive(Default)]
 pub struct Game {
+    pub difficulty: Difficulty,
     pub phase: Phase,
     /// Rounds asked so far, the current one included.
     pub round: usize,
@@ -83,7 +125,10 @@ impl Game {
     /// Starts over from the first round, with `pool` as the songs to use.
     /// Returns the question to play, or `None` with `too_few` set.
     pub fn begin(&mut self, pool: &[Candidate]) -> Option<Question> {
-        *self = Game::default();
+        *self = Game {
+            difficulty: self.difficulty,
+            ..Game::default()
+        };
         self.next(pool)
     }
 
@@ -104,7 +149,7 @@ impl Game {
         } else {
             fresh
         };
-        let Some(question) = make_question(&source, pool) else {
+        let Some(question) = make_question(&source, pool, self.difficulty) else {
             self.too_few = true;
             self.phase = Phase::Idle;
             self.question = None;
@@ -138,44 +183,66 @@ impl Game {
     }
 }
 
-/// A question about one of `source`, with wrong answers from `pool`.
-fn make_question(source: &[&Candidate], pool: &[Candidate]) -> Option<Question> {
-    if source.is_empty() || pool.len() < MIN_POOL {
+/// A question about one of `source`, with wrong answers from `pool`: at
+/// harder levels, by the song's own artist where the pool has such songs.
+fn make_question(
+    source: &[&Candidate],
+    pool: &[Candidate],
+    difficulty: Difficulty,
+) -> Option<Question> {
+    let wanted = difficulty.options() - 1;
+    if source.is_empty() || pool.len() < difficulty.options() {
         return None;
     }
     let song = source[rand::random_range(0..source.len())].clone();
     let label = song.label();
-    let mut others: Vec<String> = Vec::new();
-    // Start somewhere in the pool so the wrong answers vary, and take the
-    // first three different from the song and from each other.
-    let from = rand::random_range(0..pool.len());
-    for offset in 0..pool.len() {
-        let other = pool[(from + offset) % pool.len()].label();
-        if other != label && !others.contains(&other) {
-            others.push(other);
+    // The others in a random order, those by the song's artist first as far
+    // as the level asks for.
+    let mut others: Vec<(bool, u32, String)> = pool
+        .iter()
+        .filter(|other| other.label() != label)
+        .map(|other| {
+            (
+                !song.lead.is_empty() && other.lead == song.lead,
+                rand::random::<u32>(),
+                other.label(),
+            )
+        })
+        .collect();
+    others.sort_by_key(|(_, order, _)| *order);
+    let mut picked: Vec<String> = Vec::new();
+    for (same, _, other) in &others {
+        if *same && picked.len() < difficulty.same_artist() && !picked.contains(other) {
+            picked.push(other.clone());
         }
-        if others.len() == 3 {
+    }
+    for (_, _, other) in &others {
+        if picked.len() == wanted {
             break;
         }
+        if !picked.contains(other) {
+            picked.push(other.clone());
+        }
     }
-    if others.len() < 3 {
+    if picked.len() < wanted {
         return None;
     }
-    let correct = rand::random_range(0..4);
-    let mut options = others;
+    let correct = rand::random_range(0..=wanted);
+    let mut options = picked;
     options.insert(correct, label);
     Some(Question {
-        start_ms: snippet_start(song.duration_ms),
+        start_ms: snippet_start(song.duration_ms, difficulty.snippet_ms()),
+        snippet_ms: difficulty.snippet_ms(),
         song,
         options,
         correct,
     })
 }
 
-/// Where in a song of `duration_ms` the snippet starts: past the intro, and
-/// early enough that all of it plays.
-fn snippet_start(duration_ms: u32) -> u32 {
-    let latest = duration_ms.saturating_sub(SNIPPET_MS + 5_000);
+/// Where in a song of `duration_ms` the snippet of `snippet_ms` starts: past
+/// the intro, and early enough that all of it plays.
+fn snippet_start(duration_ms: u32, snippet_ms: u32) -> u32 {
+    let latest = duration_ms.saturating_sub(snippet_ms + 5_000);
     if latest < 10_000 {
         return 0;
     }
@@ -192,6 +259,7 @@ mod tests {
                 uri: format!("spotify:track:{index}"),
                 title: format!("Song {index}"),
                 artists: format!("Artist {index}"),
+                lead: format!("Artist {index}"),
                 duration_ms: 200_000,
             })
             .collect()
@@ -208,9 +276,29 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), 4);
-        assert!(question.start_ms + SNIPPET_MS < question.song.duration_ms);
+        assert!(question.start_ms + question.snippet_ms < question.song.duration_ms);
         assert_eq!(game.phase, Phase::Listening);
         assert!(game.hides_song());
+    }
+
+    #[test]
+    fn the_hardest_level_asks_with_six_different_answers() {
+        let songs = pool(12);
+        let mut game = Game {
+            difficulty: Difficulty::Hard,
+            ..Game::default()
+        };
+        let question = game.begin(&songs).unwrap();
+        assert_eq!(question.options.len(), 6);
+        assert_eq!(question.options[question.correct], question.song.label());
+        let mut unique = question.options.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 6);
+        assert_eq!(question.snippet_ms, 2_500);
+        // The level is kept when a game starts over.
+        game.begin(&songs).unwrap();
+        assert_eq!(game.difficulty, Difficulty::Hard);
     }
 
     #[test]
@@ -250,6 +338,6 @@ mod tests {
 
     #[test]
     fn a_short_song_starts_at_the_beginning() {
-        assert_eq!(snippet_start(20_000), 0);
+        assert_eq!(snippet_start(20_000, 8_000), 0);
     }
 }

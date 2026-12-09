@@ -16302,6 +16302,11 @@ impl App {
                     .filter(|name| !name.is_empty())
                     .collect::<Vec<_>>()
                     .join(", "),
+                lead: track
+                    .artists
+                    .first()
+                    .map(|artist| artist.name.clone())
+                    .unwrap_or_default(),
                 duration_ms: track.duration_ms,
             })
             .collect()
@@ -16363,9 +16368,9 @@ impl App {
         if now.uri != question.song.uri || !now.playing {
             return;
         }
-        let end = question.start_ms.saturating_add(crate::guess::SNIPPET_MS);
+        let end = question.start_ms.saturating_add(question.snippet_ms);
         let overdue = started.elapsed()
-            > std::time::Duration::from_millis(u64::from(crate::guess::SNIPPET_MS) + 8_000);
+            > std::time::Duration::from_millis(u64::from(question.snippet_ms) + 8_000);
         if now.position_ms >= end || overdue {
             self.guess.stopped = true;
             self.toggle_play();

@@ -4,7 +4,7 @@
 use egui::{Align2, Sense, pos2, vec2};
 
 use crate::app::App;
-use crate::guess::{MIN_POOL, Phase, ROUNDS};
+use crate::guess::{Difficulty, MIN_POOL, Phase, ROUNDS};
 use crate::i18n::gettext;
 use crate::model::Action;
 use crate::theme::{self, Icon};
@@ -28,7 +28,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         ui,
         gettext(
             locale,
-            "A few seconds of a song from your Liked Songs play. Pick its name from four.",
+            "A few seconds of a song from your Liked Songs play. Pick its name from the answers.",
         )
         .to_string(),
         theme::regular(13.5),
@@ -62,7 +62,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         gettext(
                             locale,
-                            "The game needs at least four songs in your Liked Songs.",
+                            "The game needs at least six songs in your Liked Songs.",
                         )
                         .to_string()
                     },
@@ -77,6 +77,34 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
                 palette.secondary,
             );
             ui.add_space(12.0);
+            let easy = gettext(locale, "Easy").to_string();
+            let medium = gettext(locale, "Medium").to_string();
+            let hard = gettext(locale, "Hard").to_string();
+            let levels = [
+                (Difficulty::Easy, easy.as_str()),
+                (Difficulty::Medium, medium.as_str()),
+                (Difficulty::Hard, hard.as_str()),
+            ];
+            if let Some(chosen) = widgets::chips(ui, &palette, &levels, app.guess.difficulty) {
+                app.guess.difficulty = chosen;
+            }
+            ui.add_space(6.0);
+            theme::text(
+                ui,
+                match app.guess.difficulty {
+                    Difficulty::Easy => gettext(locale, "8 seconds, four answers."),
+                    Difficulty::Medium => {
+                        gettext(locale, "5 seconds, four answers, some by the same artist.")
+                    }
+                    Difficulty::Hard => {
+                        gettext(locale, "2.5 seconds, six answers, most by the same artist.")
+                    }
+                }
+                .to_string(),
+                theme::regular(13.0),
+                palette.dim,
+            );
+            ui.add_space(14.0);
             let label = if app.guess.phase == Phase::Done {
                 gettext(locale, "Play again")
             } else {
