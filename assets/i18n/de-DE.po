@@ -2936,7 +2936,7 @@ msgid "Added songs appear here."
 msgstr "Hier erscheinen hinzugefügte Songs."
 
 #. Translators: {number} is the disc's number on an album of several discs.
-#: src/ui/collection.rs:2465
+#: src/ui/collection.rs:2492
 #, rust-format
 msgid "Disc {number}"
 msgstr "CD {number}"

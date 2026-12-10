@@ -2860,7 +2860,7 @@ msgid "Added songs appear here."
 msgstr "추가한 곡이 여기에 표시됩니다."
 
 #. Translators: {number} is the disc's number on an album of several discs.
-#: src/ui/collection.rs:2465
+#: src/ui/collection.rs:2492
 #, rust-format
 msgid "Disc {number}"
 msgstr "디스크 {number}"

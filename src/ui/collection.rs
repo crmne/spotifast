@@ -1814,7 +1814,27 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         .enumerate()
         .map(|(before, (row, _))| row + before)
         .collect();
-    let slot_of = |row: usize| row + discs.partition_point(|(start, _)| *start <= row);
+    let headers_through = |row: usize| discs.partition_point(|(start, _)| *start <= row);
+    let slot_of = |row: usize| row + headers_through(row);
+    // A long album learns its discs as its windows load, so a heading can
+    // arrive above the songs on screen. The page scrolls by its height, after
+    // the table, so they stay put.
+    let anchor = ui.make_persistent_id(("disc-headings", &table.page));
+    let arrived = album_order
+        .then(|| ui.data(|data| data.get_temp::<(usize, usize)>(anchor)))
+        .flatten()
+        .map(|(row, before)| headers_through(row) as f32 - before as f32)
+        .filter(|arrived| *arrived != 0.0);
+    let scrolled = ui.clip_rect().top() - list_top;
+    ui.data_mut(|data| {
+        if album_order && scrolled > 0.0 {
+            let slot = (scrolled / row_height) as usize;
+            let row = slot.saturating_sub(header_slots.partition_point(|header| *header <= slot));
+            data.insert_temp(anchor, (row, headers_through(row)));
+        } else {
+            data.remove::<(usize, usize)>(anchor);
+        }
+    });
     app.keep_picked_rows_for(&table.page, &view);
     // The row the table scrolls the page to this frame.
     let mut scroll_to = None;
@@ -2026,6 +2046,13 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     // After the table, whose own scroll area would take the scrolling.
     if move_playlist.is_some() && egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx()) {
         widgets::scroll_during_drag(ui);
+    }
+    if let Some(arrived) = arrived {
+        ui.scroll_with_delta_animation(
+            vec2(0.0, -arrived * row_height),
+            egui::style::ScrollAnimation::none(),
+        );
+        ui.ctx().request_repaint();
     }
     if app.dialog.is_none()
         && let Some((current, next, extend, built)) = navigate_song_rows(ui, &row_responses, rows)
@@ -4791,6 +4818,100 @@ mod tests {
         }
         let all = |row: usize| (row < items.len()).then_some(row);
         assert_eq!(disc_headers(&items, items.len(), &all), vec![(0, 1)]);
+    }
+
+    /// The window that reveals a second disc adds a heading above the songs
+    /// on screen; the list scrolls by its height so they do not move.
+    #[test]
+    fn songs_on_screen_stay_put_when_a_window_reveals_a_second_disc() {
+        fn texts(shape: &egui::epaint::Shape, found: &mut Vec<(String, f32)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => found.push((
+                    text.galley.text().to_string(),
+                    text.pos.y + text.galley.rect.center().y,
+                )),
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|shape| texts(shape, found));
+                }
+                _ => {}
+            }
+        }
+        let album = two_long_discs();
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |app: &mut App, loaded: usize, scroll: Option<f32>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut area = egui::ScrollArea::vertical().animated(false);
+                    if let Some(scroll) = scroll {
+                        area = area.vertical_scroll_offset(scroll);
+                    }
+                    area.show(ui, |ui| {
+                        table(
+                            app,
+                            ui,
+                            Table {
+                                items: &album[..loaded],
+                                row_offset: 0,
+                                pagination: Some(TablePagination {
+                                    total: album.len() as u32,
+                                    loaded_count: loaded,
+                                    positions: None,
+                                }),
+                                context: RowContext::Context {
+                                    uri: "spotify:album:long".into(),
+                                    editable_playlist: None,
+                                },
+                                show_album: false,
+                                show_cover: false,
+                                show_added: false,
+                                show_added_by: false,
+                                show_plays: false,
+                                page: Page::Album("long".into()),
+                                loading: false,
+                                error: None,
+                                can_load_more: true,
+                                filter: "",
+                                items_revision: loaded as u64,
+                                plays_shown_rows: false,
+                            },
+                        );
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            let mut found = Vec::new();
+            output
+                .shapes
+                .iter()
+                .for_each(|clipped| texts(&clipped.shape, &mut found));
+            found
+        };
+        let at = |shown: &[(String, f32)], label: &str| {
+            shown
+                .iter()
+                .find_map(|(text, y)| (text == label).then_some(*y))
+                .unwrap_or_else(|| panic!("{label} is not drawn: {shown:?}"))
+        };
+        frame(&mut app, 50, Some(1200.0));
+        let before = frame(&mut app, 50, None);
+        assert!(!before.iter().any(|(text, _)| text == "Disc 1"));
+        let anchor = before
+            .iter()
+            .find(|(text, y)| text.starts_with("Song 1.") && *y > 0.0)
+            .map(|(text, _)| text.clone())
+            .expect("a song is on screen");
+        let mut after = Vec::new();
+        for _ in 0..3 {
+            after = frame(&mut app, 100, None);
+        }
+        assert_eq!(at(&after, &anchor), at(&before, &anchor), "{anchor} moved");
+        app.backend.shutdown();
     }
 
     /// The window ends at the last song of disc 1, so the next slot is the
