@@ -698,11 +698,6 @@ pub struct App {
     load_generation: u64,
     pub album_pages: HashMap<String, AlbumPage>,
     pub artist_pages: HashMap<String, ArtistPage>,
-    /// Genres of the artists the statistics page ranks, by artist id. `None`
-    /// while asked for; an artist Spotify gives none for stays empty.
-    pub artist_genres: HashMap<String, Option<Vec<String>>>,
-    /// Why the last genre request failed, to show on the statistics page.
-    pub artist_genres_error: Option<String>,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
     pub show_pages: HashMap<String, ShowPage>,
@@ -1548,8 +1543,6 @@ impl App {
             load_generation: 0,
             album_pages: HashMap::new(),
             artist_pages: HashMap::new(),
-            artist_genres: HashMap::new(),
-            artist_genres_error: None,
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
             radio_pages: HashMap::new(),
@@ -4131,8 +4124,6 @@ impl App {
         self.hidden_songs_requested = false;
         self.prerelease_request = None;
         self.artist_pages.clear();
-        self.artist_genres.clear();
-        self.artist_genres_error = None;
         self.artist_prereleases.clear();
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
@@ -7133,21 +7124,6 @@ impl App {
             id: id.to_owned(),
             generation,
         });
-    }
-
-    /// Asks Spotify for the genres of the artists in `ids` it has not been
-    /// asked about yet in this session.
-    pub fn request_artist_genres(&mut self, ids: &[String]) {
-        if !self.network_reachable {
-            return;
-        }
-        for id in ids {
-            if id.is_empty() || self.artist_genres.contains_key(id) {
-                continue;
-            }
-            self.artist_genres.insert(id.clone(), None);
-            self.backend.api(ApiRequest::ArtistGenres { id: id.clone() });
-        }
     }
 
     fn load_artist_albums(&mut self, id: &str, filter: DiscographyFilter) {
@@ -10288,17 +10264,6 @@ impl App {
                         self.show_search_playlists();
                     }
                     Err(error) => self.search_failed(&gettext(self.locale, "Search"), error),
-                }
-            }
-            ApiResponse::ArtistGenres { id, result } => {
-                match result {
-                    Ok(genres) => {
-                        self.artist_genres.insert(id, Some(genres));
-                    }
-                    Err(error) => {
-                        self.artist_genres_error = Some(error.to_string());
-                        self.artist_genres.insert(id, Some(Vec::new()));
-                    }
                 }
             }
             ApiResponse::Artist { id, result } => {

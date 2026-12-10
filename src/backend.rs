@@ -363,10 +363,6 @@ pub enum ApiRequest {
     Artist {
         id: String,
     },
-    /// Only an artist's genres, for the statistics page.
-    ArtistGenres {
-        id: String,
-    },
     ArtistTopTracks {
         id: String,
         generation: u64,
@@ -641,10 +637,6 @@ pub enum ApiResponse {
     Artist {
         id: String,
         result: ApiResult<Artist>,
-    },
-    ArtistGenres {
-        id: String,
-        result: ApiResult<Vec<String>>,
     },
     ArtistTopTracks {
         id: String,
@@ -5404,7 +5396,6 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::RelatedArtists { .. } => Operation::RelatedArtists,
         ApiRequest::Recommendations { .. } => Operation::UnsupportedDevelopmentMode,
         ApiRequest::Artist { .. }
-        | ApiRequest::ArtistGenres { .. }
         | ApiRequest::ArtistAlbums { .. }
         | ApiRequest::Album { .. }
         | ApiRequest::AlbumTracks { .. }
@@ -6191,10 +6182,6 @@ async fn handle(
         },
         ApiRequest::Artist { id } => ApiResponse::Artist {
             result: routed!(artist(&id)),
-            id,
-        },
-        ApiRequest::ArtistGenres { id } => ApiResponse::ArtistGenres {
-            result: routed!(artist(&id)).map(|artist| artist.genres),
             id,
         },
         ApiRequest::ArtistTopTracks { id, generation } => ApiResponse::ArtistTopTracks {
