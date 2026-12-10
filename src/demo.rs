@@ -1340,6 +1340,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     }
                 }
             }
+            "album-discs" => {
+                // The sample album's twelve songs on two discs of six.
+                if let Some(page) = app.album_pages.get_mut("alb0") {
+                    for (index, track) in page.tracks.items.iter_mut().enumerate() {
+                        track.disc_number = Some(index as u32 / 6 + 1);
+                        track.track_number = Some(index as u32 % 6 + 1);
+                    }
+                    page.tracks.revision += 1;
+                }
+            }
             "presaved" => {
                 for page in app.album_pages.values_mut() {
                     if let Some(data) = &mut page.prerelease {
