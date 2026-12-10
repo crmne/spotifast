@@ -265,9 +265,33 @@ fn typed_answer(ui: &mut egui::Ui, app: &mut App, width: f32) {
     let locale = app.locale;
     let text_id = egui::Id::new("guess-text");
     let focus_id = egui::Id::new("guess-focused-round");
+    let select_id = egui::Id::new("guess-selected");
     let mut text = ui
         .data(|data| data.get_temp::<String>(text_id))
         .unwrap_or_default();
+    // The suggestion the arrow keys are on, if any; typing resets it.
+    let before = text.clone();
+    let mut selected = ui
+        .data(|data| data.get_temp::<Option<usize>>(select_id))
+        .flatten();
+    let count = if text.trim().is_empty() {
+        0
+    } else {
+        app.guess_suggestions.len()
+    };
+    if count > 0 {
+        let (down, up) = ui.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            )
+        });
+        if down {
+            selected = Some(selected.map_or(0, |index| (index + 1).min(count - 1)));
+        } else if up {
+            selected = selected.and_then(|index| index.checked_sub(1));
+        }
+    }
     let response = ui.add(
         egui::TextEdit::singleline(&mut text)
             .hint_text(gettext(locale, "The song's name").to_string())
@@ -279,14 +303,17 @@ fn typed_answer(ui: &mut egui::Ui, app: &mut App, width: f32) {
         response.request_focus();
         ui.data_mut(|data| data.insert_temp(focus_id, round));
     }
+    if text != before {
+        selected = None;
+    }
     app.guess_suggest(&text, ui.ctx());
     let entered = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     // Songs whose names match what is typed; one picked is the answer.
     let mut picked: Option<String> = None;
     if !text.trim().is_empty() {
-        for (title, artists) in app.guess_suggestions.clone() {
+        for (index, (title, artists)) in app.guess_suggestions.clone().into_iter().enumerate() {
             let (rect, hit) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
-            if hit.hovered() {
+            if hit.hovered() || selected == Some(index) {
                 ui.painter().rect_filled(rect, 8.0, palette.surface_hover);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -304,7 +331,7 @@ fn typed_answer(ui: &mut egui::Ui, app: &mut App, width: f32) {
                     theme::medium(14.0),
                     palette.secondary,
                 );
-            if hit.clicked() {
+            if hit.clicked() || (entered && selected == Some(index)) {
                 picked = Some(title);
             }
         }
@@ -328,6 +355,9 @@ fn typed_answer(ui: &mut egui::Ui, app: &mut App, width: f32) {
         app.actions
             .push(Action::GuessType(std::mem::take(&mut text)));
     }
-    ui.data_mut(|data| data.insert_temp(text_id, text));
+    ui.data_mut(|data| {
+        data.insert_temp(text_id, text);
+        data.insert_temp(select_id, selected);
+    });
     ui.add_space(8.0);
 }
