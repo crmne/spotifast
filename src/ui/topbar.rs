@@ -502,6 +502,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         });
                         let ui = menu;
                         super::widgets::menu_separator(ui, &palette);
+                        // The account's public profile, where its playlists, followers and the
+                        // artists it follows are; Spotify shows it on the web.
+                        if let Some(id) = app
+                            .user
+                            .as_ref()
+                            .map(|user| user.id.clone())
+                            .filter(|id| !id.is_empty())
+                            && super::widgets::menu_item(
+                                ui,
+                                &palette,
+                                Some(Icon::User),
+                                &gettext(locale, "Open profile"),
+                            )
+                        {
+                            app.actions.push(Action::OpenUrl(profile_url(&id)));
+                        }
                         if super::widgets::menu_item(
                             ui,
                             &palette,
@@ -674,9 +690,35 @@ fn capitalize(text: &str) -> String {
     }
 }
 
+/// The web address of a Spotify account's public profile.
+fn profile_url(user_id: &str) -> String {
+    let encoded: String = user_id
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("https://open.spotify.com/user/{encoded}")
+}
+
 #[cfg(test)]
 mod topbar_fit_tests {
     use super::*;
+
+    #[test]
+    fn a_profile_link_names_the_account_and_escapes_odd_ids() {
+        assert_eq!(
+            profile_url("doflerim"),
+            "https://open.spotify.com/user/doflerim"
+        );
+        assert_eq!(
+            profile_url("a b/c"),
+            "https://open.spotify.com/user/a%20b%2Fc"
+        );
+    }
 
     // What the badges measure on a bar showing "Playing on MacBook de Luis"
     // and "Update to 0.7.1", each including the spacing before it.

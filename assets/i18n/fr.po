@@ -2260,6 +2260,10 @@ msgid "Check for updates"
 msgstr "Rechercher des mises à jour"
 
 #: src/ui/settings.rs:2501 src/ui/dialogs.rs:153 src/ui/keys.rs:418
+#: src/ui/topbar.rs:513
+msgid "Open profile"
+msgstr "Ouvrir le profil"
+
 #: src/ui/topbar.rs:519
 msgid "Keyboard shortcuts"
 msgstr "Raccourcis clavier"

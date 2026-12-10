@@ -238,6 +238,12 @@ Paste a link to a song, album, artist, playlist or podcast into the search box
 and press `Enter` to open it. A link to a song opens its album with the song
 selected and in view. Spotifast does not start playing it.
 
+## Your profile
+
+**Open profile** in the avatar menu, under your name, opens your public
+Spotify profile in the browser: your public playlists, followers and the
+artists you follow. Spotifast has no profile page of its own.
+
 ## Search from a launcher
 
 **In development, not included in 0.8.0:** a Spotify search link opens Search

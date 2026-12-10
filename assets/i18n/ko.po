@@ -2194,6 +2194,10 @@ msgid "Check for updates"
 msgstr "업데이트 확인"
 
 #: src/ui/settings.rs:2501 src/ui/dialogs.rs:153 src/ui/keys.rs:418
+#: src/ui/topbar.rs:513
+msgid "Open profile"
+msgstr "프로필 열기"
+
 #: src/ui/topbar.rs:519
 msgid "Keyboard shortcuts"
 msgstr "키보드 단축키"
