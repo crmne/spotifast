@@ -148,12 +148,14 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
                 }
             })
             .collect();
+        let local_now = jiff::Zoned::now();
         bars(
             ui,
             app,
             &gettext(locale, "By hour of day"),
             &summary.hours,
             &hours,
+            Some(local_now.hour() as usize),
             |hour| format!("{hour}:00"),
         );
         // The chips again, so the period can be changed down here too.
@@ -181,6 +183,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             &gettext(locale, "Over time"),
             &bucket_values,
             &ticks,
+            bucket_values.len().checked_sub(1),
             |index| summary.activity[index].label.clone(),
         );
         let days = [
@@ -199,6 +202,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             &gettext(locale, "By day of week"),
             &summary.weekdays,
             &days,
+            Some(local_now.weekday().to_monday_zero_offset() as usize),
             |day| days[day].clone(),
         );
     }
@@ -229,6 +233,8 @@ fn bars(
     title: &str,
     values: &[u32],
     labels: &[String],
+    // The bar for now (this hour, today, this weekday), lit in the accent.
+    now: Option<usize>,
     name: impl Fn(usize) -> String,
 ) {
     let palette = app.palette;
@@ -253,10 +259,10 @@ fn bars(
             pos2(x + slot * 0.15, rect.top() + CHART_HEIGHT - height),
             pos2(x + slot * 0.85, rect.top() + CHART_HEIGHT),
         );
-        let color = if *value == max {
+        let color = if now == Some(index) {
             palette.accent
         } else if hovered == Some(index) {
-            palette.accent_hover
+            palette.outline
         } else {
             palette.surface_active
         };
