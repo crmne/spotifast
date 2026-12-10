@@ -263,6 +263,9 @@ fn bars(
             palette.accent
         } else if hovered == Some(index) {
             palette.outline
+        } else if *value == max && *value > 0 {
+            // The busiest, a little lighter than the rest.
+            palette.surface_active.lerp_to_gamma(palette.dim, 0.3)
         } else {
             palette.surface_active
         };
