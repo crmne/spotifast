@@ -279,7 +279,36 @@ fn typed_answer(ui: &mut egui::Ui, app: &mut App, width: f32) {
         response.request_focus();
         ui.data_mut(|data| data.insert_temp(focus_id, round));
     }
+    app.guess_suggest(&text, ui.ctx());
     let entered = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    // Songs whose names match what is typed; one picked is the answer.
+    let mut picked: Option<String> = None;
+    if !text.trim().is_empty() {
+        for (title, artists) in app.guess_suggestions.clone() {
+            let (rect, hit) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+            if hit.hovered() {
+                ui.painter().rect_filled(rect, 8.0, palette.surface_hover);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let line = if artists.is_empty() {
+                title.clone()
+            } else {
+                format!("{title} - {artists}")
+            };
+            ui.painter()
+                .with_clip_rect(rect.shrink2(vec2(10.0, 0.0)))
+                .text(
+                    pos2(rect.left() + 10.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    line,
+                    theme::medium(14.0),
+                    palette.secondary,
+                );
+            if hit.clicked() {
+                picked = Some(title);
+            }
+        }
+    }
     ui.add_space(10.0);
     let mut submit = entered;
     ui.horizontal(|ui| {
@@ -292,7 +321,10 @@ fn typed_answer(ui: &mut egui::Ui, app: &mut App, width: f32) {
             app.actions.push(Action::GuessGiveUp);
         }
     });
-    if submit && !text.trim().is_empty() {
+    if let Some(title) = picked {
+        text.clear();
+        app.actions.push(Action::GuessType(title));
+    } else if submit && !text.trim().is_empty() {
         app.actions
             .push(Action::GuessType(std::mem::take(&mut text)));
     }

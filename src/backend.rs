@@ -339,6 +339,12 @@ pub enum ApiRequest {
         query: String,
         serial: u64,
     },
+    /// Songs matching what is being typed, as (title, artists), for the
+    /// suggestions under a text box.
+    SuggestTracks {
+        query: String,
+        serial: u64,
+    },
     /// The next page of one kind of result (`kind` as the search request's
     /// `type` names it), for a search page filtered to that kind.
     SearchMore {
@@ -612,6 +618,11 @@ pub enum ApiResponse {
         query: String,
         serial: u64,
         result: ApiResult<Page<Playlist>>,
+    },
+    SuggestTracks {
+        query: String,
+        serial: u64,
+        result: ApiResult<Vec<(String, String)>>,
     },
     SearchMore {
         query: String,
@@ -5370,7 +5381,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         {
             Operation::PlaylistSearch
         }
-        ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
+        ApiRequest::PlaySearch { .. }
+        | ApiRequest::SearchMore { .. }
+        | ApiRequest::SuggestTracks { .. } => Operation::CatalogSearch,
         ApiRequest::Playlist { id, .. } => Operation::PlaylistMetadata(api.playlist_access(id)),
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
@@ -6147,6 +6160,27 @@ async fn handle(
             query,
             kind,
             offset,
+            serial,
+        },
+        ApiRequest::SuggestTracks { query, serial } => ApiResponse::SuggestTracks {
+            result: routed!(search(&query, &["track"])).map(|results| {
+                results
+                    .tracks
+                    .map(|page| page.items)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .take(6)
+                    .map(|track| {
+                        let artists: Vec<&str> = track
+                            .artists
+                            .iter()
+                            .map(|artist| artist.name.as_str())
+                            .collect();
+                        (track.name.clone(), artists.join(", "))
+                    })
+                    .collect()
+            }),
+            query,
             serial,
         },
         ApiRequest::SearchPlaylists { query, serial } => ApiResponse::SearchPlaylists {

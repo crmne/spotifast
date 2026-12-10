@@ -667,6 +667,13 @@ pub struct App {
     /// Set while all of Liked Songs is being loaded for a feature that needs
     /// every song, not only those scrolled to.
     liked_all_wanted: bool,
+    /// What is typed in the game and since when, to ask for suggestions only
+    /// once typing pauses.
+    guess_typing: (String, Instant),
+    guess_asked: String,
+    guess_suggest_serial: u64,
+    /// Songs matching what was typed in the game, as (title, artists).
+    pub guess_suggestions: Vec<(String, String)>,
     /// The context a fair shuffle is playing, until something else plays or
     /// shuffle is changed by hand.
     pub fair_context: Option<String>,
@@ -1517,6 +1524,10 @@ impl App {
             stats,
             guess: crate::guess::Game::default(),
             liked_all_wanted: false,
+            guess_typing: (String::new(), Instant::now()),
+            guess_asked: String::new(),
+            guess_suggest_serial: 0,
+            guess_suggestions: Vec::new(),
             fair_context: None,
             fair_shuffle_waiting: None,
             files: fastframe_file::Writer::new(),
@@ -10156,6 +10167,15 @@ impl App {
                     self.search.playlists_pending = split;
                 }
             }
+            ApiResponse::SuggestTracks {
+                query: _,
+                serial,
+                result,
+            } => {
+                if serial == self.guess_suggest_serial {
+                    self.guess_suggestions = result.unwrap_or_default();
+                }
+            }
             ApiResponse::PlaySearch {
                 query,
                 serial,
@@ -16282,6 +16302,38 @@ impl App {
         }
     }
 
+    /// Asks Spotify for songs matching what is typed in the game, once the
+    /// typing has paused, to show as suggestions.
+    pub fn guess_suggest(&mut self, text: &str, ctx: &egui::Context) {
+        const PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+        let text = text.trim();
+        if text.chars().count() < 2 {
+            self.guess_suggestions.clear();
+            self.guess_asked.clear();
+            return;
+        }
+        if self.guess_typing.0 != text {
+            self.guess_typing = (text.to_string(), Instant::now());
+        }
+        if self.guess_asked == text {
+            return;
+        }
+        let waited = self.guess_typing.1.elapsed();
+        if waited < PAUSE {
+            ctx.request_repaint_after(PAUSE - waited);
+            return;
+        }
+        if !self.network_reachable {
+            return;
+        }
+        self.guess_asked = text.to_string();
+        self.guess_suggest_serial = self.guess_suggest_serial.wrapping_add(1);
+        self.backend.api(ApiRequest::SuggestTracks {
+            query: text.to_string(),
+            serial: self.guess_suggest_serial,
+        });
+    }
+
     /// The loaded Liked Songs the game can ask about.
     pub(crate) fn guess_pool(&self) -> Vec<crate::guess::Candidate> {
         self.library
@@ -16324,6 +16376,8 @@ impl App {
         };
         self.guess.stopped = false;
         self.guess.started_at = Some(Instant::now());
+        self.guess_suggestions.clear();
+        self.guess_asked.clear();
         self.set_shuffle(false);
         let mut request = PlayRequest::tracks(vec![question.song.uri.clone()]).starting_at_index(0);
         request.position_ms = question.start_ms;
