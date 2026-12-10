@@ -5185,3 +5185,12 @@ msgstr ""
 
 msgid "I don't know"
 msgstr ""
+
+msgid "Genres show for artists played since their ids began to be kept; there are none yet."
+msgstr ""
+
+msgid "Loading genres…"
+msgstr ""
+
+msgid "Spotify gave no genres for your most played artists."
+msgstr ""

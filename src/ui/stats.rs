@@ -317,6 +317,36 @@ fn genres(ui: &mut egui::Ui, app: &mut App, artists: &[Ranked]) {
         }
     }
     if tally.is_empty() {
+        // Say why there is nothing, rather than leaving the section out.
+        if artists.is_empty() {
+            return;
+        }
+        let waiting = top
+            .iter()
+            .any(|artist| matches!(app.artist_genres.get(&artist.id), Some(None)));
+        let why = if top.is_empty() {
+            "Genres show for artists played since their ids began to be kept; there are none yet."
+        } else if waiting {
+            "Loading genres\u{2026}"
+        } else {
+            "Spotify gave no genres for your most played artists."
+        };
+        let palette = app.palette;
+        let locale = app.locale;
+        theme::text(
+            ui,
+            gettext(locale, "Genres").to_string(),
+            theme::bold(20.0),
+            palette.text,
+        );
+        ui.add_space(4.0);
+        theme::text(
+            ui,
+            gettext(locale, why).to_string(),
+            theme::regular(13.0),
+            palette.dim,
+        );
+        ui.add_space(22.0);
         return;
     }
     let mut list: Vec<(&str, usize)> = tally.into_iter().collect();

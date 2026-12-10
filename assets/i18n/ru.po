@@ -5194,3 +5194,12 @@ msgstr "Проверить"
 
 msgid "I don't know"
 msgstr "Не знаю"
+
+msgid "Genres show for artists played since their ids began to be kept; there are none yet."
+msgstr "Жанры показываются для исполнителей, сыгранных после того, как стали сохраняться их id; таких пока нет."
+
+msgid "Loading genres…"
+msgstr "Загружаю жанры…"
+
+msgid "Spotify gave no genres for your most played artists."
+msgstr "Spotify не вернул жанров для ваших самых прослушиваемых исполнителей."
