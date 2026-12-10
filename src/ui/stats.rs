@@ -324,10 +324,13 @@ fn genres(ui: &mut egui::Ui, app: &mut App, artists: &[Ranked]) {
         let waiting = top
             .iter()
             .any(|artist| matches!(app.artist_genres.get(&artist.id), Some(None)));
+        let failed = app.artist_genres_error.clone();
         let why = if top.is_empty() {
             "Genres show for artists played since their ids began to be kept; there are none yet."
         } else if waiting {
             "Loading genres\u{2026}"
+        } else if failed.is_some() {
+            "Couldn't ask Spotify for genres: {error}"
         } else {
             "Spotify gave no genres for your most played artists."
         };
@@ -342,7 +345,7 @@ fn genres(ui: &mut egui::Ui, app: &mut App, artists: &[Ranked]) {
         ui.add_space(4.0);
         theme::text(
             ui,
-            gettext(locale, why).to_string(),
+            gettext(locale, why).replace("{error}", failed.as_deref().unwrap_or_default()),
             theme::regular(13.0),
             palette.dim,
         );

@@ -701,6 +701,8 @@ pub struct App {
     /// Genres of the artists the statistics page ranks, by artist id. `None`
     /// while asked for; an artist Spotify gives none for stays empty.
     pub artist_genres: HashMap<String, Option<Vec<String>>>,
+    /// Why the last genre request failed, to show on the statistics page.
+    pub artist_genres_error: Option<String>,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
     pub show_pages: HashMap<String, ShowPage>,
@@ -1547,6 +1549,7 @@ impl App {
             album_pages: HashMap::new(),
             artist_pages: HashMap::new(),
             artist_genres: HashMap::new(),
+            artist_genres_error: None,
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
             radio_pages: HashMap::new(),
@@ -4129,6 +4132,7 @@ impl App {
         self.prerelease_request = None;
         self.artist_pages.clear();
         self.artist_genres.clear();
+        self.artist_genres_error = None;
         self.artist_prereleases.clear();
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
@@ -10287,8 +10291,15 @@ impl App {
                 }
             }
             ApiResponse::ArtistGenres { id, result } => {
-                self.artist_genres
-                    .insert(id, Some(result.unwrap_or_default()));
+                match result {
+                    Ok(genres) => {
+                        self.artist_genres.insert(id, Some(genres));
+                    }
+                    Err(error) => {
+                        self.artist_genres_error = Some(error.to_string());
+                        self.artist_genres.insert(id, Some(Vec::new()));
+                    }
+                }
             }
             ApiResponse::Artist { id, result } => {
                 if let Ok(artist) = &result {

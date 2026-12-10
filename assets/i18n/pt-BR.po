@@ -5178,3 +5178,6 @@ msgstr ""
 
 msgid "Spotify gave no genres for your most played artists."
 msgstr ""
+
+msgid "Couldn't ask Spotify for genres: {error}"
+msgstr ""

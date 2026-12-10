@@ -5203,3 +5203,6 @@ msgstr "Загружаю жанры…"
 
 msgid "Spotify gave no genres for your most played artists."
 msgstr "Spotify не вернул жанров для ваших самых прослушиваемых исполнителей."
+
+msgid "Couldn't ask Spotify for genres: {error}"
+msgstr "Не удалось запросить жанры у Spotify: {error}"
