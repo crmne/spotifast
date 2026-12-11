@@ -1,0 +1,36 @@
+name: Linux build
+description: Build the release binary for a Linux target and pack it as dist/<name>.tar.gz
+inputs:
+  target:
+    description: Rust target triple
+    required: true
+  name:
+    description: Archive and top-level directory name
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: GUI build dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
+          libwayland-dev libgl1-mesa-dev cmake libclang-dev
+    # No compiler cache: published binaries never build from outputs
+    # restored from an Actions cache.
+    - name: Build
+      shell: bash
+      run: cargo build --release --target "${{ inputs.target }}"
+    - name: Package
+      shell: bash
+      run: |
+        name="${{ inputs.name }}"
+        mkdir -p "dist/$name"
+        cp "target/${{ inputs.target }}/release/spotifast" "dist/$name/"
+        cp README.md LICENSE "dist/$name/"
+        cp packaging/spotifast-portable.txt "dist/$name/"
+        # Desktop integration for package builds and hand-installs.
+        cp --parents packaging/applications/spotifast.desktop packaging/icons/spotifast.svg "dist/$name/"
+        cp --parents contrib/omarchy/spotifast.json.tpl contrib/omarchy/spotifast-theme "dist/$name/"
+        cd dist
+        tar czf "$name.tar.gz" "$name"
