@@ -9579,17 +9579,23 @@ impl App {
                         });
                         self.saved.insert(playlist.uri.clone(), true);
                         self.store_library_cache();
+                        self.open(Page::Playlist(playlist.id.clone()));
                         if let Some(Dialog::CreatePlaylist { add_uris, .. }) = self.dialog.take()
                             && !add_uris.is_empty()
                         {
+                            // The page has no rows for these songs, so it
+                            // reads them once Spotify confirms the write.
+                            if let Some(page) = self.playlist_pages.get_mut(&playlist.id) {
+                                page.refresh_after_write = true;
+                            }
+                            self.prepare_playlist_mutation(&playlist.id);
                             self.backend.api(ApiRequest::AddToPlaylist {
-                                playlist_id: playlist.id.clone(),
-                                playlist_name: playlist.name.clone(),
+                                playlist_id: playlist.id,
+                                playlist_name: playlist.name,
                                 uris: add_uris,
                                 position: None,
                             });
                         }
-                        self.open(Page::Playlist(playlist.id));
                     }
                     Err(error) => {
                         self.toast_error(
@@ -33324,6 +33330,106 @@ mod tests {
                 ..
             }) if playlist_id == "mix"
         ));
+    }
+
+    /// A playlist created with songs (a saved radio) opens at once; the
+    /// write that adds the songs can finish before the page's first reads
+    /// come back, and the page must still end up showing the songs.
+    #[test]
+    fn a_new_playlist_shows_the_songs_it_was_created_with() {
+        for items_first in [false, true] {
+            let mut app = headless_app();
+            app.backend.set_offline(true);
+            app.auth = AuthStatus::Connected {
+                username: "alice".into(),
+            };
+            app.network_reachable = true;
+            let ctx = egui::Context::default();
+            app.apply(
+                Action::CreatePlaylist {
+                    name: "Song Radio".into(),
+                    public: false,
+                    add_uris: vec!["spotify:track:one".into(), "spotify:track:two".into()],
+                },
+                &ctx,
+            );
+            app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {
+                id: "radio".into(),
+                uri: "spotify:playlist:radio".into(),
+                name: "Song Radio".into(),
+                snapshot_id: Some("empty".into()),
+                ..Playlist::default()
+            })));
+            app.apply_actions(&ctx);
+            app.backend.take_playlist_item_requests();
+            let generation = app.playlist_pages["radio"].generation;
+            let empty_rows = ApiResponse::PlaylistItems {
+                id: "radio".into(),
+                offset: 0,
+                generation,
+                result: Ok(crate::api::models::Page {
+                    items: Vec::new(),
+                    total: 0,
+                    limit: 50,
+                    offset: 0,
+                    next: None,
+                }),
+            };
+            let written = ApiResponse::PlaylistItemsChanged {
+                id: "radio".into(),
+                message: String::new(),
+                result: Ok(Some("filled".into())),
+            };
+            if items_first {
+                app.handle_api(empty_rows);
+                app.handle_api(written);
+            } else {
+                app.handle_api(written);
+                app.handle_api(empty_rows);
+            }
+            let generation = app.playlist_pages["radio"].generation;
+            app.handle_api(ApiResponse::Playlist {
+                id: "radio".into(),
+                generation,
+                result: Ok(Playlist {
+                    id: "radio".into(),
+                    snapshot_id: Some("filled".into()),
+                    items_count: Some(TrackCount { total: 2 }),
+                    ..Default::default()
+                }),
+            });
+            let generation = app.playlist_pages["radio"].generation;
+            assert_eq!(
+                app.backend.take_playlist_item_requests(),
+                [("radio".into(), 0, generation)],
+                "the confirmed write asks for the songs"
+            );
+            app.handle_api(ApiResponse::PlaylistItems {
+                id: "radio".into(),
+                offset: 0,
+                generation,
+                result: Ok(crate::api::models::Page {
+                    items: vec![
+                        cached_playlist_row("spotify:track:one"),
+                        cached_playlist_row("spotify:track:two"),
+                    ],
+                    total: 2,
+                    limit: 50,
+                    offset: 0,
+                    next: None,
+                }),
+            });
+            let rows = &app.playlist_pages["radio"].items;
+            assert!(!rows.loading);
+            assert_eq!(
+                rows.items
+                    .iter()
+                    .map(|row| row.playable().unwrap().uri())
+                    .collect::<Vec<_>>(),
+                ["spotify:track:one", "spotify:track:two"]
+            );
+            app.backend.shutdown();
+        }
     }
 
     /// Signing out drops the duplicate questions, the open one and those
