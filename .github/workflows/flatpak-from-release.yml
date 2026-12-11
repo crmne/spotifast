@@ -13,13 +13,23 @@ permissions:
 
 jobs:
   flatpak:
-    runs-on: ubuntu-latest
+    name: flatpak (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-26.04-arm
+            arch: aarch64
     timeout-minutes: 15
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
     env:
       RELEASE_TAG: ${{ inputs.version }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-gnu
     steps:
       - name: Validate release tag
         shell: bash
@@ -32,7 +42,7 @@ jobs:
       - name: Verify and unpack the published Linux build
         shell: bash
         run: |
-          name="spotifast-${RELEASE_TAG}-x86_64-unknown-linux-gnu"
+          name="spotifast-${RELEASE_TAG}-${TARGET}"
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
           mkdir dist
           cd dist
@@ -50,11 +60,12 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/rocks.spotifast.Spotifast.bundle.yml
-          bundle: spotifast-${{ inputs.version }}-x86_64.flatpak
+          bundle: spotifast-${{ inputs.version }}-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
           cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7
         with:
-          name: flatpak-${{ inputs.version }}
-          path: '*.flatpak'
+          name: flatpak-${{ inputs.version }}-${{ matrix.arch }}
+          path: "*.flatpak"
           if-no-files-found: error

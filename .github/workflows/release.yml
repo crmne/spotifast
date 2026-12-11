@@ -335,31 +335,43 @@ jobs:
   # sandbox packaging/flatpak describes, so nothing compiles twice. Flathub
   # builds from source on its own machines, from the manifest beside it.
   flatpak:
-    name: Flatpak bundle
+    name: Flatpak bundle (${{ matrix.arch }})
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          # A native arm64 runner, so the bundle needs no emulation.
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-gnu
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: x86_64-unknown-linux-gnu
+          name: ${{ env.TARGET }}
           path: dist
       - name: Unpack the Linux build
         run: |
-          tar xzf dist/spotifast-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz -C packaging/flatpak "spotifast-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
-          mv packaging/flatpak/spotifast-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu packaging/flatpak/built
+          tar xzf "dist/spotifast-${GITHUB_REF_NAME}-${TARGET}.tar.gz" -C packaging/flatpak "spotifast-${GITHUB_REF_NAME}-${TARGET}"
+          mv "packaging/flatpak/spotifast-${GITHUB_REF_NAME}-${TARGET}" packaging/flatpak/built
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/rocks.spotifast.Spotifast.bundle.yml
-          bundle: spotifast-${{ github.ref_name }}-x86_64.flatpak
+          bundle: spotifast-${{ github.ref_name }}-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
           cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7
         with:
-          name: flatpak
+          name: flatpak-${{ matrix.arch }}
           path: "*.flatpak"
           if-no-files-found: error
 
