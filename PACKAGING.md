@@ -131,10 +131,11 @@ inputs and dependencies; adding a format does not port the application.
 See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.16.1)
 for commands and supported formats.
 
-The manual **Flatpak from release** workflow can rebuild a missing Flatpak from
-an existing tag. It verifies the published Linux archive against `checksums.txt`
-and uses that tag's version and description with the current Flatpak app ID,
-`rocks.spotifast.Spotifast`, without compiling or replacing binaries.
+The manual **Flatpak** workflow compiles the current commit, or, given a tag,
+rebuilds a missing Flatpak for it. For a tag it verifies the published Linux
+archive against `checksums.txt` and uses that tag's version and description
+with the current Flatpak app ID, `rocks.spotifast.Spotifast`, without
+compiling or replacing binaries.
 It uploads a workflow artifact only. After checking the bundle, attach it to the
 existing release and add its hash to `checksums.txt`, preserving every existing
 asset and checksum. Release tags stay immutable.

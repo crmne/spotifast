@@ -60,12 +60,6 @@ jobs:
       # The repository pins its toolchain; add the cross-target's standard
       # library to the toolchain the pin actually resolves to.
       - run: rustup target add ${{ matrix.target }}
-      - name: GUI build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
-            libwayland-dev libgl1-mesa-dev cmake libclang-dev
       # libprojectM reads OpenGL through GLEW on Windows; projectm-sys builds
       # against vcpkg's static-CRT triplet, matching .cargo/config.toml.
       - name: GLEW for libprojectM
@@ -82,9 +76,17 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc-arch }}
-      # No compiler cache: published binaries never build from outputs
-      # restored from an Actions cache.
-      - run: cargo build --release --target ${{ matrix.target }} ${{ matrix.features }}
+      # Linux builds and packs in the shared action; no compiler cache:
+      # published binaries never build from outputs restored from one.
+      - name: Linux build
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-build
+        with:
+          target: ${{ matrix.target }}
+          name: spotifast-${{ github.ref_name }}-${{ matrix.target }}
+      - name: Windows build
+        if: runner.os == 'Windows'
+        run: cargo build --release --target ${{ matrix.target }} ${{ matrix.features }}
 
       # The zip and installer must run on a clean Windows machine without a
       # separately installed Visual C++ redistributable.
@@ -120,21 +122,6 @@ jobs:
           name: ${{ matrix.target }}
           path: target/${{ matrix.target }}/release/spotifast.exe
           if-no-files-found: error
-
-      - name: Package
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          name="spotifast-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/spotifast" "dist/$name/"
-          cp README.md LICENSE "dist/$name/"
-          cp packaging/spotifast-portable.txt "dist/$name/"
-          # Desktop integration for package builds and hand-installs.
-          cp --parents packaging/applications/spotifast.desktop packaging/icons/spotifast.svg "dist/$name/"
-          cp --parents contrib/omarchy/spotifast.json.tpl contrib/omarchy/spotifast-theme "dist/$name/"
-          cd dist
-          tar czf "$name.tar.gz" "$name"
 
       # The AppImage, from the archive just built and before the release is
       # published: checksums.txt lists it with its .zsync file and the
@@ -335,46 +322,12 @@ jobs:
   # sandbox packaging/flatpak describes, so nothing compiles twice. Flathub
   # builds from source on its own machines, from the manifest beside it.
   flatpak:
-    name: Flatpak bundle (${{ matrix.arch }})
+    name: Flatpak bundle
     needs: build
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            arch: x86_64
-          # A native arm64 runner, so the bundle needs no emulation.
-          - os: ubuntu-26.04-arm
-            arch: aarch64
-    timeout-minutes: 15
-    env:
-      TARGET: ${{ matrix.arch }}-unknown-linux-gnu
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ env.TARGET }}
-          path: dist
-      - name: Unpack the Linux build
-        run: |
-          tar xzf "dist/spotifast-${GITHUB_REF_NAME}-${TARGET}.tar.gz" -C packaging/flatpak "spotifast-${GITHUB_REF_NAME}-${TARGET}"
-          mv "packaging/flatpak/spotifast-${GITHUB_REF_NAME}-${TARGET}" packaging/flatpak/built
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          manifest-path: packaging/flatpak/rocks.spotifast.Spotifast.bundle.yml
-          bundle: spotifast-${{ github.ref_name }}-${{ matrix.arch }}.flatpak
-          arch: ${{ matrix.arch }}
-          cache: false
-          upload-artifact: false
-      - uses: actions/upload-artifact@v7
-        with:
-          name: flatpak-${{ matrix.arch }}
-          path: "*.flatpak"
-          if-no-files-found: error
+    uses: ./.github/workflows/flatpak.yml
+    with:
+      version: ${{ github.ref_name }}
+      artifacts: true
 
   publish:
     name: GitHub release
