@@ -9,7 +9,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <memory>
+#include <signal.h>
 #include <thread>
 #include <vector>
 namespace {
@@ -90,11 +93,14 @@ struct API_AVAILABLE(macos(14.2)) Route {
     std::atomic<OSStatus> error{noErr};
     bool muted = false;
     Route(void *ctx, Control ctl) : context(ctx), control(ctl) {}
-    ~Route() {
+    void stopStreams() {
         audible.store(false);
-        if (queue) { AudioQueueStop(queue, true); AudioQueueDispose(queue, true); }
-        if (io) { AudioDeviceStop(device, io); AudioDeviceDestroyIOProcID(device, io); }
-        if (device) AudioHardwareDestroyAggregateDevice(device);
+        if (queue) { AudioQueueStop(queue, true); AudioQueueDispose(queue, true); queue = nullptr; }
+        if (io) { AudioDeviceStop(device, io); AudioDeviceDestroyIOProcID(device, io); io = nullptr; }
+        if (device) { AudioHardwareDestroyAggregateDevice(device); device = 0; }
+    }
+    ~Route() {
+        stopStreams();
         if (tap) AudioHardwareDestroyProcessTap(tap);
     }
     static OSStatus capture(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *buffers,
@@ -136,7 +142,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
         OSStatus result = AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
         if (result) self.error.store(result);
     }
-    bool open(pid_t pid) {
+    bool open(pid_t pid, bool startMuted = false) {
         AudioObjectID process = 0; UInt32 size = sizeof process;
         auto address = property(kAudioHardwarePropertyTranslatePIDToProcessObject);
         if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof pid, &pid, &size, &process) || !process)
@@ -149,8 +155,11 @@ struct API_AVAILABLE(macos(14.2)) Route {
             : [[CATapDescription alloc] initWithProcesses:@[@(process)] andDeviceUID:uid withStream:channels.stream];
         description.name = @"Spotifast Soloist";
         description.privateTap = YES;
-        // Waiting for permission must not silence ordinary playback.
-        description.muteBehavior = CATapUnmuted;
+        // Waiting for permission must not silence ordinary playback; when
+        // reopening an already-muted route (e.g. Bluetooth A2DP<->HFP switch),
+        // start muted immediately to avoid any unattenuated volume spike.
+        description.muteBehavior = startMuted ? CATapMutedWhenTapped : CATapUnmuted;
+        muted = startMuted;
         check(AudioHardwareCreateProcessTap(description, &tap));
         tapFormat = get<AudioStreamBasicDescription>(tap, kAudioTapPropertyFormat);
         if (tapFormat.mFormatID != kAudioFormatLinearPCM || !(tapFormat.mFormatFlags & kAudioFormatFlagIsFloat)
@@ -201,7 +210,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
             }
             auto now = std::chrono::steady_clock::now();
             if (now >= nextCheck) {
-                nextCheck = now + std::chrono::milliseconds(500);
+                nextCheck = now + std::chrono::milliseconds(250);
                 auto current = get<AudioStreamBasicDescription>(tap, kAudioTapPropertyFormat);
                 if (output != get<AudioObjectID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice)
                     || current.mSampleRate != tapFormat.mSampleRate || current.mFormatFlags != tapFormat.mFormatFlags
@@ -226,21 +235,56 @@ struct API_AVAILABLE(macos(14.2)) Route {
 };
 int run(uint32_t pid, void *context, Control control, Process process, Event event) API_AVAILABLE(macos(14.2));
 int run(uint32_t pid, void *context, Control control, Process process, Event event) {
-    Route route(context, control);
-    try {
-        while (!(control(context) & 1) && !route.open(static_cast<pid_t>(pid)))
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (!(control(context) & 1)) route.run(process, event);
-        return 0;
-    } catch (OSStatus error) {
-        route.audible.store(false);
-        if (route.muted) {
-            // Keep the dry source muted until the backend stops its child.
-            event(context, 3);
-            while (!(control(context) & 1)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::unique_ptr<Route> active;
+    bool wasMuted = false;
+    OSStatus lastError = noErr;
+    int consecutiveErrors = 0;
+    constexpr int maxConsecutiveErrors = 40; // ~6 seconds across transient Bluetooth profile switches
+
+    while (!(control(context) & 1)) {
+        if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) return 0;
+        try {
+            auto next = std::make_unique<Route>(context, control);
+            bool opened = false;
+            while (!(control(context) & 1)) {
+                if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) return 0;
+                if (next->open(static_cast<pid_t>(pid), wasMuted)) { opened = true; break; }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            if (!opened || (control(context) & 1)) return 0;
+            // Swap in the new route before destroying the old tap so a muted
+            // source never unmutes at unity volume between routes.
+            active = std::move(next);
+            if (wasMuted) event(context, 2);
+            const auto startedAt = std::chrono::steady_clock::now();
+            try {
+                active->run(process, event);
+                return 0;
+            } catch (OSStatus runError) {
+                if (std::chrono::steady_clock::now() - startedAt >= std::chrono::seconds(2))
+                    consecutiveErrors = 0;
+                throw runError;
+            }
+        } catch (OSStatus error) {
+            lastError = error;
+            if (active) {
+                wasMuted = wasMuted || active->muted;
+                // Stop audio I/O immediately while keeping any muted tap alive
+                // until the replacement route opens.
+                active->stopStreams();
+            }
+            if (control(context) & 1) return 0;
+            if (++consecutiveErrors >= maxConsecutiveErrors) {
+                if (wasMuted) {
+                    event(context, 3);
+                    while (!(control(context) & 1)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+                return static_cast<int>(lastError);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
         }
-        return static_cast<int>(error);
     }
+    return 0;
 }
 }
 extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control control, Process process, Event event) {
