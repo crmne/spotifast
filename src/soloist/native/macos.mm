@@ -233,35 +233,36 @@ struct API_AVAILABLE(macos(14.2)) Route {
         }
     }
 };
-int run(uint32_t pid, void *context, Control control, Process process, Event event) API_AVAILABLE(macos(14.2));
-int run(uint32_t pid, void *context, Control control, Process process, Event event) {
-    std::unique_ptr<Route> active;
+template<class RouteT, class MakeRoute, class NowFn, class SleepFn, class AliveFn>
+int runRouteLoop(uint32_t pid, void *context, Control control, Process process, Event event,
+                 MakeRoute &&makeRoute, NowFn &&now, SleepFn &&sleepMs, AliveFn &&isAlive,
+                 int maxConsecutiveErrors = 40) {
+    std::unique_ptr<RouteT> active;
     bool wasMuted = false;
     OSStatus lastError = noErr;
     int consecutiveErrors = 0;
-    constexpr int maxConsecutiveErrors = 40; // ~6 seconds across transient Bluetooth profile switches
 
     while (!(control(context) & 1)) {
-        if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) return 0;
+        if (!isAlive(static_cast<pid_t>(pid))) return 0;
         try {
-            auto next = std::make_unique<Route>(context, control);
+            auto next = makeRoute();
             bool opened = false;
             while (!(control(context) & 1)) {
-                if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) return 0;
+                if (!isAlive(static_cast<pid_t>(pid))) return 0;
                 if (next->open(static_cast<pid_t>(pid), wasMuted)) { opened = true; break; }
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                sleepMs(100);
             }
             if (!opened || (control(context) & 1)) return 0;
             // Swap in the new route before destroying the old tap so a muted
             // source never unmutes at unity volume between routes.
             active = std::move(next);
             if (wasMuted) event(context, 2);
-            const auto startedAt = std::chrono::steady_clock::now();
+            const auto startedAt = now();
             try {
                 active->run(process, event);
                 return 0;
             } catch (OSStatus runError) {
-                if (std::chrono::steady_clock::now() - startedAt >= std::chrono::seconds(2))
+                if (now() - startedAt >= std::chrono::seconds(2))
                     consecutiveErrors = 0;
                 throw runError;
             }
@@ -277,14 +278,23 @@ int run(uint32_t pid, void *context, Control control, Process process, Event eve
             if (++consecutiveErrors >= maxConsecutiveErrors) {
                 if (wasMuted) {
                     event(context, 3);
-                    while (!(control(context) & 1)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    while (!(control(context) & 1)) sleepMs(20);
                 }
                 return static_cast<int>(lastError);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            sleepMs(150);
         }
     }
     return 0;
+}
+int run(uint32_t pid, void *context, Control control, Process process, Event event) API_AVAILABLE(macos(14.2));
+int run(uint32_t pid, void *context, Control control, Process process, Event event) {
+    return runRouteLoop<Route>(
+        pid, context, control, process, event,
+        [&]() { return std::make_unique<Route>(context, control); },
+        []() { return std::chrono::steady_clock::now(); },
+        [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
+        [](pid_t p) { return kill(p, 0) == 0 || errno != ESRCH; });
 }
 }
 extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control control, Process process, Event event) {
@@ -292,4 +302,149 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
         if (@available(macOS 14.2, *)) return run(pid, context, control, process, event);
         return static_cast<int>(kAudioHardwareUnsupportedOperationError);
     }
+}
+
+extern "C" __attribute__((visibility("hidden"))) int spotifast_soloist_macos_test_route_loop() {
+    struct Harness {
+        bool stop = false;
+        bool alive = true;
+        int opens = 0;
+        int liveMutedTaps = 0;
+        int stopStreamsCalls = 0;
+        int resetEvents = 0;
+        int failEvents = 0;
+        bool sawOverlapOnReopen = false;
+        std::vector<bool> openMutedArgs;
+        std::chrono::steady_clock::time_point clock{};
+        std::vector<int> openPlan; // 0 = ok, >0 = throw OSStatus, -1 = return false
+        std::vector<int> runPlan;  // 0 = return cleanly, >0 = throw OSStatus (and advance clock by runAdvanceMs)
+        int runAdvanceMs = 0;
+    };
+    struct FakeRoute {
+        Harness *h;
+        bool muted = false;
+        bool hasTap = false;
+        bool streamsStopped = false;
+        explicit FakeRoute(Harness *harness) : h(harness) {}
+        void stopStreams() {
+            if (!streamsStopped) {
+                streamsStopped = true;
+                h->stopStreamsCalls++;
+            }
+        }
+        ~FakeRoute() {
+            stopStreams();
+            if (hasTap && muted) h->liveMutedTaps--;
+        }
+        bool open(pid_t, bool startMuted) {
+            const int idx = h->opens++;
+            h->openMutedArgs.push_back(startMuted);
+            const int action = idx < static_cast<int>(h->openPlan.size()) ? h->openPlan[idx] : 0;
+            if (action < 0) return false;
+            if (action > 0) throw static_cast<OSStatus>(action);
+            if (startMuted && h->liveMutedTaps > 0) h->sawOverlapOnReopen = true;
+            muted = startMuted;
+            hasTap = true;
+            if (muted) h->liveMutedTaps++;
+            return true;
+        }
+        void run(Process, Event) {
+            if (!muted) {
+                muted = true;
+                h->liveMutedTaps++;
+            }
+            const int runIdx = static_cast<int>(h->runPlan.size()) > 0 ? 0 : -1;
+            int action = 0;
+            if (runIdx == 0) {
+                action = h->runPlan.front();
+                h->runPlan.erase(h->runPlan.begin());
+            }
+            if (h->runAdvanceMs > 0) h->clock += std::chrono::milliseconds(h->runAdvanceMs);
+            if (action > 0) throw static_cast<OSStatus>(action);
+            h->stop = true;
+        }
+    };
+    auto ctl = [](void *ctx) -> uint32_t {
+        auto *h = static_cast<Harness *>(ctx);
+        return (h->stop ? 1u : 0u) | 2u;
+    };
+    auto proc = [](void *, float *, size_t, uint32_t) {};
+    auto ev = [](void *ctx, uint32_t code) {
+        auto *h = static_cast<Harness *>(ctx);
+        if (code == 2) h->resetEvents++;
+        if (code == 3) {
+            h->failEvents++;
+            h->stop = true;
+        }
+    };
+    auto runCase = [&](Harness &h, int maxErr = 4) {
+        return runRouteLoop<FakeRoute>(
+            1234, &h, ctl, proc, ev,
+            [&]() { return std::make_unique<FakeRoute>(&h); },
+            [&]() { return h.clock; },
+            [&](int ms) { h.clock += std::chrono::milliseconds(ms); },
+            [&](pid_t) { return h.alive; },
+            maxErr);
+    };
+
+    // 1. Bluetooth A2DP->HFP->A2DP switches reopen muted-to-muted with DSP reset and zero AudioLost.
+    {
+        Harness h;
+        h.openPlan = {0, static_cast<int>(kAudioHardwareBadDeviceError), 0, 0};
+        h.runPlan = {
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            0,
+        };
+        if (runCase(h, 4) != 0) return 1;
+        if (h.failEvents != 0) return 2;
+        if (h.resetEvents != 2) return 3;
+        if (!h.sawOverlapOnReopen) return 4;
+        if (h.openMutedArgs.size() != 4 || h.openMutedArgs[0] || !h.openMutedArgs[1] || !h.openMutedArgs[2] || !h.openMutedArgs[3])
+            return 5;
+        if (h.liveMutedTaps != 0) return 6;
+    }
+
+    // 2. Routes running >= 2s reset consecutiveErrors so long sessions survive unlimited switches.
+    {
+        Harness h;
+        h.runAdvanceMs = 2500;
+        h.runPlan = {
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            0,
+        };
+        if (runCase(h, 2) != 0) return 7;
+        if (h.failEvents != 0) return 8;
+        if (h.resetEvents != 5) return 9;
+    }
+
+    // 3. Persistent errors past maxConsecutiveErrors emit event(3) and return the OSStatus.
+    {
+        Harness h;
+        h.openPlan = {
+            0,
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+            static_cast<int>(kAudioHardwareBadDeviceError),
+        };
+        h.runPlan = {static_cast<int>(kAudioHardwareBadDeviceError)};
+        const int status = runCase(h, 3);
+        if (status != static_cast<int>(kAudioHardwareBadDeviceError)) return 10;
+        if (h.failEvents != 1) return 11;
+        if (h.liveMutedTaps != 0) return 12;
+    }
+
+    // 4. Child exit terminates cleanly without emitting AudioLost.
+    {
+        Harness h;
+        h.alive = false;
+        if (runCase(h, 3) != 0) return 13;
+        if (h.failEvents != 0 || h.opens != 0) return 14;
+    }
+
+    return 0;
 }
