@@ -143,6 +143,18 @@ jobs:
           arch: ${{ matrix.arch }}
           cache: false
           upload-artifact: false
+      # Install the bundle and run it on this architecture: the sandbox must
+      # start and the binary must report the version being packaged.
+      - name: Run the installed Flatpak
+        shell: bash
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive "$BUNDLE"
+          expected="${RELEASE_TAG#v}"
+          : "${expected:=$(sed -nE '0,/^version[[:space:]]*=/s/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml)}"
+          reported="$(flatpak run rocks.spotifast.Spotifast --version)"
+          echo "reported: $reported, expected: spotifast $expected"
+          test "$reported" = "spotifast $expected"
       - uses: actions/upload-artifact@v7
         with:
           # The bundle is already compressed: upload the file as it is. Its
