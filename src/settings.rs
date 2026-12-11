@@ -549,7 +549,7 @@ impl Default for Settings {
             mac_notch_widget: false,
             mac_show_in_dock: true,
             check_for_updates: true,
-            update_automatically: true,
+            update_automatically: false,
             newest_run: None,
             pinned_contexts: Vec::new(),
             liked_songs_pinned: true,
