@@ -335,6 +335,15 @@ pub fn actions_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         if let Some(uri) = &actions.play_uri {
+            if uri.ends_with(":collection") {
+                // Temporary: to see what the player reports for Liked Songs.
+                theme::text(
+                    ui,
+                    app.context_debug_line(),
+                    theme::regular(11.0),
+                    palette.dim,
+                );
+            }
             let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str())
                 || (uri.ends_with(":collection") && app.liked_playing_without_context());
             let now_playing_here = context_here && app.believed_playing();

@@ -2270,6 +2270,25 @@ impl App {
         }
     }
 
+    /// What the player says about where it plays from, for a line shown while
+    /// finding out why a page does not show its list as playing.
+    pub fn context_debug_line(&self) -> String {
+        let reported = self
+            .remote
+            .as_ref()
+            .map(|snapshot| match &snapshot.state.context {
+                Some(context) => context.uri.clone(),
+                None => "none".to_string(),
+            })
+            .unwrap_or_else(|| "no poll".to_string());
+        format!(
+            "context: {reported} | shown: {:?} | playing: {} | local: {}",
+            self.playing_context_uri(),
+            self.believed_playing(),
+            self.local.is_active(),
+        )
+    }
+
     /// Whether the song that plays is one of the loaded Liked Songs while the
     /// player reports no context at all. Spotify names no context for Liked
     /// Songs started on some devices, so the page of the list cannot tell it
