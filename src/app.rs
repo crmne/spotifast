@@ -9364,12 +9364,20 @@ impl App {
                         // Spotify's metadata lags a write by a moment: ask
                         // again shortly rather than at once.
                         page.snapshot_recheck_at = Some(Instant::now() + PLAYLIST_SNAPSHOT_RECHECK);
-                    } else {
+                        return;
+                    }
+                    if page.items.loaded_once {
                         // Still lagging: keep the rows the write shows.
                         page.refresh_after_write = false;
                         page.items.loading = false;
+                        return;
                     }
-                    return;
+                    // A page with no rows yet, such as a playlist just created
+                    // with its songs, has nothing to keep: stop waiting and
+                    // show what Spotify reports.
+                    page.optimistic_snapshot = None;
+                    page.snapshot_rechecks = 0;
+                    page.snapshot_recheck_at = None;
                 }
                 if let Ok(playlist) = &mut result {
                     // A header read over the streaming session lacks what
@@ -33332,36 +33340,43 @@ mod tests {
         ));
     }
 
+    /// Creates the playlist "radio" with two songs, as Save as playlist on a
+    /// radio does, and opens it.
+    fn app_creating_a_playlist_with_songs() -> App {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.network_reachable = true;
+        let ctx = egui::Context::default();
+        app.apply(
+            Action::CreatePlaylist {
+                name: "Song Radio".into(),
+                public: false,
+                add_uris: vec!["spotify:track:one".into(), "spotify:track:two".into()],
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {
+            id: "radio".into(),
+            uri: "spotify:playlist:radio".into(),
+            name: "Song Radio".into(),
+            snapshot_id: Some("empty".into()),
+            ..Playlist::default()
+        })));
+        app.apply_actions(&ctx);
+        app.backend.take_playlist_item_requests();
+        app
+    }
+
     /// A playlist created with songs (a saved radio) opens at once; the
     /// write that adds the songs can finish before the page's first reads
     /// come back, and the page must still end up showing the songs.
     #[test]
     fn a_new_playlist_shows_the_songs_it_was_created_with() {
         for items_first in [false, true] {
-            let mut app = headless_app();
-            app.backend.set_offline(true);
-            app.auth = AuthStatus::Connected {
-                username: "alice".into(),
-            };
-            app.network_reachable = true;
-            let ctx = egui::Context::default();
-            app.apply(
-                Action::CreatePlaylist {
-                    name: "Song Radio".into(),
-                    public: false,
-                    add_uris: vec!["spotify:track:one".into(), "spotify:track:two".into()],
-                },
-                &ctx,
-            );
-            app.handle_api(ApiResponse::PlaylistCreated(Ok(Playlist {
-                id: "radio".into(),
-                uri: "spotify:playlist:radio".into(),
-                name: "Song Radio".into(),
-                snapshot_id: Some("empty".into()),
-                ..Playlist::default()
-            })));
-            app.apply_actions(&ctx);
-            app.backend.take_playlist_item_requests();
+            let mut app = app_creating_a_playlist_with_songs();
             let generation = app.playlist_pages["radio"].generation;
             let empty_rows = ApiResponse::PlaylistItems {
                 id: "radio".into(),
@@ -33430,6 +33445,41 @@ mod tests {
             );
             app.backend.shutdown();
         }
+    }
+
+    /// A new playlist has no rows of its own to hold while Spotify's
+    /// snapshot lags its first write, so once the rechecks run out it shows
+    /// what Spotify reports rather than staying on placeholders.
+    #[test]
+    fn a_new_playlist_whose_snapshot_never_catches_up_still_loads() {
+        let mut app = app_creating_a_playlist_with_songs();
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: "radio".into(),
+            message: String::new(),
+            result: Ok(Some("filled".into())),
+        });
+        for _ in 0..4 {
+            let generation = app.playlist_pages["radio"].generation;
+            app.handle_api(ApiResponse::Playlist {
+                id: "radio".into(),
+                generation,
+                result: Ok(Playlist {
+                    id: "radio".into(),
+                    name: "Song Radio".into(),
+                    snapshot_id: Some("empty".into()),
+                    ..Default::default()
+                }),
+            });
+        }
+        let page = &app.playlist_pages["radio"];
+        assert!(page.playlist.get().is_some(), "the header is shown");
+        assert_eq!(page.optimistic_snapshot, None);
+        assert_eq!(
+            app.backend.take_playlist_item_requests(),
+            [("radio".into(), 0, page.generation)],
+            "the songs are asked for"
+        );
+        app.backend.shutdown();
     }
 
     /// Signing out drops the duplicate questions, the open one and those
