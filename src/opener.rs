@@ -9,9 +9,13 @@ use std::ffi::OsStr;
 use std::io;
 
 /// Opens a URL or a path in whatever the desktop uses for it.
+///
+/// Doesn't wait for the launcher: on Linux, `xdg-open` without a detected
+/// desktop runs the handler itself and only returns when it exits, which for
+/// a file manager or browser that wasn't running yet means never (#1552).
 #[cfg(not(windows))]
 pub fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
-    open::that(target.as_ref())
+    open::that_detached(target.as_ref())
 }
 
 /// Opens a URL or a path in whatever the desktop uses for it.
