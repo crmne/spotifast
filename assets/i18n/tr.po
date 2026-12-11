@@ -5165,3 +5165,12 @@ msgstr ""
 
 msgid "Couldn't ask Spotify for genres: {error}"
 msgstr ""
+
+msgid "Play what you haven't heard"
+msgstr ""
+
+msgid "You have heard everything here."
+msgstr ""
+
+msgid "Heard {percent}%"
+msgstr ""

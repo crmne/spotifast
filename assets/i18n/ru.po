@@ -5206,3 +5206,12 @@ msgstr "Spotify не вернул жанров для ваших самых пр
 
 msgid "Couldn't ask Spotify for genres: {error}"
 msgstr "Не удалось запросить жанры у Spotify: {error}"
+
+msgid "Play what you haven't heard"
+msgstr "Играть непрослушанное"
+
+msgid "You have heard everything here."
+msgstr "Здесь вы уже всё слушали."
+
+msgid "Heard {percent}%"
+msgstr "Слышали {percent}%"

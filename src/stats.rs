@@ -132,6 +132,8 @@ pub struct Summary {
 #[derive(Default)]
 pub struct Stats {
     listens: Vec<Listen>,
+    /// The URIs of every song in the log, to tell heard from unheard.
+    heard: std::collections::HashSet<String>,
     /// Set when the in-memory list differs from the file.
     dirty: bool,
     /// Set when the last play's listened time changed since the last save.
@@ -147,10 +149,21 @@ impl Stats {
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<Listen>>(&text).ok())
             .unwrap_or_default();
+        let heard = listens
+            .iter()
+            .filter(|listen| !listen.uri.is_empty())
+            .map(|listen| listen.uri.clone())
+            .collect();
         Self {
             listens,
+            heard,
             ..Self::default()
         }
+    }
+
+    /// Whether a song of this URI has a play in the log.
+    pub fn has_heard(&self, uri: &str) -> bool {
+        self.heard.contains(uri)
     }
 
     pub fn len(&self) -> usize {
@@ -190,6 +203,9 @@ impl Stats {
             .iter()
             .filter(|artist| !artist.name.is_empty())
             .collect();
+        if !track.uri.is_empty() {
+            self.heard.insert(track.uri.clone());
+        }
         self.listens.push(Listen {
             at: at.as_second(),
             uri: track.uri.clone(),
@@ -250,6 +266,7 @@ impl Stats {
             return;
         }
         self.listens.clear();
+        self.heard.clear();
         self.dirty = true;
     }
 

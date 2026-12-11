@@ -1582,6 +1582,16 @@ pub fn context_menu_items(
     {
         app.actions.push(Action::FairShuffle(uri.to_string()));
     }
+    if (matches!(kind, "playlist" | "album") || uri.ends_with(":collection"))
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Play),
+            &gettext(locale, "Play what you haven't heard"),
+        )
+    {
+        app.actions.push(Action::PlayUnheard(uri.to_string()));
+    }
     if kind == "album"
         && menu_item(
             ui,

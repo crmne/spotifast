@@ -2909,6 +2909,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 song_count(app.locale, count)
             };
             byline.push((count_text, None));
+            if let Some(heard) = heard_text(app, &format!("spotify:playlist:{}", playlist.id)) {
+                byline.push((heard, None));
+            }
             let images = hero_images(
                 &playlist.images,
                 preview
@@ -3436,6 +3439,9 @@ fn album_hero(
         song_count(app.locale, count)
     };
     byline.push((count_text, None));
+    if let Some(heard) = heard_text(app, &format!("spotify:album:{}", album.id)) {
+        byline.push((heard, None));
+    }
     let images = hero_images(
         &album.images,
         preview.map(|album| album.images.as_slice()),
@@ -3530,6 +3536,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         song_count(locale, total)
     };
     let liked_title = gettext(locale, "Liked Songs");
+    let heard = heard_text(app, "spotify:collection");
     hero(
         app,
         ui,
@@ -3539,7 +3546,10 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             kind: gettext(locale, "Playlist"),
             title: &liked_title,
             description: None,
-            byline: vec![(user, None), (count_text, None)],
+            byline: [(user, None), (count_text, None)]
+                .into_iter()
+                .chain(heard.map(|heard| (heard, None)))
+                .collect(),
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -3624,6 +3634,15 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             plays_shown_rows: false,
         },
     );
+}
+
+/// `Heard 63%`: how much of a list has a play in the statistics.
+fn heard_text(app: &App, context_uri: &str) -> Option<String> {
+    let (heard, all) = app.heard_share(context_uri)?;
+    Some(
+        gettext(app.locale, "Heard {percent}%")
+            .replace("{percent}", &(heard * 100 / all).to_string()),
+    )
 }
 
 /// `1,234 songs` in a playlist, album or Liked Songs byline.

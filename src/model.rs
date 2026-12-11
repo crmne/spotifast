@@ -1215,6 +1215,9 @@ pub enum Action {
     /// Plays a playlist, album or Liked Songs in an order that puts what was
     /// played longest ago first (see `Stats::fair_order`).
     FairShuffle(String),
+    /// Plays what of a playlist, album or Liked Songs has no play in the
+    /// statistics, in random order.
+    PlayUnheard(String),
     TogglePlay,
     Next,
     Previous,

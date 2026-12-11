@@ -678,7 +678,7 @@ pub struct App {
     /// shuffle is changed by hand.
     pub fair_context: Option<String>,
     /// A fair shuffle of Liked Songs waiting for them all to load.
-    fair_shuffle_waiting: Option<String>,
+    fair_shuffle_waiting: Option<Action>,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
     /// Current track timing used to decide when a play counts.
@@ -13635,14 +13635,8 @@ impl App {
                 // Liked Songs load as they are scrolled to; a fair order needs
                 // them all, so the rest load first and the shuffle follows.
                 if uri.ends_with(":collection")
-                    && !self.library.liked.is_complete()
-                    && self.library.liked.error.is_none()
-                    && self.network_reachable
+                    && self.wait_for_liked(Action::FairShuffle(uri.clone()))
                 {
-                    self.ensure_liked_songs();
-                    self.liked_all_wanted = true;
-                    self.fair_shuffle_waiting = Some(uri);
-                    self.toast(gettext(self.locale, "Loading all your Liked Songs…"));
                     return;
                 }
                 let songs: Vec<String> = self
@@ -13662,6 +13656,30 @@ impl App {
                 let (uris, index) = cap_uris(&ordered, 0);
                 self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
                 self.fair_context = Some(uri);
+            }
+            Action::PlayUnheard(uri) => {
+                if uri.ends_with(":collection")
+                    && self.wait_for_liked(Action::PlayUnheard(uri.clone()))
+                {
+                    return;
+                }
+                let songs: Vec<String> = self
+                    .context_track_uris(&uri)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|song| {
+                        song.starts_with("spotify:track:") && !self.stats.has_heard(song)
+                    })
+                    .collect();
+                if songs.is_empty() {
+                    self.toast(gettext(self.locale, "You have heard everything here."));
+                    return;
+                }
+                // None of them is in the log, so the order is a random one.
+                let ordered = self.stats.fair_order(songs);
+                self.set_shuffle(false);
+                let (uris, index) = cap_uris(&ordered, 0);
+                self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
@@ -16256,6 +16274,79 @@ impl App {
 }
 
 impl App {
+    /// Starts loading all of Liked Songs when they are not, and keeps `action`
+    /// to run once they are. Returns whether it is waiting.
+    fn wait_for_liked(&mut self, action: Action) -> bool {
+        if self.library.liked.is_complete()
+            || self.library.liked.error.is_some()
+            || !self.network_reachable
+        {
+            return false;
+        }
+        self.ensure_liked_songs();
+        self.liked_all_wanted = true;
+        self.fair_shuffle_waiting = Some(action);
+        self.toast(gettext(self.locale, "Loading all your Liked Songs…"));
+        true
+    }
+
+    /// How many of a playlist's, album's or Liked Songs' songs have a play in
+    /// the statistics, as (heard, all). `None` while the list is not whole or
+    /// nothing is counted yet.
+    pub fn heard_share(&self, context_uri: &str) -> Option<(usize, usize)> {
+        if self.stats.is_empty() {
+            return None;
+        }
+        fn share<'a>(
+            stats: &crate::stats::Stats,
+            uris: impl Iterator<Item = &'a str>,
+        ) -> Option<(usize, usize)> {
+            let (mut heard, mut all) = (0, 0);
+            for uri in uris.filter(|uri| uri.starts_with("spotify:track:")) {
+                all += 1;
+                heard += usize::from(stats.has_heard(uri));
+            }
+            (all > 0).then_some((heard, all))
+        }
+        if let Some(id) = context_uri.strip_prefix("spotify:playlist:") {
+            let page = self.playlist_pages.get(id)?;
+            if !page.items.is_complete() {
+                return None;
+            }
+            share(
+                &self.stats,
+                page.items
+                    .items
+                    .iter()
+                    .filter_map(|item| item.playable())
+                    .map(|item| item.uri()),
+            )
+        } else if let Some(id) = context_uri.strip_prefix("spotify:album:") {
+            let page = self.album_pages.get(id)?;
+            if !page.tracks.is_complete() {
+                return None;
+            }
+            share(
+                &self.stats,
+                page.tracks.items.iter().map(|track| track.uri.as_str()),
+            )
+        } else if context_uri.ends_with(":collection") {
+            if !self.library.liked.is_complete() {
+                return None;
+            }
+            share(
+                &self.stats,
+                self.library
+                    .liked
+                    .items
+                    .iter()
+                    .map(|item| item.track.uri.as_str()),
+            )
+        } else {
+            None
+        }
+    }
+
     /// While a feature wants every Liked Song, asks for the next page until
     /// they are all here, then runs what waited for them.
     fn keep_loading_liked(&mut self) {
@@ -16266,9 +16357,9 @@ impl App {
         if liked.is_complete() || liked.error.is_some() || !self.network_reachable {
             self.liked_all_wanted = false;
             if liked.is_complete()
-                && let Some(uri) = self.fair_shuffle_waiting.take()
+                && let Some(action) = self.fair_shuffle_waiting.take()
             {
-                self.actions.push(Action::FairShuffle(uri));
+                self.actions.push(action);
             }
             self.fair_shuffle_waiting = None;
             return;
