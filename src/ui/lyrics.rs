@@ -461,14 +461,33 @@ pub fn fullscreen_controls(app: &App, ctx: &egui::Context, typed: bool) -> f32 {
 }
 
 /// Whether this frame carries a key or typed text. A shortcut takes its key
-/// out of the frame, so this is read before the shortcuts run.
+/// out of the frame, so this is read before the shortcuts run. Media and
+/// volume keys do not count: they work the music through the system's media
+/// controls, and pressing one is not reaching for the window.
 pub fn typed(ctx: &egui::Context) -> bool {
     ctx.input(|input| {
-        input
-            .events
-            .iter()
-            .any(|event| matches!(event, egui::Event::Key { .. } | egui::Event::Text(_)))
+        input.events.iter().any(|event| match event {
+            egui::Event::Key { key, .. } => !media_key(*key),
+            egui::Event::Text(_) => true,
+            _ => false,
+        })
     })
+}
+
+/// The keys that play, skip and set the volume. Windows hands them to the
+/// focused window as well as to the media controls.
+fn media_key(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::MediaPlayPause
+            | Key::MediaTrackNext
+            | Key::MediaTrackPrevious
+            | Key::MediaStop
+            | Key::AudioVolumeMute
+            | Key::AudioVolumeDown
+            | Key::AudioVolumeUp
+    )
 }
 
 /// [`fullscreen_controls`], where `open` says a menu or the device list
@@ -2044,6 +2063,43 @@ mod tests {
         assert_eq!(at(10.9, Vec::new(), false), 1.0);
         at(11.1, Vec::new(), false);
         assert_eq!(at(11.6, Vec::new(), false), 0.0);
+    }
+
+    #[test]
+    fn media_keys_leave_the_player_bar_away() {
+        use egui::Key;
+
+        let ctx = egui::Context::default();
+        let at = |time, events| controls_at(&ctx, time, 600.0, events, false);
+        let press = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        // #given the bar has slid away
+        at(0.0, Vec::new());
+        at(3.1, Vec::new());
+        assert_eq!(at(3.6, Vec::new()), 0.0);
+        // #when a media or volume key is pressed #then it stays away
+        for (time, key) in [
+            (4.0, Key::MediaPlayPause),
+            (5.0, Key::MediaTrackNext),
+            (6.0, Key::MediaTrackPrevious),
+            (7.0, Key::MediaStop),
+            (8.0, Key::AudioVolumeMute),
+            (9.0, Key::AudioVolumeDown),
+            (10.0, Key::AudioVolumeUp),
+        ] {
+            at(time, press(key));
+            assert_eq!(at(time + 0.5, Vec::new()), 0.0, "{key:?}");
+        }
+        // #when any other key is pressed #then the bar comes back
+        at(11.0, press(Key::G));
+        assert_eq!(at(11.5, Vec::new()), 1.0);
     }
 
     #[test]

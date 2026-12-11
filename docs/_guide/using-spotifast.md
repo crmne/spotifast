@@ -872,8 +872,9 @@ large cover, opens its album, and each artist their page, as in the player
 bar. A local file Spotify has no page for shows them as plain text.
 
 The player bar slides away after three seconds without input and comes back
-over the lyrics when you move the mouse, scroll, click or press a key. It
-stays while the pointer rests on it or one of its menus is open. The
+over the lyrics when you move the mouse, scroll, click or press a key. Media
+and volume keys leave it away, so Play, Next or the volume does not bring it
+back. It stays while the pointer rests on it or one of its menus is open. The
 **Lyrics** title and **Leave full screen** button fade with it, and the
 pointer hides as they start to go. Press **Q**
 for the queue beside the lyrics, on a dark pane in either theme.
