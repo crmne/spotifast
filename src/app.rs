@@ -2270,6 +2270,39 @@ impl App {
         }
     }
 
+    /// Whether Liked Songs play under the name of a playlist Spotify made.
+    /// Started on a phone, they are reported as such a mix (an id starting
+    /// `37i9dQZF1`) that is no playlist of the library, though the songs are
+    /// the Liked ones. Judged by the song that plays being among them.
+    pub fn liked_played_as_spotify_mix(&self) -> bool {
+        let Some(context) = self.playing_context_uri() else {
+            return false;
+        };
+        let Some(id) = context.strip_prefix("spotify:playlist:") else {
+            return false;
+        };
+        if !id.starts_with("37i9dQZF1") || !self.believed_playing() {
+            return false;
+        }
+        // A mix the account saved is a playlist of its own, not Liked Songs.
+        let in_library = self
+            .library
+            .playlists
+            .get()
+            .is_some_and(|playlists| playlists.iter().any(|playlist| playlist.id == id));
+        if in_library {
+            return false;
+        }
+        let Some(current) = self.current_track_uri() else {
+            return false;
+        };
+        self.library
+            .liked
+            .items
+            .iter()
+            .any(|item| item.track.uri == current)
+    }
+
     /// Context shown as playing, including pending local play requests.
     pub fn playing_context_uri(&self) -> Option<String> {
         let remote = self
