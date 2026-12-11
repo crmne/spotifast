@@ -345,8 +345,9 @@ jobs:
           - os: ubuntu-latest
             arch: x86_64
           # A native arm64 runner, so the bundle needs no emulation.
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             arch: aarch64
+    timeout-minutes: 15
     env:
       TARGET: ${{ matrix.arch }}-unknown-linux-gnu
     container:
