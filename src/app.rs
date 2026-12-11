@@ -2270,13 +2270,27 @@ impl App {
         }
     }
 
+    /// A playing context's URI in the form the pages compare against. Another
+    /// device may name Liked Songs by a different account id than the one the
+    /// app holds (the older user name, say), or without one; any such name is
+    /// this account's Liked Songs, since it is the account that is playing.
+    fn canonical_playing_context(&self, uri: &str) -> String {
+        let collection = uri == "spotify:collection"
+            || uri == "spotify:collection:tracks"
+            || (uri.starts_with("spotify:user:") && uri.ends_with(":collection"));
+        match &self.user {
+            Some(user) if collection => crate::link::liked_songs_uri(&user.id),
+            _ => crate::link::canonical_context_uri(uri),
+        }
+    }
+
     /// Context shown as playing, including pending local play requests.
     pub fn playing_context_uri(&self) -> Option<String> {
         let remote = self
             .remote
             .as_ref()
             .and_then(|remote| remote.state.context.as_ref())
-            .map(|context| crate::link::canonical_context_uri(&context.uri));
+            .map(|context| self.canonical_playing_context(&context.uri));
         if let Some(assumed) = &self.assumed_context {
             let held = assumed.at.elapsed() < ASSUMED_CONTEXT_HOLD;
             // A filtered or sorted context plays as plain tracks and will not
@@ -2286,7 +2300,7 @@ impl App {
             let contradicted = self.remote.as_ref().is_some_and(|snapshot| {
                 snapshot.received_at > assumed.at
                     && snapshot.state.context.as_ref().is_some_and(|context| {
-                        crate::link::canonical_context_uri(&context.uri) != assumed.uri
+                        self.canonical_playing_context(&context.uri) != assumed.uri
                     })
             });
             if held || self.remote_lags_local() || (!contradicted && self.believed_playing()) {
