@@ -613,17 +613,24 @@ mod tests {
         assert_eq!(
             flatpak.command(),
             Some("flatpak install --user ~/Downloads/spotifast-v0.18.0-x86_64.flatpak")
-        );
-        // The release has no ARM Flatpak.
+        );        
+        let flatpak_arm = route(
+            managed(Manager::Flatpak, "flatpak update rocks.spotifast.Spotifast"),
+            "0.18.0",
+            "aarch64",
+            no_vendor,
+            saved,
+        )
+        .unwrap();
         assert_eq!(
-            route(
-                managed(Manager::Flatpak, "flatpak update rocks.spotifast.Spotifast"),
-                "0.18.0",
-                "aarch64",
-                no_vendor,
-                saved
-            ),
-            None
+            flatpak_arm.download(),
+            Some(
+                "https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-aarch64.flatpak"
+            )
+        );
+        assert_eq!(
+            flatpak_arm.command(),
+            Some("flatpak install --user ~/Downloads/spotifast-v0.18.0-aarch64.flatpak")
         );
     }
 
