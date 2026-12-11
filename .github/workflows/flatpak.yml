@@ -73,7 +73,7 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
           # Only the packaging job below reads it.
-          retention-days: 1
+          retention-days: 14
 
   flatpak:
     name: flatpak (${{ matrix.arch }})
@@ -89,6 +89,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.version }}
       TARGET: ${{ matrix.arch }}-unknown-linux-gnu
+      BUNDLE: spotifast-${{ inputs.version || github.sha }}-${{ matrix.arch }}.flatpak
     steps:
       - name: Validate release tag
         if: ${{ inputs.version != '' }}
@@ -138,15 +139,16 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/rocks.spotifast.Spotifast.bundle.yml
-          bundle: spotifast-${{ inputs.version || github.sha }}-${{ matrix.arch }}.flatpak
+          bundle: ${{ env.BUNDLE }}
           arch: ${{ matrix.arch }}
           cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7
         with:
-          name: flatpak-${{ matrix.arch }}
-          path: "*.flatpak"
+          # The bundle is already compressed: upload the file as it is. Its
+          # name becomes the artifact's.
+          path: ${{ env.BUNDLE }}
+          archive: false
           if-no-files-found: error
-          # A release run hands the bundle to its publish job and keeps the
-          # repository's default; pull request and manual bundles expire.
-          retention-days: ${{ inputs.artifacts && 90 || 14 }}
+          # The release keeps its own copy of the bundle.
+          retention-days: 14
