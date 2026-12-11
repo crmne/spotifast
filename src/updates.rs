@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(
             flatpak.command(),
             Some("flatpak install --user ~/Downloads/spotifast-v0.18.0-x86_64.flatpak")
-        );        
+        );
         let flatpak_arm = route(
             managed(Manager::Flatpak, "flatpak update rocks.spotifast.Spotifast"),
             "0.18.0",
