@@ -2270,27 +2270,6 @@ impl App {
         }
     }
 
-    /// Whether the song that plays is one of the loaded Liked Songs while the
-    /// player reports no context at all. Spotify names no context for Liked
-    /// Songs started on some devices, so the page of the list cannot tell it
-    /// is the one playing, but the song it plays is its own.
-    pub fn liked_playing_without_context(&self) -> bool {
-        let Some(snapshot) = self.remote.as_ref() else {
-            return false;
-        };
-        if snapshot.state.context.is_some() || !self.believed_playing() {
-            return false;
-        }
-        let Some(current) = self.current_track_uri() else {
-            return false;
-        };
-        self.library
-            .liked
-            .items
-            .iter()
-            .any(|item| item.track.uri == current)
-    }
-
     /// A playing context's URI in the form the pages compare against. Another
     /// device may name Liked Songs by a different account id than the one the
     /// app holds (the older user name, say), or without one; any such name is
