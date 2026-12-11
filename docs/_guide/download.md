@@ -172,9 +172,11 @@ It requires Flatpak and the Freedesktop 26.08 runtime, a set of shared
 components used by Flatpak apps:
 
 ```sh
-flatpak install --user ~/Downloads/spotifast-v{{ v }}-<arch>.flatpak
+flatpak install --user ~/Downloads/spotifast-v{{ v }}-x86_64.flatpak
 flatpak run rocks.spotifast.Spotifast
 ```
+
+On an ARM computer, use `aarch64` in place of `x86_64` in the file name.
 
 The application ID is **`rocks.spotifast.Spotifast`**.
 
