@@ -277,8 +277,8 @@ fn route(
                 download: file(&name),
             })
         }
-        Manager::Flatpak if release_file && arch == "x86_64" => {
-            let name = format!("spotifast-v{version}-x86_64.flatpak");
+        Manager::Flatpak if release_file => {
+            let name = format!("spotifast-v{version}-{arch}.flatpak");
             Some(Route::FlatpakBundle {
                 command: format!("flatpak install --user {}", saved(&name)),
                 download: file(&name),
