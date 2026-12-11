@@ -9366,15 +9366,15 @@ impl App {
                         page.snapshot_recheck_at = Some(Instant::now() + PLAYLIST_SNAPSHOT_RECHECK);
                         return;
                     }
-                    if page.items.loaded_once {
+                    if !page.items.items.is_empty() || page.playlist.get().is_some() {
                         // Still lagging: keep the rows the write shows.
                         page.refresh_after_write = false;
                         page.items.loading = false;
                         return;
                     }
-                    // A page with no rows yet, such as a playlist just created
-                    // with its songs, has nothing to keep: stop waiting and
-                    // show what Spotify reports.
+                    // A page that shows neither rows nor a header, such as a
+                    // playlist just created with its songs, has nothing to
+                    // keep: stop waiting and show what Spotify reports.
                     page.optimistic_snapshot = None;
                     page.snapshot_rechecks = 0;
                     page.snapshot_recheck_at = None;
@@ -33478,6 +33478,46 @@ mod tests {
             app.backend.take_playlist_item_requests(),
             [("radio".into(), 0, page.generation)],
             "the songs are asked for"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A failed header read marks the new playlist's rows as read without
+    /// giving it any. Opened again while the snapshot still lags, the page
+    /// must not wait on a header it never shows.
+    #[test]
+    fn a_new_playlist_read_again_after_a_failure_still_loads() {
+        let mut app = app_creating_a_playlist_with_songs();
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: "radio".into(),
+            message: String::new(),
+            result: Ok(Some("filled".into())),
+        });
+        let generation = app.playlist_pages["radio"].generation;
+        app.handle_api(ApiResponse::Playlist {
+            id: "radio".into(),
+            generation,
+            result: Err(crate::api::ApiError::Network("offline".into())),
+        });
+        assert!(app.playlist_pages["radio"].items.loaded_once);
+        app.open(Page::Playlist("radio".into()));
+        assert!(app.playlist_pages["radio"].playlist.is_loading());
+        for _ in 0..4 {
+            let generation = app.playlist_pages["radio"].generation;
+            app.handle_api(ApiResponse::Playlist {
+                id: "radio".into(),
+                generation,
+                result: Ok(Playlist {
+                    id: "radio".into(),
+                    name: "Song Radio".into(),
+                    snapshot_id: Some("empty".into()),
+                    ..Default::default()
+                }),
+            });
+        }
+        assert!(
+            app.playlist_pages["radio"].playlist.get().is_some(),
+            "the header is shown"
         );
         app.backend.shutdown();
     }
