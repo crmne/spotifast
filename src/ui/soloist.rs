@@ -1023,7 +1023,7 @@ fn cache_size_control(app: &mut App, ui: &mut egui::Ui) {
             locale,
             egui::TextEdit::singleline(&mut text)
                 .id_salt("soloist-cache-size")
-                .desired_width(88.0),
+                .desired_width(112.0),
         );
         ui.ctx().accesskit_node_builder(field.id, |node| {
             node.set_label(gettext(locale, "Audio cache size (MB)").as_ref());
