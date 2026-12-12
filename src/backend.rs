@@ -19,12 +19,44 @@ use crate::api::{
 };
 use crate::images::{ArtLoader, accent_color};
 use crate::paths::AppDirs;
-use crate::player::{Engine, EngineConfig, EngineEvent, LoadSpec, LocalState, PlayerCommand};
+use crate::player::{
+    Engine, EngineConfig, EngineEvent, Heard, LoadSpec, LocalState, PlayerCommand,
+};
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
 const PREMIUM_NEEDED: &str = "Local playback needs Spotify Premium.";
 pub const PLAYLIST_PAGE_SIZE: u32 = 50;
+
+// librespot needs the verified account name alongside the streaming token.
+fn playback_credentials(account: Option<AccountId>, access_token: String) -> Option<Credentials> {
+    let account = account.filter(|account| !account.as_str().is_empty())?;
+    Some(Credentials {
+        username: Some(account.as_str().to_string()),
+        auth_type:
+            librespot_protocol::authentication::AuthenticationType::AUTHENTICATION_SPOTIFY_TOKEN,
+        auth_data: access_token.into_bytes(),
+    })
+}
+
+#[cfg(test)]
+mod playback_authorization_tests {
+    use super::*;
+
+    #[test]
+    fn streaming_tokens_require_a_verified_account() {
+        assert!(playback_credentials(None, "token".into()).is_none());
+        assert!(playback_credentials(Some(AccountId::new("")), "token".into()).is_none());
+        let credentials =
+            playback_credentials(Some(AccountId::new("listener")), "token".into()).unwrap();
+        assert_eq!(credentials.username.as_deref(), Some("listener"));
+        assert_eq!(credentials.auth_data, b"token");
+        assert_eq!(
+            credentials.auth_type,
+            librespot_protocol::authentication::AuthenticationType::AUTHENTICATION_SPOTIFY_TOKEN
+        );
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AuthStatus {
@@ -428,6 +460,10 @@ pub enum Command {
     },
     /// Internal: librespot's session ended on its own.
     Reconnect,
+    /// Internal: the backoff after a failed engine connection has passed.
+    RetryEngine {
+        generation: u64,
+    },
     /// Look for Spotify Connect receivers on the local network.
     DiscoverReceivers,
     /// Hand the account to a receiver so it joins Spotify Connect.
@@ -463,6 +499,8 @@ pub enum Command {
     },
     /// Resolve user ids to display names through the streaming session.
     UserNames(Vec<String>),
+    /// An artist page's overview, read over the playback session.
+    ArtistOverview(String),
 }
 
 pub struct LyricsRequest {
@@ -513,6 +551,10 @@ pub enum Event {
     Lyrics {
         uri: String,
         result: Result<Option<crate::lyrics::Lyrics>, String>,
+    },
+    ArtistOverview {
+        id: String,
+        result: Result<crate::artist_overview::ArtistOverview, String>,
     },
     /// A playlist's items as last cached, with the snapshot they belong to.
     PlaylistCache {
@@ -718,6 +760,7 @@ struct Worker {
     commands: mpsc::UnboundedSender<Command>,
     waker: Waker,
     engine: Option<Arc<Engine>>,
+    heard: Option<Heard>,
     /// True while a playback grant or engine connection is in flight, so a
     /// second attempt does not pile up.
     engine_busy: bool,
@@ -728,6 +771,14 @@ struct Worker {
     authorizing_source: Option<ApiSource>,
     pending_authorization: Option<ApiSource>,
     reconnects: Vec<Instant>,
+    /// Failed engine connections in a row that the saved credential is
+    /// retrying.
+    engine_retries: usize,
+    /// Bumped to drop a scheduled retry that is no longer wanted.
+    engine_retry_generation: u64,
+    /// The connection in flight is a background retry: it does not announce
+    /// itself, and its failure keeps the error already on screen.
+    engine_retry_quiet: bool,
     /// What the engine was playing when it went down, to load again once
     /// the next one is up.
     resume: Option<LoadSpec>,
@@ -760,6 +811,7 @@ impl Worker {
             commands,
             waker,
             engine: None,
+            heard: None,
             engine_busy: false,
             signed_in: false,
             premium: None,
@@ -767,6 +819,9 @@ impl Worker {
             authorizing_source: None,
             pending_authorization: None,
             reconnects: Vec::new(),
+            engine_retries: 0,
+            engine_retry_generation: 0,
+            engine_retry_quiet: false,
             resume: None,
             plugin_health: crate::plugins::manager::PluginHealth::default(),
         }
@@ -826,7 +881,7 @@ impl Worker {
                     user,
                 } => self.on_web_verified(source, *token, *user),
                 Command::PlaybackAuthorized { access_token } => {
-                    self.connect_engine(Credentials::with_access_token(access_token))
+                    self.on_playback_authorized(access_token);
                 }
                 Command::EngineConnected { engine, error } => {
                     self.on_engine_connected(*engine, error)
@@ -851,6 +906,7 @@ impl Worker {
                 }
                 Command::AccountChecked { premium } => self.on_account_checked(premium),
                 Command::Reconnect => self.reconnect_engine(),
+                Command::RetryEngine { generation } => self.retry_engine(generation),
                 Command::DiscoverReceivers => self.discover_receivers(),
                 Command::ActivateReceiver(receiver) => self.activate_receiver(*receiver),
                 Command::CheckForUpdates { manual } => self.check_for_updates(manual),
@@ -862,6 +918,7 @@ impl Worker {
                     items,
                 } => self.store_playlist_cache(id, snapshot, items),
                 Command::UserNames(ids) => self.fetch_user_names(ids),
+                Command::ArtistOverview(id) => self.fetch_artist_overview(id),
                 Command::Translate(request) => self.fetch_translation(*request),
                 Command::ResetPluginHealth { id, sha256 } => {
                     self.plugin_health.reset_identity(&id, &sha256)
@@ -1046,6 +1103,19 @@ impl Worker {
                 }
             }
         };
+        // reserve the callback port before the browser opens, so a busy port
+        // is a visible failure and not a redirect that lands on another app.
+        let listener = match crate::auth::listen_for_redirect(grant.redirect_port) {
+            Ok(listener) => listener,
+            Err(error) => {
+                if source == ApiSource::Shared {
+                    self.emit(Event::Auth(AuthStatus::Failed(error.to_string())));
+                } else {
+                    self.emit(Event::Error(error.to_string()));
+                }
+                return;
+            }
+        };
         let flow = crate::auth::begin(grant.clone());
         let (cancel_tx, cancel_rx) = watch::channel(false);
         self.cancel_signin = Some(cancel_tx);
@@ -1070,8 +1140,13 @@ impl Worker {
         let commands = self.commands.clone();
         tokio::spawn(async move {
             let result = async {
-                let code =
-                    crate::auth::wait_for_code(grant.redirect_port, &flow.state, cancel_rx).await?;
+                let code = crate::auth::wait_for_code_on_listener(
+                    listener,
+                    &grant,
+                    &flow.state,
+                    cancel_rx,
+                )
+                .await?;
                 let response =
                     crate::auth::exchange_code(&http, &grant, &code, &flow.verifier).await?;
                 crate::auth::StoredToken::from_response(&grant.client_id, response, None)
@@ -1125,6 +1200,7 @@ impl Worker {
 
     fn sign_out(&mut self) {
         self.signed_in = false;
+        self.carry_volume();
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
         }
@@ -1133,6 +1209,7 @@ impl Worker {
         }
         self.authorizing_source = None;
         self.pending_authorization = None;
+        self.cancel_engine_retry();
         self.api.clear_all();
         crate::auth::StoredToken::remove(&self.dirs.shared_web_token_file());
         crate::auth::StoredToken::remove(&self.dirs.personal_web_token_file());
@@ -1143,6 +1220,18 @@ impl Worker {
     }
 
     // ---- local playback engine -------------------------------------------
+
+    // streaming credentials carry the account verified by the web grant.
+    fn on_playback_authorized(&mut self, access_token: String) {
+        let Some(credentials) = playback_credentials(self.api.account(), access_token) else {
+            self.cancel_signin = None;
+            self.emit(Event::Playback(LocalPlayback::Failed(
+                "Finish signing in to Spotify before enabling playback.".into(),
+            )));
+            return;
+        };
+        self.connect_engine(credentials);
+    }
 
     fn engine_notify(&self) -> crate::player::Notify {
         let events = self.events.clone();
@@ -1183,6 +1272,7 @@ impl Worker {
         if !self.signed_in {
             return;
         }
+        self.carry_volume();
         if let Some(engine) = self.engine.take() {
             self.resume = engine.interrupted().map(|interrupted| LoadSpec {
                 uris: vec![interrupted.uri],
@@ -1211,6 +1301,51 @@ impl Worker {
         self.resume_engine();
     }
 
+    /// Tries the saved credential again after a backoff; each failure in a
+    /// row waits longer, and the last delay repeats.
+    fn schedule_engine_retry(&mut self) {
+        let delay = engine_retry_delay(self.engine_retries);
+        self.engine_retries += 1;
+        self.engine_retry_generation += 1;
+        let generation = self.engine_retry_generation;
+        log::info!("local playback connection failed; trying again in {delay:?}");
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = commands.send(Command::RetryEngine { generation });
+        });
+    }
+
+    fn cancel_engine_retry(&mut self) {
+        self.engine_retries = 0;
+        self.engine_retry_generation += 1;
+    }
+
+    /// A scheduled retry is due. It runs quietly: the error already shown
+    /// stays until the engine is back.
+    fn retry_engine(&mut self, generation: u64) {
+        if generation != self.engine_retry_generation
+            || !self.signed_in
+            || self.engine.is_some()
+            || self.engine_busy
+            || self.cancel_signin.is_some()
+        {
+            return;
+        }
+        self.engine_retry_quiet = true;
+        self.resume_engine();
+        if !self.engine_busy {
+            self.engine_retry_quiet = false;
+        }
+    }
+
+    // the launch configuration does not know what the listener last heard.
+    fn carry_volume(&mut self) {
+        if let Some(heard) = self.heard.take() {
+            self.engine_config.initial_volume = heard.level();
+        }
+    }
+
     /// Start (or re-enter) the playback authorization in the browser. This is
     /// a distinct grant from the Web API sign-in: it uses Spotify's streaming
     /// client identity, the one librespot can play with.
@@ -1225,6 +1360,15 @@ impl Worker {
             return;
         }
         let grant = crate::auth::Grant::playback();
+        // same rule as the web sign-in: bind first, so a busy port fails
+        // visibly and opens no browser.
+        let listener = match crate::auth::listen_for_redirect(grant.redirect_port) {
+            Ok(listener) => listener,
+            Err(error) => {
+                self.emit(Event::Playback(LocalPlayback::Failed(error.to_string())));
+                return;
+            }
+        };
         let flow = crate::auth::begin(grant.clone());
         let (cancel_tx, cancel_rx) = watch::channel(false);
         self.cancel_signin = Some(cancel_tx);
@@ -1244,8 +1388,13 @@ impl Worker {
         let commands = self.commands.clone();
         tokio::spawn(async move {
             let result = async {
-                let code =
-                    crate::auth::wait_for_code(grant.redirect_port, &flow.state, cancel_rx).await?;
+                let code = crate::auth::wait_for_code_on_listener(
+                    listener,
+                    &grant,
+                    &flow.state,
+                    cancel_rx,
+                )
+                .await?;
                 crate::auth::exchange_code(&http, &grant, &code, &flow.verifier).await
             }
             .await;
@@ -1285,7 +1434,9 @@ impl Worker {
         }
         self.cancel_signin = None;
         self.engine_busy = true;
-        self.emit(Event::Playback(LocalPlayback::Connecting));
+        if !self.engine_retry_quiet {
+            self.emit(Event::Playback(LocalPlayback::Connecting));
+        }
         let config = self.engine_config.clone();
         let notify = self.engine_notify();
         let events = self.events.clone();
@@ -1332,10 +1483,13 @@ impl Worker {
 
     fn on_engine_connected(&mut self, engine: Option<Engine>, error: Option<String>) {
         self.engine_busy = false;
+        let quiet = std::mem::take(&mut self.engine_retry_quiet);
         match engine {
             Some(engine) => {
+                self.cancel_engine_retry();
                 let device_id = engine.device_id().to_string();
                 let engine = Arc::new(engine);
+                self.heard = Some(engine.heard());
                 if let Some(spec) = self.resume.take() {
                     log::info!(
                         "picking {} up again at {} ms on the new session",
@@ -1353,9 +1507,27 @@ impl Worker {
             None => {
                 self.resume = None;
                 let message = error.unwrap_or_else(|| "Local playback is unavailable".into());
-                self.emit(Event::Playback(LocalPlayback::Failed(message)));
+                // a dropped or reset connection is not a rejected grant: keep
+                // trying the saved credential in the background.
+                if self.signed_in
+                    && !is_terminal_connect_error(&message)
+                    && self.has_saved_credential()
+                {
+                    self.schedule_engine_retry();
+                }
+                if !quiet {
+                    self.emit(Event::Playback(LocalPlayback::Failed(message)));
+                }
             }
         }
+    }
+
+    fn has_saved_credential(&self) -> bool {
+        self.engine_config
+            .open_cache()
+            .ok()
+            .and_then(|cache| cache.credentials())
+            .is_some()
     }
 
     /// The plan gates the engine because librespot 0.8 calls `exit(1)` from
@@ -1366,6 +1538,7 @@ impl Worker {
     fn on_account_checked(&mut self, premium: Option<bool>) {
         self.premium = premium;
         if premium == Some(false) {
+            self.carry_volume();
             if let Some(engine) = self.engine.take() {
                 engine.shutdown();
             }
@@ -1579,6 +1752,30 @@ impl Worker {
         });
     }
 
+    fn fetch_artist_overview(&self, id: String) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let Some(engine) = self.engine.clone() else {
+            let _ = events.send(Event::ArtistOverview {
+                id,
+                result: Err("Spotify is still connecting".into()),
+            });
+            waker.wake();
+            return;
+        };
+        tokio::spawn(async move {
+            let result = engine
+                .artist_overview(&id)
+                .await
+                .map_err(|error| format!("{error:#}"));
+            if let Err(error) = &result {
+                log::warn!("artist overview {id}: {error}");
+            }
+            let _ = events.send(Event::ArtistOverview { id, result });
+            waker.wake();
+        });
+    }
+
     // ---- api ----------------------------------------------------------------
 
     fn dispatch(&self, request: ApiRequest) {
@@ -1635,6 +1832,26 @@ impl Worker {
             }
         });
     }
+}
+
+/// Seconds between background attempts to bring the engine back after a
+/// failure that was not a rejected credential. The last delay repeats, so a
+/// session lost overnight comes back on its own for one attempt per ten
+/// minutes.
+const ENGINE_RETRY_DELAYS: [u64; 6] = [5, 15, 60, 120, 300, 600];
+
+fn engine_retry_delay(retries: usize) -> Duration {
+    Duration::from_secs(ENGINE_RETRY_DELAYS[retries.min(ENGINE_RETRY_DELAYS.len() - 1)])
+}
+
+/// Spotify refused the account or its credential, as opposed to the
+/// connection failing on the way; trying again cannot help.
+fn is_terminal_connect_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("badcredentials")
+        || lower.contains("bad credentials")
+        || lower.contains("rejected the saved sign-in")
+        || lower.contains("premium")
 }
 
 fn friendly_connect_error(error: &anyhow::Error) -> String {
@@ -2067,11 +2284,23 @@ async fn spotify_lyrics(
     cache_dir: &std::path::Path,
 ) -> Option<crate::lyrics::Lyrics> {
     let id = uri.strip_prefix("spotify:track:")?;
-    let path = cache_dir.join(format!("spotify-{id}.json"));
+    // answers from before the request named the cover are kept only for what
+    // they found: nearly all their "none"s were the request's doing.
+    let path = cache_dir.join(format!("spotify-v2-{id}.json"));
+    let before = cache_dir.join(format!("spotify-{id}.json"));
     if let Some(cached) = crate::lyrics::cached(&path) {
         return cached;
     }
-    match engine?.lyrics_json(uri).await {
+    if let Some(Some(found)) = crate::lyrics::cached(&before) {
+        return Some(found);
+    }
+    let found_before = || {
+        crate::lyrics::previously_found(&path).or_else(|| crate::lyrics::previously_found(&before))
+    };
+    let Some(engine) = engine else {
+        return found_before();
+    };
+    match engine.lyrics_json(uri).await {
         Ok(json) => {
             let found = json.as_ref().and_then(crate::lyrics::from_spotify);
             crate::lyrics::store(&path, &found);
@@ -2079,7 +2308,7 @@ async fn spotify_lyrics(
         }
         Err(error) => {
             log::debug!("spotify lyrics unavailable: {error:#}");
-            None
+            found_before()
         }
     }
 }
@@ -2364,6 +2593,236 @@ struct CachedPlaylist {
 mod tests {
     use super::*;
 
+    /// A worker over a throwaway directory, with its event stream in hand.
+    fn test_worker(
+        name: &str,
+    ) -> (
+        tokio::runtime::Runtime,
+        Worker,
+        std::sync::mpsc::Receiver<Event>,
+        std::path::PathBuf,
+    ) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let root = std::env::temp_dir().join(format!("woofer-{name}-{}", std::process::id()));
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let config = EngineConfig {
+            device_name: "Woofer".into(),
+            bitrate_kbps: 320,
+            normalisation: false,
+            autoplay: true,
+            gapless: true,
+            backend: None,
+            audio_device: None,
+            initial_volume: 52_428,
+            credentials_dir: dirs.credentials_dir(),
+            volume_dir: dirs.volume_dir(),
+            audio_cache_dir: None,
+            audio_cache_limit: None,
+            buffer_ms: crate::sink::DEFAULT_BUFFER_MS,
+            tap: crate::vis::AudioTap::new(),
+            eq: crate::eq::shared(),
+        };
+        let http = reqwest::Client::new();
+        let art = ArtLoader::new(http.clone(), runtime.handle().clone(), dirs.art_cache_dir());
+        let (events, receiver) = std::sync::mpsc::channel();
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let worker = Worker::new(
+            dirs,
+            config,
+            None,
+            http,
+            art,
+            Arc::new(NetActivity::default()),
+            events,
+            commands,
+            Waker::default(),
+        );
+        (runtime, worker, receiver, root)
+    }
+
+    #[test]
+    fn replacing_an_engine_keeps_the_level_last_heard() {
+        let (runtime, mut worker, _events, root) = test_worker("reconnect-volume");
+        let _entered = runtime.enter();
+        for replacement in 0..3 {
+            worker.signed_in = true;
+            worker.engine_config.initial_volume = 52_428;
+            worker.heard = Some(Heard::at(3_276));
+            match replacement {
+                0 => worker.reconnect_engine(),
+                1 => worker.sign_out(),
+                _ => worker.on_account_checked(Some(false)),
+            }
+            assert_eq!(worker.engine_config.initial_volume, 3_276);
+            assert!(worker.heard.is_none());
+            worker.engine_config.initial_volume = 100;
+            worker.carry_volume();
+            assert_eq!(
+                worker.engine_config.initial_volume, 100,
+                "the previous engine cannot overwrite a later setting"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// a busy web callback port is a persistent failure, and no browser opens.
+    #[test]
+    fn occupied_login_port_fails_before_the_browser_opens() {
+        let (runtime, mut worker, events, root) = test_worker("occupied-login-port");
+        let _entered = runtime.enter();
+        let _occupied =
+            std::net::TcpListener::bind(("127.0.0.1", crate::auth::SHARED_WEB_REDIRECT_PORT))
+                .unwrap();
+        for _ in 0..2 {
+            worker.sign_in_source(ApiSource::Shared);
+            let received: Vec<_> = events.try_iter().collect();
+            assert!(received.iter().any(|event| matches!(event,
+                Event::Auth(AuthStatus::Failed(message)) if message.contains("3001")
+            )));
+            assert!(
+                !received.iter().any(|event| matches!(
+                    event,
+                    Event::Auth(AuthStatus::WaitingForBrowser { .. })
+                ))
+            );
+            assert!(worker.cancel_signin.is_none());
+            assert!(worker.authorizing_source.is_none());
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// the same for playback authorization: a visible failure, nothing started.
+    #[test]
+    fn occupied_playback_port_fails_before_the_browser_opens() {
+        let (runtime, mut worker, events, root) = test_worker("occupied-playback-port");
+        let _entered = runtime.enter();
+        let _occupied =
+            std::net::TcpListener::bind(("127.0.0.1", crate::auth::PLAYBACK_REDIRECT_PORT))
+                .unwrap();
+        worker.authorize_playback();
+        let received: Vec<_> = events.try_iter().collect();
+        assert!(received.iter().any(|event| matches!(event,
+            Event::Playback(LocalPlayback::Failed(message)) if message.contains("8898")
+        )));
+        assert!(
+            !received
+                .iter()
+                .any(|event| matches!(event, Event::Playback(LocalPlayback::Authorizing)))
+        );
+        assert!(worker.cancel_signin.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// old "none"s stop counting, old finds keep working, and an expired find
+    /// still answers when there is no session to ask.
+    #[tokio::test]
+    async fn spotify_lyrics_answers_are_versioned() {
+        let root =
+            std::env::temp_dir().join(format!("woofer-spotify-lyrics-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let found = Some(crate::lyrics::Lyrics {
+            lines: crate::lyrics::parse_lrc("[00:01.00] A test line"),
+            synced: true,
+            instrumental: false,
+        });
+
+        crate::lyrics::store(&root.join("spotify-kept.json"), &found);
+        assert_eq!(
+            spotify_lyrics(None, "spotify:track:kept", &root).await,
+            found
+        );
+
+        crate::lyrics::store(&root.join("spotify-gone.json"), &None);
+        assert!(
+            spotify_lyrics(None, "spotify:track:gone", &root)
+                .await
+                .is_none()
+        );
+
+        let stale = root.join("spotify-v2-old.json");
+        crate::lyrics::store(&stale, &found);
+        let old = std::time::SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 60);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(old))
+            .unwrap();
+        assert!(crate::lyrics::cached(&stale).is_none());
+        assert_eq!(
+            spotify_lyrics(None, "spotify:track:old", &root).await,
+            found
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// a reset connection is retried quietly with a growing backoff; a
+    /// rejected credential is not, and signing out cancels what is waiting.
+    #[test]
+    fn failed_engine_connection_retries_with_the_saved_credential() {
+        let (runtime, mut worker, events, root) = test_worker("engine-retry");
+        let _entered = runtime.enter();
+        worker.signed_in = true;
+        let reset = "Couldn't reach Spotify: connection reset";
+
+        // nothing saved, nothing to retry with.
+        worker.on_engine_connected(None, Some(reset.into()));
+        assert_eq!(worker.engine_retries, 0);
+
+        worker
+            .engine_config
+            .open_cache()
+            .unwrap()
+            .save_credentials(&Credentials::with_password("alice", "dummy-grant"));
+        let _ = events.try_iter().count();
+        worker.on_engine_connected(None, Some(reset.into()));
+        assert_eq!(worker.engine_retries, 1);
+        let shown = |events: &std::sync::mpsc::Receiver<Event>| {
+            events
+                .try_iter()
+                .filter(|event| matches!(event, Event::Playback(LocalPlayback::Failed(_))))
+                .count()
+        };
+        assert_eq!(shown(&events), 1);
+
+        // a superseded retry does nothing.
+        worker.retry_engine(worker.engine_retry_generation - 1);
+        assert!(!worker.engine_busy);
+
+        // a background retry that fails again keeps the error already shown.
+        worker.engine_retry_quiet = true;
+        worker.on_engine_connected(None, Some(reset.into()));
+        assert_eq!(worker.engine_retries, 2);
+        assert_eq!(shown(&events), 0);
+        assert!(!worker.engine_retry_quiet);
+
+        let rejected = "Spotify rejected the saved sign-in. Please sign in again.";
+        worker.cancel_engine_retry();
+        worker.on_engine_connected(None, Some(rejected.into()));
+        assert_eq!(worker.engine_retries, 0);
+        assert_eq!(shown(&events), 1);
+
+        worker.on_engine_connected(None, Some(reset.into()));
+        let generation = worker.engine_retry_generation;
+        worker.sign_out();
+        assert_eq!(worker.engine_retries, 0);
+        assert!(worker.engine_retry_generation > generation);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn engine_retries_back_off_then_settle_at_ten_minutes() {
+        let seconds: Vec<u64> = (0..8).map(|n| engine_retry_delay(n).as_secs()).collect();
+        assert_eq!(seconds, [5, 15, 60, 120, 300, 600, 600, 600]);
+        assert!(is_terminal_connect_error(PREMIUM_NEEDED));
+        assert!(!is_terminal_connect_error("Couldn't reach Spotify: reset"));
+    }
+
     /// A listed plugin without a folder behind it, for the pure walks.
     fn provider(id: &str, kind: &str) -> crate::plugins::manager::Plugin {
         crate::plugins::manager::Plugin {
@@ -2374,6 +2833,7 @@ mod tests {
             homepage: String::new(),
             capabilities: vec![crate::plugins::PluginManifest::provider_capability(kind)],
             domains: Vec::new(),
+            settings: Vec::new(),
             sha256: String::new(),
         }
     }

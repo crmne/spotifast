@@ -1,6 +1,6 @@
-//! The words of the playing track, in a side panel that follows the song.
+//! The words of the playing track, in a pane of glass that follows the song.
 
-use egui::{Align, Frame, Layout, Margin, Sense};
+use egui::{Align, Layout, Margin, Sense};
 
 use crate::app::App;
 use crate::model::{Action, Loadable};
@@ -8,10 +8,23 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-const LINE_SIZE: f32 = 19.0;
-const LINE_GAP: f32 = 10.0;
+const LINE_SIZE: f32 = 21.0;
+/// The space under a line, and the size of its translation, as shares of
+/// the line size: 15 and 13.5 at the side pane's 21.
+const LINE_GAP: f32 = 15.0 / LINE_SIZE;
+const ECHO_SIZE: f32 = 13.5 / LINE_SIZE;
 /// How long a line takes to light up or fade.
-const LIGHT_UP_SECONDS: f32 = 0.22;
+const LIGHT_UP_SECONDS: f32 = 0.28;
+
+/// How brightly a line that is not being sung shows, by how many lines it
+/// is from the one that is: the words recede from the line in hand.
+fn recede(distance: usize) -> f32 {
+    match distance {
+        0 | 1 => 0.46,
+        2 => 0.36,
+        _ => 0.28,
+    }
+}
 
 fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -20,90 +33,99 @@ fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let glass = super::pane_slot(ui);
     let panel = egui::Panel::right("lyrics-panel")
         .resizable(true)
         .default_size(app.settings.lyrics_width)
         .size_range(280.0..=640.0)
         .show_separator_line(false)
         .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
+            egui::Frame::new()
+                .outer_margin(super::pane_margin(false))
+                .inner_margin(Margin::symmetric(18, 14)),
         );
     let response = panel.show(ui, |ui| {
-        let window_controls = super::window_controls_reservation(
-            ui.ctx(),
-            app.show_queue_panel,
-            app.show_lyrics_panel,
-            ui.available_width(),
-        );
-        ui.add_space(window_controls.lyrics_top);
+        if !app.show_queue_panel {
+            // the outermost right pane keeps clear of the caption buttons.
+            ui.add_space((super::caption_height(ui.ctx()) - 14.0).max(0.0));
+        }
         ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            theme::text(ui, "Lyrics", theme::bold(18.0), palette.text);
+            theme::title(ui, "Lyrics", 20.0, palette.text);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, "Close")
+                if theme::icon_button(ui, Icon::X, 16.0, palette.secondary, palette.text, "Close")
                     .clicked()
                 {
                     app.actions.push(Action::ToggleLyricsPanel);
                 }
-                let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-                if loaded
-                    && !app.lyrics_following
-                    && theme::pill_button(ui, &palette, "Follow", false).clicked()
-                {
-                    app.lyrics_following = true;
-                    app.lyrics_line_shown = None;
-                }
-                // The accent fill of a pill is the toggle's on state;
-                // Romanize sits left of Follow, Translate left of that.
-                // While the answer is on its way, a spinner stands in
-                // for the label of each toggle that is waiting on it.
-                if loaded {
-                    let busy = matches!(app.translation, Loadable::Loading);
-                    if theme::pill_toggle(
-                        ui,
-                        &palette,
-                        "Romanize",
-                        app.settings.lyrics_romanize,
-                        busy && app.settings.lyrics_romanize,
-                    )
-                    .on_hover_text("Write the lines in Latin letters, to sing along.")
-                    .clicked()
-                    {
-                        app.settings.lyrics_romanize = !app.settings.lyrics_romanize;
-                        app.actions.push(Action::SettingsChanged);
-                        app.request_translation();
-                    }
-                    if theme::pill_toggle(
-                        ui,
-                        &palette,
-                        "Translate",
-                        app.settings.lyrics_show_translation,
-                        busy && app.settings.lyrics_show_translation,
-                    )
-                    .on_hover_text("Show each line in your language.")
-                    .clicked()
-                    {
-                        app.settings.lyrics_show_translation =
-                            !app.settings.lyrics_show_translation;
-                        app.actions.push(Action::SettingsChanged);
-                        app.request_translation();
-                    }
-                }
+                toggles(app, ui);
             });
         });
-        ui.add_space(8.0);
-        contents(app, ui);
+        ui.add_space(10.0);
+        contents(app, ui, LINE_SIZE);
     });
-    let current_width = response.response.rect.width();
+    let rect = response.response.rect;
+    super::paint_pane(ui, glass, super::pane_rect(rect, false), &palette);
+    let current_width = rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0 {
         app.settings.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
     }
 }
 
-fn contents(app: &mut App, ui: &mut egui::Ui) {
+/// Translate, Romanize, and Follow, read left to right in that order in
+/// either a left-to-right or a right-to-left row: the side panel's header
+/// and the stage share them. The accent fill of a pill is the toggle's on
+/// state; while the answer is on its way, a spinner stands in for the label
+/// of each toggle that is waiting on it. Follow shows only once the reader
+/// has scrolled away from the song.
+pub(super) fn toggles(app: &mut App, ui: &mut egui::Ui) {
+    if !matches!(&app.lyrics, Loadable::Loaded(Some(lyrics)) if !lyrics.instrumental) {
+        return;
+    }
+    let palette = app.palette;
+    let busy = matches!(app.translation, Loadable::Loading);
+    let mut order = [0, 1, 2];
+    if ui.layout().prefer_right_to_left() {
+        order.reverse();
+    }
+    for pill in order {
+        match pill {
+            0 => {
+                let on = app.settings.lyrics_show_translation;
+                if theme::pill_toggle(ui, &palette, "Translate", on, busy && on)
+                    .on_hover_text("Show each line in your language.")
+                    .clicked()
+                {
+                    app.settings.lyrics_show_translation = !on;
+                    app.actions.push(Action::SettingsChanged);
+                    app.request_translation();
+                }
+            }
+            1 => {
+                let on = app.settings.lyrics_romanize;
+                if theme::pill_toggle(ui, &palette, "Romanize", on, busy && on)
+                    .on_hover_text("Write the lines in Latin letters, to sing along.")
+                    .clicked()
+                {
+                    app.settings.lyrics_romanize = !on;
+                    app.actions.push(Action::SettingsChanged);
+                    app.request_translation();
+                }
+            }
+            _ => {
+                if !app.lyrics_following
+                    && theme::pill_button(ui, &palette, "Follow", false).clicked()
+                {
+                    app.lyrics_following = true;
+                    app.lyrics_line_shown = None;
+                }
+            }
+        }
+    }
+}
+
+/// The words themselves, at `line_size`: the side panel and the stage share it.
+pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, line_size: f32) {
     let palette = app.palette;
     let Some(now) = app.now_playing() else {
         widgets::empty_state(
@@ -156,10 +178,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     let translation = app.current_translation().cloned();
     let active = lyrics.active_line(now.position_ms);
     let follow = app.lyrics_following && app.lyrics_line_shown != Some(active);
-    // The line being sung is bold and in the accent colour; every other
-    // line is quiet, regular text, the same before and after it has been
-    // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
-    let quiet = palette.text.gamma_multiply(0.45);
+    // Every line is set bold, so nothing reflows as the song moves on. The
+    // line being sung is full ink; the rest recede the further they are
+    // from it, the same before and after they have been sung. Words with no
+    // timing have no line in hand, and all read evenly.
     // Whether the words are rewritten in Latin letters or echoed in the
     // reader's language. When that was asked for and the request failed,
     // one quiet line says so, with a way to ask again.
@@ -173,119 +195,150 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+    // What each line shows: the romanized line stands in for the original
+    // when there is one; when there is not, the original shows, silently.
+    let texts: Vec<&str> = lyrics
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let romanized = if romanize {
+                translation
+                    .as_ref()
+                    .and_then(|translation| translation.romanized.get(index))
+                    .and_then(Option::as_deref)
+                    .filter(|romanized| !romanized.is_empty())
+            } else {
+                None
+            };
+            romanized.unwrap_or(line.text.as_str())
+        })
+        .collect();
+    // Words written right to left hang from the right edge, the way they
+    // are read; the column follows whichever way most of its lines run.
+    let worded = texts.iter().filter(|text| !text.is_empty()).count();
+    let rtl = texts
+        .iter()
+        .filter(|text| crate::bidi::is_rtl(text))
+        .count()
+        * 2
+        > worded;
+    let align = if rtl { Align::Max } else { Align::Min };
     let scroll = egui::ScrollArea::vertical()
-        .id_salt("lyrics-scroll")
+        .id_salt(("lyrics-scroll", line_size as u32))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // Before the first line there is nothing to highlight, so the
-            // panel sits at the top rather than wherever it was left.
-            if follow && lyrics.synced && active.is_none() {
-                let top = ui.cursor().min;
-                ui.scroll_to_rect(
-                    egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)),
-                    Some(Align::Min),
-                );
-            }
-            ui.add_space(12.0);
-            // The translation under a line is its quiet echo, the same
-            // colour whether the line is being sung or not; the accent
-            // belongs to the main line alone.
-            let quiet_translation = palette.secondary;
-            for (index, line) in lyrics.lines.iter().enumerate() {
-                let is_active = active == Some(index);
-                let lit = ui.ctx().animate_bool_with_time(
-                    egui::Id::new("lyric-line").with(index),
-                    is_active,
-                    LIGHT_UP_SECONDS,
-                );
-                let color = blend(quiet, palette.accent, lit);
-                let font = if lit > 0.5 {
-                    theme::bold(LINE_SIZE)
-                } else {
-                    theme::regular(LINE_SIZE)
-                };
-                let romanized = if romanize {
-                    translation
-                        .as_ref()
-                        .and_then(|translation| translation.romanized.get(index))
-                        .and_then(Option::as_deref)
-                        .filter(|romanized| !romanized.is_empty())
-                } else {
-                    None
-                };
-                // A timed line with no words is the band playing on. The
-                // romanized line stands in for the original when there is
-                // one; when there is not, the original shows, silently.
-                let text = if line.text.is_empty() && lyrics.synced {
-                    "\u{266a}"
-                } else {
-                    romanized.unwrap_or(line.text.as_str())
-                };
-                let sense = if lyrics.synced {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                };
-                let response = if crate::bidi::is_rtl(text) {
-                    let galley = crate::bidi::layout(
-                        ui.painter(),
-                        text,
-                        font,
-                        color,
-                        ui.available_width(),
-                        usize::MAX,
-                        None,
+            ui.with_layout(Layout::top_down(align), |ui| {
+                // Before the first line there is nothing to highlight, so the
+                // panel sits at the top rather than wherever it was left.
+                if follow && lyrics.synced && active.is_none() {
+                    let top = ui.cursor().min;
+                    ui.scroll_to_rect(
+                        egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)),
+                        Some(Align::Min),
                     );
-                    ui.add(egui::Label::new(galley).sense(sense))
-                } else {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(text).font(font).color(color))
+                }
+                ui.add_space(12.0);
+                // The translation under a line is its quiet echo, the same
+                // colour whether the line is being sung or not; the accent
+                // belongs to the main line alone.
+                let quiet_translation = palette.secondary;
+                for (index, line) in lyrics.lines.iter().enumerate() {
+                    let is_active = active == Some(index);
+                    let lit = ui.ctx().animate_bool_with_time(
+                        egui::Id::new("lyric-line").with(index),
+                        is_active,
+                        LIGHT_UP_SECONDS,
+                    );
+                    let rest = if lyrics.synced {
+                        recede(active.map_or(2, |active| active.abs_diff(index)))
+                    } else {
+                        0.86
+                    };
+                    let color = blend(palette.text.gamma_multiply(rest), palette.text, lit);
+                    let font = theme::bold(line_size);
+                    // A timed line with no words is the band playing on.
+                    let text = if line.text.is_empty() && lyrics.synced {
+                        "\u{266a}"
+                    } else {
+                        texts[index]
+                    };
+                    let sense = if lyrics.synced {
+                        Sense::click()
+                    } else {
+                        Sense::hover()
+                    };
+                    let response = if crate::bidi::is_rtl(text) {
+                        let galley = crate::bidi::layout(
+                            ui.painter(),
+                            text,
+                            font,
+                            color,
+                            ui.available_width(),
+                            usize::MAX,
+                            None,
+                        );
+                        ui.add(egui::Label::new(galley).sense(sense))
+                    } else {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(text)
+                                    .font(font)
+                                    .extra_letter_spacing(theme::tracking(line_size))
+                                    .color(color),
+                            )
                             .sense(sense),
-                    )
-                };
-                let rect = response.rect;
-                if lyrics.synced {
-                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if response.clicked()
-                        && let Some(at_ms) = line.at_ms
-                    {
-                        app.actions.push(Action::Seek(at_ms));
-                        app.lyrics_following = true;
+                        )
+                    };
+                    let rect = response.rect;
+                    if lyrics.synced {
+                        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if response.clicked()
+                            && let Some(at_ms) = line.at_ms
+                        {
+                            app.actions.push(Action::Seek(at_ms));
+                            app.lyrics_following = true;
+                        }
                     }
+                    if is_active && follow {
+                        ui.scroll_to_rect(rect, Some(Align::Center));
+                    }
+                    if translate
+                        && let Some(Some(translated)) = translation
+                            .as_ref()
+                            .and_then(|translation| translation.translated.get(index))
+                        && !translated.is_empty()
+                    {
+                        // The echo line is decoration: it takes no clicks, and
+                        // the scroll still follows the main line above it.
+                        ui.add_space(2.0);
+                        theme::text(
+                            ui,
+                            translated,
+                            theme::medium((line_size * ECHO_SIZE).round()),
+                            quiet_translation,
+                        );
+                        ui.add_space(2.0);
+                    }
+                    ui.add_space(line_size * LINE_GAP);
                 }
-                if is_active && follow {
-                    ui.scroll_to_rect(rect, Some(Align::Center));
+                // Words without timing can only be followed by the clock: sit
+                // at the part of the text the song is probably at.
+                if app.lyrics_following && !lyrics.synced && now.duration_ms > 0 {
+                    let fraction =
+                        (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
+                    let content = ui.min_rect();
+                    let y = content.top() + content.height() * fraction as f32;
+                    ui.scroll_to_rect(
+                        egui::Rect::from_min_max(
+                            egui::pos2(content.left(), y),
+                            egui::pos2(content.right(), y + 1.0),
+                        ),
+                        Some(Align::Center),
+                    );
                 }
-                if translate
-                    && let Some(Some(translated)) = translation
-                        .as_ref()
-                        .and_then(|translation| translation.translated.get(index))
-                    && !translated.is_empty()
-                {
-                    // The echo line is decoration: it takes no clicks, and
-                    // the scroll still follows the main line above it.
-                    ui.add_space(1.0);
-                    theme::text(ui, translated, theme::regular(13.0), quiet_translation);
-                    ui.add_space(2.0);
-                }
-                ui.add_space(LINE_GAP);
-            }
-            // Words without timing can only be followed by the clock: sit
-            // at the part of the text the song is probably at.
-            if app.lyrics_following && !lyrics.synced && now.duration_ms > 0 {
-                let fraction =
-                    (f64::from(now.position_ms) / f64::from(now.duration_ms)).clamp(0.0, 1.0);
-                let content = ui.min_rect();
-                let y = content.top() + content.height() * fraction as f32;
-                ui.scroll_to_rect(
-                    egui::Rect::from_min_max(
-                        egui::pos2(content.left(), y),
-                        egui::pos2(content.right(), y + 1.0),
-                    ),
-                    Some(Align::Center),
-                );
-            }
-            ui.add_space(60.0);
+                ui.add_space(60.0);
+            });
         });
     // Scrolling by hand means the reader wants to look elsewhere; the
     // Follow button in the header picks the song back up.

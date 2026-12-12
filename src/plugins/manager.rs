@@ -294,6 +294,8 @@ pub struct Plugin {
     pub homepage: String,
     pub capabilities: Vec<String>,
     pub domains: Vec<String>,
+    /// What the user may set for this plugin, drawn on the Plugins page.
+    pub settings: Vec<crate::plugins::PluginSetting>,
     /// The SHA-256 of the wasm currently on disk. Cache keys include this,
     /// so replacing a module cannot reuse an answer from its predecessor.
     pub sha256: String,
@@ -309,6 +311,7 @@ impl Plugin {
             homepage: manifest.homepage,
             capabilities: manifest.capabilities,
             domains: manifest.domains,
+            settings: manifest.settings,
             sha256,
         }
     }
@@ -335,6 +338,7 @@ impl Plugin {
             capabilities: self.capabilities.clone(),
             domains: self.domains.clone(),
             homepage: self.homepage.clone(),
+            settings: self.settings.clone(),
         }
     }
 }

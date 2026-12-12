@@ -1,6 +1,6 @@
 //! The playback queue, as a page or as a side panel.
 
-use egui::{Align, Frame, Layout, Margin};
+use egui::{Align, Layout, Margin};
 
 use crate::api::models::PlayableItem;
 use crate::app::App;
@@ -11,9 +11,9 @@ use super::widgets::{self, TrackRow};
 
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        theme::text(ui, "Queue", theme::bold(28.0), palette.text);
+        theme::page_title(ui, &palette, "Queue");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if theme::icon_button(
                 ui,
@@ -29,35 +29,31 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
-    ui.add_space(12.0);
+    ui.add_space(18.0);
     contents(app, ui, false);
 }
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let glass = super::pane_slot(ui);
     let panel = egui::Panel::right("queue-panel")
         .resizable(true)
         .default_size(app.settings.queue_width)
         .size_range(280.0..=560.0)
         .show_separator_line(false)
         .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
+            egui::Frame::new()
+                .outer_margin(super::pane_margin(false))
+                .inner_margin(Margin::symmetric(12, 14)),
         );
     let response = panel.show(ui, |ui| {
-        let window_controls = super::window_controls_reservation(
-            ui.ctx(),
-            app.show_queue_panel,
-            app.show_lyrics_panel,
-            ui.available_width(),
-        );
-        ui.add_space(window_controls.queue_top);
+        // the queue is the outermost right pane, under the caption buttons.
+        ui.add_space((super::caption_height(ui.ctx()) - 14.0).max(0.0));
         ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            theme::text(ui, "Queue", theme::bold(18.0), palette.text);
+            ui.add_space(6.0);
+            theme::title(ui, "Queue", 20.0, palette.text);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(ui, Icon::X, 18.0, palette.secondary, palette.text, "Close")
+                if theme::icon_button(ui, Icon::X, 16.0, palette.secondary, palette.text, "Close")
                     .clicked()
                 {
                     app.actions.push(Action::ToggleQueuePanel);
@@ -76,17 +72,28 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         egui::ScrollArea::vertical()
             .id_salt("queue-panel-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| contents(app, ui, true));
     });
-    let width = response.response.rect.width();
+    let rect = response.response.rect;
+    super::paint_pane(ui, glass, super::pane_rect(rect, false), &palette);
+    let width = rect.width();
     if (width - app.settings.queue_width).abs() > 1.0 {
         app.settings.queue_width = width;
         app.actions.push(Action::SettingsChanged);
     }
+}
+
+/// The quiet label over a part of the queue.
+fn part(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        theme::text(ui, label, theme::semibold(12.5), palette.dim);
+    });
+    ui.add_space(4.0);
 }
 
 fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
@@ -112,8 +119,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
         })
     });
     if let Some(current) = &current {
-        theme::text(ui, "Now playing", theme::semibold(14.0), palette.text);
-        ui.add_space(4.0);
+        part(ui, &palette, "Now playing");
         let context = RowContext::Uris(vec![current.uri().to_string()]);
         widgets::track_row(
             ui,
@@ -145,8 +151,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
         );
         return;
     }
-    theme::text(ui, "Next up", theme::semibold(14.0), palette.text);
-    ui.add_space(4.0);
+    part(ui, &palette, "Next up");
     let uris: Vec<String> = queue
         .queue
         .iter()

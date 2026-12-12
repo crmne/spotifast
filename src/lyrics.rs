@@ -27,6 +27,20 @@ const CACHE_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A candidate this far from the playing track's length is another
 /// recording, however well the names match.
 const MAX_DRIFT_SECS: f64 = 30.0;
+/// A cached "Spotify has none" is good for this long: it may be wrong, and
+/// costs a look at LRCLIB every time.
+const NONE_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// LRCLIB answers about one request a second and says how long to wait.
+/// A search right after a missed exact lookup often lands in that second.
+const RATE_LIMIT_RETRIES: u32 = 3;
+/// A gateway hiccup is worth one more ask, not a queue.
+const SERVICE_RETRIES: u32 = 1;
+/// The whole lookup, retries and search included.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Any longer and the song may have moved on; the error shows instead,
+/// and the panel asks again on its own schedule.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// What is playing, as a lyrics database wants it asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +123,26 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
 
 /// The cached answer at `path`, while it is fresh.
 pub fn cached(path: &Path) -> Option<Option<Lyrics>> {
-    read_cache(&path.to_path_buf())
+    let answer = read_cache(&path.to_path_buf())?;
+    if answer.is_none() && older_than(path, NONE_LIFETIME) {
+        return None;
+    }
+    Some(answer)
+}
+
+/// Whether the file at `path` was written over `age` ago.
+fn older_than(path: &Path, age: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_none_or(|elapsed| elapsed > age)
+}
+
+/// A previously found transcription still helps during an outage. An old
+/// negative answer must never turn a failed request into "no lyrics".
+pub fn previously_found(path: &Path) -> Option<Lyrics> {
+    read_cache_contents(path).flatten()
 }
 
 /// Remember an answer at `path`, `None` included.
@@ -124,16 +157,34 @@ pub async fn fetch(
     cache_dir: &Path,
     query: &Query,
 ) -> Result<Option<Lyrics>> {
+    fetch_from(http, API, cache_dir, query).await
+}
+
+/// `fetch` against any LRCLIB-shaped server. A failure is an `Err`, never a
+/// cached miss; an old positive entry answers instead of the failure.
+async fn fetch_from(
+    http: &reqwest::Client,
+    api: &str,
+    cache_dir: &Path,
+    query: &Query,
+) -> Result<Option<Lyrics>> {
     let cache_path = cache_dir.join(format!("{}.json", cache_key(query)));
     if let Some(cached) = read_cache(&cache_path) {
         return Ok(cached);
     }
-    let found = lookup(http, query).await?;
+    let result = tokio::time::timeout(LOOKUP_TIMEOUT, lookup(http, api, query))
+        .await
+        .context("lyrics service did not respond in time")
+        .and_then(|result| result);
+    let found = match result {
+        Ok(found) => found,
+        Err(error) => return previously_found(&cache_path).map(Some).ok_or(error),
+    };
     write_cache(&cache_path, &found);
     Ok(found)
 }
 
-async fn lookup(http: &reqwest::Client, query: &Query) -> Result<Option<Lyrics>> {
+async fn lookup(http: &reqwest::Client, api: &str, query: &Query) -> Result<Option<Lyrics>> {
     let title = clean_title(&query.title);
     let artist = clean_artist(&query.artist);
     if title.is_empty() || artist.is_empty() {
@@ -150,13 +201,27 @@ async fn lookup(http: &reqwest::Client, query: &Query) -> Result<Option<Lyrics>>
     if query.duration_ms > 0 {
         exact.push(("duration", duration.as_str()));
     }
-    if let Some(record) = get::<Record>(http, "/get", &exact).await?
-        && let Some(lyrics) = record.lyrics()
-    {
-        return Ok(Some(lyrics));
-    }
+    let exact_error = match get::<Record>(http, api, "/get", &exact).await {
+        Ok(Some(record)) => {
+            if let Some(lyrics) = record.lyrics() {
+                return Ok(Some(lyrics));
+            }
+            None
+        }
+        Ok(None) => None,
+        Err(error) => {
+            // the exact lookup and the search fail independently, so a
+            // transient failure of one is no proof the other has nothing.
+            let Some(wait) = search_after(&error) else {
+                return Err(error);
+            };
+            tokio::time::sleep(wait).await;
+            Some(error)
+        }
+    };
     let candidates = get::<Vec<Record>>(
         http,
+        api,
         "/search",
         &[
             ("artist_name", artist.as_str()),
@@ -165,29 +230,104 @@ async fn lookup(http: &reqwest::Client, query: &Query) -> Result<Option<Lyrics>>
     )
     .await?
     .unwrap_or_default();
-    Ok(pick(candidates, query).and_then(|record| record.lyrics()))
+    let found = pick(candidates, query).and_then(|record| record.lyrics());
+    match (found, exact_error) {
+        // an empty search after a failed exact lookup proves nothing.
+        (None, Some(error)) => Err(error),
+        (found, _) => Ok(found),
+    }
+}
+
+#[derive(Debug)]
+struct RequestFailure {
+    status: reqwest::StatusCode,
+    wait: Duration,
+}
+
+impl std::fmt::Display for RequestFailure {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "LRCLIB answered {}", self.status)
+    }
+}
+
+impl std::error::Error for RequestFailure {}
+
+fn service_busy(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 502..=504)
+}
+
+/// How long to wait before trying the search after the exact lookup failed,
+/// or `None` when the failure is not the transient kind.
+fn search_after(error: &anyhow::Error) -> Option<Duration> {
+    if let Some(failure) = error.downcast_ref::<RequestFailure>() {
+        return (service_busy(failure.status) && failure.wait <= MAX_RETRY_AFTER)
+            .then_some(failure.wait);
+    }
+    error
+        .downcast_ref::<reqwest::Error>()
+        .filter(|error| error.is_connect() || error.is_timeout())
+        .map(|_| Duration::from_secs(1))
+}
+
+/// What a `Retry-After` header asks for. A header that is there but not
+/// seconds (an HTTP date) counts as too long, never as shorter than it says.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .map_or(Duration::from_secs(1), |value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map_or(Duration::MAX, Duration::from_secs)
+        })
 }
 
 /// One LRCLIB request. A 404 is "nobody has transcribed this" and a 400 is
 /// "that is not a question I can answer"; neither is a fault worth showing.
+/// A 429 waits as long as LRCLIB asks, a 502-504 gets one more ask, and a
+/// wait longer than our budget is not waited at all.
 async fn get<T: DeserializeOwned>(
     http: &reqwest::Client,
+    api: &str,
     path: &str,
     params: &[(&str, &str)],
 ) -> Result<Option<T>> {
-    let response = http
-        .get(format!("{API}{path}"))
-        .query(params)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .context("cannot reach LRCLIB")?;
+    let mut attempt = 0;
+    let response = loop {
+        let response = http
+            .get(format!("{api}{path}"))
+            .query(params)
+            .header("Accept", "application/json")
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)
+            .context("cannot reach LRCLIB")?;
+        let retries = if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            RATE_LIMIT_RETRIES
+        } else if service_busy(response.status()) {
+            SERVICE_RETRIES
+        } else {
+            0
+        };
+        let wait = retry_after(response.headers());
+        if attempt >= retries || wait > MAX_RETRY_AFTER {
+            break response;
+        }
+        attempt += 1;
+        tokio::time::sleep(wait).await;
+    };
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::BAD_REQUEST {
         return Ok(None);
     }
     if !status.is_success() {
-        anyhow::bail!("LRCLIB answered {status}");
+        return Err(RequestFailure {
+            status,
+            wait: retry_after(response.headers()),
+        }
+        .into());
     }
     Ok(Some(
         response
@@ -578,6 +718,10 @@ fn read_cache(path: &PathBuf) -> Option<Option<Lyrics>> {
     if modified.elapsed().unwrap_or(CACHE_LIFETIME) >= CACHE_LIFETIME {
         return None;
     }
+    read_cache_contents(path)
+}
+
+fn read_cache_contents(path: &Path) -> Option<Option<Lyrics>> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str::<Cached>(&text)
         .ok()
@@ -598,6 +742,205 @@ fn write_cache(path: &Path, found: &Option<Lyrics>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A local LRCLIB that gives each request, in turn, one of `answers`, and
+    /// reports the paths it was asked for.
+    async fn lrclib(
+        answers: Vec<impl Into<String>>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let answers: Vec<String> = answers.into_iter().map(Into::into).collect();
+        let server = tokio::spawn(async move {
+            let mut paths = Vec::new();
+            for answer in answers {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0u8; 4096];
+                let len = socket.read(&mut bytes).await.unwrap();
+                assert!(len > 0);
+                let request = String::from_utf8_lossy(&bytes[..len]).into_owned();
+                let target = request.split_whitespace().nth(1).unwrap();
+                paths.push(target.split('?').next().unwrap().to_owned());
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+            paths
+        });
+        (format!("http://{address}"), server)
+    }
+
+    const LIMITED: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const UNAVAILABLE: &str = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    fn answer(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn outage_query() -> Query {
+        Query {
+            artist: "Artist".into(),
+            title: "Song".into(),
+            album: "Album".into(),
+            duration_ms: 120_000,
+        }
+    }
+
+    fn sample() -> Option<Lyrics> {
+        Some(Lyrics {
+            lines: parse_lrc("[00:01.00] A test line"),
+            synced: true,
+            instrumental: false,
+        })
+    }
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    /// pushes a cache file's age past `age`.
+    fn age_file(path: &Path, age: Duration) {
+        let old = std::time::SystemTime::now() - age;
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(old))
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_busy_lrclib_is_asked_again_when_it_says() {
+        let (api, server) =
+            lrclib(vec![LIMITED.to_owned(), LIMITED.to_owned(), answer("[]")]).await;
+        let found = get::<Vec<Record>>(&client(), &api, "/search", &[]).await;
+        assert!(matches!(found, Ok(Some(records)) if records.is_empty()));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_lrclib_that_stays_busy_is_an_error() {
+        let (api, server) = lrclib(vec![LIMITED; RATE_LIMIT_RETRIES as usize + 1]).await;
+        let error = get::<Vec<Record>>(&client(), &api, "/search", &[])
+            .await
+            .expect_err("still limited");
+        assert!(error.to_string().contains("429"), "{error}");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn search_recovers_when_the_exact_lookup_stays_unavailable() {
+        let found = answer(
+            r#"[{"trackName":"Song","artistName":"Artist","duration":120,"syncedLyrics":"[00:01.00] A test line"}]"#,
+        );
+        let (api, server) =
+            lrclib(vec![UNAVAILABLE.to_owned(), UNAVAILABLE.to_owned(), found]).await;
+        let lyrics = lookup(&client(), &api, &outage_query())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(lyrics.synced);
+        assert_eq!(lyrics.lines[0].text, "A test line");
+        assert_eq!(server.await.unwrap(), ["/get", "/get", "/search"]);
+    }
+
+    #[tokio::test]
+    async fn a_short_503_is_retried_before_search() {
+        let (api, server) = lrclib(vec![
+            UNAVAILABLE.to_owned(),
+            answer(r#"{"plainLyrics":"A test line"}"#),
+        ])
+        .await;
+        let found = lookup(&client(), &api, &outage_query()).await.unwrap();
+        assert!(found.is_some());
+        assert_eq!(server.await.unwrap(), ["/get", "/get"]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_search_after_a_failed_exact_lookup_is_not_a_cached_miss() {
+        let (api, server) = lrclib(vec![
+            UNAVAILABLE.to_owned(),
+            UNAVAILABLE.to_owned(),
+            answer("[]"),
+        ])
+        .await;
+        let root = std::env::temp_dir().join(format!("woofer-lyrics-miss-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            fetch_from(&client(), &api, &root, &outage_query())
+                .await
+                .is_err()
+        );
+        let cache = root.join(format!("{}.json", cache_key(&outage_query())));
+        assert!(!cache.exists());
+        assert_eq!(server.await.unwrap(), ["/get", "/get", "/search"]);
+    }
+
+    #[tokio::test]
+    async fn outages_keep_old_lyrics_without_renewing_them_or_reusing_old_misses() {
+        let root = std::env::temp_dir().join(format!("woofer-lyrics-stale-{}", std::process::id()));
+        let path = root.join(format!("{}.json", cache_key(&outage_query())));
+        for found in [sample(), None] {
+            write_cache(&path, &found);
+            age_file(&path, CACHE_LIFETIME + Duration::from_secs(60));
+            assert!(read_cache(&path).is_none());
+            let (api, server) = lrclib(vec![UNAVAILABLE; 4]).await;
+            let result = fetch_from(&client(), &api, &root, &outage_query()).await;
+            if found.is_some() {
+                assert_eq!(result.unwrap().unwrap().lines[0].text, "A test line");
+            } else {
+                assert!(result.is_err());
+            }
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            assert!(modified.elapsed().unwrap() > CACHE_LIFETIME, "not renewed");
+            assert_eq!(
+                server.await.unwrap(),
+                ["/get", "/get", "/search", "/search"]
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_long_retry_after_is_not_shortened_or_bypassed_by_search() {
+        for wait in ["60", "Thu, 29 Oct 2099 12:00:00 GMT"] {
+            let response = format!(
+                "HTTP/1.1 503 Service Unavailable\r\nRetry-After: {wait}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let (api, server) = lrclib(vec![response]).await;
+            let result = tokio::time::timeout(
+                Duration::from_secs(1),
+                lookup(&client(), &api, &outage_query()),
+            )
+            .await
+            .unwrap();
+            assert!(result.unwrap_err().to_string().contains("503"));
+            assert_eq!(server.await.unwrap(), ["/get"]);
+        }
+    }
+
+    /// a cached "none" is trusted for a week, a found answer for the full
+    /// lifetime, and `previously_found` never returns a "none".
+    #[test]
+    fn a_cached_none_is_short_lived() {
+        let root = std::env::temp_dir().join(format!("woofer-lyrics-none-{}", std::process::id()));
+        let none = root.join("none.json");
+        write_cache(&none, &None);
+        assert_eq!(cached(&none), Some(None));
+        age_file(&none, Duration::from_secs(8 * 24 * 60 * 60));
+        assert_eq!(cached(&none), None);
+        assert!(previously_found(&none).is_none());
+        let found = root.join("found.json");
+        write_cache(&found, &sample());
+        age_file(&found, Duration::from_secs(8 * 24 * 60 * 60));
+        assert!(cached(&found).is_some());
+        age_file(&found, CACHE_LIFETIME + Duration::from_secs(60));
+        assert!(cached(&found).is_none());
+        assert!(previously_found(&found).is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn titles_lose_what_a_database_leaves_out() {

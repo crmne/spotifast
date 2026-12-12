@@ -13,8 +13,8 @@ marketplace, and a UI direction the upstream maintainer does not want. Read
   period; imperative capitalized commit subjects ("Count the fork's own work
   as 0.3.0"); tests live in the same file, in the same voice.
 - **Before finishing anything**: `cargo fmt`, `cargo clippy --all-targets
-  --features demo -- -D warnings`, and `cargo test` (197 tests + 1 ignored
-  live-network test) all green.
+  --features demo -- -D warnings`, and `cargo test` all green. The live-network
+  test remains ignored during the ordinary suite.
 - **UI verification** is by screenshot:
   `cargo run --release --features demo -- --demo --demo-page <page> --demo-shot out.png`
   then look at the PNG.
@@ -34,7 +34,8 @@ marketplace, and a UI direction the upstream maintainer does not want. Read
 | `src/plugins/host.rs` | The wasmi sandbox: fuel, memory cap, the two-step `plan`/`fulfil` ABI, the `{"miss":true}` convention, domain-enforced fetching |
 | `src/plugins/manager.rs` | Installed plugins, **provider chains** (per-kind ordered fallback lists), install/remove, cache keys |
 | `src/plugins/catalog.rs` | The `woofer://install` resolver: registry fetch, slug lookup, sha256 check |
-| `src/ui/` | One file per page/panel; `theme.rs` is the design system (Palette, Lucide icons, buttons) |
+| `src/ui/` | One file per page/panel; `backdrop.rs` paints the room (the playing cover, blurred) and dissolves page edges under glass |
+| `src/theme.rs` | The design system: Palette (glass, rim, veil), Phosphor icons, glass and ink buttons, display type |
 | `src/settings.rs` | The one JSON settings file; `SessionState` for restore |
 | `src/paths.rs` | Platform directories + the one-time `fastpotify` → `woofer` migration |
 | `src/single_instance.rs` | The control socket: `woofer next`, `woofer nowplaying`, … |
@@ -96,8 +97,9 @@ cd plugins/translate && cargo build --release --target wasm32-unknown-unknown
 
 ## The gotchas that cost someone time
 
-- **Demo mode reads your real `session.json`** (`last_page` restores a real
-  artist page and renders "Loading…"). Always pass `--demo-page` explicitly.
+- **Demo mode uses a disposable profile**, including its window persistence,
+  and never reads or saves your real session. Always pass `--demo-page`
+  explicitly to make screenshot intent clear.
 - **Nothing plugin-shaped ships in the binary.** The built-in engines are
   the fallback; published providers live in the catalog repo, whose digests
   must match their wasm after every rebuild.

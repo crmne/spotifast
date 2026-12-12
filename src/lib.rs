@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod app;
+pub mod artist_overview;
 pub mod auth;
 pub mod backend;
 pub mod bidi;

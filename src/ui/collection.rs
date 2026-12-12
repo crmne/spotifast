@@ -22,85 +22,112 @@ pub struct Hero<'a> {
     pub round: bool,
 }
 
+/// The colour Liked Songs washes its page with, having no cover to blur.
+const LIKED_WASH: egui::Color32 = egui::Color32::from_rgb(0x50, 0x38, 0xc8);
+
+/// The head of a page with artwork of its own: a blur of that artwork
+/// washes the top of the page, the cover stands large on a deep shadow,
+/// and the kind, title, description, and byline rise from its foot.
 pub fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
     let palette = app.palette;
-    ui.add_space(12.0);
-    let cover_size = if ui.available_width() > 720.0 {
-        212.0
+    let width = ui.available_width();
+    let wide = width > 720.0;
+    let cover_size = if wide { 232.0 } else { 148.0 };
+    widgets::header_wash(
+        ui,
+        app,
+        hero.image,
+        hero.liked.then_some(LIKED_WASH),
+        cover_size + 280.0,
+    );
+    ui.add_space(8.0);
+    let (card, _) = ui.allocate_exact_size(vec2(width, cover_size), Sense::hover());
+    let cover = Rect::from_min_size(card.min, Vec2::splat(cover_size));
+    let radius = if hero.round {
+        cover_size / 2.0
+    } else if wide {
+        16.0
     } else {
-        160.0
+        12.0
     };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 24.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(cover_size), Sense::hover());
-        let radius = if hero.round { cover_size / 2.0 } else { 6.0 };
-        widgets::paint_shadow(ui, &palette, rect, radius);
-        if hero.liked {
-            super::sidebar::liked_cover(ui, rect, radius);
-        } else {
-            widgets::paint_cover(
-                ui,
-                &palette,
-                hero.image,
-                rect,
-                radius,
-                if hero.round { Icon::User } else { Icon::Music },
-            );
+    widgets::paint_shadow(ui, &palette, cover, radius);
+    if hero.liked {
+        super::sidebar::liked_cover(ui, cover, radius);
+    } else {
+        widgets::paint_cover(
+            ui,
+            &palette,
+            hero.image,
+            cover,
+            radius,
+            if hero.round { Icon::User } else { Icon::Music },
+        );
+    }
+    let column = Rect::from_min_max(
+        pos2(cover.right() + if wide { 32.0 } else { 20.0 }, cover.top()),
+        pos2(card.right(), cover.bottom() - 2.0),
+    );
+    // laid out from the foot up, so the text stands on the cover's baseline
+    // however many lines it runs to.
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("hero-text")
+            .max_rect(column)
+            .layout(Layout::bottom_up(Align::Min)),
+    );
+    let ui = &mut ui;
+    ui.set_clip_rect(column.intersect(ui.clip_rect()));
+    let width = column.width();
+    ui.spacing_mut().item_spacing.y = 6.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for (index, (text, page)) in hero.byline.iter().enumerate() {
+            if index > 0 {
+                theme::text(ui, "·", theme::regular(13.5), palette.dim);
+            }
+            match page {
+                Some(page) => {
+                    if theme::link(ui, text, theme::semibold(13.5), palette.text).clicked() {
+                        app.actions.push(Action::Open(page.clone()));
+                    }
+                }
+                None => {
+                    theme::text(ui, text, theme::regular(13.5), palette.secondary);
+                }
+            }
         }
-        ui.vertical(|ui| {
-            let width = ui.available_width();
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing.y = 6.0;
-            ui.add_space(cover_size * 0.08);
-            theme::text(ui, hero.kind, theme::medium(12.5), palette.text);
-            let mut size = if cover_size > 200.0 { 56.0 } else { 40.0 };
-            // Measured on the display text: the same glyphs, in the order
-            // they are drawn.
-            let display_title = crate::bidi::display_text(hero.title);
-            loop {
-                let galley = ui.painter().layout_no_wrap(
-                    display_title.to_string(),
-                    theme::bold(size),
-                    palette.text,
-                );
-                if galley.size().x <= width || size <= 22.0 {
-                    break;
-                }
-                size -= 6.0;
-            }
-            theme::text(ui, hero.title, theme::bold(size), palette.text);
-            if let Some(description) = &hero.description
-                && !description.is_empty()
-            {
-                theme::text(
-                    ui,
-                    description.as_str(),
-                    theme::regular(13.5),
-                    palette.secondary,
-                );
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (index, (text, page)) in hero.byline.iter().enumerate() {
-                    if index > 0 {
-                        theme::text(ui, "•", theme::regular(13.5), palette.secondary);
-                    }
-                    match page {
-                        Some(page) => {
-                            if theme::link(ui, text, theme::semibold(13.5), palette.text).clicked()
-                            {
-                                app.actions.push(Action::Open(page.clone()));
-                            }
-                        }
-                        None => {
-                            theme::text(ui, text, theme::regular(13.5), palette.secondary);
-                        }
-                    }
-                }
-            });
-        });
     });
-    ui.add_space(20.0);
+    if let Some(description) = &hero.description
+        && !description.is_empty()
+    {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(description.as_str())
+                    .font(theme::regular(14.0))
+                    .color(palette.secondary),
+            )
+            .truncate(),
+        );
+    }
+    // the title takes the largest size that fits on one line.
+    let mut size = if wide { 56.0 } else { 34.0 };
+    while size > 24.0
+        && theme::title_galley(
+            ui.painter(),
+            hero.title,
+            size,
+            palette.text,
+            f32::INFINITY,
+            1,
+        )
+        .size()
+        .x > width
+    {
+        size -= 4.0;
+    }
+    ui.spacing_mut().item_spacing.y = 2.0;
+    theme::title(ui, hero.title, size, palette.text);
+    theme::text(ui, hero.kind, theme::semibold(13.0), palette.secondary);
 }
 
 pub struct Actions<'a> {
@@ -124,30 +151,25 @@ pub fn actions_row(
     filter: Option<&mut String>,
 ) {
     let palette = app.palette;
+    ui.add_space(24.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.spacing_mut().item_spacing.x = 10.0;
         if let Some(uri) = &actions.play_uri {
-            let now_playing_here = app.playing_context_uri().as_deref() == Some(uri.as_str())
-                && app.believed_playing();
-            let icon = if now_playing_here {
-                Icon::PauseFilled
+            let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
+            let now_playing_here = context_here && app.believed_playing();
+            let (icon, label) = if now_playing_here {
+                (Icon::PauseFilled, "Pause")
+            } else if context_here {
+                (Icon::PlayFilled, "Resume")
             } else {
-                Icon::PlayFilled
+                (Icon::PlayFilled, "Play")
             };
             if app.play_pending(uri) {
-                theme::circle_spinner(ui, 56.0, palette.accent, palette.on_accent, "Starting…");
-            } else if theme::circle_button(
-                ui,
-                icon,
-                56.0,
-                palette.accent,
-                palette.accent_hover,
-                palette.on_accent,
-                if now_playing_here { "Pause" } else { "Play" },
-            )
-            .clicked()
-            {
-                if now_playing_here {
+                theme::circle_spinner(ui, 44.0, palette.text, palette.on_text(), "Starting…");
+            } else if theme::icon_pill(ui, &palette, icon, label, true, false).clicked() {
+                // the context this page belongs to resumes where it was, paused
+                // or playing; only another context starts over.
+                if context_here {
                     app.actions.push(Action::TogglePlay);
                 } else if let Some(uris) = actions.view.clone() {
                     app.actions.push(Action::PlayFromRow {
@@ -166,26 +188,22 @@ pub fn actions_row(
                     });
                 }
             }
-            let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
             let shuffling_here = context_here && app.playing_context_shuffle();
-            if theme::icon_button(
+            if theme::icon_pill(
                 ui,
+                &palette,
                 Icon::Shuffle,
-                26.0,
-                if shuffling_here {
-                    palette.accent
-                } else {
-                    palette.secondary
-                },
-                palette.text,
-                if shuffling_here {
-                    "Shuffle off"
-                } else if context_here {
-                    "Shuffle"
-                } else {
-                    "Shuffle play"
-                },
+                "Shuffle",
+                false,
+                shuffling_here,
             )
+            .on_hover_text(if shuffling_here {
+                "Shuffle off"
+            } else if context_here {
+                "Shuffle"
+            } else {
+                "Shuffle play"
+            })
             .clicked()
             {
                 if context_here {
@@ -209,19 +227,12 @@ pub fn actions_row(
                     palette.secondary,
                 )
             };
-            if theme::icon_button(ui, icon, 26.0, color, palette.text, tooltip).clicked() {
+            if theme::round_icon(ui, &palette, icon, color, tooltip).clicked() {
                 app.actions.push(Action::ToggleSaved(uri.clone()));
             }
         }
         if let Some(uri) = &actions.play_uri {
-            let more = theme::icon_button(
-                ui,
-                Icon::Ellipsis,
-                26.0,
-                palette.secondary,
-                palette.text,
-                "More",
-            );
+            let more = theme::round_icon(ui, &palette, Icon::Ellipsis, palette.secondary, "More");
             egui::Popup::menu(&more)
                 .frame(widgets::menu_frame(&palette))
                 .show(|ui| {
@@ -247,7 +258,7 @@ pub fn actions_row(
             });
         }
     });
-    ui.add_space(14.0);
+    ui.add_space(18.0);
 }
 
 /// One table row's data: the item, when it was added, who added it.
@@ -570,16 +581,15 @@ fn items_of(
 /// A complete, ranked view of the listener's current top tracks.
 pub fn top_songs(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(12.0);
-    theme::text(ui, "Your top songs", theme::bold(30.0), palette.text);
     ui.add_space(4.0);
+    theme::page_title(ui, &palette, "Top songs");
     theme::text(
         ui,
         "Your most-listened tracks from the last four weeks.",
-        theme::regular(13.5),
+        theme::regular(14.0),
         palette.secondary,
     );
-    ui.add_space(18.0);
+    ui.add_space(22.0);
 
     let tracks = match &app.home.top_songs {
         Loadable::Loaded(tracks) => tracks.clone(),

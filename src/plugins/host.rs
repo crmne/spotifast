@@ -48,6 +48,17 @@ const MAX_REQUESTS: usize = 64;
 /// turning one provider run into an unbounded connection burst.
 const MAX_CONCURRENT_REQUESTS: usize = 5;
 const MAX_URL: usize = 16 * 1024;
+/// A lookup that needs a search first and a fetch second answers `fulfil`
+/// with more requests; four rounds cover search → pick → fetch with room
+/// to spare, and the total stays under [`MAX_REQUESTS`] across all of them.
+const MAX_ROUNDS: usize = 4;
+/// A POST body is a query, not an upload.
+const MAX_BODY: usize = 256 * 1024;
+const MAX_HEADERS: usize = 16;
+const MAX_HEADER_VALUE: usize = 4 * 1024;
+/// What a plugin may say about itself per call, for authors debugging it.
+const MAX_LOG_LINES: usize = 32;
+const MAX_LOG_LINE: usize = 1024;
 const MAX_ABI_BUFFER: usize = PLUGIN_MEMORY;
 const MAX_LYRICS_LINES: usize = 10_000;
 const MAX_LYRIC_TEXT: usize = 1024 * 1024;
@@ -163,7 +174,7 @@ pub async fn run_translation(
     let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
     off_thread(move |cancelled, deadline| {
         let input = serde_json::json!({ "kind": kind, "target": target, "lines": lines });
-        let output = run_provider(&wasm, &manifest, &kind, &input, cancelled, deadline)?;
+        let output = run_logged(&wasm, &manifest, &kind, &input, cancelled, deadline)?;
         into_translation(output, input["lines"].as_array().map_or(0, Vec::len))
     })
     .await
@@ -180,7 +191,7 @@ pub async fn run_lyrics(
     let manifest = manifest.clone();
     let input = lyrics_input(query);
     off_thread(move |cancelled, deadline| {
-        let output = run_provider(&wasm, &manifest, "lyrics", &input, cancelled, deadline)?;
+        let output = run_logged(&wasm, &manifest, "lyrics", &input, cancelled, deadline)?;
         into_lyrics(output)
     })
     .await
@@ -229,9 +240,32 @@ async fn off_thread<T: Send + 'static>(
     }
 }
 
+/// An ordinary run: the trace goes to the debug log under the plugin's id,
+/// where an author running `woofer --verbose` can read it.
+fn run_logged(
+    wasm: &[u8],
+    manifest: &PluginManifest,
+    kind: &str,
+    input: &serde_json::Value,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<serde_json::Value, String> {
+    let mut trace = Vec::new();
+    let output = run_provider(wasm, manifest, kind, input, cancelled, deadline, &mut trace);
+    for line in &trace {
+        log::debug!("plugin {}: {line}", manifest.id);
+    }
+    output
+}
+
 /// The shared spine of every provider run: prove what the module claims,
 /// let it plan, fetch what it asked for, and let it read the answers back.
-/// The output is the plugin's own JSON, whatever shape its kind speaks.
+/// `fulfil` may answer with more requests instead of a result — a search
+/// first, then the fetch it points at — and the host goes round again, up
+/// to [`MAX_ROUNDS`]. `round` and the plugin's own `state` ride along in
+/// the input, so a module needs no memory of its own between calls. The
+/// output is the plugin's own JSON, whatever shape its kind speaks.
+/// `trace` collects what happened, for the log and for `woofer plugin run`.
 fn run_provider(
     wasm: &[u8],
     manifest: &PluginManifest,
@@ -239,6 +273,7 @@ fn run_provider(
     input: &serde_json::Value,
     cancelled: &AtomicBool,
     deadline: Instant,
+    trace: &mut Vec<String>,
 ) -> Result<serde_json::Value, String> {
     check_deadline(cancelled, deadline)?;
     let module = module(wasm, &manifest.id)?;
@@ -257,49 +292,136 @@ fn run_provider(
         return Err(format!("the plugin claims no {capability} capability"));
     }
     check_deadline(cancelled, deadline)?;
-    let planned: Plan = serde_json::from_value(call_json(&mut machine, "plan", input, None)?)
-        .map_err(|error| format!("the plugin's plan is not the JSON the ABI wants: {error}"))?;
-    if planned.requests.len() > MAX_REQUESTS {
+    let started = Instant::now();
+    let answer = call_json(&mut machine, "plan", input, None)?;
+    keep_log(&answer, "plan", trace);
+    if let Some(error) = answer.get("error") {
         return Err(format!(
-            "the plugin planned {} requests; the host allows at most {MAX_REQUESTS}",
-            planned.requests.len()
+            "the plugin failed to plan: {}",
+            error.as_str().unwrap_or("unknown error")
         ));
     }
-    let urls: Vec<String> = planned
-        .requests
-        .into_iter()
-        .map(|request| request.url)
-        .collect();
-    for url in &urls {
-        if url.len() > MAX_URL {
+    let mut planned: Plan = serde_json::from_value(answer)
+        .map_err(|error| format!("the plugin's plan is not the JSON the ABI wants: {error}"))?;
+    let what = format!("the plugin {}", manifest.id);
+    let mut asked = 0;
+    for round in 1..=MAX_ROUNDS {
+        asked += planned.requests.len();
+        if asked > MAX_REQUESTS {
             return Err(format!(
-                "the plugin asked for a {size}-byte URL; the host allows at most {MAX_URL}",
-                size = url.len()
+                "the plugin planned {asked} requests; the host allows at most {MAX_REQUESTS}"
             ));
         }
-        ensure_allowed(url, manifest)?;
-    }
-    let what = format!("the plugin {}", manifest.id);
-    check_deadline(cancelled, deadline)?;
-    // A translation/romanization song commonly plans one request per line.
-    // Fetch those independent requests in small batches, while collecting
-    // answers in the planner's order so fulfil sees the same ABI shape as it
-    // would for a sequential host.
-    let responses = bounded_parallel(&urls, MAX_CONCURRENT_REQUESTS, |url| {
-        let response = fetch_one(url, &what, cancelled, deadline);
-        if response.is_err() {
-            // A failed request is a failed run. Tell sibling workers to stop
-            // retrying as soon as the first one reports that failure.
-            cancelled.store(true, Ordering::Release);
+        let requests = planned
+            .requests
+            .into_iter()
+            .map(|request| request.checked(manifest))
+            .collect::<Result<Vec<_>, String>>()?;
+        check_deadline(cancelled, deadline)?;
+        // A translation/romanization song commonly plans one request per
+        // line. Fetch those independent requests in small batches, while
+        // collecting answers in the planner's order so fulfil sees the same
+        // ABI shape as it would for a sequential host.
+        let responses = bounded_parallel(&requests, MAX_CONCURRENT_REQUESTS, |request| {
+            let response = fetch_one(request, &what, cancelled, deadline);
+            if response.is_err() {
+                // A failed request is a failed run. Tell sibling workers to
+                // stop retrying as soon as the first one reports it.
+                cancelled.store(true, Ordering::Release);
+            }
+            response
+        })?;
+        for (request, response) in requests.iter().zip(&responses) {
+            trace.push(format!(
+                "round {round}: {} {} -> {} ({} bytes)",
+                request.method,
+                request.url,
+                response.status,
+                response.body.len()
+            ));
         }
-        response
-    })?;
-    let answers = serde_json::json!({ "responses": responses });
-    check_deadline(cancelled, deadline)?;
-    call_json(&mut machine, "fulfil", input, Some(&answers))
+        let mut asking = input.clone();
+        if let Some(fields) = asking.as_object_mut() {
+            fields.insert("round".into(), round.into());
+            if let Some(state) = planned.state.take() {
+                fields.insert("state".into(), state);
+            }
+        }
+        let answers = serde_json::json!({ "responses": responses });
+        check_deadline(cancelled, deadline)?;
+        let output = call_json(&mut machine, "fulfil", &asking, Some(&answers))?;
+        keep_log(&output, "fulfil", trace);
+        if !wants_another_round(&output) {
+            trace.push(format!("finished in {} ms", started.elapsed().as_millis()));
+            return Ok(output);
+        }
+        planned = serde_json::from_value(output).map_err(|error| {
+            format!("the plugin's next round is not the JSON the ABI wants: {error}")
+        })?;
+    }
+    Err(format!(
+        "the plugin asked for more than {MAX_ROUNDS} rounds of requests"
+    ))
 }
 
-/// Loads a plugin far enough to hear what it is: the ABI version and the
+/// Whether a `fulfil` answer is another round of requests rather than a
+/// result: it carries `requests` and nothing a result or failure would.
+fn wants_another_round(output: &serde_json::Value) -> bool {
+    output.get("requests").is_some()
+        && !["error", "miss", "translated", "romanized", "lyrics"]
+            .iter()
+            .any(|field| output.get(field).is_some())
+}
+
+/// Copies a call's optional `"log": [..]` into the trace, bounded so a
+/// chatty module cannot flood the log file.
+fn keep_log(answer: &serde_json::Value, call: &str, trace: &mut Vec<String>) {
+    let Some(lines) = answer.get("log").and_then(serde_json::Value::as_array) else {
+        return;
+    };
+    for line in lines.iter().take(MAX_LOG_LINES) {
+        let text = line
+            .as_str()
+            .map_or_else(|| line.to_string(), str::to_string);
+        let text: String = text.chars().take(MAX_LOG_LINE).collect();
+        trace.push(format!("{call} says: {text}"));
+    }
+}
+
+/// Runs a module the way the app would, outside the app, and hands back
+/// everything that happened along the way. `woofer plugin run` is built on
+/// it, so an author tests against the real sandbox, limits, and network,
+/// not a mock of them.
+pub fn run_traced(
+    wasm: &[u8],
+    kind: &str,
+    input: &serde_json::Value,
+) -> (Result<serde_json::Value, String>, Vec<String>) {
+    let mut trace = Vec::new();
+    let manifest = match validate(wasm) {
+        Ok(manifest) => manifest,
+        Err(error) => return (Err(error), trace),
+    };
+    trace.push(format!(
+        "loaded {} {} by {}; domains: {}",
+        manifest.id,
+        manifest.version,
+        manifest.publisher,
+        if manifest.domains.is_empty() {
+            "none".to_string()
+        } else {
+            manifest.domains.join(", ")
+        }
+    ));
+    let cancelled = AtomicBool::new(false);
+    let deadline = Instant::now() + RUN_DEADLINE;
+    let output = run_provider(
+        wasm, &manifest, kind, input, &cancelled, deadline, &mut trace,
+    );
+    (output, trace)
+}
+
+// Loads a plugin far enough to hear what it is: the ABI version and the
 /// manifest it declares, validated against this host. Used when a plugin
 /// is installed, so nothing lands on disk before it has answered for
 /// itself.
@@ -642,14 +764,14 @@ where
     Ok(answers)
 }
 
-/// One GET, tried again on a fault the way the built-in translator tries:
+/// One request, tried again on a fault the way the built-in translator tries:
 /// a little later each time, with a dash of randomness so concurrent runs
 /// do not knock together, and for as long as the server's own `Retry-After`
 /// asks when it sends one. The plugin is the one who decides what an
 /// answered refusal means, so every status that arrives is handed over —
 /// only a request that never gets an answer is tried again.
 fn fetch_retrying(
-    url: &str,
+    request: &Request,
     what: &str,
     cancelled: &AtomicBool,
     deadline: Instant,
@@ -660,7 +782,16 @@ fn fetch_retrying(
         check_deadline(cancelled, deadline)?;
         let asked;
         let remaining = deadline.saturating_duration_since(Instant::now());
-        match http().get(url).timeout(remaining).send() {
+        let mut call = http()
+            .request(request.method.clone(), &request.url)
+            .timeout(remaining);
+        for (name, value) in &request.headers {
+            call = call.header(name, value);
+        }
+        if let Some(body) = &request.body {
+            call = call.body(body.clone());
+        }
+        match call.send() {
             Ok(response) => {
                 let status = response.status();
                 if !status.is_server_error() || attempt + 1 == ATTEMPTS {
@@ -693,12 +824,12 @@ fn fetch_retrying(
 /// Fetches one planned request and reads the answer within the response
 /// cap, as the `{"status", "body"}` the ABI hands the plugin.
 fn fetch_one(
-    url: &str,
+    request: &Request,
     what: &str,
     cancelled: &AtomicBool,
     deadline: Instant,
 ) -> Result<PluginResponse, String> {
-    let response = fetch_retrying(url, what, cancelled, deadline)?;
+    let response = fetch_retrying(request, what, cancelled, deadline)?;
     let status = response.status().as_u16();
     if let Some(length) = response.content_length()
         && usize::try_from(length).is_ok_and(|length| length > MAX_RESPONSE)
@@ -819,11 +950,121 @@ fn aligned(mut lines: Vec<Option<String>>, count: usize) -> Vec<Option<String>> 
 #[derive(Deserialize)]
 struct Plan {
     requests: Vec<PlannedRequest>,
+    /// Whatever the plugin wants back next round; the host never reads it.
+    #[serde(default)]
+    state: Option<serde_json::Value>,
 }
 
+/// One request as the plugin asks for it. Only `url` is required, so a
+/// v1 module that predates the rest keeps meaning a plain GET.
 #[derive(Deserialize)]
 struct PlannedRequest {
     url: String,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    body: Option<String>,
+}
+
+/// A request the host has agreed to make.
+struct Request {
+    method: reqwest::Method,
+    url: String,
+    headers: Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    body: Option<String>,
+}
+
+/// Headers that belong to the transport or to someone's identity. The host
+/// owns these; a plugin setting them would be smuggling, not asking.
+const FORBIDDEN_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "upgrade",
+    "te",
+    "trailer",
+    "expect",
+    "cookie",
+    "cookie2",
+    "origin",
+    "referer",
+];
+
+impl PlannedRequest {
+    /// Holds the request to the manifest and the host's limits: an allowed
+    /// https URL, GET or POST, a body only on POST, and a short list of
+    /// headers that leave the transport and cookies to the host.
+    fn checked(self, manifest: &PluginManifest) -> Result<Request, String> {
+        if self.url.len() > MAX_URL {
+            return Err(format!(
+                "the plugin asked for a {size}-byte URL; the host allows at most {MAX_URL}",
+                size = self.url.len()
+            ));
+        }
+        ensure_allowed(&self.url, manifest)?;
+        let method = match self
+            .method
+            .as_deref()
+            .map(str::to_ascii_uppercase)
+            .as_deref()
+        {
+            None | Some("GET") => reqwest::Method::GET,
+            Some("POST") => reqwest::Method::POST,
+            Some(other) => {
+                return Err(format!(
+                    "the plugin asked for a {other} request; only GET and POST are allowed"
+                ));
+            }
+        };
+        if let Some(body) = &self.body {
+            if method != reqwest::Method::POST {
+                return Err("the plugin sent a body with a GET request".to_string());
+            }
+            if body.len() > MAX_BODY {
+                return Err(format!(
+                    "the plugin sent a {}-byte body; the host allows at most {MAX_BODY}",
+                    body.len()
+                ));
+            }
+        }
+        if self.headers.len() > MAX_HEADERS {
+            return Err(format!(
+                "the plugin set {} headers; the host allows at most {MAX_HEADERS}",
+                self.headers.len()
+            ));
+        }
+        let headers = self
+            .headers
+            .into_iter()
+            .map(|(name, value)| {
+                let lower = name.to_ascii_lowercase();
+                if FORBIDDEN_HEADERS.contains(&lower.as_str())
+                    || lower.starts_with("proxy-")
+                    || lower.starts_with("sec-")
+                {
+                    return Err(format!("the plugin may not set the {name} header"));
+                }
+                if value.len() > MAX_HEADER_VALUE {
+                    return Err(format!("the plugin's {name} header is too long"));
+                }
+                let name = reqwest::header::HeaderName::from_bytes(lower.as_bytes())
+                    .map_err(|_| format!("the plugin set a malformed header name {name:?}"))?;
+                let value = reqwest::header::HeaderValue::from_str(&value)
+                    .map_err(|_| format!("the plugin set a malformed {name} header"))?;
+                Ok((name, value))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Request {
+            method,
+            url: self.url,
+            headers,
+            body: self.body,
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -906,6 +1147,78 @@ mod tests {
                 .contains("only https")
         );
         assert!(ensure_allowed("not a url", &manifest).is_err());
+    }
+
+    #[test]
+    fn requests_default_to_a_plain_get_and_post_carries_a_body() {
+        let manifest = manifest(&["api.example.com"]);
+        let plain: PlannedRequest =
+            serde_json::from_value(json!({"url": "https://api.example.com/a"})).unwrap();
+        let plain = plain.checked(&manifest).unwrap();
+        assert_eq!(plain.method, reqwest::Method::GET);
+        assert!(plain.body.is_none() && plain.headers.is_empty());
+
+        let post: PlannedRequest = serde_json::from_value(json!({
+            "url": "https://api.example.com/q",
+            "method": "post",
+            "headers": {"Content-Type": "application/json", "Authorization": "Bearer k"},
+            "body": "{\"q\":1}"
+        }))
+        .unwrap();
+        let post = post.checked(&manifest).unwrap();
+        assert_eq!(post.method, reqwest::Method::POST);
+        assert_eq!(post.headers.len(), 2);
+    }
+
+    #[test]
+    fn requests_cannot_smuggle_transport_headers_or_odd_methods() {
+        let manifest = manifest(&["api.example.com"]);
+        let ask = |value: serde_json::Value| {
+            serde_json::from_value::<PlannedRequest>(value)
+                .unwrap()
+                .checked(&manifest)
+        };
+        let url = "https://api.example.com/x";
+        assert!(ask(json!({"url": url, "method": "DELETE"})).is_err());
+        assert!(ask(json!({"url": url, "body": "x"})).is_err(), "a GET body");
+        for header in [
+            "Host",
+            "cookie",
+            "Proxy-Authorization",
+            "Sec-Fetch-Site",
+            "Origin",
+        ] {
+            assert!(
+                ask(json!({"url": url, "headers": {header: "x"}})).is_err(),
+                "{header}"
+            );
+        }
+        assert!(ask(json!({"url": url, "headers": {"X-Bad": "a\nb"}})).is_err());
+        let big = "x".repeat(MAX_BODY + 1);
+        assert!(ask(json!({"url": url, "method": "POST", "body": big})).is_err());
+        assert!(ask(json!({"url": "https://elsewhere.com/x"})).is_err());
+    }
+
+    #[test]
+    fn only_a_bare_request_list_asks_for_another_round() {
+        assert!(wants_another_round(&json!({"requests": [], "state": 3})));
+        assert!(!wants_another_round(&json!({"translated": ["a"]})));
+        assert!(!wants_another_round(&json!({"miss": true, "requests": []})));
+        assert!(!wants_another_round(&json!({"error": "x", "requests": []})));
+        assert!(!wants_another_round(
+            &json!({"lyrics": null, "requests": []})
+        ));
+    }
+
+    #[test]
+    fn a_plugin_log_is_kept_short() {
+        let mut trace = Vec::new();
+        let lines: Vec<String> = (0..100).map(|n| format!("line {n}")).collect();
+        keep_log(&json!({ "log": lines }), "plan", &mut trace);
+        keep_log(&json!({ "log": ["y".repeat(5000)] }), "fulfil", &mut trace);
+        assert_eq!(trace.len(), MAX_LOG_LINES + 1);
+        assert_eq!(trace[0], "plan says: line 0");
+        assert!(trace.last().unwrap().len() < MAX_LOG_LINE + 20);
     }
 
     #[test]

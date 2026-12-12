@@ -45,17 +45,13 @@ fn section(
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.add_space(16.0);
-    theme::text(ui, title, theme::bold(17.0), palette.text);
+    ui.add_space(22.0);
+    theme::title(ui, title, 20.0, palette.text);
     ui.add_space(10.0);
     Frame::new()
-        .fill(
-            palette
-                .surface
-                .gamma_multiply(if palette.dark { 0.7 } else { 1.0 }),
-        )
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.hairline()))
+        .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
         .inner_margin(Margin::symmetric(20, 16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width().min(820.0));
@@ -66,9 +62,8 @@ fn section(
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(8.0);
-    theme::text(ui, "Plugins", theme::bold(28.0), palette.text);
     ui.add_space(4.0);
+    theme::title(ui, "Plugins", 38.0, palette.text);
     theme::subtle(
         ui,
         &palette,
@@ -226,7 +221,7 @@ fn install_controls(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             ui.spacing_mut().item_spacing.x = 10.0;
             let response = Frame::new()
                 .fill(palette.surface)
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.add(

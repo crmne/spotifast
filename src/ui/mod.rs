@@ -1,6 +1,7 @@
 //! Window layout: panels, overlays, keyboard shortcuts.
 
 pub mod artist;
+mod backdrop;
 pub mod collection;
 mod devices;
 mod dialogs;
@@ -16,13 +17,13 @@ pub mod search;
 pub mod settings;
 pub mod show;
 pub mod sidebar;
+mod stage;
 pub mod topbar;
 pub mod widgets;
 pub mod winamp;
 
-use egui::{Align2, Color32, CornerRadius, Frame, Margin, Rect, Stroke, vec2};
+use egui::{Align2, Color32, CornerRadius, Frame, Margin, Rect, Stroke, pos2, vec2};
 
-use crate::api::models::pick_image;
 use crate::app::App;
 use crate::backend::AuthStatus;
 use crate::model::{Action, Page, ToastKind};
@@ -40,12 +41,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         || (app.is_connected() && app.user.is_none());
     if !signed_in {
         login::show(app, ui, connecting);
-        toasts(app, ctx, 20.0);
+        toasts(app, ctx, 24.0);
         window_controls(ui, &app.palette);
         window_resize(ui);
         return;
     }
-    player_bar::show(app, ui);
+    backdrop::paint(app, ctx);
     if app.settings.sidebar_visible {
         sidebar::show(app, ui);
     }
@@ -56,10 +57,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         lyrics::side_panel(app, ui);
     }
     central(app, ui);
+    stage::show(app, ctx);
     devices::popup(app, ctx);
     dialogs::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette);
-    toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
+    toasts(app, ctx, theme::DOCK_HEIGHT + theme::DOCK_GAP + 16.0);
     window_controls(ui, &app.palette);
     window_resize(ui);
 }
@@ -100,16 +102,23 @@ pub fn titlebar_drag(ui: &mut egui::Ui, rect: egui::Rect) {
 const WINDOW_RESIZE_BORDER: f32 = 5.0;
 const WINDOW_RESIZE_CORNER: f32 = 10.0;
 const WINDOWS_WINDOW_CONTROLS_WIDTH: f32 = 3.0 * 36.0 + WINDOW_RESIZE_BORDER;
-const WINDOWS_WINDOW_CONTROLS_HEIGHT: f32 = 36.0 + WINDOW_RESIZE_BORDER;
-// The 760-point minimum with the default 250-point sidebar leaves 510 points.
-const WINDOWS_MIN_INLINE_TOPBAR_WIDTH: f32 = 510.0 + WINDOWS_WINDOW_CONTROLS_WIDTH;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct WindowControlsReservation {
-    pub topbar_width: f32,
-    pub topbar_top: f32,
-    pub queue_top: f32,
-    pub lyrics_top: f32,
+/// The height a right panel keeps clear under Windows' caption buttons.
+pub(super) fn caption_height(ctx: &egui::Context) -> f32 {
+    if windows_chrome_visible_here(ctx) {
+        36.0 + WINDOW_RESIZE_BORDER
+    } else {
+        0.0
+    }
+}
+
+/// The width the top bar keeps clear for Windows' caption buttons.
+pub(super) fn caption_width(ctx: &egui::Context) -> f32 {
+    if windows_chrome_visible_here(ctx) {
+        WINDOWS_WINDOW_CONTROLS_WIDTH
+    } else {
+        0.0
+    }
 }
 
 const fn windows_chrome_visible(on_windows: bool, fullscreen: bool) -> bool {
@@ -121,41 +130,56 @@ fn windows_chrome_visible_here(ctx: &egui::Context) -> bool {
     windows_chrome_visible(cfg!(windows), fullscreen)
 }
 
-const fn windows_controls_reservation(
-    on_windows: bool,
-    fullscreen: bool,
-    queue: bool,
-    lyrics: bool,
-    topbar_width: f32,
-) -> WindowControlsReservation {
-    let mut space = WindowControlsReservation {
-        topbar_width: 0.0,
-        topbar_top: 0.0,
-        queue_top: 0.0,
-        lyrics_top: 0.0,
-    };
-    if windows_chrome_visible(on_windows, fullscreen) {
-        if queue {
-            space.queue_top = WINDOWS_WINDOW_CONTROLS_HEIGHT;
-        } else if lyrics {
-            space.lyrics_top = WINDOWS_WINDOW_CONTROLS_HEIGHT;
-        } else if topbar_width < WINDOWS_MIN_INLINE_TOPBAR_WIDTH {
-            space.topbar_top = WINDOWS_WINDOW_CONTROLS_HEIGHT;
-        } else {
-            space.topbar_width = WINDOWS_WINDOW_CONTROLS_WIDTH;
-        }
-    }
-    space
+/// A floating pane's place in the paint order, taken before its contents
+/// are laid out so the glass lands beneath them.
+pub(super) fn pane_slot(ui: &egui::Ui) -> egui::layers::ShapeIdx {
+    ui.painter().add(egui::Shape::Noop)
 }
 
-pub(super) fn window_controls_reservation(
-    ctx: &egui::Context,
-    queue: bool,
-    lyrics: bool,
-    topbar_width: f32,
-) -> WindowControlsReservation {
-    let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
-    windows_controls_reservation(cfg!(windows), fullscreen, queue, lyrics, topbar_width)
+/// Fills a slot taken with [`pane_slot`] with a sheet of glass. Painted
+/// from the window's own painter, so the pane's shadow is not clipped at
+/// the panel's edge.
+pub(super) fn paint_pane(
+    ui: &egui::Ui,
+    slot: egui::layers::ShapeIdx,
+    rect: Rect,
+    palette: &theme::Palette,
+) {
+    ui.painter()
+        .set(slot, theme::glass_shape(palette, rect, theme::RADIUS_PANE));
+}
+
+/// The room a floating pane keeps around itself: a gap from the window's
+/// edge on three sides, and none toward the page, which pads itself.
+pub(super) fn pane_margin(left: bool) -> Margin {
+    let gap = theme::PANE_GAP as i8;
+    Margin {
+        left: if left { gap } else { 0 },
+        right: if left { 0 } else { gap },
+        top: gap,
+        bottom: gap,
+    }
+}
+
+/// The glass of a pane, given the panel's outer rect and its margin.
+pub(super) fn pane_rect(outer: Rect, left: bool) -> Rect {
+    let gap = theme::PANE_GAP;
+    Rect::from_min_max(
+        pos2(
+            outer.left() + if left { gap } else { 0.0 },
+            outer.top() + gap,
+        ),
+        pos2(
+            outer.right() - if left { 0.0 } else { gap },
+            outer.bottom() - gap,
+        ),
+    )
+}
+
+/// How far down a page starts: under the floating navigation, and under
+/// the traffic lights where the platform draws them over the content.
+pub(super) fn content_top(ctx: &egui::Context) -> f32 {
+    theme::TOP_BAR_HEIGHT + theme::titlebar_inset(ctx)
 }
 
 /// Draws Windows' caption controls over the outermost top-right header.
@@ -174,6 +198,17 @@ pub fn window_controls(ui: &mut egui::Ui, palette: &theme::Palette) {
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            // the page can run an artist's banner under this corner, so the
+            // buttons bring their own ground with them.
+            let screen = ui.ctx().content_rect();
+            let ground = Rect::from_min_size(
+                pos2(
+                    screen.right() - WINDOWS_WINDOW_CONTROLS_WIDTH,
+                    screen.top() + WINDOW_RESIZE_BORDER,
+                ),
+                vec2(3.0 * 36.0, 36.0),
+            );
+            theme::paint_glass(ui, palette, ground, 12);
             ui.horizontal(|ui| {
                 for (icon, tooltip, command) in [
                     (
@@ -264,81 +299,40 @@ fn resize_direction(
     }
 }
 
-fn page_tint(app: &mut App) -> Option<Color32> {
-    let page = app.page().clone();
-    let image = match &page {
-        Page::Playlist(id) => app
-            .playlist_pages
-            .get(id)
-            .and_then(|page| page.playlist.get())
-            .and_then(|playlist| pick_image(&playlist.images, 300))
-            .map(str::to_string),
-        Page::Album(id) => app
-            .album_pages
-            .get(id)
-            .and_then(|page| page.album.get())
-            .and_then(|album| pick_image(&album.images, 300))
-            .map(str::to_string),
-        Page::Artist(id) => app
-            .artist_pages
-            .get(id)
-            .and_then(|page| page.artist.get())
-            .and_then(|artist| pick_image(&artist.images, 300))
-            .map(str::to_string),
-        Page::Show(id) => app
-            .show_pages
-            .get(id)
-            .and_then(|page| page.show.get())
-            .and_then(|show| pick_image(&show.images, 300))
-            .map(str::to_string),
-        Page::LikedSongs => return Some(Color32::from_rgb(0x50, 0x38, 0xc8)),
-        _ => None,
-    };
-    if !app.settings.accent_from_art && image.is_some() {
-        return None;
-    }
-    match image {
-        Some(url) => app.tint_for(Some(&url)),
-        None => app.now_playing_tint(),
-    }
-}
-
+/// The page, with the navigation floating over its head and the dock over
+/// its foot. The page scrolls beneath both and dissolves into the room
+/// where they ride.
 fn central(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let tint = page_tint(app);
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(Frame::new())
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            if let Some(tint) = tint {
-                let strength = if matches!(
-                    app.page(),
-                    Page::Home | Page::Search | Page::Settings | Page::Queue
-                ) {
-                    0.45
-                } else {
-                    0.85
-                };
-                let top = blend(palette.window, tint, strength);
-                let header = Rect::from_min_size(rect.min, vec2(rect.width(), 340.0));
-                widgets::paint_vertical_gradient(ui, header, top, palette.window);
-            }
+            let top = content_top(ui.ctx());
+            let dock = player_bar::dock_rect(rect);
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            topbar::show(app, ui);
             let page = app.page().clone();
-            egui::ScrollArea::vertical()
+            let side = if rect.width() < 440.0 {
+                16
+            } else {
+                widgets::PAGE_PADDING as i8
+            };
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt(("page", page.encode()))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     Frame::new()
                         .inner_margin(Margin {
-                            left: widgets::PAGE_PADDING as i8,
-                            right: widgets::PAGE_PADDING as i8,
-                            top: 4,
-                            bottom: 48,
+                            left: side,
+                            right: side,
+                            top: top as i8 + 8,
+                            bottom: (theme::DOCK_HEIGHT + 2.0 * theme::DOCK_GAP + 28.0) as i8,
                         })
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
+                            // a new page arrives: it fades up and rises 16 points.
+                            let arrival = page_arrival(ui, &page.encode());
+                            ui.set_opacity(arrival);
+                            ui.add_space((1.0 - arrival) * 16.0);
                             match page {
                                 Page::Home => home::show(app, ui),
                                 Page::TopSongs => collection::top_songs(app, ui),
@@ -357,7 +351,72 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             }
                         });
                 });
+
+            // at rest a page's header shows whole under the navigation; once
+            // it has scrolled, what passes beneath dissolves into the room.
+            let scrolled = ui.ctx().animate_bool_with_time(
+                egui::Id::new("page-scrolled"),
+                scroll.state.offset.y > 4.0,
+                0.18,
+            );
+            let solid = rect.top() + top - 14.0;
+            backdrop::dissolve(
+                ui,
+                Rect::from_min_max(rect.min, pos2(rect.right(), solid)),
+                scrolled,
+                scrolled,
+            );
+            backdrop::dissolve(
+                ui,
+                Rect::from_min_max(pos2(rect.left(), solid), pos2(rect.right(), solid + 34.0)),
+                scrolled,
+                0.0,
+            );
+            // the foot always dissolves: nothing sharp reaches the dock.
+            let sunk = dock.top() + 10.0;
+            backdrop::dissolve(
+                ui,
+                Rect::from_min_max(pos2(rect.left(), sunk - 64.0), pos2(rect.right(), sunk)),
+                0.0,
+                1.0,
+            );
+            backdrop::dissolve(
+                ui,
+                Rect::from_min_max(pos2(rect.left(), sunk), rect.max),
+                1.0,
+                1.0,
+            );
+
+            let bar = Rect::from_min_size(rect.min, vec2(rect.width(), top));
+            // the drag handle goes down after the page and before the
+            // controls, so it wins over what scrolled under it and loses
+            // to the buttons that float on it.
+            titlebar_drag(ui, bar);
+            topbar::show(app, ui, bar);
+            player_bar::show(app, ui, dock);
         });
+}
+
+/// How far the page has arrived, 0 to 1 (ease-out cubic over 260 ms),
+/// counted from the frame its key first appeared.
+fn page_arrival(ui: &egui::Ui, key: &str) -> f32 {
+    const SECONDS: f64 = 0.26;
+    let id = egui::Id::new("page-arrival");
+    let time = ui.input(|input| input.time);
+    let (last, since) = ui
+        .data(|data| data.get_temp::<(String, f64)>(id))
+        .unwrap_or_default();
+    let since = if last == key {
+        since
+    } else {
+        ui.data_mut(|data| data.insert_temp(id, (key.to_string(), time)));
+        time
+    };
+    let t = ((time - since) / SECONDS).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    1.0 - (1.0 - t).powi(3)
 }
 
 pub fn blend(base: Color32, tint: Color32, amount: f32) -> Color32 {
@@ -392,12 +451,12 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                 ui.set_opacity(alpha);
                 Frame::new()
                     .fill(palette.overlay)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .stroke(Stroke::new(1.0, palette.rim()))
+                    .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+                    .inner_margin(Margin::symmetric(16, 11))
                     .shadow(egui::epaint::Shadow {
-                        offset: [0, 4],
-                        blur: 16,
+                        offset: [0, 10],
+                        blur: 30,
                         spread: 0,
                         color: palette.shadow,
                     })
@@ -435,62 +494,6 @@ mod window_chrome_tests {
         assert!(!window_resize_enabled(true, false, true));
         assert!(!window_resize_enabled(true, true, false));
         assert!(!window_resize_enabled(false, false, false));
-    }
-
-    #[test]
-    fn caption_space_belongs_to_the_outermost_header() {
-        let values = |queue, lyrics| {
-            let space = windows_controls_reservation(true, false, queue, lyrics, f32::INFINITY);
-            [
-                space.topbar_width,
-                space.topbar_top,
-                space.queue_top,
-                space.lyrics_top,
-            ]
-        };
-        assert_eq!(
-            values(false, false),
-            [WINDOWS_WINDOW_CONTROLS_WIDTH, 0.0, 0.0, 0.0]
-        );
-        assert_eq!(
-            values(true, false),
-            [0.0, 0.0, WINDOWS_WINDOW_CONTROLS_HEIGHT, 0.0]
-        );
-        assert_eq!(
-            values(false, true),
-            [0.0, 0.0, 0.0, WINDOWS_WINDOW_CONTROLS_HEIGHT]
-        );
-        assert_eq!(
-            values(true, true),
-            [0.0, 0.0, WINDOWS_WINDOW_CONTROLS_HEIGHT, 0.0]
-        );
-        assert_eq!(
-            windows_controls_reservation(true, true, true, true, f32::INFINITY),
-            WindowControlsReservation {
-                topbar_width: 0.0,
-                topbar_top: 0.0,
-                queue_top: 0.0,
-                lyrics_top: 0.0,
-            }
-        );
-    }
-
-    #[test]
-    fn minimum_windows_window_stacks_caption_space_above_the_topbar() {
-        let available = 760.0 - 250.0;
-        let space = windows_controls_reservation(true, false, false, false, available);
-        assert_eq!(space.topbar_width, 0.0);
-        assert_eq!(space.topbar_top, WINDOWS_WINDOW_CONTROLS_HEIGHT);
-
-        let inline = windows_controls_reservation(
-            true,
-            false,
-            false,
-            false,
-            WINDOWS_MIN_INLINE_TOPBAR_WIDTH,
-        );
-        assert_eq!(inline.topbar_width, WINDOWS_WINDOW_CONTROLS_WIDTH);
-        assert_eq!(inline.topbar_top, 0.0);
     }
 
     #[test]

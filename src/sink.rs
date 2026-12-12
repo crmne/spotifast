@@ -6,7 +6,7 @@
 //! a Bluetooth headset that is off, a remote desktop session) therefore took
 //! the whole app down the moment playback was authorized, before the
 //! credential was even stored. This sink opens the device only when playback
-//! starts, reports a failure as a sink error (librespot answers by pausing),
+//! starts, reports a failure on the first write (librespot answers by pausing),
 //! and tells the interface why, so the app stays up as a Connect remote and
 //! plays as soon as an output exists.
 
@@ -30,11 +30,51 @@ pub const NAME: &str = "rodio";
 /// Told about output failures, with a message fit for the interface.
 pub type ErrorHook = Arc<dyn Fn(String) + Send + Sync>;
 
+type Opener = fn(Option<&str>, u32) -> Result<Output, OpenError>;
+
 /// How many chunks may wait in rodio's queue before `write` blocks. Chunks
 /// run from a few hundred to a few thousand samples; this is about a fifth
 /// of a second, which is also how long a pause takes to be heard, since
 /// librespot lets the queue play out first.
 const QUEUE_LIMIT: usize = 12;
+
+/// How long a full queue may go without rodio finishing a chunk before the
+/// output counts as stuck. A few times the longest device buffer.
+const STALL: Duration = Duration::from_secs(2);
+
+/// How often a waiting writer looks at its queue.
+const QUEUE_WAIT: Duration = Duration::from_millis(10);
+
+/// Watches a waiting writer's queue for an output that stopped playing.
+struct Stall {
+    queued: usize,
+    since: Instant,
+    seen: Instant,
+}
+
+impl Stall {
+    fn new(queued: usize, now: Instant) -> Self {
+        Self {
+            queued,
+            since: now,
+            seen: now,
+        }
+    }
+
+    /// Notes how many chunks wait; true once that has not moved for `STALL`.
+    fn observe(&mut self, queued: usize, now: Instant) -> bool {
+        // no wait lasts anywhere near `STALL`, so a gap that long is time
+        // this thread did not run: the system slept, and the output had no
+        // chance to play either. On Windows `Instant` counts that time.
+        let asleep = now.duration_since(self.seen) >= STALL;
+        self.seen = now;
+        if queued != self.queued || asleep {
+            *self = Self::new(queued, now);
+            return false;
+        }
+        now.duration_since(self.since) >= STALL
+    }
+}
 
 /// How long `stop` lets the queue play out before pausing regardless.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -80,6 +120,7 @@ pub struct RodioSink {
     watch: Option<DefaultWatch>,
     /// How much sound to ask the device to hold, in milliseconds.
     buffer_ms: u32,
+    open: Opener,
 }
 
 struct Output {
@@ -116,6 +157,7 @@ impl RodioSink {
             applied_volume: -1.0,
             watch: None,
             buffer_ms,
+            open: open_output,
         }
     }
 
@@ -156,35 +198,38 @@ impl RodioSink {
     }
 
     /// Opens the output if it is not open, or if it died since.
-    fn ensure_open(&mut self) -> SinkResult<()> {
+    fn open_if_needed(&mut self) -> Result<(), OpenError> {
         if self.output.as_ref().is_some_and(Output::failed) {
             log::warn!("the audio output stopped working; reopening it");
             self.output = None;
         }
-        if self.output.is_some() {
-            return Ok(());
+        if self.output.is_none() {
+            self.output = Some((self.open)(self.device.as_deref(), self.buffer_ms)?);
+            self.applied_volume = -1.0;
         }
-        match open_output(self.device.as_deref(), self.buffer_ms) {
-            Ok(output) => {
-                self.output = Some(output);
-                self.applied_volume = -1.0;
-                Ok(())
-            }
-            Err(error) => {
-                let message = error.to_string();
-                log::error!("{message}");
-                (self.on_error)(message.clone());
-                Err(SinkError::ConnectionRefused(message))
-            }
-        }
+        Ok(())
+    }
+
+    fn ensure_open(&mut self) -> SinkResult<()> {
+        self.open_if_needed().map_err(|error| {
+            let message = error.to_string();
+            log::error!("{message}");
+            (self.on_error)(message.clone());
+            SinkError::ConnectionRefused(message)
+        })
     }
 }
 
 impl Sink for RodioSink {
+    // librespot exits if start fails inside its playing loop; a failed write
+    // pauses cleanly, so the first packet reports an unavailable device.
     fn start(&mut self) -> SinkResult<()> {
         take_precedence();
         self.follow_default(true);
-        self.ensure_open()?;
+        if let Err(error) = self.open_if_needed() {
+            log::debug!("audio output not open at start: {error}");
+            return Ok(());
+        }
         self.apply_volume();
         if let Some(output) = &self.output {
             output.sink.play();
@@ -226,17 +271,51 @@ impl Sink for RodioSink {
             output.sample_rate as rodio::SampleRate,
             samples,
         ));
-        // Let rodio drain a little; without this the whole track would be
-        // decoded into memory at once.
-        while output.sink.len() > QUEUE_LIMIT {
-            if output.failed() {
-                let message = "The audio output stopped working".to_string();
-                (self.on_error)(message.clone());
-                return Err(SinkError::OnWrite(message));
+        self.wait_for_room()
+    }
+}
+
+impl RodioSink {
+    /// Lets rodio drain a little; without this the whole track would be
+    /// decoded into memory at once.
+    fn wait_for_room(&mut self) -> SinkResult<()> {
+        let mut stall: Option<Stall> = None;
+        loop {
+            let Some(output) = &self.output else {
+                return Ok(());
+            };
+            let queued = output.sink.len();
+            if queued <= QUEUE_LIMIT {
+                return Ok(());
             }
-            thread::sleep(Duration::from_millis(10));
+            let now = Instant::now();
+            let stuck = if output.failed() {
+                // headphones that connect, a new default output or a device
+                // that went away: move to the output to use now and carry on
+                // instead of stopping the music.
+                log::warn!("the audio output stopped working; reopening it");
+                true
+            } else {
+                // a stream can also stop asking for sound without an error,
+                // and then nothing would ever make room. Start it over.
+                let stalled = stall
+                    .get_or_insert_with(|| Stall::new(queued, now))
+                    .observe(queued, now);
+                if stalled {
+                    log::warn!("the audio output stopped playing for {STALL:?}; opening it again");
+                }
+                stalled
+            };
+            if stuck {
+                self.output = None;
+                // only an output that will not open stops the music.
+                self.ensure_open()?;
+                self.apply_volume();
+                stall = None;
+                continue;
+            }
+            thread::sleep(QUEUE_WAIT);
         }
-        Ok(())
     }
 }
 
@@ -406,6 +485,34 @@ fn open_output(preferred: Option<&str>, buffer_ms: u32) -> Result<Output, OpenEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// an output whose queue keeps moving is never stuck however long the
+    /// wait; one that finishes nothing for `STALL` is, and the clock starts
+    /// over each time it moves.
+    #[test]
+    fn only_an_output_that_stops_playing_counts_as_stuck() {
+        let start = Instant::now();
+        let mut stall = Stall::new(20, start);
+        assert!(!stall.observe(20, start + STALL / 2));
+        assert!(!stall.observe(19, start + STALL), "it moved");
+        assert!(!stall.observe(19, start + STALL + STALL / 2));
+        assert!(stall.observe(19, start + STALL * 2), "nothing for STALL");
+        assert!(!stall.observe(18, start + STALL * 3), "moving again");
+    }
+
+    /// the time a sleeping system stood still is not the output's fault:
+    /// waking up starts the count again, and only an output that then
+    /// finishes nothing for `STALL` is stuck.
+    #[test]
+    fn a_system_that_slept_is_not_a_stuck_output() {
+        let start = Instant::now();
+        let woke = start + Duration::from_secs(7);
+        let mut stall = Stall::new(20, start);
+        assert!(!stall.observe(20, start + QUEUE_WAIT));
+        assert!(!stall.observe(20, woke), "asleep, not stuck");
+        assert!(!stall.observe(20, woke + STALL / 2));
+        assert!(stall.observe(20, woke + STALL), "stuck after waking");
+    }
     use std::sync::Mutex;
 
     #[test]
@@ -462,26 +569,31 @@ mod tests {
         );
     }
 
-    /// A machine without audio (CI, a PC with nothing plugged in) must get
-    /// an error and a message for the interface, never a panic. A machine
-    /// with audio opens its default device.
+    /// starting without an output must not make librespot exit the process.
     #[test]
-    fn starting_without_a_device_is_an_error_not_a_panic() {
+    fn starting_without_a_device_succeeds_and_the_first_packet_reports_the_error() {
         let reported: Arc<Mutex<Option<String>>> = Arc::default();
         let store = Arc::clone(&reported);
         let mut sink = RodioSink::new(
-            Some("no such device".into()),
+            None,
             Arc::new(move |message| *store.lock().unwrap() = Some(message)),
             Box::new(librespot_playback::mixer::NoOpVolume),
             DEFAULT_BUFFER_MS,
         );
-        match sink.start() {
-            Ok(()) => assert!(reported.lock().unwrap().is_none()),
-            Err(SinkError::ConnectionRefused(message)) => {
-                assert_eq!(reported.lock().unwrap().as_deref(), Some(message.as_str()));
-            }
-            Err(other) => panic!("unexpected error: {other}"),
+        sink.open = |_, _| Err(OpenError::NoDevice);
+        let mut converter = Converter::new(None);
+        for _ in 0..2 {
+            *reported.lock().unwrap() = None;
+            assert!(sink.start().is_ok());
+            assert!(reported.lock().unwrap().is_none());
+            let packet = AudioPacket::Samples(vec![0.0; 441 * NUM_CHANNELS as usize]);
+            let Err(SinkError::ConnectionRefused(message)) = sink.write(packet, &mut converter)
+            else {
+                panic!("the first packet must report the missing output");
+            };
+            assert_eq!(reported.lock().unwrap().as_deref(), Some(message.as_str()));
+            assert!(message.contains("No audio output device"));
+            assert!(sink.stop().is_ok());
         }
-        assert!(sink.stop().is_ok());
     }
 }

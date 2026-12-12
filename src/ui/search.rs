@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::model::{Action, Loadable, Page, RowContext, SearchFilter};
 use crate::theme::{self, Icon};
 
-use super::widgets::{self, TrackRow};
+use super::widgets::{self, ON_ART, ON_ART_QUIET, TrackRow};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -15,13 +15,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         recent(app, ui);
         return;
     }
-    ui.add_space(4.0);
+    ui.add_space(6.0);
     let options: Vec<(SearchFilter, &str)> =
         SearchFilter::ALL.iter().map(|f| (*f, f.label())).collect();
     if let Some(filter) = widgets::chips(ui, &palette, &options, app.search.filter) {
         app.actions.push(Action::SetSearchFilter(filter));
     }
-    ui.add_space(12.0);
+    ui.add_space(20.0);
     let results = match &app.search.results {
         Loadable::Loaded(results) => results.clone(),
         Loadable::Loading | Loadable::NotLoaded => {
@@ -55,30 +55,107 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Before anything is typed: a title, recent searches, and a wall of your
+/// artists as posters, each portrait filling its tile with the name set on
+/// a shade along its foot.
 fn recent(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(6.0);
-    if app.settings.search_history.is_empty() {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::Search,
-            "Search Spotify",
-            "Find songs, artists, albums, playlists, and podcasts.",
-        );
+    ui.add_space(4.0);
+    theme::page_title(ui, &palette, "Search");
+    theme::text(
+        ui,
+        "Songs, artists, albums, playlists, and podcasts.",
+        theme::regular(14.0),
+        palette.secondary,
+    );
+    ui.add_space(24.0);
+    let history = app.settings.search_history.clone();
+    if !history.is_empty() {
+        widgets::section_header(ui, &palette, "Recent", None);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for query in &history {
+                if theme::soft_button(ui, &palette, Some(Icon::Clock), query, false).clicked() {
+                    app.actions.push(Action::Search(query.clone()));
+                }
+            }
+        });
+        ui.add_space(28.0);
+    }
+    let Loadable::Loaded(artists) = app.home.top_artists.clone() else {
+        return;
+    };
+    if artists.is_empty() {
         return;
     }
-    theme::section_title(ui, &palette, "Recent searches");
-    ui.add_space(6.0);
-    let history = app.settings.search_history.clone();
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        for query in &history {
-            if theme::soft_button(ui, &palette, Some(Icon::Clock), query, false).clicked() {
-                app.actions.push(Action::Search(query.clone()));
-            }
+    widgets::section_header(ui, &palette, "Your artists", None);
+    const RADIUS: u8 = 20;
+    let width = ui.available_width();
+    let gap = 16.0;
+    let columns = (((width + gap) / (190.0 + gap)).floor() as usize).clamp(2, 6);
+    let tile_width = (width - gap * (columns as f32 - 1.0)) / columns as f32;
+    let tile_height = (tile_width * 1.2).min(300.0);
+    let shown = artists.len().min(columns * 2);
+    let rows = shown.div_ceil(columns);
+    let (grid, _) = ui.allocate_exact_size(
+        vec2(width, rows as f32 * (tile_height + gap) - gap),
+        Sense::hover(),
+    );
+    for (index, artist) in artists.iter().take(shown).enumerate() {
+        let (row, column) = (index / columns, index % columns);
+        let tile = Rect::from_min_size(
+            pos2(
+                grid.left() + column as f32 * (tile_width + gap),
+                grid.top() + row as f32 * (tile_height + gap),
+            ),
+            vec2(tile_width, tile_height),
+        );
+        if !ui.is_rect_visible(tile) {
+            continue;
         }
-    });
+        let response = ui
+            .interact(tile, ui.id().with(("artist-tile", index)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let lit = ui.ctx().animate_bool_with_time(
+            response.id.with("lit"),
+            response.hovered() || response.has_focus(),
+            0.14,
+        );
+        // the poster rises a little under the pointer.
+        let poster = tile.translate(vec2(0.0, -3.0 * lit));
+        ui.painter().add(
+            egui::epaint::Shadow {
+                offset: [0, 10],
+                blur: 26,
+                spread: 0,
+                color: egui::Color32::from_black_alpha((40.0 + 60.0 * lit) as u8),
+            }
+            .as_shape(poster, CornerRadius::same(RADIUS)),
+        );
+        widgets::paint_cover(
+            ui,
+            &palette,
+            pick_image(&artist.images, 640),
+            poster,
+            f32::from(RADIUS),
+            Icon::User,
+        );
+        widgets::paint_foot_shade(ui, poster, RADIUS, 0.45, 190);
+        let painter = ui.painter().with_clip_rect(poster);
+        crate::bidi::paint_line(
+            &painter,
+            poster.left() + 16.0,
+            poster.right() - 16.0,
+            poster.bottom() - 26.0,
+            &artist.name,
+            theme::bold(17.0),
+            ON_ART,
+        );
+        if response.clicked() {
+            app.actions
+                .push(Action::Open(Page::Artist(artist.id.clone())));
+        }
+    }
 }
 
 fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
@@ -102,19 +179,26 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
         };
         ui.vertical(|ui| {
             ui.set_width(top_width);
-            theme::section_title(ui, &palette, "Top result");
-            ui.add_space(4.0);
+            widgets::section_header(ui, &palette, "Top result", None);
             if let Some(artist) = top_artist {
-                top_result(
-                    app,
+                let card = widgets::artist_search_result(
                     ui,
+                    app,
                     pick_image(&artist.images, 300),
+                    None,
                     &artist.name,
-                    "Artist",
-                    true,
-                    Some(artist.uri.clone()),
-                    Page::Artist(artist.id.clone()),
                 );
+                if card.play {
+                    app.actions.push(Action::PlayContext {
+                        uri: artist.uri.clone(),
+                        offset_uri: None,
+                        offset_index: None,
+                    });
+                }
+                if card.clicked {
+                    app.actions
+                        .push(Action::Open(Page::Artist(artist.id.clone())));
+                }
             } else if let Some(track) = results.tracks.as_ref().and_then(|page| page.items.first())
             {
                 let page = track
@@ -198,12 +282,14 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
         .as_ref()
         .is_some_and(|page| !page.items.is_empty())
     {
-        theme::section_title(ui, &palette, "Episodes");
-        ui.add_space(4.0);
+        ui.add_space(20.0);
+        widgets::section_header(ui, &palette, "Episodes", None);
         episodes(app, ui, results, 4);
     }
 }
 
+/// The best match as a wide card on a blur of its own artwork, with a
+/// play button of its own. The type on it is white in either theme.
 #[allow(clippy::too_many_arguments)]
 fn top_result(
     app: &mut App,
@@ -216,57 +302,58 @@ fn top_result(
     page: Page,
 ) {
     let palette = app.palette;
+    const RADIUS: u8 = 24;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = ui.rect_contains_pointer(rect);
-        let fill = if hovered {
-            palette.surface_hover
-        } else {
-            palette.surface
-        };
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
-        let image_rect = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(96.0));
-        widgets::paint_shadow(ui, &palette, image_rect, if round { 48.0 } else { 6.0 });
+        widgets::art_panel(ui, rect, image, RADIUS);
+        if response.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(RADIUS),
+                egui::Color32::from_white_alpha(10),
+            );
+        }
+        let radius = if round { 52.0 } else { 14.0 };
+        let image_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), Vec2::splat(104.0));
+        widgets::paint_shadow(ui, &palette, image_rect, radius);
         widgets::paint_cover(
             ui,
             &palette,
             image,
             image_rect,
-            if round { 48.0 } else { 6.0 },
+            radius,
             if round { Icon::User } else { Icon::Music },
         );
-        let text_clip = Rect::from_min_max(
-            pos2(rect.left() + 20.0, image_rect.bottom() + 12.0),
-            pos2(rect.right() - 20.0, rect.bottom()),
-        );
-        let painter = ui.painter().with_clip_rect(text_clip);
+        let left = rect.left() + 24.0;
+        let right = rect.right() - 24.0 - if play_uri.is_some() { 60.0 } else { 0.0 };
+        let name = theme::title_galley(ui.painter(), title, 30.0, ON_ART, right - left, 1);
+        let top = image_rect.bottom() + 18.0;
+        let name_height = name.size().y;
+        let x = match name.job.halign {
+            Align::RIGHT => right,
+            Align::Center => (left + right) / 2.0,
+            _ => left,
+        };
+        ui.painter().galley(pos2(x, top), name, ON_ART);
+        let painter = ui.painter().with_clip_rect(rect);
         crate::bidi::paint_line(
             &painter,
-            text_clip.left(),
-            text_clip.right(),
-            text_clip.top() + 16.0,
-            title,
-            theme::bold(26.0),
-            palette.text,
-        );
-        crate::bidi::paint_line(
-            &painter,
-            text_clip.left(),
-            text_clip.right(),
-            text_clip.top() + 46.0,
+            left,
+            right,
+            top + name_height + 12.0,
             subtitle,
-            theme::regular(13.5),
-            palette.secondary,
+            theme::medium(13.5),
+            ON_ART_QUIET,
         );
-        if hovered && let Some(uri) = &play_uri {
+        if let Some(uri) = &play_uri {
             let button = Rect::from_center_size(
-                pos2(rect.right() - 44.0, rect.bottom() - 44.0),
+                pos2(rect.right() - 48.0, rect.bottom() - 48.0),
                 Vec2::splat(48.0),
             );
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
+                    .id_salt("top-result-play")
                     .max_rect(button)
                     .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
             );
@@ -274,9 +361,9 @@ fn top_result(
                 &mut child,
                 Icon::PlayFilled,
                 48.0,
-                palette.accent,
-                palette.accent_hover,
-                palette.on_accent,
+                ON_ART,
+                egui::Color32::WHITE,
+                egui::Color32::from_rgb(0x0b, 0x0b, 0x0f),
                 "Play",
             )
             .clicked()
@@ -293,6 +380,7 @@ fn top_result(
                         offset_index: None,
                     });
                 }
+                return;
             }
         }
     }
@@ -313,8 +401,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
     if page.items.is_empty() {
         return;
     }
-    theme::section_title(ui, &palette, "Songs");
-    ui.add_space(4.0);
+    widgets::section_header(ui, &palette, "Songs", None);
     let uris: Vec<String> = page.items.iter().map(|track| track.uri.clone()).collect();
     let context = RowContext::Uris(uris);
     let items: Vec<PlayableItem> = page

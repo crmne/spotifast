@@ -28,7 +28,26 @@ use crate::util;
 
 const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(4);
 const REMOTE_POLL_IDLE: Duration = Duration::from_secs(20);
-const REMOTE_FRESH: Duration = Duration::from_secs(45);
+/// The shortest regular gap between playback polls, which spend the Web API
+/// quota every install shares.
+const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
+/// How long after a command to another device, or a switch to one, polls are
+/// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
+/// optimistic holds run out.
+const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
+const REMOTE_FRESH: Duration = Duration::from_secs(60);
+/// How old the saved resume point may grow while music plays.
+const SESSION_REFRESH: Duration = Duration::from_secs(30);
+/// How far into a song Previous restarts it rather than stepping back,
+/// matching what librespot does during playback.
+const RESTART_BEFORE_PREVIOUS: u32 = 3_000;
+/// How long to wait before each new try at lyrics that failed.
+const LYRICS_RETRIES: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(45),
+    Duration::from_secs(120),
+];
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
@@ -190,6 +209,8 @@ pub struct App {
     pub remote: Option<RemoteSnapshot>,
     remote_polled_at: Instant,
     remote_poll_pending: bool,
+    /// When another device last accepted a command or a switch from here.
+    remote_command_at: Option<Instant>,
     /// Serial of the newest playback poll sent; older answers are stale.
     remote_poll_seq: u64,
     /// The restorable session (sorts, recents, resume point) changed and
@@ -241,8 +262,14 @@ pub struct App {
     pub dialog: Option<Dialog>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
+    /// The full-window now-playing view is up.
+    pub stage_open: bool,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
+    /// How many of `LYRICS_RETRIES` this song has used.
+    lyrics_retries: usize,
+    /// When to ask again for lyrics a busy service didn't answer for.
+    lyrics_retry_at: Option<Instant>,
     /// `Loaded(None)` when nobody has transcribed the track.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
     /// The per-line translation and romanization of the lyrics, once they are in.
@@ -317,6 +344,9 @@ pub struct App {
     /// Shuffle as the listener set it: a mode, not a property of one
     /// context. Every play of a context applies it until turned off.
     shuffle_wanted: bool,
+    /// The repeat mode saved by the last run, which local playback follows
+    /// until the engine has a song of its own: the engine starts at off.
+    repeat_wanted: RepeatMode,
     /// When the listener last set shuffle here, so an echo of that same
     /// change from the engine is not mistaken for another client's toggle.
     shuffle_set_at: Option<Instant>,
@@ -451,6 +481,7 @@ impl App {
             remote: None,
             remote_polled_at: Instant::now() - REMOTE_POLL_IDLE,
             remote_poll_pending: false,
+            remote_command_at: None,
             remote_poll_seq: 0,
             session_dirty: false,
             last_session_save: Instant::now(),
@@ -485,7 +516,10 @@ impl App {
             dialog: None,
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
+            stage_open: false,
             lyrics_uri: None,
+            lyrics_retries: 0,
+            lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
             translation: Loadable::NotLoaded,
             translation_uri: None,
@@ -521,6 +555,7 @@ impl App {
             optimistic_playing: None,
             intent_track: None,
             shuffle_wanted: session.shuffle_on,
+            repeat_wanted: RepeatMode::from_api(&session.repeat),
             shuffle_set_at: None,
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
@@ -802,7 +837,7 @@ impl App {
                 playing,
                 loading: self.local.playback == Playback::Loading,
                 shuffle: self.shuffle_wanted,
-                repeat: self.local.repeat,
+                repeat: self.local_repeat(),
                 volume_percent: volume_to_percent(self.local.volume),
                 can_control: true,
                 is_episode: track.is_episode,
@@ -979,11 +1014,36 @@ impl App {
                     self.accents.insert(url, tint);
                 }
                 Event::Error(message) => self.toast_error(message),
+                Event::ArtistOverview { id, result } => {
+                    if let Some(page) = self.artist_pages.get_mut(&id) {
+                        match result {
+                            Ok(overview) => {
+                                let uris: Vec<String> =
+                                    overview.top_tracks.iter().map(|t| t.uri.clone()).collect();
+                                page.header = overview.header;
+                                page.monthly_listeners = overview.monthly_listeners;
+                                page.top_tracks = Loadable::Loaded(overview.top_tracks);
+                                page.related = Loadable::Loaded(overview.related);
+                                self.request_contains(uris);
+                            }
+                            Err(error) => {
+                                // fall back to the Web API, which may still answer.
+                                log::warn!("artist overview {id} failed: {error}");
+                                page.overview_requested = false;
+                                page.top_tracks = Loadable::Failed(error.clone());
+                                page.related = Loadable::Failed(error);
+                                self.backend
+                                    .api(ApiRequest::ArtistTopTracks { id: id.clone() });
+                                self.backend.api(ApiRequest::RelatedArtists { id });
+                            }
+                        }
+                    }
+                }
                 Event::Lyrics { uri, result } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
-                            Err(error) => Loadable::Failed(error),
+                            Err(error) => self.lyrics_failed(error, Instant::now()),
                         };
                         if matches!(self.lyrics, Loadable::Loaded(Some(_))) {
                             self.request_translation();
@@ -1247,6 +1307,8 @@ impl App {
             return;
         }
         self.last_now_playing_uri = Some(now.uri.clone());
+        // a new track is a new resume point.
+        self.session_dirty = true;
         self.resume_context = self.playing_context_uri();
         self.resume_track = Some(now.uri.clone());
         self.resume_position_ms = 0;
@@ -1268,9 +1330,41 @@ impl App {
         {
             self.refresh_queue(true);
         }
-        if self.show_lyrics_panel {
+        if self.show_lyrics_panel || self.stage_open {
             self.request_lyrics();
         }
+    }
+
+    /// A lyrics service's outages come in short bursts, so a failure stays
+    /// "looking" and is asked again a few times before it is shown.
+    fn lyrics_failed(
+        &mut self,
+        error: String,
+        now: Instant,
+    ) -> Loadable<Option<crate::lyrics::Lyrics>> {
+        let Some(wait) = LYRICS_RETRIES.get(self.lyrics_retries) else {
+            return Loadable::Failed(error);
+        };
+        self.lyrics_retries += 1;
+        self.lyrics_retry_at = Some(now + *wait);
+        Loadable::Loading
+    }
+
+    /// Asks again once the wait is over, if the song is still the one waiting.
+    fn retry_lyrics_when_due(&mut self, now: Instant) {
+        if self.lyrics_retry_at.is_none_or(|at| now < at) {
+            return;
+        }
+        self.lyrics_retry_at = None;
+        let waiting = self.lyrics_uri.as_deref();
+        if self
+            .now_playing()
+            .is_none_or(|playing| Some(playing.uri.as_str()) != waiting)
+        {
+            return;
+        }
+        self.lyrics = Loadable::NotLoaded;
+        self.request_lyrics();
     }
 
     /// Asks for the playing track's lyrics unless they are here or on the
@@ -1279,10 +1373,16 @@ impl App {
         let Some(now) = self.now_playing() else {
             return;
         };
-        if self.lyrics_uri.as_deref() == Some(now.uri.as_str())
-            && !matches!(self.lyrics, Loadable::NotLoaded | Loadable::Failed(_))
-        {
+        let same_song = self.lyrics_uri.as_deref() == Some(now.uri.as_str());
+        if same_song && !matches!(self.lyrics, Loadable::NotLoaded | Loadable::Failed(_)) {
             return;
+        }
+        if !same_song {
+            self.lyrics_retries = 0;
+            self.lyrics_retry_at = None;
+        } else if matches!(self.lyrics, Loadable::Failed(_)) {
+            // a shown failure asked for again is a click: start over.
+            self.lyrics_retries = 0;
         }
         self.lyrics_uri = Some(now.uri.clone());
         self.lyrics_following = true;
@@ -1391,6 +1491,10 @@ impl App {
             }
         }
         let now = Instant::now();
+        self.retry_lyrics_when_due(now);
+        if let Some(at) = self.lyrics_retry_at {
+            ctx.request_repaint_after(at.saturating_duration_since(now));
+        }
         if !self.zoom_applied {
             self.zoom_applied = true;
             let zoom = self.settings.zoom.clamp(0.5, 2.5);
@@ -1418,10 +1522,7 @@ impl App {
         }
 
         if self.is_connected() && !self.offline {
-            let interval = match self.target() {
-                Target::Local if self.local.is_active() => REMOTE_POLL_IDLE,
-                _ => REMOTE_POLL_ACTIVE,
-            };
+            let interval = self.remote_poll_interval();
             if !self.remote_poll_pending && self.remote_polled_at.elapsed() >= interval {
                 self.poll_remote(false);
             }
@@ -1467,6 +1568,14 @@ impl App {
         self.sync_skin(ctx);
         if self.settings_dirty && self.last_settings_save.elapsed() > Duration::from_secs(2) {
             self.save_settings();
+        }
+        // the resume point moves while music plays, and nothing else marks the
+        // session for saving then. Refresh it now and again so a session that
+        // ends without a goodbye (a shutdown, a crash) resumes close by.
+        if self.now_playing().is_some_and(|now| now.playing)
+            && self.last_session_save.elapsed() > SESSION_REFRESH
+        {
+            self.session_dirty = true;
         }
         if self.session_dirty && self.last_session_save.elapsed() > Duration::from_secs(2) {
             self.save_session();
@@ -1563,6 +1672,21 @@ impl App {
             self.applied_dark = Some(dark);
             self.accents.clear();
             self.accent_pending.clear();
+        }
+        // the playing record lights the room: its cover picks the accent.
+        let art = self
+            .now_playing()
+            .and_then(|now| now.art_small.or(now.art_url));
+        let art = art.and_then(|url| self.tint_for(Some(&url)));
+        let base = if dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
+        let lit = base.lit_by(art);
+        if lit.accent != self.palette.accent {
+            self.palette = lit;
+            theme::apply(ctx, &self.palette);
         }
     }
 
@@ -1914,12 +2038,16 @@ impl App {
                 }
                 let filter = page.filter;
                 self.load_artist_albums(&id, filter);
-                if page_related_needs_load(&self.artist_pages, &id) {
-                    if let Some(page) = self.artist_pages.get_mut(&id) {
-                        page.related = Loadable::Loading;
-                    }
+                // popular songs, related artists, and the banner come from
+                // the session's overview; the Web API refuses the first two.
+                if let Some(page) = self.artist_pages.get_mut(&id)
+                    && !page.overview_requested
+                {
+                    page.overview_requested = true;
+                    page.top_tracks = Loadable::Loading;
+                    page.related = Loadable::Loading;
                     self.backend
-                        .api(ApiRequest::RelatedArtists { id: id.clone() });
+                        .send(crate::backend::Command::ArtistOverview(id.clone()));
                 }
                 self.request_contains(vec![format!("spotify:artist:{id}")]);
             }
@@ -2948,17 +3076,10 @@ impl App {
                 self.search.results.refresh(result);
             }
             ApiResponse::Artist { id, result } => {
-                if let Ok(artist) = &result {
-                    if let Some(image) = pick_image(&artist.images, 300) {
-                        self.tint_for(Some(image));
-                    }
-                    if let Some(page) = self.artist_pages.get_mut(&id)
-                        && page.top_tracks.needs_load()
-                    {
-                        page.top_tracks = Loadable::Loading;
-                        self.backend
-                            .api(ApiRequest::ArtistTopTracks { id: id.clone() });
-                    }
+                if let Ok(artist) = &result
+                    && let Some(image) = pick_image(&artist.images, 300)
+                {
+                    self.tint_for(Some(image));
                 }
                 if let Some(page) = self.artist_pages.get_mut(&id) {
                     page.artist = Loadable::from_result(result);
@@ -3077,6 +3198,7 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
+                        self.remote_command_at = Some(Instant::now());
                     }
                     Err(error) => {
                         self.optimistic_playing = None;
@@ -3099,6 +3221,7 @@ impl App {
                 Ok(()) => {
                     self.selected_device = Some(device_id);
                     self.show_devices = false;
+                    self.remote_command_at = Some(Instant::now());
                     self.poll_remote_soon();
                     self.refresh_devices();
                 }
@@ -3112,6 +3235,25 @@ impl App {
                 Err(error) => self.toast_error(format!("Couldn't add to queue: {error}")),
             },
         }
+    }
+
+    /// The regular gap between playback polls: never shorter than
+    /// `REMOTE_POLL_MIN`, except within `REMOTE_COMMAND_WINDOW` of a command
+    /// or a switch to another device.
+    fn remote_poll_interval(&self) -> Duration {
+        let base = match self.target() {
+            Target::Local if self.local.is_active() => REMOTE_POLL_IDLE,
+            _ => REMOTE_POLL_ACTIVE,
+        };
+        let floor = if self
+            .remote_command_at
+            .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
+        {
+            Duration::ZERO
+        } else {
+            REMOTE_POLL_MIN
+        };
+        base.max(floor)
     }
 
     fn poll_remote_soon(&mut self) {
@@ -3688,7 +3830,8 @@ impl App {
             }
             Target::Local => {
                 self.queued_play = None;
-                let load = local_load(&request, shuffle);
+                let mut load = local_load(&request, shuffle);
+                load.repeat = Some(self.local_repeat());
                 self.local_list = load.context_uri.is_none().then(|| load.uris.clone());
                 self.backend.player(PlayerCommand::Load(load));
                 self.optimistic_playing = Some((true, Instant::now()));
@@ -3960,10 +4103,53 @@ impl App {
         }
     }
 
+    /// The repeat mode local playback follows: the engine's once it has a
+    /// song, until then the one the last run saved.
+    fn local_repeat(&self) -> RepeatMode {
+        if self.local.track.is_some() {
+            self.local.repeat
+        } else {
+            self.repeat_wanted
+        }
+    }
+
+    /// Whether `action` is the listener choosing another song: Next, a
+    /// Previous that steps back rather than restarting, or starting
+    /// something to play.
+    fn changes_song_by_hand(&self, action: &Action) -> bool {
+        match action {
+            Action::Next
+            | Action::PlayContext { .. }
+            | Action::PlayUris { .. }
+            | Action::PlayFromRow { .. }
+            | Action::ShufflePlay(_) => true,
+            Action::Previous => {
+                let position = self.now_playing().map_or(0, |now| now.position_ms);
+                position <= RESTART_BEFORE_PREVIOUS
+            }
+            _ => false,
+        }
+    }
+
+    /// Choosing another song ends Repeat One and keeps repeating the rest,
+    /// as Spotify's own clients do. Repeat All and Off stay as they are.
+    fn leave_repeat_one(&mut self) {
+        let mode = match self.now_playing() {
+            Some(now) => now.repeat,
+            None if self.target() == Target::Local => self.local_repeat(),
+            None => return,
+        };
+        if mode == RepeatMode::Track {
+            self.set_repeat(RepeatMode::Context);
+        }
+    }
+
     fn set_repeat(&mut self, mode: RepeatMode) {
         match self.target() {
             Target::Local => {
                 self.local.repeat = mode;
+                self.repeat_wanted = mode;
+                self.session_dirty = true;
                 self.backend.player(PlayerCommand::Repeat(mode));
             }
             Target::Remote(device_id) => {
@@ -4016,6 +4202,7 @@ impl App {
                     position_ms: request.position_ms,
                     play: was_playing,
                     shuffle: None,
+                    repeat: Some(RepeatMode::from_api(&remote.state.repeat_state)),
                     autoplay: false,
                 }));
             }
@@ -4066,6 +4253,9 @@ impl App {
     }
 
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
+        if self.changes_song_by_hand(&action) {
+            self.leave_repeat_one();
+        }
         match action {
             Action::Open(page) => self.open(page),
             Action::OpenUri(uri) => {
@@ -4422,6 +4612,14 @@ impl App {
                 self.show_lyrics_panel = !self.show_lyrics_panel;
                 if self.show_lyrics_panel {
                     self.show_queue_panel = false;
+                    self.lyrics_following = true;
+                    self.request_lyrics();
+                    self.request_translation();
+                }
+            }
+            Action::ToggleStage => {
+                self.stage_open = !self.stage_open;
+                if self.stage_open {
                     self.lyrics_following = true;
                     self.request_lyrics();
                     self.request_translation();
@@ -4896,6 +5094,7 @@ impl App {
                 last_track: self.resume_track.clone(),
                 last_position_ms: self.resume_position_ms,
                 shuffle_on: self.shuffle_wanted,
+                repeat: self.local_repeat().api_name().into(),
                 sorts: self
                     .table_sorts
                     .iter()
@@ -4978,10 +5177,6 @@ fn winamp_on_top_level(winamp_window: bool, on_top: bool) -> Option<egui::Window
     winamp_window.then(|| on_top_window_level(on_top))
 }
 
-fn page_related_needs_load(pages: &HashMap<String, ArtistPage>, id: &str) -> bool {
-    pages.get(id).is_some_and(|page| page.related.needs_load())
-}
-
 fn remote_action_label(action: RemoteAction) -> &'static str {
     match action {
         RemoteAction::Play => "Couldn't start playback",
@@ -5043,6 +5238,7 @@ fn local_load(request: &PlayRequest, shuffle: bool) -> LoadSpec {
         position_ms: request.position_ms,
         play: true,
         shuffle: shuffle.then_some(true),
+        repeat: None,
         autoplay: false,
     }
 }
@@ -5633,6 +5829,173 @@ mod tests {
             "{:?}",
             app.actions
         );
+    }
+
+    /// changing songs by hand ends Repeat One and keeps repeating the
+    /// context, as Spotify does; restarting the song, or Repeat All, keeps
+    /// the mode.
+    #[test]
+    fn changing_songs_by_hand_ends_repeat_one() {
+        let ctx = egui::Context::default();
+        let playing = |repeat, position_ms| {
+            let mut app = headless_app();
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: "spotify:track:one".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            });
+            app.local.playback = Playback::Paused;
+            app.local.position_ms = position_ms;
+            app.local.repeat = repeat;
+            app
+        };
+        let changes = [
+            Action::Next,
+            Action::Previous,
+            Action::PlayUris {
+                uris: vec!["spotify:track:two".into()],
+                index: 0,
+            },
+            Action::PlayFromRow {
+                context: RowContext::Uris(vec!["spotify:track:two".to_string()]),
+                uri: "spotify:track:two".into(),
+                index: 0,
+            },
+            Action::PlayContext {
+                uri: "spotify:playlist:pl1".into(),
+                offset_uri: None,
+                offset_index: None,
+            },
+            Action::ShufflePlay("spotify:playlist:pl1".into()),
+        ];
+        for action in changes {
+            let label = format!("{action:?}");
+            let mut app = playing(RepeatMode::Track, 1_000);
+            app.apply(action, &ctx);
+            assert_eq!(app.local.repeat, RepeatMode::Context, "{label}");
+            assert_eq!(app.repeat_wanted, RepeatMode::Context, "{label}");
+            app.backend.shutdown();
+        }
+
+        let mut app = playing(RepeatMode::Track, 10_000);
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(
+            app.local.repeat,
+            RepeatMode::Track,
+            "Previous that restarts the song keeps repeating it"
+        );
+        app.apply(Action::Seek(0), &ctx);
+        assert_eq!(app.local.repeat, RepeatMode::Track, "seeking is no change");
+        app.backend.shutdown();
+
+        for repeat in [RepeatMode::Off, RepeatMode::Context] {
+            let mut app = playing(repeat, 1_000);
+            app.apply(Action::Next, &ctx);
+            assert_eq!(app.local.repeat, repeat, "only Repeat One ends");
+            app.backend.shutdown();
+        }
+    }
+
+    /// a restored repeat mode drives local playback until the engine has a
+    /// song of its own.
+    #[test]
+    fn repeat_survives_a_restart_until_the_engine_has_a_song() {
+        let mut app = headless_app();
+        app.repeat_wanted = RepeatMode::from_api(RepeatMode::Track.api_name());
+        assert_eq!(
+            app.local_repeat(),
+            RepeatMode::Track,
+            "the first load after a restart repeats the song"
+        );
+        app.local.track = Some(crate::player::LocalTrack::default());
+        app.local.repeat = RepeatMode::Off;
+        assert_eq!(
+            app.local_repeat(),
+            RepeatMode::Off,
+            "once playing, the engine's mode is the one saved"
+        );
+        app.backend.shutdown();
+    }
+
+    /// playing music keeps the saved resume point fresh on its own, and a
+    /// new track is a new resume point, so a session that ends without a
+    /// goodbye resumes close to where it was.
+    #[test]
+    fn playing_music_saves_the_resume_point_now_and_again() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let ctx = egui::Context::default();
+        app.on_now_playing_changed();
+        assert!(app.session_dirty, "a new track marks the session");
+        app.last_session_save = Instant::now() - Duration::from_secs(3);
+        app.tick(&ctx);
+        let saved = app.last_session_save;
+        assert!(!app.session_dirty);
+
+        app.tick(&ctx);
+        assert_eq!(app.last_session_save, saved, "no save while it is fresh");
+
+        app.last_session_save = Instant::now() - SESSION_REFRESH - Duration::from_secs(1);
+        app.tick(&ctx);
+        assert!(
+            app.last_session_save.elapsed() < SESSION_REFRESH,
+            "saved again"
+        );
+        app.backend.shutdown();
+    }
+
+    /// playback polls keep to the slow pace, except just after a command
+    /// or a switch to another device.
+    #[test]
+    fn playback_polls_are_at_most_every_fifteen_seconds() {
+        let mut app = headless_app();
+        assert!(app.remote_poll_interval() >= REMOTE_POLL_MIN);
+        app.remote_command_at = Some(Instant::now());
+        assert_eq!(app.remote_poll_interval(), REMOTE_POLL_ACTIVE);
+        app.remote_command_at =
+            Some(Instant::now() - REMOTE_COMMAND_WINDOW - Duration::from_secs(1));
+        assert!(app.remote_poll_interval() >= REMOTE_POLL_MIN);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_busy_lyrics_service_is_asked_again_before_the_failure_shows() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.request_lyrics();
+        let mut now = Instant::now();
+        for wait in LYRICS_RETRIES {
+            app.lyrics = app.lyrics_failed("503".into(), now);
+            assert!(matches!(app.lyrics, Loadable::Loading));
+            app.retry_lyrics_when_due(now + wait - Duration::from_millis(1));
+            assert!(app.lyrics_retry_at.is_some(), "not before its time");
+            now += wait;
+            app.retry_lyrics_when_due(now);
+            assert!(app.lyrics_retry_at.is_none());
+            assert!(matches!(app.lyrics, Loadable::Loading));
+        }
+        app.lyrics = app.lyrics_failed("503".into(), now);
+        assert!(matches!(app.lyrics, Loadable::Failed(_)));
+        assert!(app.lyrics_retry_at.is_none());
+        app.request_lyrics();
+        assert_eq!(app.lyrics_retries, 0, "a click starts over");
+        app.lyrics = app.lyrics_failed("503".into(), now);
+        assert!(app.lyrics_retry_at.is_some());
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:b".into(),
+            ..Default::default()
+        });
+        app.request_lyrics();
+        assert!(app.lyrics_retry_at.is_none(), "the next song starts clean");
+        assert_eq!(app.lyrics_retries, 0);
     }
 
     #[test]

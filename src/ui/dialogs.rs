@@ -13,8 +13,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let palette = app.palette;
     let frame = Frame::new()
         .fill(palette.overlay)
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+        .stroke(Stroke::new(1.0, palette.rim()))
+        .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
         .inner_margin(Margin::same(24))
         .shadow(egui::epaint::Shadow {
             offset: [0, 10],
@@ -209,7 +209,7 @@ fn text_field(
 ) -> egui::Response {
     let response = Frame::new()
         .fill(palette.surface)
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.add(
@@ -305,7 +305,7 @@ fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {
     theme::text(ui, "Description", theme::medium(13.0), palette.secondary);
     Frame::new()
         .fill(palette.surface)
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.add(

@@ -18,7 +18,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
     match &page.artist {
         Loadable::Loaded(artist) => {
             let mut byline = Vec::new();
-            if let Some(followers) = &artist.followers {
+            if let Some(listeners) = page.monthly_listeners {
+                byline.push((
+                    format!("{} monthly listeners", util::format_count(listeners)),
+                    None,
+                ));
+            } else if let Some(followers) = &artist.followers {
                 byline.push((
                     format!("{} followers", util::format_count(followers.total)),
                     None,
@@ -36,34 +41,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     None,
                 ));
             }
-            hero(
-                app,
-                ui,
-                Hero {
-                    image: pick_image(&artist.images, 300),
-                    liked: false,
-                    kind: "Artist",
-                    title: &artist.name,
-                    description: None,
-                    byline,
-                    round: true,
-                },
-            );
+            if let Some(header) = page.header.as_deref() {
+                banner(ui, header, &artist.name, &byline);
+            } else {
+                hero(
+                    app,
+                    ui,
+                    Hero {
+                        image: pick_image(&artist.images, 300),
+                        liked: false,
+                        kind: "Artist",
+                        title: &artist.name,
+                        description: None,
+                        byline,
+                        round: true,
+                    },
+                );
+                ui.add_space(24.0);
+            }
             let following = app.is_saved(&artist.uri).unwrap_or(false);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 if app.play_pending(&artist.uri) {
-                    theme::circle_spinner(ui, 56.0, palette.accent, palette.on_accent, "Starting…");
-                } else if theme::circle_button(
-                    ui,
-                    Icon::PlayFilled,
-                    56.0,
-                    palette.accent,
-                    palette.accent_hover,
-                    palette.on_accent,
-                    "Play",
-                )
-                .clicked()
+                    theme::circle_spinner(ui, 44.0, palette.text, palette.on_text(), "Starting…");
+                } else if theme::icon_pill(ui, &palette, Icon::PlayFilled, "Play", true, false)
+                    .clicked()
                 {
                     app.actions.push(Action::PlayContext {
                         uri: artist.uri.clone(),
@@ -71,35 +73,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         offset_index: None,
                     });
                 }
-                if theme::pill_button(
+                if theme::icon_pill(
                     ui,
                     &palette,
+                    if following { Icon::Check } else { Icon::Plus },
                     if following { "Following" } else { "Follow" },
                     false,
+                    following,
                 )
                 .clicked()
                 {
                     app.actions.push(Action::ToggleSaved(artist.uri.clone()));
                 }
-                let more = theme::icon_button(
-                    ui,
-                    Icon::Ellipsis,
-                    26.0,
-                    palette.secondary,
-                    palette.text,
-                    "More",
-                );
+                let more =
+                    theme::round_icon(ui, &palette, Icon::Ellipsis, palette.secondary, "More");
                 egui::Popup::menu(&more)
                     .frame(widgets::menu_frame(&palette))
                     .show(|ui| {
                         widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None)
                     });
             });
-            ui.add_space(20.0);
+            ui.add_space(28.0);
 
             // Popular.
-            theme::section_title(ui, &palette, "Popular");
-            ui.add_space(4.0);
+            widgets::section_header(ui, &palette, "Popular", None);
             match &page.top_tracks {
                 Loadable::Loaded(tracks) if !tracks.is_empty() => {
                     let uris: Vec<String> = tracks.iter().map(|track| track.uri.clone()).collect();
@@ -155,11 +152,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     widgets::error_row(ui, app, &error, None);
                 }
             }
-            ui.add_space(20.0);
+            ui.add_space(32.0);
 
             // Discography.
-            theme::section_title(ui, &palette, "Discography");
-            ui.add_space(6.0);
+            widgets::section_header(ui, &palette, "Discography", None);
             let options: Vec<(DiscographyFilter, &str)> = DiscographyFilter::ALL
                 .iter()
                 .map(|f| (*f, f.label()))
@@ -170,7 +166,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     filter,
                 });
             }
-            ui.add_space(10.0);
+            ui.add_space(16.0);
             match page.albums.get(page.filter.groups()) {
                 Some(list) => {
                     let mut seen = std::collections::HashSet::new();
@@ -222,7 +218,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 }
                 None => widgets::loading_row(ui, &palette),
             }
-            ui.add_space(20.0);
+            ui.add_space(12.0);
 
             // Related.
             if let Loadable::Loaded(related) = &page.related
@@ -265,4 +261,105 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
         }
     }
     app.artist_pages.insert(id.to_string(), page);
+}
+
+/// The artist's own banner, full-bleed: it runs from the top of the page,
+/// under the floating navigation, to both edges, and its foot dissolves
+/// into the room. The name stands large on a shade above the dissolve, and
+/// the actions that follow sit on the dissolving foot itself.
+fn banner(ui: &mut egui::Ui, url: &str, name: &str, byline: &[(String, Option<Page>)]) {
+    use egui::{Color32, Rect, Sense, pos2, vec2};
+    use widgets::{ON_ART, ON_ART_QUIET};
+    /// How much of the banner's foot the actions row rides on.
+    const OVERLAP: f32 = 64.0;
+    let clip = ui.clip_rect();
+    // what the page was padded by, which the banner reaches back over.
+    let lead = super::content_top(ui.ctx()) + 8.0;
+    let width = ui.available_width();
+    let height = (clip.width() * 0.38).clamp(320.0, 480.0);
+    let (slot, _) = ui.allocate_exact_size(
+        vec2(width, (height - lead - OVERLAP).max(80.0)),
+        Sense::hover(),
+    );
+    let rect = Rect::from_min_max(
+        pos2(clip.left(), slot.top() - lead),
+        pos2(clip.right(), slot.top() - lead + height),
+    );
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    if let Some(texture) = widgets::texture(ui, url, rect.size()) {
+        // crop to cover: keep the middle band the frame can show.
+        let frame = rect.width() / rect.height();
+        let source = texture.size.x / texture.size.y.max(1.0);
+        let uv = if source > frame {
+            let keep = frame / source;
+            Rect::from_min_max(pos2((1.0 - keep) / 2.0, 0.0), pos2((1.0 + keep) / 2.0, 1.0))
+        } else {
+            let keep = source / frame;
+            // banners frame faces in their upper part; favour it.
+            Rect::from_min_max(
+                pos2(0.0, (1.0 - keep) * 0.3),
+                pos2(1.0, (1.0 - keep) * 0.3 + keep),
+            )
+        };
+        egui::Image::new(texture).uv(uv).paint_at(ui, rect);
+    } else {
+        ui.painter()
+            .rect_filled(rect, 0.0, Color32::from_rgb(0x1c, 0x1c, 0x22));
+    }
+    // a shade the name stands on, deepening to where the dissolve begins.
+    let dissolve_top = rect.bottom() - height * 0.27;
+    widgets::paint_vertical_gradient(
+        ui,
+        Rect::from_min_max(
+            pos2(rect.left(), rect.top() + height * 0.28),
+            pos2(rect.right(), dissolve_top),
+        ),
+        Color32::TRANSPARENT,
+        Color32::from_black_alpha(150),
+    );
+    ui.painter().rect_filled(
+        Rect::from_min_max(pos2(rect.left(), dissolve_top), rect.max),
+        0.0,
+        Color32::from_black_alpha(150),
+    );
+    super::backdrop::dissolve(
+        ui,
+        Rect::from_min_max(pos2(rect.left(), dissolve_top), rect.max),
+        0.0,
+        1.0,
+    );
+
+    let left = slot.left();
+    let right = slot.right();
+    let mut size = 84.0;
+    while size > 36.0
+        && theme::title_galley(ui.painter(), name, size, ON_ART, f32::INFINITY, 1)
+            .size()
+            .x
+            > right - left
+    {
+        size -= 4.0;
+    }
+    let title = theme::title_galley(ui.painter(), name, size, ON_ART, right - left, 1);
+    let title_top = dissolve_top - 10.0 - title.size().y;
+    let x = match title.job.halign {
+        egui::Align::RIGHT => right,
+        egui::Align::Center => (left + right) / 2.0,
+        _ => left,
+    };
+    ui.painter().galley(pos2(x, title_top), title, ON_ART);
+    let line = byline
+        .iter()
+        .map(|(text, _)| text.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    ui.painter().with_clip_rect(rect.intersect(clip)).text(
+        pos2(left + 2.0, title_top - 4.0),
+        egui::Align2::LEFT_BOTTOM,
+        &line,
+        theme::semibold(14.0),
+        ON_ART_QUIET,
+    );
 }

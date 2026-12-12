@@ -198,7 +198,7 @@ impl Default for Settings {
             audio_cache: true,
             audio_cache_mb: 1024,
             theme: ThemeChoice::Dark,
-            accent_from_art: true,
+            accent_from_art: false,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
             sidebar_visible: true,
             sidebar_compact: false,
@@ -246,10 +246,11 @@ fn default_buffer_ms() -> u32 {
 impl Settings {
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-                log::warn!("settings at {} are unreadable: {error}", path.display());
-                Self::default()
-            }),
+            Ok(text) => serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))
+                .unwrap_or_else(|error| {
+                    log::warn!("settings at {} are unreadable: {error}", path.display());
+                    Self::default()
+                }),
             Err(_) => Self::default(),
         }
     }
@@ -348,7 +349,35 @@ pub fn language_label(code: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{SessionState, Settings};
+
+    #[test]
+    fn the_repeat_mode_round_trips_and_defaults_to_off() {
+        use crate::player::RepeatMode;
+        let state = SessionState {
+            repeat: RepeatMode::Track.api_name().into(),
+            ..SessionState::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let read = serde_json::from_str::<SessionState>(&json).unwrap();
+        assert_eq!(RepeatMode::from_api(&read.repeat), RepeatMode::Track);
+        let old: SessionState = serde_json::from_str(r#"{"last_page":"home"}"#).unwrap();
+        assert_eq!(RepeatMode::from_api(&old.repeat), RepeatMode::Off);
+    }
+
+    #[test]
+    fn settings_saved_with_a_byte_order_mark_keep_their_preferences() {
+        let path = std::env::temp_dir().join(format!("woofer-bom-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            "\u{feff}{\"volume\":12345,\"sidebar_visible\":false}",
+        )
+        .unwrap();
+        let settings = Settings::load(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(settings.volume, 12345);
+        assert!(!settings.sidebar_visible);
+    }
 
     #[test]
     fn older_settings_keep_the_sidebar_visible() {
@@ -473,6 +502,9 @@ pub struct SessionState {
     pub last_position_ms: u32,
     /// Whether the listener had shuffle on, a mode that outlives contexts.
     pub shuffle_on: bool,
+    /// Local repeat mode ("off", "context" or "track") saved across
+    /// restarts. Sessions saved before it existed read as off.
+    pub repeat: String,
     /// Each table's chosen sort, by encoded page, restored at start.
     pub sorts: Vec<(String, crate::model::TableSort)>,
     /// Last window inner size, to restore on next launch.

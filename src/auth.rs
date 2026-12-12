@@ -22,7 +22,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -33,19 +33,14 @@ pub const PLAYBACK_REDIRECT_PORT: u16 = 8898;
 /// This fork's own Web API application. Rate limits belong to it alone, so
 /// a busy upstream or a busy sibling client never lands here.
 pub const DEFAULT_WEB_CLIENT_ID: &str = "1f3066de96254093865b614999a5847e";
+pub const SHARED_WEB_REDIRECT_PORT: u16 = 3001;
+pub const SHARED_WEB_REDIRECT_PATH: &str = "/callback";
 pub const WEB_REDIRECT_PORT: u16 = 8989;
 
 pub const REDIRECT_PATH: &str = "/login";
 
 /// Playback: what librespot needs to stream and join Spotify Connect.
-pub const PLAYBACK_SCOPES: &[&str] = &[
-    "app-remote-control",
-    "streaming",
-    "user-modify-playback-state",
-    "user-read-currently-playing",
-    "user-read-playback-state",
-    "user-read-private",
-];
+pub const PLAYBACK_SCOPES: &[&str] = &["streaming"];
 
 /// Web API: what visible features use, plus `user-read-private` for the
 /// plan (Free or Premium), which decides whether local playback is offered
@@ -70,6 +65,10 @@ pub const WEB_SCOPES: &[&str] = &[
 const AUTHORIZE_URL: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// A browser sends its request line at once; anything slower or longer is
+/// not the redirect, and must not hold the listener while the user waits.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_LINE_LIMIT: u64 = 8 * 1024;
 /// Refresh this long before the access token expires.
 const REFRESH_MARGIN: Duration = Duration::from_secs(90);
 
@@ -78,6 +77,7 @@ const REFRESH_MARGIN: Duration = Duration::from_secs(90);
 pub struct Grant {
     pub client_id: String,
     pub redirect_port: u16,
+    pub redirect_path: &'static str,
     pub scopes: &'static [&'static str],
 }
 
@@ -86,6 +86,7 @@ impl Grant {
         Self {
             client_id: PLAYBACK_CLIENT_ID.to_string(),
             redirect_port: PLAYBACK_REDIRECT_PORT,
+            redirect_path: REDIRECT_PATH,
             scopes: PLAYBACK_SCOPES,
         }
     }
@@ -93,7 +94,8 @@ impl Grant {
     pub fn shared_web_api() -> Self {
         Self {
             client_id: DEFAULT_WEB_CLIENT_ID.to_string(),
-            redirect_port: WEB_REDIRECT_PORT,
+            redirect_port: SHARED_WEB_REDIRECT_PORT,
+            redirect_path: SHARED_WEB_REDIRECT_PATH,
             scopes: WEB_SCOPES,
         }
     }
@@ -106,12 +108,16 @@ impl Grant {
         Ok(Self {
             client_id: client_id.to_string(),
             redirect_port: WEB_REDIRECT_PORT,
+            redirect_path: REDIRECT_PATH,
             scopes: WEB_SCOPES,
         })
     }
 
     pub fn redirect_uri(&self) -> String {
-        format!("http://127.0.0.1:{}{REDIRECT_PATH}", self.redirect_port)
+        format!(
+            "http://127.0.0.1:{}{}",
+            self.redirect_port, self.redirect_path
+        )
     }
 }
 
@@ -133,8 +139,13 @@ pub fn begin(grant: Grant) -> Flow {
     let verifier = random_token(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random_token(18);
+    let show_dialog = if grant.client_id == PLAYBACK_CLIENT_ID {
+        "&show_dialog=true"
+    } else {
+        ""
+    };
     let url = format!(
-        "{AUTHORIZE_URL}?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={challenge}&state={state}&scope={}",
+        "{AUTHORIZE_URL}?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={challenge}&state={state}&scope={}{show_dialog}",
         grant.client_id,
         urlencoding::encode(&grant.redirect_uri()),
         urlencoding::encode(&grant.scopes.join(" "))
@@ -146,7 +157,7 @@ pub fn begin(grant: Grant) -> Flow {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct TokenResponse {
     pub access_token: String,
     #[serde(default)]
@@ -157,19 +168,31 @@ pub struct TokenResponse {
     pub scope: Option<String>,
 }
 
-/// Listens for Spotify's redirect and returns the authorization code.
+/// Reserves the callback port before the browser is opened or any saved
+/// grant is touched, so a busy port shows up as a clear failure instead of
+/// sending Spotify's redirect to whichever app holds it.
+pub fn listen_for_redirect(port: u16) -> Result<TcpListener> {
+    let address: SocketAddr = ([127, 0, 0, 1], port).into();
+    let listener = std::net::TcpListener::bind(address).with_context(|| {
+        format!(
+            "Cannot start Spotify sign-in: port {port} is in use or unavailable. Close the app using this port, then try again."
+        )
+    })?;
+    listener.set_nonblocking(true)?;
+    Ok(TcpListener::from_std(listener)?)
+}
+
+/// Listens on a reserved port for Spotify's redirect and returns the
+/// authorization code.
 ///
 /// Ends early when `cancel` flips to true (the user gave up) or after ten
 /// minutes.
-pub async fn wait_for_code(
-    port: u16,
+pub async fn wait_for_code_on_listener(
+    listener: TcpListener,
+    grant: &Grant,
     expected_state: &str,
     mut cancel: watch::Receiver<bool>,
 ) -> Result<String> {
-    let address: SocketAddr = ([127, 0, 0, 1], port).into();
-    let listener = TcpListener::bind(address)
-        .await
-        .with_context(|| format!("unable to listen on {address} for the Spotify redirect"))?;
     let deadline = tokio::time::sleep(LOGIN_TIMEOUT);
     tokio::pin!(deadline);
 
@@ -183,12 +206,13 @@ pub async fn wait_for_code(
             _ = &mut deadline => bail!("sign-in timed out; try again"),
         };
 
-        let mut reader = BufReader::new(&mut stream);
+        let mut reader = BufReader::new(&mut stream).take(REQUEST_LINE_LIMIT);
         let mut request_line = String::new();
-        if reader.read_line(&mut request_line).await.is_err() {
-            continue;
+        match tokio::time::timeout(REQUEST_TIMEOUT, reader.read_line(&mut request_line)).await {
+            Ok(Ok(_)) if request_line.ends_with('\n') => {}
+            _ => continue,
         }
-        let outcome = parse_request_line(&request_line, expected_state);
+        let outcome = parse_request_line(&request_line, grant.redirect_path, expected_state);
         let (status, body) = match &outcome {
             Ok(_) => ("200 OK", success_page()),
             Err(error) => ("400 Bad Request", failure_page(&error.to_string())),
@@ -210,13 +234,13 @@ pub async fn wait_for_code(
     }
 }
 
-fn parse_request_line(line: &str, expected_state: &str) -> Result<String> {
+fn parse_request_line(line: &str, expected_path: &str, expected_state: &str) -> Result<String> {
     let target = line
         .split_whitespace()
         .nth(1)
         .ok_or_else(|| anyhow!("malformed request"))?;
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != REDIRECT_PATH {
+    if path != expected_path {
         bail!("unexpected path {path}");
     }
     let mut code = None;
@@ -332,7 +356,8 @@ fn redact(text: &str) -> String {
 }
 
 /// The Web API grant as kept on disk between runs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+// no `Debug`: a token must never be printable into a log line.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StoredToken {
     pub client_id: String,
     pub access_token: String,
@@ -473,6 +498,48 @@ fn failure_page(reason: &str) -> String {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn redirect_listener_can_retry_after_port_is_released() {
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let error = listen_for_redirect(port).unwrap_err().to_string();
+        assert!(error.contains(&port.to_string()));
+        assert!(error.contains("try again"));
+        drop(occupied);
+        assert!(listen_for_redirect(port).is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_or_endless_request_does_not_hold_the_redirect_listener() {
+        let grant = Grant::playback();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut stalled = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        stalled.write_all(b"GET /login?code=").await.unwrap();
+        let mut endless = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        endless.write_all(&[b'a'; 16 * 1024]).await.unwrap();
+        let mut browser = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        browser
+            .write_all(
+                b"GET /login?code=test-code&state=state HTTP/1.1
+
+",
+            )
+            .await
+            .unwrap();
+        let (_cancel, receiver) = watch::channel(false);
+        let code = wait_for_code_on_listener(listener, &grant, "state", receiver)
+            .await
+            .unwrap();
+        assert_eq!(code, "test-code");
+    }
+
     #[test]
     fn begin_produces_valid_pkce_material() {
         let flow = begin(Grant::shared_web_api());
@@ -483,7 +550,11 @@ mod tests {
             flow.url
                 .contains(&format!("client_id={DEFAULT_WEB_CLIENT_ID}"))
         );
-        assert!(flow.url.contains("8989"));
+        assert!(
+            flow.url
+                .contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A3001%2Fcallback")
+        );
+        assert!(!flow.url.contains("show_dialog=true"));
         let playback = begin(Grant::playback());
         assert!(
             playback
@@ -491,6 +562,8 @@ mod tests {
                 .contains(&format!("client_id={PLAYBACK_CLIENT_ID}"))
         );
         assert!(playback.url.contains("8898"));
+        assert!(playback.url.contains("show_dialog=true"));
+        assert!(playback.url.ends_with("scope=streaming&show_dialog=true"));
     }
 
     #[test]
@@ -501,14 +574,56 @@ mod tests {
 
     #[test]
     fn request_line_parsing() {
-        let code =
-            parse_request_line("GET /login?code=abc%20d&state=s1 HTTP/1.1\r\n", "s1").unwrap();
+        let code = parse_request_line(
+            "GET /login?code=abc%20d&state=s1 HTTP/1.1\r\n",
+            REDIRECT_PATH,
+            "s1",
+        )
+        .unwrap();
         assert_eq!(code, "abc d");
-        assert!(parse_request_line("GET /login?code=abc&state=other HTTP/1.1", "s1").is_err());
-        assert!(parse_request_line("GET /favicon.ico HTTP/1.1", "s1").is_err());
         assert!(
-            parse_request_line("GET /login?error=access_denied&state=s1 HTTP/1.1", "s1").is_err()
+            parse_request_line(
+                "GET /login?code=abc&state=other HTTP/1.1",
+                REDIRECT_PATH,
+                "s1"
+            )
+            .is_err()
         );
+        assert!(parse_request_line("GET /favicon.ico HTTP/1.1", REDIRECT_PATH, "s1").is_err());
+        assert!(
+            parse_request_line(
+                "GET /login?error=access_denied&state=s1 HTTP/1.1",
+                REDIRECT_PATH,
+                "s1"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn each_grant_uses_its_registered_callback() {
+        for (grant, expected_uri) in [
+            (Grant::shared_web_api(), "http://127.0.0.1:3001/callback"),
+            (
+                Grant::personal_web_api("personal").unwrap(),
+                "http://127.0.0.1:8989/login",
+            ),
+            (Grant::playback(), "http://127.0.0.1:8898/login"),
+        ] {
+            assert_eq!(grant.redirect_uri(), expected_uri);
+            let request = format!("GET {}?code=abc&state=s1 HTTP/1.1", grant.redirect_path);
+            assert_eq!(
+                parse_request_line(&request, grant.redirect_path, "s1").unwrap(),
+                "abc"
+            );
+            let wrong_path = if grant.redirect_path == "/login" {
+                "/callback"
+            } else {
+                "/login"
+            };
+            let wrong_request = format!("GET {wrong_path}?code=abc&state=s1 HTTP/1.1");
+            assert!(parse_request_line(&wrong_request, grant.redirect_path, "s1").is_err());
+        }
     }
 
     #[test]
@@ -531,7 +646,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("woofer-token-{}", std::process::id()));
         let path = dir.join("token.json");
         token.save(&path).unwrap();
-        assert_eq!(StoredToken::load(&path), Some(token));
+        assert!(StoredToken::load(&path).is_some_and(|loaded| loaded == token));
         StoredToken::remove(&path);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -559,7 +674,7 @@ mod tests {
             };
             token.save(&legacy).unwrap();
             StoredToken::migrate_legacy(&legacy, &shared, &personal).unwrap();
-            assert_eq!(StoredToken::load(target), Some(token));
+            assert!(StoredToken::load(target).is_some_and(|loaded| loaded == token));
             assert!(!legacy.exists());
         }
         let _ = std::fs::remove_dir_all(dir);

@@ -122,6 +122,66 @@ enum Control {
     },
     /// Bring the window of the running instance forward
     Show,
+    /// Develop a plugin: check a module, or run it through the real sandbox
+    #[command(subcommand)]
+    Plugin(PluginCommand),
+}
+
+/// The plugin author's loop. Neither command installs or caches anything.
+#[derive(Debug, clap::Subcommand)]
+enum PluginCommand {
+    /// Load a module the way an install would and print its manifest
+    Check { wasm: std::path::PathBuf },
+    /// Ask a module one question and print every request, log line, and the answer
+    Run {
+        wasm: std::path::PathBuf,
+        /// The provider kind to ask: lyrics, translate, or romanize
+        #[arg(long, default_value = "translate")]
+        kind: String,
+        /// The language to translate into
+        #[arg(long, default_value = "en")]
+        target: String,
+        /// A setting as key=value; repeat for more
+        #[arg(long = "set", value_name = "KEY=VALUE", value_parser = setting_pair)]
+        settings: Vec<(String, String)>,
+        /// The lines to ask about; for lyrics: artist, title, album, duration_ms
+        #[arg(required = true)]
+        lines: Vec<String>,
+    },
+}
+
+fn setting_pair(text: &str) -> Result<(String, String), String> {
+    text.split_once('=')
+        .map(|(key, value)| (key.trim().to_string(), value.to_string()))
+        .ok_or_else(|| format!("{text:?} is not KEY=VALUE"))
+}
+
+fn run_plugin_command(command: PluginCommand) -> i32 {
+    use woofer::plugins::dev;
+    match command {
+        PluginCommand::Check { wasm } => dev::check(&wasm),
+        PluginCommand::Run {
+            wasm,
+            kind,
+            target,
+            settings,
+            mut lines,
+        } => {
+            // lyrics always takes four fields; fill what was left out.
+            if kind == "lyrics" {
+                lines.resize(4, String::new());
+            }
+            dev::run(
+                &wasm,
+                &dev::RunArgs {
+                    kind: &kind,
+                    target: &target,
+                    lines: &lines,
+                    settings: &settings,
+                },
+            )
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -151,6 +211,7 @@ fn run_control(control: Control) -> i32 {
     let verb = match control {
         Control::PlayPause => "playpause".to_owned(),
         Control::Play => "play".to_owned(),
+        Control::Plugin(_) => unreachable!("plugin commands never reach the running instance"),
         Control::Pause => "pause".to_owned(),
         Control::Next => "next".to_owned(),
         Control::Previous => "previous".to_owned(),
@@ -184,26 +245,37 @@ fn run_control(control: Control) -> i32 {
         Control::NowPlaying { .. } => "nowplaying".to_owned(),
         Control::Show => "show".to_owned(),
     };
-    match single_instance::send(&verb) {
-        Ok(single_instance::Reply::Ok) => 0,
+    let printed = match single_instance::send(&verb) {
+        Ok(single_instance::Reply::Ok) => return 0,
         Ok(single_instance::Reply::NowPlaying(snapshot)) => {
             if raw {
-                println!("{snapshot}");
+                format!("{snapshot}\n")
             } else {
-                println!("{}", format_now_playing(&snapshot));
+                format!("{}\n", format_now_playing(&snapshot))
             }
-            0
         }
         Ok(single_instance::Reply::Devices(snapshot)) => {
             if raw {
-                println!("{snapshot}");
+                format!("{snapshot}\n")
             } else {
-                print!("{}", format_devices(&snapshot));
+                format_devices(&snapshot)
             }
-            0
         }
         Err(error) => {
             eprintln!("Woofer is not running, or predates remote control: {error}");
+            return 1;
+        }
+    };
+    write_reply(&mut std::io::stdout().lock(), &printed)
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
+fn write_reply(out: &mut impl std::io::Write, text: &str) -> i32 {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => 0,
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => 0,
+        Err(error) => {
+            eprintln!("cannot print the reply: {error}");
             1
         }
     }
@@ -273,14 +345,26 @@ fn main() -> eframe::Result<()> {
     let cli = Cli::parse();
     // A control launch is a client, not a second app: talk to the running
     // instance and exit before touching the log file it is writing to.
+    if let Some(Control::Plugin(command)) = cli.control {
+        std::process::exit(run_plugin_command(command));
+    }
     if let Some(control) = cli.control {
         std::process::exit(run_control(control));
     }
+    #[cfg(feature = "demo")]
+    let demo = cli.demo || cli.demo_shot.is_some();
     let default_filter = if cli.verbose {
         "info,librespot=info,woofer=debug"
     } else {
         "warn,woofer=info"
     };
+    #[cfg(feature = "demo")]
+    let dirs = if demo {
+        demo_dirs()
+    } else {
+        paths::AppDirs::discover()
+    };
+    #[cfg(not(feature = "demo"))]
     let dirs = paths::AppDirs::discover();
     let dirs_ready = dirs.ensure();
     let mut logger =
@@ -302,6 +386,8 @@ fn main() -> eframe::Result<()> {
     if let Some(name) = cli.device_name {
         settings.device_name = name;
     }
+    #[cfg(feature = "demo")]
+    let demo_storage = dirs.config.join("egui.ron");
 
     // The application (audio engine, Web API, MPRIS, tray) outlives any
     // window. Closing to the tray destroys the window and this loop creates
@@ -311,8 +397,6 @@ fn main() -> eframe::Result<()> {
 
     // A second launch surfaces the instance already running instead of
     // starting a rival one. Held for the lifetime of the process.
-    #[cfg(feature = "demo")]
-    let demo = cli.demo || cli.demo_shot.is_some();
     #[cfg(feature = "demo")]
     let guarded = !demo;
     #[cfg(not(feature = "demo"))]
@@ -350,7 +434,7 @@ fn main() -> eframe::Result<()> {
     #[allow(unused_mut)]
     let mut options = app::AppOptions::default();
     #[cfg(feature = "demo")]
-    if cli.demo_shot.is_some() {
+    if demo {
         options = app::AppOptions {
             media_controls: false,
             tray: false,
@@ -391,7 +475,14 @@ fn main() -> eframe::Result<()> {
             MiniWindow::wanted(guard.as_ref().expect("application state present"))
         };
         #[cfg(feature = "demo")]
-        let options = native_options(shot.is_some() && mini.is_none(), mini);
+        let options = {
+            let mut options = native_options(shot.is_some() && mini.is_none(), mini);
+            if demo {
+                options.persist_window = false;
+                options.persistence_path = Some(demo_storage.clone());
+            }
+            options
+        };
         #[cfg(not(feature = "demo"))]
         let options = native_options(false, mini);
         eframe::run_native(
@@ -475,6 +566,21 @@ fn main() -> eframe::Result<()> {
         app.shutdown();
     }
     Ok(())
+}
+
+#[cfg(feature = "demo")]
+fn demo_dirs() -> paths::AppDirs {
+    // demo plays and settings must never touch or migrate the real profile.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("woofer-demo-{}-{nonce}", std::process::id()));
+    paths::AppDirs {
+        config: root.join("config"),
+        state: root.join("state"),
+        cache: root.join("cache"),
+    }
 }
 
 /// Every log line goes to stderr and to the log file.
@@ -780,6 +886,55 @@ fn app_icon() -> egui::IconData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_pipe_ends_a_reply_quietly() {
+        struct Failing(std::io::ErrorKind, bool);
+        impl std::io::Write for Failing {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.1 {
+                    Ok(bytes.len())
+                } else {
+                    Err(self.0.into())
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+        for flush in [false, true] {
+            assert_eq!(
+                write_reply(
+                    &mut Failing(std::io::ErrorKind::BrokenPipe, flush),
+                    "playing\n"
+                ),
+                0
+            );
+        }
+        assert_eq!(
+            write_reply(
+                &mut Failing(std::io::ErrorKind::PermissionDenied, false),
+                "playing\n"
+            ),
+            1
+        );
+        let mut buffer = Vec::new();
+        assert_eq!(write_reply(&mut buffer, "playing\n"), 0);
+        assert_eq!(buffer, b"playing\n");
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn demo_profiles_start_fresh_under_the_temporary_directory() {
+        let first = demo_dirs();
+        let second = demo_dirs();
+        assert!(first.config.starts_with(std::env::temp_dir()));
+        assert_eq!(first.config.parent(), first.state.parent());
+        assert_eq!(first.config.parent(), first.cache.parent());
+        assert_ne!(first.config, second.config);
+        assert!(!first.settings_file().exists());
+        assert!(!first.session_file().exists());
+    }
 
     /// The OS hands a deep link over as a plain argv, right after the
     /// program name. It must parse as the positional and never be

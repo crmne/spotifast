@@ -17,6 +17,7 @@ use librespot_connect::{
     Spirc,
 };
 use librespot_core::{
+    FileId, SpotifyUri,
     authentication::Credentials,
     cache::Cache,
     config::{DeviceType, SessionConfig},
@@ -24,7 +25,10 @@ use librespot_core::{
     session::Session,
     spotify_id::SpotifyId,
 };
-use librespot_metadata::audio::{AudioItem, UniqueFields};
+use librespot_metadata::{
+    Metadata, Track as MetadataTrack,
+    audio::{AudioItem, UniqueFields},
+};
 use librespot_playback::{
     audio_backend::{self, Sink},
     config::{AudioFormat, Bitrate, NormalisationType, PlayerConfig, VolumeCtrl},
@@ -228,9 +232,26 @@ pub struct LoadSpec {
     pub position_ms: u32,
     pub play: bool,
     pub shuffle: Option<bool>,
+    /// the explicit repeat preference for a load, or the current engine mode.
+    pub repeat: Option<RepeatMode>,
     /// Ask librespot to follow a context with its autoplay station rather
     /// than loading that context's own queue.
     pub autoplay: bool,
+}
+
+impl LoadSpec {
+    fn context_options(&self, current_repeat: RepeatMode) -> LoadContextOptions {
+        if self.autoplay {
+            LoadContextOptions::Autoplay
+        } else {
+            let repeat = self.repeat.unwrap_or(current_repeat);
+            LoadContextOptions::Options(Options {
+                shuffle: self.shuffle.unwrap_or(false),
+                repeat: repeat == RepeatMode::Context,
+                repeat_track: repeat == RepeatMode::Track,
+            })
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -399,6 +420,22 @@ impl Engine {
         &self.device_id
     }
 
+    /// the level this engine is heard at, kept for its replacement.
+    pub(crate) fn heard(&self) -> Heard {
+        Heard {
+            state: Arc::clone(&self.state),
+        }
+    }
+
+    fn note_volume(&self, volume: u16, preview: bool) -> Result<()> {
+        self.mixer.set_volume(volume);
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).volume = volume;
+        if !preview {
+            self.spirc.set_volume(volume)?;
+        }
+        Ok(())
+    }
+
     /// Spotify's own transcription of a track, as the raw JSON its clients
     /// read; `Ok(None)` when Spotify has none, an error when asking failed.
     pub async fn lyrics_json(&self, track_uri: &str) -> Result<Option<serde_json::Value>> {
@@ -409,11 +446,69 @@ impl Engine {
         else {
             return Ok(None);
         };
-        match self.session.spclient().get_lyrics(&id).await {
+        let cover = self.album_cover(&id).await;
+        let endpoint = lyrics_endpoint(&id, cover.as_ref());
+        let answer = self
+            .session
+            .spclient()
+            .request_as_json(&reqwest::Method::GET, &endpoint, None, None)
+            .await;
+        match answer {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
-            Err(error) if error.kind == ErrorKind::NotFound => Ok(None),
+            // a redirect is filed under not found too; the status in the
+            // error is the only thing that tells them apart.
+            Err(error) if error.kind == ErrorKind::NotFound => {
+                log::info!("spotify lyrics {track_uri}: not found ({error})");
+                Ok(None)
+            }
             Err(error) => Err(anyhow!("spotify lyrics: {error}")),
         }
+    }
+
+    /// The track's album cover, which the lyrics request names.
+    async fn album_cover(&self, id: &SpotifyId) -> Option<FileId> {
+        let uri = SpotifyUri::Track { id: *id };
+        match MetadataTrack::get(&self.session, &uri).await {
+            Ok(track) => track.album.covers.first().map(|cover| cover.id),
+            Err(error) => {
+                log::debug!("no cover to ask for lyrics with: {error}");
+                None
+            }
+        }
+    }
+
+    /// An artist page's overview (banner, popular songs, related artists,
+    /// monthly listeners) from the Pathfinder query Spotify's clients use.
+    pub async fn artist_overview(
+        &self,
+        id: &str,
+    ) -> Result<crate::artist_overview::ArtistOverview> {
+        let login = self
+            .session
+            .login5()
+            .auth_token()
+            .await
+            .map_err(|error| anyhow!("artist overview sign-in: {error}"))?;
+        let client_token = self
+            .session
+            .spclient()
+            .client_token()
+            .await
+            .map_err(|error| anyhow!("artist overview client token: {error}"))?;
+        let response = reqwest::Client::new()
+            .post(crate::artist_overview::ENDPOINT)
+            .bearer_auth(&login.access_token)
+            .header("client-token", client_token)
+            .json(&crate::artist_overview::query(id))
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(anyhow!("artist overview: Spotify answered {status}"));
+        }
+        let body: serde_json::Value = response.json().await?;
+        crate::artist_overview::parse(&body).map_err(|error| anyhow!(error))
     }
 
     /// The display name behind a user id, from the profile view Spotify's
@@ -445,11 +540,8 @@ impl Engine {
             PlayerCommand::Next => spirc.next()?,
             PlayerCommand::Previous => spirc.prev()?,
             PlayerCommand::Seek(position_ms) => spirc.set_position_ms(position_ms)?,
-            PlayerCommand::Volume(volume) => {
-                self.mixer.set_volume(volume);
-                spirc.set_volume(volume)?;
-            }
-            PlayerCommand::VolumePreview(volume) => self.mixer.set_volume(volume),
+            PlayerCommand::Volume(volume) => self.note_volume(volume, false)?,
+            PlayerCommand::VolumePreview(volume) => self.note_volume(volume, true)?,
             PlayerCommand::Shuffle(enabled) => spirc.shuffle(enabled)?,
             PlayerCommand::Repeat(mode) => match mode {
                 RepeatMode::Off => {
@@ -472,16 +564,9 @@ impl Engine {
                     .clone()
                     .map(PlayingTrack::Uri)
                     .or_else(|| spec.offset_index.map(PlayingTrack::Index));
-                let context_options = if spec.autoplay {
-                    Some(LoadContextOptions::Autoplay)
-                } else {
-                    spec.shuffle.map(|shuffle| {
-                        LoadContextOptions::Options(Options {
-                            shuffle,
-                            ..Options::default()
-                        })
-                    })
-                };
+                // librespot resets repeat on load unless it is supplied.
+                let repeat = self.state.lock().unwrap_or_else(|p| p.into_inner()).repeat;
+                let context_options = Some(spec.context_options(repeat));
                 let options = LoadRequestOptions {
                     start_playing: spec.play,
                     seek_to: spec.position_ms,
@@ -500,6 +585,26 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+pub(crate) struct Heard {
+    state: Arc<Mutex<LocalState>>,
+}
+
+impl Heard {
+    pub(crate) fn level(&self) -> u16 {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).volume
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(volume: u16) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(LocalState {
+                volume,
+                ..LocalState::default()
+            })),
+        }
     }
 }
 
@@ -739,6 +844,20 @@ fn local_track(item: &AudioItem) -> LocalTrack {
     }
 }
 
+/// The request Spotify's own client makes for a track's lyrics, which names
+/// the album cover. Every lookup without the cover came back 404, so the bare
+/// path stays only for a track whose cover could not be read.
+fn lyrics_endpoint(id: &SpotifyId, cover: Option<&FileId>) -> String {
+    let track = id.to_base62().unwrap_or_default();
+    let query = "format=json&vocalRemoval=false&market=from_token";
+    match cover {
+        Some(cover) => {
+            format!("/color-lyrics/v2/track/{track}/image/spotify:image:{cover}?{query}")
+        }
+        None => format!("/color-lyrics/v2/track/{track}?{query}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -811,6 +930,38 @@ mod tests {
     }
 
     #[test]
+    fn loading_another_song_retains_repeat_with_or_without_shuffle() {
+        for shuffle in [None, Some(false), Some(true)] {
+            for mode in [RepeatMode::Off, RepeatMode::Context, RepeatMode::Track] {
+                let mut spec = LoadSpec {
+                    shuffle,
+                    ..LoadSpec::default()
+                };
+                let LoadContextOptions::Options(options) = spec.context_options(mode) else {
+                    panic!("ordinary playback must supply repeat options");
+                };
+                assert_eq!(options.shuffle, shuffle.unwrap_or(false));
+                assert_eq!(options.repeat, mode == RepeatMode::Context);
+                assert_eq!(options.repeat_track, mode == RepeatMode::Track);
+                spec.repeat = Some(mode);
+                let LoadContextOptions::Options(options) = spec.context_options(mode.next()) else {
+                    panic!("ordinary playback must supply repeat options");
+                };
+                assert_eq!(options.repeat, mode == RepeatMode::Context);
+                assert_eq!(options.repeat_track, mode == RepeatMode::Track);
+            }
+        }
+        assert!(matches!(
+            LoadSpec {
+                autoplay: true,
+                ..LoadSpec::default()
+            }
+            .context_options(RepeatMode::Track),
+            LoadContextOptions::Autoplay
+        ));
+    }
+
+    #[test]
     fn device_id_is_stable_hex() {
         let config = EngineConfig {
             buffer_ms: crate::sink::DEFAULT_BUFFER_MS,
@@ -860,5 +1011,24 @@ mod tests {
         state.playback = Playback::Playing;
         state.track = None;
         assert!(state.interrupted().is_none());
+    }
+
+    /// the official client's request, cover included; librespot adds its own
+    /// `product`, `country` and `salt` after an `&`.
+    #[test]
+    fn the_lyrics_request_names_the_album_cover() {
+        let id = SpotifyId::from_base62("4uLU6hMCjMI75M1A2tKUQC").unwrap();
+        let cover = FileId::from_raw(&[0xab; 20]);
+        assert_eq!(
+            lyrics_endpoint(&id, Some(&cover)),
+            format!(
+                "/color-lyrics/v2/track/4uLU6hMCjMI75M1A2tKUQC/image/spotify:image:{}?format=json&vocalRemoval=false&market=from_token",
+                "ab".repeat(20)
+            )
+        );
+        assert_eq!(
+            lyrics_endpoint(&id, None),
+            "/color-lyrics/v2/track/4uLU6hMCjMI75M1A2tKUQC?format=json&vocalRemoval=false&market=from_token"
+        );
     }
 }

@@ -18,17 +18,13 @@ fn section(
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    ui.add_space(16.0);
-    theme::text(ui, title, theme::bold(17.0), palette.text);
+    ui.add_space(22.0);
+    theme::title(ui, title, 20.0, palette.text);
     ui.add_space(10.0);
     Frame::new()
-        .fill(
-            palette
-                .surface
-                .gamma_multiply(if palette.dark { 0.7 } else { 1.0 }),
-        )
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.hairline()))
+        .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
         .inner_margin(Margin::symmetric(20, 16))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -39,9 +35,8 @@ fn section(
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(8.0);
-    theme::text(ui, "Settings", theme::bold(28.0), palette.text);
     ui.add_space(4.0);
+    theme::title(ui, "Settings", 38.0, palette.text);
     let dirty_id = egui::Id::new(PLAYBACK_DIRTY_ID);
     let mut playback_dirty = ui
         .data(|data| data.get_temp::<bool>(dirty_id))
@@ -101,7 +96,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             |ui| {
                 let response = Frame::new()
                     .fill(palette.surface)
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.add(
@@ -228,7 +223,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             |ui| {
                 let response = Frame::new()
                     .fill(palette.surface)
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.add(
@@ -490,6 +485,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             },
         );
+        #[cfg(target_os = "macos")]
+        widgets::setting_row(
+            ui,
+            &palette,
+            "Boring Notch",
+            "Show Woofer in the notch using Boring Notch's Now Playing source.",
+            |ui| {
+                if theme::pill_button(ui, &palette, "Setup guide", false).clicked() {
+                    app.actions.push(Action::OpenUrl(
+                        "https://kreatzzz.github.io/woofer/boring-notch".into(),
+                    ));
+                }
+            },
+        );
         widgets::setting_row(
             ui,
             &palette,
@@ -535,6 +544,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
     });
 
+    egui::CollapsingHeader::new("Legacy mini player")
+        .default_open(false)
+        .show(ui, |ui| {
     section(ui, &palette, "Winamp skins", |ui| {
         widgets::setting_row(
             ui,
@@ -640,6 +652,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             },
         );
+    });
+
     });
 
     section(ui, &palette, "Equalizer", |ui| {

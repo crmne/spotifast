@@ -9,7 +9,7 @@ use super::widgets;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
     let palette = app.palette;
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let (title, empty_title, empty_body) = match page {
         Page::Albums => (
             "Albums",
@@ -32,8 +32,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
             "Episodes you save will appear here.",
         ),
     };
-    theme::text(ui, title, theme::bold(28.0), palette.text);
-    ui.add_space(14.0);
+    theme::page_title(ui, &palette, title);
+    ui.add_space(20.0);
     match page {
         Page::Albums => {
             let albums: Vec<_> = app

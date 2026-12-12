@@ -1,13 +1,14 @@
-//! The left panel: navigation and Your Library.
+//! The left pane, a sheet of glass floating beside the page: navigation
+//! and Your Library.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align, CornerRadius, Layout, Margin, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
 use crate::model::{Action, Dialog, DragEntry, DragTrack, Loadable, Page};
 use crate::theme::{self, Icon, Palette};
 
-const DEFAULT_ROW_HEIGHT: f32 = 60.0;
+const DEFAULT_ROW_HEIGHT: f32 = 56.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -33,22 +34,28 @@ struct Entry {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let top = 12 + theme::titlebar_inset(ui.ctx()) as i8;
+    let glass = super::pane_slot(ui);
     let panel = egui::Panel::left("sidebar")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
         .size_range(210.0..=440.0)
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
-            right: 8,
-            top,
-            bottom: 8,
-        }));
+        .frame(
+            egui::Frame::new()
+                .outer_margin(super::pane_margin(true))
+                .inner_margin(Margin {
+                    left: 10,
+                    right: 10,
+                    top: 14 + theme::titlebar_inset(ui.ctx()) as i8,
+                    bottom: 8,
+                }),
+        );
     let response = panel.show(ui, |ui| {
         contents(app, ui);
     });
-    let width = response.response.rect.width();
+    let rect = response.response.rect;
+    super::paint_pane(ui, glass, super::pane_rect(rect, true), &palette);
+    let width = rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0 {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
@@ -62,44 +69,175 @@ fn nav_row(
     label: &str,
     active: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     if ui.is_rect_visible(rect) {
-        let color = if active || response.hovered() {
+        let corner = CornerRadius::same(10);
+        let lit = ui.ctx().animate_bool_with_time(
+            response.id.with("lit"),
+            response.hovered() || response.has_focus(),
+            0.10,
+        );
+        if active {
+            ui.painter()
+                .rect_filled(rect, corner, palette.surface_active);
+        } else if lit > 0.0 {
+            ui.painter()
+                .rect_filled(rect, corner, palette.surface_hover.gamma_multiply(lit));
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                corner,
+                egui::Stroke::new(2.0, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let color = if active {
             palette.text
         } else {
-            palette.secondary
+            palette.secondary.lerp_to_gamma(palette.text, lit)
         };
         let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), Vec2::splat(22.0));
-        icon.image(color, 22.0).paint_at(ui, icon_rect);
+            Rect::from_center_size(pos2(rect.left() + 21.0, rect.center().y), Vec2::splat(18.0));
+        // active rows wear the solid glyph in the accent; the rest stay outlined.
+        let (icon, tint) = if active {
+            (icon.filled(), palette.accent)
+        } else {
+            (icon, color)
+        };
+        icon.image(tint, 18.0).paint_at(ui, icon_rect);
         ui.painter().text(
-            pos2(rect.left() + 46.0, rect.center().y),
+            pos2(rect.left() + 42.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            theme::bold(15.0),
+            if active {
+                theme::semibold(14.0)
+            } else {
+                theme::medium(14.0)
+            },
             color,
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The library's shelves as one segmented track with a raised thumb that
+/// slides to the chosen shelf. Narrow sidebars trade labels for glyphs.
+fn segmented(ui: &mut egui::Ui, palette: &Palette, filter: &mut Filter) {
+    const SHELVES: [(Filter, &str, Icon); 4] = [
+        (Filter::Playlists, "Playlists", Icon::ListMusic),
+        (Filter::Albums, "Albums", Icon::Disc),
+        (Filter::Artists, "Artists", Icon::User),
+        (Filter::Podcasts, "Podcasts", Icon::Mic),
+    ];
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    ui.painter()
+        .rect_filled(track, CornerRadius::same(16), palette.surface);
+    let segment = track.width() / SHELVES.len() as f32;
+    let chosen = SHELVES
+        .iter()
+        .position(|(value, _, _)| value == filter)
+        .unwrap_or(0) as f32;
+    let at = ui
+        .ctx()
+        .animate_value_with_time(egui::Id::new("shelf-thumb"), chosen, 0.18);
+    let thumb = Rect::from_min_size(
+        pos2(track.left() + at * segment, track.top()),
+        vec2(segment, track.height()),
+    )
+    .shrink(2.0);
+    ui.painter().add(
+        egui::epaint::Shadow {
+            offset: [0, 2],
+            blur: 8,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(if palette.dark { 70 } else { 28 }),
+        }
+        .as_shape(thumb, CornerRadius::same(14)),
+    );
+    let thumb_fill = if palette.dark {
+        egui::Color32::from_white_alpha(46)
+    } else {
+        egui::Color32::WHITE
+    };
+    ui.painter()
+        .rect_filled(thumb, CornerRadius::same(14), thumb_fill);
+    let labels = segment >= 64.0;
+    for (index, (value, label, icon)) in SHELVES.into_iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(track.left() + index as f32 * segment, track.top()),
+            vec2(segment, track.height()),
+        );
+        let response = ui
+            .interact(cell, ui.id().with(("shelf", index)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        // ink follows the thumb: full where it sits, quiet elsewhere.
+        let under = (1.0 - (at - index as f32).abs()).clamp(0.0, 1.0);
+        let rest = if response.hovered() {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        let ink = rest.lerp_to_gamma(palette.text, under);
+        if labels {
+            ui.painter().text(
+                cell.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                theme::semibold(12.0),
+                ink,
+            );
+        } else {
+            theme::paint_icon(ui, icon, cell, 16.0, ink);
+        }
+        let response = if labels {
+            response
+        } else {
+            response.on_hover_text(label)
+        };
+        if response.clicked() {
+            *filter = value;
+        }
+    }
+}
+
 fn contents(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let page = app.page().clone();
-    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        let (mark, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+        theme::logo(ui, mark.center(), 22.0, palette.accent, palette.on_accent);
+        ui.add_space(2.0);
+        theme::title(ui, "woofer", 18.0, palette.text);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::PanelLeft,
+                16.0,
+                palette.secondary,
+                palette.text,
+                super::keys::platform_shortcut("Hide sidebar (Ctrl+B)", "Hide sidebar (Cmd+B)"),
+            )
+            .clicked()
+            {
+                app.actions.push(Action::ToggleSidebar);
+            }
+        });
+    });
+    ui.add_space(16.0);
+    ui.spacing_mut().item_spacing.y = 2.0;
     if nav_row(ui, &palette, Icon::House, "Home", page == Page::Home).clicked() {
         app.actions.push(Action::Open(Page::Home));
     }
     if nav_row(ui, &palette, Icon::Search, "Search", page == Page::Search).clicked() {
         app.actions.push(Action::FocusSearch);
     }
-    ui.add_space(10.0);
-    ui.painter().hline(
-        ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, palette.outline),
-    );
-    ui.add_space(10.0);
+    if nav_row(ui, &palette, Icon::Puzzle, "Plugins", page == Page::Plugins).clicked() {
+        app.actions.push(Action::Open(Page::Plugins));
+    }
+    ui.spacing_mut().item_spacing.y = 6.0;
+    ui.add_space(20.0);
 
     let filter_id = egui::Id::new("sidebar-filter");
     let mut filter = ui
@@ -112,24 +250,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     let mut focus_search = false;
 
     ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        if theme::icon_button(
-            ui,
-            Icon::PanelLeft,
-            16.0,
-            palette.secondary,
-            palette.text,
-            super::keys::platform_shortcut("Hide sidebar (Ctrl+B)", "Hide sidebar (Cmd+B)"),
-        )
-        .clicked()
-        {
-            app.actions.push(Action::ToggleSidebar);
-        }
-        ui.add_space(2.0);
-        theme::text(ui, "Your Library", theme::bold(15.0), palette.text);
+        ui.add_space(10.0);
+        theme::text(ui, "Library", theme::semibold(12.5), palette.dim);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            // One item never deserved a menu: the plus creates directly.
+            // the plus creates a playlist directly.
             if theme::icon_button(
                 ui,
                 Icon::Plus,
@@ -167,19 +292,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(6.0);
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (value, label) in [
-            (Filter::Playlists, "Playlists"),
-            (Filter::Albums, "Albums"),
-            (Filter::Artists, "Artists"),
-            (Filter::Podcasts, "Podcasts"),
-        ] {
-            if theme::soft_button(ui, &palette, None, label, filter == value).clicked() {
-                filter = value;
-            }
-        }
-    });
+    segmented(ui, &palette, &mut filter);
     ui.data_mut(|data| {
         data.insert_temp(filter_id, filter);
         data.insert_temp(show_search_id, show_search);
@@ -192,7 +305,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             egui::Id::new("sidebar-search"),
             &mut app.library.filter,
             "Search in Your Library",
-            ui.available_width() - 4.0,
+            ui.available_width(),
         );
         if focus_search {
             response.request_focus();
@@ -512,25 +625,28 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 );
                 let rect = rect.translate(vec2(0.0, shift));
                 if ui.is_rect_visible(rect) {
+                    let corner = CornerRadius::same(10);
+                    let hover = ui.ctx().animate_bool_with_time(
+                        response.id.with("hover"),
+                        response.hovered(),
+                        0.10,
+                    );
                     if active {
                         ui.painter()
-                            .rect_filled(rect, CornerRadius::same(6), palette.surface);
-                    } else if response.hovered() {
+                            .rect_filled(rect, corner, palette.surface_active);
+                    } else if hover > 0.0 {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
-                            palette.surface_hover.gamma_multiply(0.6),
+                            corner,
+                            palette.surface_hover.gamma_multiply(hover),
                         );
                     }
                     if drop_hover {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(6),
-                            palette.accent.gamma_multiply(0.18),
-                        );
+                        ui.painter()
+                            .rect_filled(rect, corner, palette.accent.gamma_multiply(0.18));
                         ui.painter().rect_stroke(
                             rect,
-                            CornerRadius::same(6),
+                            corner,
                             egui::Stroke::new(1.5, palette.accent),
                             egui::StrokeKind::Inside,
                         );
@@ -558,18 +674,18 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         );
                     } else {
                         let cover_rect = Rect::from_center_size(
-                            pos2(rect.left() + 8.0 + 22.0, rect.center().y),
-                            Vec2::splat(44.0),
+                            pos2(rect.left() + 8.0 + 20.0, rect.center().y),
+                            Vec2::splat(40.0),
                         );
                         if entry.liked {
-                            liked_cover(ui, cover_rect, 6.0);
+                            liked_cover(ui, cover_rect, 8.0);
                         } else {
                             super::widgets::paint_cover(
                                 ui,
                                 &palette,
                                 entry.image.as_deref(),
                                 cover_rect,
-                                if entry.round { 22.0 } else { 6.0 },
+                                if entry.round { 20.0 } else { 8.0 },
                                 if entry.round { Icon::User } else { Icon::Music },
                             );
                         }
@@ -585,17 +701,17 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                             text_right,
                             rect.center().y - 9.0,
                             &entry.name,
-                            theme::medium(14.0),
+                            theme::medium(13.5),
                             name_color,
                         );
                         crate::bidi::paint_line(
                             &painter,
                             text_left,
                             text_right,
-                            rect.center().y + 10.0,
+                            rect.center().y + 9.0,
                             &entry.subtitle,
-                            theme::regular(12.5),
-                            palette.secondary,
+                            theme::regular(12.0),
+                            palette.dim,
                         );
                         // Hovering the art offers to play right from here.
                         let can_play = !entry.uri.is_empty() || entry.liked;
@@ -610,7 +726,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         if play_hover || (response.hovered() && can_play) {
                             ui.painter().rect_filled(
                                 cover_rect,
-                                CornerRadius::same(if entry.round { 22 } else { 6 }),
+                                CornerRadius::same(if entry.round { 20 } else { 8 }),
                                 egui::Color32::from_black_alpha(120),
                             );
                             Icon::PlayFilled
@@ -652,13 +768,12 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                         }
                     }
                     if playing {
-                        let icon_rect = Rect::from_center_size(
+                        super::widgets::paint_equalizer(
+                            ui,
                             pos2(rect.right() - 16.0, rect.center().y),
-                            Vec2::splat(16.0),
+                            palette.accent,
+                            true,
                         );
-                        Icon::Volume2
-                            .image(palette.accent, 16.0)
-                            .paint_at(ui, icon_rect);
                     } else if pinned {
                         let icon_rect = Rect::from_center_size(
                             pos2(rect.right() - 16.0, rect.center().y),
@@ -670,11 +785,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     }
                     // Rows that cannot take the song step back a little.
                     if dragging_song && !droppable {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(6),
-                            palette.panel.gamma_multiply(0.5),
-                        );
+                        ui.painter()
+                            .rect_filled(rect, corner, palette.window.gamma_multiply(0.45));
                     }
                 }
                 if dragging_song

@@ -397,6 +397,7 @@ mod tests {
             capabilities: vec!["provider:translate".into()],
             domains: vec!["clients5.google.com".into()],
             homepage: String::new(),
+            settings: Vec::new(),
         };
         assert!(manifest_matches(&entry, &manifest).is_ok());
         for mutate in [

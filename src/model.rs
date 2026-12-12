@@ -372,6 +372,10 @@ pub struct ArtistPage {
     pub top_tracks: Loadable<Vec<Track>>,
     pub albums: HashMap<String, PagedList<Album>>,
     pub related: Loadable<Vec<Artist>>,
+    /// The banner and monthly listeners from the session's overview.
+    pub header: Option<String>,
+    pub monthly_listeners: Option<u64>,
+    pub overview_requested: bool,
     pub filter: DiscographyFilter,
     pub show_all_top: bool,
 }
@@ -598,6 +602,8 @@ pub enum Action {
     ToggleSidebar,
     ToggleQueuePanel,
     ToggleLyricsPanel,
+    /// Opens or puts away the full-window now-playing view.
+    ToggleStage,
     ToggleDevicesPopup,
     /// Ask GitHub for the latest release and report the result to the user.
     CheckForUpdates,

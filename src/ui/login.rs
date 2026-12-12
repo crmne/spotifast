@@ -22,8 +22,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, connecting: bool) {
             let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Center)));
             Frame::new()
                 .fill(palette.panel)
-                .stroke(Stroke::new(1.0, palette.outline))
-                .corner_radius(CornerRadius::same(theme::RADIUS + 8))
+                .stroke(Stroke::new(1.0, palette.rim()))
+                .corner_radius(CornerRadius::same(theme::RADIUS_PANE + 4))
                 .inner_margin(Margin::same(36))
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 16],
@@ -37,7 +37,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, connecting: bool) {
                     let (logo, _) = ui.allocate_exact_size(Vec2::splat(72.0), egui::Sense::hover());
                     theme::logo(ui, logo.center(), 72.0, palette.accent, palette.on_accent);
                     ui.add_space(6.0);
-                    theme::text(ui, "Woofer", theme::bold(30.0), palette.text);
+                    theme::title(ui, "Woofer", 32.0, palette.text);
                     theme::text(ui, "A fast, native Spotify client.", theme::regular(14.5), palette.secondary);
                     ui.add_space(22.0);
                     match &app.auth {

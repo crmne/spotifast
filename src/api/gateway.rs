@@ -64,7 +64,8 @@ impl ApiProfile {
     pub const SHARED: Self = Self {
         source: ApiSource::Shared,
         search_limit: 10,
-        artist_albums_limit: 50,
+        // spotify now refuses more than ten albums a page ("Invalid limit").
+        artist_albums_limit: 10,
     };
     pub const PERSONAL: Self = Self {
         source: ApiSource::Personal,

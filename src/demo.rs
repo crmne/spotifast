@@ -633,6 +633,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.actions.push(Action::SettingsChanged);
             }
             "focus" => app.settings.sidebar_visible = false,
+            "stage" => app.stage_open = true,
             // The built-in skin, whatever the settings say, so shots are
             // the same everywhere and never show someone else's art.
             "winamp" => {
@@ -763,11 +764,17 @@ mod tests {
     }
 
     fn frame_events(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
+        frame_events_at_size(ctx, app, egui::vec2(1280.0, 800.0), events);
+    }
+
+    fn frame_events_at_size(
+        ctx: &egui::Context,
+        app: &mut App,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 800.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events,
             ..Default::default()
         };
@@ -775,6 +782,336 @@ mod tests {
             app.frame_ui(ui);
         });
         output.textures_delta.clear();
+        output
+    }
+
+    fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn text_bounds(output: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                Some(text.visual_bounding_rect())
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn collapsed_search_recovers_focus_with_a_panel_at_the_minimum_window_size() {
+        let size = egui::vec2(760.0, 520.0);
+        for queue in [true, false] {
+            let root = std::env::temp_dir().join(format!(
+                "woofer-minimum-search-test-{}-{queue}",
+                std::process::id()
+            ));
+            let ctx = egui::Context::default();
+            let waker = crate::backend::Waker::default();
+            waker.attach(&ctx);
+            let mut app = App::new(
+                &waker,
+                AppDirs {
+                    config: root.join("config"),
+                    state: root.join("state"),
+                    cache: root.join("cache"),
+                },
+                Settings::default(),
+                AppOptions {
+                    media_controls: false,
+                    tray: false,
+                },
+            );
+            app.attach(&ctx);
+            populate(&mut app);
+            app.show_queue_panel = queue;
+            app.show_lyrics_panel = !queue;
+            app.lyrics_uri = app.now_playing().map(|now| now.uri);
+            app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+            for _ in 0..3 {
+                frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            }
+            let output = frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            let greeting = text_bounds(&output, crate::util::greeting())
+                .expect("home heading must remain visible with a side panel");
+            let panel_heading = text_bounds(&output, if queue { "Queue" } else { "Lyrics" })
+                .expect("side panel heading must remain visible");
+            let search_id = egui::Id::new("global-search");
+            assert!(ctx.read_response(search_id).is_none());
+
+            // use the rendered header's hit areas so font and titlebar changes do not move the test.
+            let candidates: Vec<_> = ctx
+                .interactive_rects_last_pass()
+                .into_iter()
+                .filter(|rect| {
+                    rect.center().x > app.settings.sidebar_width
+                        && rect.center().x < panel_heading.left()
+                        && rect.center().y < greeting.top()
+                        && rect.width() <= rect.height() * 1.2
+                        && rect.height() <= greeting.top()
+                })
+                .map(|rect| rect.center())
+                .collect();
+            let mut recovered = false;
+            for pos in candidates {
+                egui::Popup::close_all(&ctx);
+                frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, true)]);
+                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, false)]);
+                if app.page() == &Page::Search && !app.settings.sidebar_visible {
+                    recovered = true;
+                    break;
+                }
+                app.open(Page::Home);
+                app.settings.sidebar_visible = true;
+                app.show_queue_panel = queue;
+                app.show_lyrics_panel = !queue;
+                frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            }
+            assert!(
+                recovered,
+                "collapsed search must hide the sidebar and open Search"
+            );
+            for _ in 0..2 {
+                frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            }
+            assert_eq!(app.page(), &Page::Search);
+            assert!(ctx.memory(|memory| memory.has_focus(search_id)));
+            assert!(!app.search.focus_requested);
+            assert_eq!(app.show_queue_panel, queue);
+            assert_eq!(app.show_lyrics_panel, !queue);
+            app.backend.shutdown();
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn home_shortcut_play_does_not_also_open_the_collection() {
+        let root =
+            std::env::temp_dir().join(format!("woofer-home-play-test-{}", std::process::id()));
+        let ctx = egui::Context::default();
+        let waker = crate::backend::Waker::default();
+        waker.attach(&ctx);
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                tray: false,
+            },
+        );
+        app.attach(&ctx);
+        populate(&mut app);
+
+        fn home_frame(
+            ctx: &egui::Context,
+            app: &mut App,
+            events: Vec<egui::Event>,
+        ) -> egui::FullOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(760.0, 520.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| crate::ui::home::show(app, ui));
+            output.textures_delta.clear();
+            output
+        }
+
+        for _ in 0..3 {
+            home_frame(&ctx, &mut app, Vec::new());
+        }
+        let output = home_frame(&ctx, &mut app, Vec::new());
+        let label = text_bounds(&output, "Liked Songs").expect("liked shortcut must render");
+        home_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(label.center())],
+        );
+        let play = ctx
+            .interactive_rects_last_pass()
+            .into_iter()
+            .find(|rect| {
+                rect.left() > label.right()
+                    && rect.top() <= label.center().y
+                    && rect.bottom() >= label.center().y
+            })
+            .expect("hovering the shortcut must expose a distinct play button")
+            .center();
+        home_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(play)]);
+        app.actions.clear();
+        home_frame(&ctx, &mut app, vec![pointer_button(play, true)]);
+        home_frame(&ctx, &mut app, vec![pointer_button(play, false)]);
+        assert!(app.actions.iter().any(|action| matches!(action, Action::PlayContext { uri, .. } if uri.ends_with(":collection"))));
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Open(_)))
+        );
+        assert_eq!(app.page(), &Page::Home);
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_top_artist_play_does_not_open_the_artist() {
+        let root =
+            std::env::temp_dir().join(format!("woofer-artist-card-test-{}", std::process::id()));
+        let ctx = egui::Context::default();
+        let waker = crate::backend::Waker::default();
+        waker.attach(&ctx);
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                tray: false,
+            },
+        );
+        app.attach(&ctx);
+        populate(&mut app);
+
+        fn artist_frame(
+            ctx: &egui::Context,
+            app: &mut App,
+            events: Vec<egui::Event>,
+        ) -> crate::ui::widgets::CardResponse {
+            let mut result = crate::ui::widgets::CardResponse {
+                clicked: false,
+                play: false,
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 520.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    result = crate::ui::widgets::artist_search_result(
+                        ui,
+                        app,
+                        None,
+                        None,
+                        "A very long artist name",
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            result
+        }
+
+        for _ in 0..3 {
+            artist_frame(&ctx, &mut app, Vec::new());
+        }
+        let hit_areas = ctx.interactive_rects_last_pass();
+        let play = hit_areas
+            .iter()
+            .find(|rect| rect.width() == 48.0 && rect.height() == 48.0)
+            .expect("artist play button must have its own hit area")
+            .center();
+        let open = hit_areas
+            .iter()
+            .find(|rect| rect.width() > 200.0)
+            .expect("artist page must have its own hit area")
+            .center();
+        artist_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(play), pointer_button(play, true)],
+        );
+        let result = artist_frame(&ctx, &mut app, vec![pointer_button(play, false)]);
+        assert!(result.play);
+        assert!(!result.clicked);
+        artist_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(open), pointer_button(open, true)],
+        );
+        let result = artist_frame(&ctx, &mut app, vec![pointer_button(open, false)]);
+        assert!(result.clicked);
+        assert!(!result.play);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let start = ui.cursor().min;
+            crate::ui::widgets::card(ui, &mut app, None, "Bonobo", "Artist", true, true);
+            assert_eq!(
+                ui.min_rect().right() - start.x,
+                crate::ui::widgets::CARD_WIDTH
+            );
+        });
+        output.textures_delta.clear();
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// a slider answers on press, before any movement, follows a held
+    /// press, and a plain click commits and clears the held value.
+    #[test]
+    fn thin_slider_responds_on_press_and_commits_without_movement() {
+        use crate::ui::widgets::{SliderEvent, thin_slider};
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("press-slider");
+        let size = egui::vec2(300.0, 100.0);
+        let origin = std::cell::Cell::new(egui::Pos2::ZERO);
+        let frame = |events| {
+            let mut event = SliderEvent::None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                origin.set(ui.cursor().min);
+                event = thin_slider(
+                    ui,
+                    &crate::theme::Palette::dark(),
+                    id,
+                    0.2,
+                    100.0,
+                    egui::Color32::WHITE,
+                    None,
+                );
+            });
+            output.textures_delta.clear();
+            event
+        };
+        frame(Vec::new());
+        // the slider is 100 wide and 16 high, laid out at the cursor.
+        let pos = egui::pos2(origin.get().x + 75.0, origin.get().y + 8.0);
+        let pressed = frame(vec![
+            egui::Event::PointerMoved(pos),
+            pointer_button(pos, true),
+        ]);
+        assert!(
+            matches!(pressed, SliderEvent::Dragging(v) if (v - 0.75).abs() < 0.001),
+            "the press previews without any mouse movement"
+        );
+        let released = frame(vec![pointer_button(pos, false)]);
+        assert!(matches!(released, SliderEvent::Committed(v) if (v - 0.75).abs() < 0.001));
+        assert!(ctx.data(|data| data.get_temp::<f32>(id)).is_none());
+        // a quick click can arrive entirely within one frame.
+        let clicked = frame(vec![pointer_button(pos, true), pointer_button(pos, false)]);
+        assert!(matches!(clicked, SliderEvent::Committed(v) if (v - 0.75).abs() < 0.001));
     }
 
     /// Every page, panel, and dialog lays out without panicking.

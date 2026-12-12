@@ -1,10 +1,10 @@
 //! Woofer's visual language: palette, typography, icons, base widgets.
 //!
 //! Inter carries the interface with real weights (egui's `strong()` only
-//! brightens), IBM-free monospace is unnecessary here, and one Lucide icon
-//! vocabulary replaces Unicode lookalikes. Everything colour-related goes
-//! through a [`Palette`] so light and dark stay coherent and album-art tints
-//! can be blended in without hunting for hard-coded colours.
+//! brightens), display sizes set tight, and one Phosphor icon vocabulary —
+//! bold outlines, filled when active — replaces Unicode lookalikes.
+//! Everything colour-related goes through a [`Palette`] so light and dark
+//! stay coherent, and every floating pane is cut from one glass material.
 
 use egui::{Color32, CornerRadius, Response, Sense, Stroke, Vec2};
 
@@ -30,48 +30,115 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Liquid after dark: a near-black room the playing record's artwork
+    /// glows through. Inks and surfaces are veils of white rather than
+    /// greys, so the room's colour carries into every row and card.
     pub fn dark() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x0f, 0x11, 0x14),
-            panel: Color32::from_rgb(0x15, 0x18, 0x1c),
-            surface: Color32::from_rgb(0x1d, 0x21, 0x27),
-            surface_hover: Color32::from_rgb(0x26, 0x2b, 0x33),
-            surface_active: Color32::from_rgb(0x2f, 0x35, 0x3f),
-            outline: Color32::from_rgb(0x2a, 0x30, 0x38),
-            text: Color32::from_rgb(0xf2, 0xf4, 0xf6),
-            secondary: Color32::from_rgb(0xa9, 0xb1, 0xbc),
-            dim: Color32::from_rgb(0x6e, 0x77, 0x84),
-            accent: Color32::from_rgb(0x1e, 0xd7, 0x60),
-            accent_hover: Color32::from_rgb(0x3c, 0xe8, 0x7a),
-            on_accent: Color32::from_rgb(0x0a, 0x14, 0x0e),
-            danger: Color32::from_rgb(0xf5, 0x71, 0x7f),
-            warning: Color32::from_rgb(0xf2, 0xb8, 0x5c),
-            overlay: Color32::from_rgb(0x22, 0x27, 0x2e),
-            shadow: Color32::from_black_alpha(140),
+            window: Color32::from_rgb(0x0a, 0x0a, 0x0d),
+            panel: Color32::from_rgb(0x18, 0x18, 0x1d),
+            surface: Color32::from_white_alpha(16),
+            surface_hover: Color32::from_white_alpha(27),
+            surface_active: Color32::from_white_alpha(40),
+            outline: Color32::from_white_alpha(24),
+            text: Color32::from_rgb(0xf5, 0xf5, 0xf7),
+            secondary: Color32::from_white_alpha(170),
+            dim: Color32::from_white_alpha(124),
+            accent: SIGNATURE,
+            accent_hover: SIGNATURE_HOVER,
+            on_accent: Color32::from_rgb(0x10, 0x10, 0x1c),
+            danger: Color32::from_rgb(0xff, 0x6b, 0x81),
+            warning: Color32::from_rgb(0xf2, 0xc2, 0x6b),
+            overlay: Color32::from_rgb(0x26, 0x26, 0x2d),
+            shadow: Color32::from_black_alpha(150),
         }
     }
 
+    /// Liquid by day: porcelain, with veils of ink for inks and surfaces.
     pub fn light() -> Self {
         Self {
             dark: false,
-            window: Color32::from_rgb(0xf8, 0xf9, 0xfb),
-            panel: Color32::from_rgb(0xff, 0xff, 0xff),
-            surface: Color32::from_rgb(0xee, 0xf0, 0xf3),
-            surface_hover: Color32::from_rgb(0xe3, 0xe6, 0xeb),
-            surface_active: Color32::from_rgb(0xd7, 0xdb, 0xe1),
-            outline: Color32::from_rgb(0xdd, 0xe1, 0xe6),
-            text: Color32::from_rgb(0x14, 0x17, 0x1a),
-            secondary: Color32::from_rgb(0x53, 0x5b, 0x66),
-            dim: Color32::from_rgb(0x8b, 0x93, 0x9e),
-            accent: Color32::from_rgb(0x15, 0xa6, 0x4a),
-            accent_hover: Color32::from_rgb(0x12, 0x8f, 0x40),
+            window: Color32::from_rgb(0xf2, 0xf2, 0xf5),
+            panel: Color32::from_rgb(0xfb, 0xfb, 0xfd),
+            surface: Color32::from_black_alpha(12),
+            surface_hover: Color32::from_black_alpha(20),
+            surface_active: Color32::from_black_alpha(30),
+            outline: Color32::from_black_alpha(22),
+            text: Color32::from_rgb(0x16, 0x16, 0x1d),
+            secondary: Color32::from_black_alpha(168),
+            dim: Color32::from_black_alpha(138),
+            accent: SIGNATURE_LIGHT,
+            accent_hover: SIGNATURE_LIGHT_HOVER,
             on_accent: Color32::WHITE,
-            danger: Color32::from_rgb(0xd6, 0x3b, 0x4c),
-            warning: Color32::from_rgb(0xb8, 0x7a, 0x14),
+            danger: Color32::from_rgb(0xd1, 0x2f, 0x4c),
+            warning: Color32::from_rgb(0xa8, 0x6e, 0x0c),
             overlay: Color32::from_rgb(0xff, 0xff, 0xff),
-            shadow: Color32::from_black_alpha(50),
+            shadow: Color32::from_black_alpha(40),
         }
+    }
+
+    /// The fill of a floating pane: smoky glass after dark, milk glass by
+    /// day. It is translucent, so the room's artwork shows through it.
+    pub fn glass(&self) -> Color32 {
+        if self.dark {
+            Color32::from_rgba_unmultiplied(20, 20, 26, 124)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 152)
+        }
+    }
+
+    /// The lit one-pixel rim that gives a pane of glass its edge.
+    pub fn rim(&self) -> Color32 {
+        if self.dark {
+            Color32::from_white_alpha(26)
+        } else {
+            Color32::from_white_alpha(215)
+        }
+    }
+
+    /// The veil laid over the room's artwork so type stays legible on it.
+    pub fn veil(&self) -> Color32 {
+        let [r, g, b, _] = self.window.to_array();
+        Color32::from_rgba_unmultiplied(r, g, b, if self.dark { 166 } else { 176 })
+    }
+
+    /// The ink that reads on a control filled with `text`: the primary
+    /// buttons are ink-filled, so they sit well on any record's colour.
+    pub fn on_text(&self) -> Color32 {
+        if self.dark {
+            Color32::from_rgb(0x0b, 0x0b, 0x0f)
+        } else {
+            Color32::WHITE
+        }
+    }
+
+    /// `text`, a step quieter, for the hover of an ink-filled control.
+    pub fn text_hover(&self) -> Color32 {
+        if self.dark {
+            Color32::from_rgb(0xd9, 0xd9, 0xde)
+        } else {
+            Color32::from_rgb(0x34, 0x34, 0x3e)
+        }
+    }
+
+    /// The quietest line: between rows of a list, under a table's header.
+    pub fn hairline(&self) -> Color32 {
+        if self.dark {
+            Color32::from_white_alpha(15)
+        } else {
+            Color32::from_black_alpha(16)
+        }
+    }
+
+    /// Lets the playing record light the room: the artwork colour becomes
+    /// the accent, saturated enough to read as a colour and pushed until
+    /// the accent ink has contrast on it. `None` keeps the signature.
+    pub fn lit_by(mut self, art: Option<Color32>) -> Self {
+        if let Some(art) = art {
+            (self.accent, self.accent_hover) = accent_from_art(art, self.dark);
+        }
+        self
     }
 
     /// A colour derived from album art, softened so it can sit behind text.
@@ -95,14 +162,68 @@ impl Palette {
     }
 }
 
-pub const RADIUS: u8 = 8;
-pub const RADIUS_SMALL: u8 = 4;
+/// Woofer's signature, a cool periwinkle, the accent while nothing plays.
+pub const SIGNATURE: Color32 = Color32::from_rgb(0xa9, 0xb2, 0xff);
+const SIGNATURE_HOVER: Color32 = Color32::from_rgb(0xc3, 0xc9, 0xff);
+const SIGNATURE_LIGHT: Color32 = Color32::from_rgb(0x4b, 0x4f, 0xd8);
+const SIGNATURE_LIGHT_HOVER: Color32 = Color32::from_rgb(0x3d, 0x40, 0xb8);
+
+/// Concentric radii: a pane of glass holds cards, cards hold rows.
+pub const RADIUS_PANE: u8 = 20;
+pub const RADIUS: u8 = 12;
+pub const RADIUS_SMALL: u8 = 8;
+/// The gap a floating pane keeps from the window's edge and its neighbours.
+pub const PANE_GAP: f32 = 8.0;
+
+/// WCAG relative luminance, for keeping accent ink legible.
+fn luminance(color: Color32) -> f32 {
+    let channel = |c: u8| {
+        let c = c as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+/// An accent and its hover from a cover colour. Dark mode lifts toward
+/// white until dark ink reads on it (≥ 0.35 luminance); light mode presses
+/// toward black until white ink does (≤ 0.18). A cover with no real hue
+/// keeps the signature rather than inventing one.
+pub fn accent_from_art(art: Color32, dark: bool) -> (Color32, Color32) {
+    let mut hsva = egui::ecolor::Hsva::from(art);
+    if hsva.s < 0.12 {
+        return if dark {
+            (SIGNATURE, SIGNATURE_HOVER)
+        } else {
+            (SIGNATURE_LIGHT, SIGNATURE_LIGHT_HOVER)
+        };
+    }
+    hsva.s = hsva.s.clamp(0.45, 0.85);
+    hsva.v = if dark { 0.95 } else { 0.62 };
+    let mut accent = Color32::from(hsva);
+    let toward = if dark { Color32::WHITE } else { Color32::BLACK };
+    for _ in 0..12 {
+        let lum = luminance(accent);
+        if (dark && lum >= 0.35) || (!dark && lum <= 0.18) {
+            break;
+        }
+        accent = accent.lerp_to_gamma(toward, 0.12);
+    }
+    (accent, accent.lerp_to_gamma(toward, 0.18))
+}
 pub const ROW_HEIGHT: f32 = 56.0;
 pub const COMPACT_ROW_HEIGHT: f32 = 48.0;
 /// The compact track list: one line, no cover.
 pub const THIN_ROW_HEIGHT: f32 = 36.0;
-pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
-pub const TOP_BAR_HEIGHT: f32 = 56.0;
+/// The floating player at the foot of the page.
+pub const DOCK_HEIGHT: f32 = 72.0;
+/// The gap the dock keeps from the foot and sides of the page.
+pub const DOCK_GAP: f32 = 12.0;
+/// The strip along the top that the floating navigation rides on.
+pub const TOP_BAR_HEIGHT: f32 = 60.0;
 
 /// macOS hides the titlebar and draws app content to the top edge. Reserve
 /// room for the traffic lights there; other platforms and fullscreen have no
@@ -164,18 +285,18 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.hyperlink_color = palette.text;
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.35);
     visuals.selection.stroke = Stroke::new(1.0, palette.accent);
-    visuals.window_stroke = Stroke::new(1.0, palette.outline);
-    visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
-    visuals.menu_corner_radius = CornerRadius::same(RADIUS);
+    visuals.window_stroke = Stroke::new(1.0, palette.rim());
+    visuals.window_corner_radius = CornerRadius::same(RADIUS_PANE);
+    visuals.menu_corner_radius = CornerRadius::same(RADIUS + 2);
     visuals.window_shadow = egui::epaint::Shadow {
-        offset: [0, 6],
-        blur: 24,
+        offset: [0, 16],
+        blur: 48,
         spread: 0,
         color: palette.shadow,
     };
     visuals.popup_shadow = egui::epaint::Shadow {
-        offset: [0, 4],
-        blur: 16,
+        offset: [0, 10],
+        blur: 30,
         spread: 0,
         color: palette.shadow,
     };
@@ -222,7 +343,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.interact_size = Vec2::new(40.0, 28.0);
     style.spacing.menu_margin = egui::Margin::same(6);
-    style.spacing.window_margin = egui::Margin::same(16);
+    style.spacing.window_margin = egui::Margin::same(20);
     style.spacing.scroll = egui::style::ScrollStyle {
         bar_width: 8.0,
         floating_width: 6.0,
@@ -358,6 +479,7 @@ pub enum Icon {
     Copy,
     Disc,
     Ellipsis,
+    Expand,
     ExternalLink,
     Gamepad,
     Globe,
@@ -366,9 +488,11 @@ pub enum Icon {
     Heart,
     HeartFilled,
     House,
+    HouseFilled,
     Info,
     Laptop,
     Library,
+    LibraryFilled,
     ListEnd,
     ListMusic,
     ListPlus,
@@ -391,12 +515,15 @@ pub enum Icon {
     PlayFilled,
     Plus,
     Puzzle,
+    PuzzleFilled,
     Radio,
     Refresh,
     Repeat,
     Repeat1,
     Search,
+    SearchFilled,
     Settings,
+    SettingsFilled,
     Shrink,
     Shuffle,
     SkipBack,
@@ -448,6 +575,7 @@ const ICONS: &[(Icon, &str, &[u8])] = icons! {
     Copy => "copy",
     Disc => "disc-3",
     Ellipsis => "ellipsis",
+    Expand => "expand",
     ExternalLink => "external-link",
     Gamepad => "gamepad-2",
     Globe => "globe",
@@ -456,9 +584,11 @@ const ICONS: &[(Icon, &str, &[u8])] = icons! {
     Heart => "heart",
     HeartFilled => "heart-filled",
     House => "house",
+    HouseFilled => "house-filled",
     Info => "info",
     Laptop => "laptop",
     Library => "library",
+    LibraryFilled => "library-filled",
     ListEnd => "list-end",
     ListMusic => "list-music",
     ListPlus => "list-plus",
@@ -481,12 +611,15 @@ const ICONS: &[(Icon, &str, &[u8])] = icons! {
     PlayFilled => "play-filled",
     Plus => "plus",
     Puzzle => "puzzle",
+    PuzzleFilled => "puzzle-filled",
     Radio => "radio",
     Refresh => "refresh-cw",
     Repeat => "repeat",
     Repeat1 => "repeat-1",
     Search => "search",
+    SearchFilled => "search-filled",
     Settings => "settings",
+    SettingsFilled => "settings-filled",
     Shrink => "shrink",
     Shuffle => "shuffle",
     SkipBack => "skip-back",
@@ -522,6 +655,20 @@ impl Icon {
             .map_or("", |(_, uri, _)| *uri)
     }
 
+    /// The solid companion an active navigation item wears, if it has one.
+    pub fn filled(self) -> Self {
+        match self {
+            Icon::House => Icon::HouseFilled,
+            Icon::Search => Icon::SearchFilled,
+            Icon::Library => Icon::LibraryFilled,
+            Icon::Puzzle => Icon::PuzzleFilled,
+            Icon::Settings => Icon::SettingsFilled,
+            Icon::Heart => Icon::HeartFilled,
+            Icon::Bookmark => Icon::BookmarkFilled,
+            other => other,
+        }
+    }
+
     pub fn image(self, color: Color32, size: f32) -> egui::Image<'static> {
         egui::Image::new(self.uri())
             .tint(color)
@@ -549,7 +696,36 @@ pub fn paint_icon(ui: &egui::Ui, icon: Icon, rect: egui::Rect, size: f32, color:
     icon.image(color, size).paint_at(ui, icon_rect);
 }
 
-/// A frameless icon control whose colour lifts on hover.
+/// The floating material every pane, dock, and round control is cut from:
+/// a soft shadow, a translucent sheet, and a lit rim. Nothing is blurred
+/// here; the room behind it already is.
+pub fn glass_shape(palette: &Palette, rect: egui::Rect, radius: u8) -> egui::Shape {
+    let corner = CornerRadius::same(radius);
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 10],
+        blur: 34,
+        spread: 0,
+        color: Color32::from_black_alpha(if palette.dark { 86 } else { 26 }),
+    };
+    egui::Shape::Vec(vec![
+        shadow.as_shape(rect, corner).into(),
+        egui::epaint::RectShape::new(
+            rect,
+            corner,
+            palette.glass(),
+            Stroke::new(1.0, palette.rim()),
+            egui::StrokeKind::Inside,
+        )
+        .into(),
+    ])
+}
+
+pub fn paint_glass(ui: &egui::Ui, palette: &Palette, rect: egui::Rect, radius: u8) {
+    ui.painter().add(glass_shape(palette, rect, radius));
+}
+
+/// A frameless icon control: the glyph lifts to `hover` over a faint disc,
+/// and dips a little while it is held.
 pub fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -561,17 +737,27 @@ pub fn icon_button(
     let edge = size + 12.0;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(edge), Sense::click());
     if ui.is_rect_visible(rect) {
-        let tint = if response.hovered() || response.has_focus() {
-            hover
-        } else {
-            color
-        };
+        let lit = ui.ctx().animate_bool_with_time(
+            response.id.with("lit"),
+            response.hovered() || response.has_focus(),
+            0.12,
+        );
+        if lit > 0.0 {
+            ui.painter()
+                .circle_filled(rect.center(), edge / 2.0, hover.gamma_multiply(0.11 * lit));
+        }
         let scale = if response.is_pointer_button_down_on() {
-            0.96
+            0.9
         } else {
             1.0
         };
-        paint_icon(ui, icon, rect, size * scale, tint);
+        paint_icon(
+            ui,
+            icon,
+            rect,
+            size * scale,
+            color.lerp_to_gamma(hover, lit),
+        );
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if tooltip.is_empty() {
@@ -581,7 +767,6 @@ pub fn icon_button(
     }
 }
 
-/// A round, filled control such as the main play button.
 /// The horizontal nudge that visually centres a play triangle. A
 /// right-pointing triangle's mass sits left of its bounding box, so a
 /// geometrically centred glyph reads as pushed left and a full optical
@@ -612,6 +797,8 @@ pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, gly
         .paint_at(ui, icon_rect);
 }
 
+/// A round, filled control such as a card's play button. It swells a
+/// touch under the pointer and dips while held.
 pub fn circle_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -623,12 +810,30 @@ pub fn circle_button(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
-        let grow = if hovered { 1.05 } else { 1.0 };
+        let hovered = response.hovered() || response.has_focus();
+        let grow = if response.is_pointer_button_down_on() {
+            0.94
+        } else {
+            1.0 + 0.05
+                * ui.ctx()
+                    .animate_bool_with_time(response.id.with("grow"), hovered, 0.12)
+        };
         let radius = diameter / 2.0 * grow;
         let fill = if hovered { fill_hover } else { fill };
+        ui.painter().add(
+            egui::epaint::Shadow {
+                offset: [0, 4],
+                blur: 14,
+                spread: 0,
+                color: Color32::from_black_alpha(70),
+            }
+            .as_shape(
+                egui::Rect::from_center_size(rect.center(), Vec2::splat(radius * 2.0)),
+                CornerRadius::same(radius.min(127.0) as u8),
+            ),
+        );
         ui.painter().circle_filled(rect.center(), radius, fill);
-        let icon_size = diameter * 0.46;
+        let icon_size = diameter * 0.44 * grow;
         let offset = play_glyph_offset(icon, icon_size);
         let icon_rect =
             egui::Rect::from_center_size(rect.center() + offset, Vec2::splat(icon_size));
@@ -658,7 +863,7 @@ pub fn circle_spinner(
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
         ));
-        spinner(&mut child, diameter * 0.55, spin);
+        spinner(&mut child, diameter * 0.5, spin);
     }
     if tooltip.is_empty() {
         response
@@ -667,41 +872,182 @@ pub fn circle_spinner(
     }
 }
 
-/// A pill-shaped text button: filled for the primary action, outlined otherwise.
+/// A round button cut from glass: the navigation arrows, a shelf's
+/// paddles, the stage's chevron. Disabled, it keeps its place and dims.
+pub fn glass_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    diameter: f32,
+    enabled: bool,
+    tooltip: &str,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), sense);
+    if ui.is_rect_visible(rect) {
+        let radius = (diameter / 2.0).min(127.0) as u8;
+        let hovered = enabled && (response.hovered() || response.has_focus());
+        let face = if response.is_pointer_button_down_on() {
+            rect.shrink(1.5)
+        } else {
+            rect
+        };
+        paint_glass(ui, palette, face, radius);
+        if hovered {
+            ui.painter()
+                .circle_filled(face.center(), face.width() / 2.0, palette.surface_hover);
+        }
+        if response.has_focus() {
+            ui.painter().circle_stroke(
+                face.center(),
+                face.width() / 2.0,
+                Stroke::new(2.0, palette.accent),
+            );
+        }
+        let ink = if !enabled {
+            palette.dim.gamma_multiply(0.6)
+        } else if hovered {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        paint_icon(ui, icon, face, (diameter * 0.44).round(), ink);
+    }
+    if !enabled {
+        return response;
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
+}
+
+/// The face of a button while it is held: a point smaller all round.
+fn pressed(rect: egui::Rect, response: &Response) -> egui::Rect {
+    if response.is_pointer_button_down_on() {
+        rect.shrink(1.0)
+    } else {
+        rect
+    }
+}
+
+/// A pill-shaped text button: ink-filled for the primary action, a tonal
+/// veil otherwise.
 pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: bool) -> Response {
     let font = semibold(13.0);
     let color = if primary {
-        palette.on_accent
+        palette.on_text()
     } else {
         palette.text
     };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, color);
-    let padding = Vec2::new(18.0, 8.0);
+    let padding = Vec2::new(18.0, 9.0);
     let size = galley.size() + padding * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
-        let radius = rect.height() / 2.0;
-        if primary {
-            let fill = if hovered {
-                palette.accent_hover
-            } else {
-                palette.accent
-            };
-            ui.painter().rect_filled(rect, radius, fill);
-        } else {
-            let stroke_color = if hovered { palette.text } else { palette.dim };
-            ui.painter().rect_stroke(
-                rect,
-                radius,
-                Stroke::new(1.0, stroke_color),
-                egui::StrokeKind::Inside,
-            );
-        }
+        let hovered = response.hovered() || response.has_focus();
+        let face = pressed(rect, &response);
+        let fill = match (primary, hovered) {
+            (true, false) => palette.text,
+            (true, true) => palette.text_hover(),
+            (false, false) => palette.surface_hover,
+            (false, true) => palette.surface_active,
+        };
+        ui.painter().rect_filled(face, face.height() / 2.0, fill);
         let pos = rect.center() - galley.size() / 2.0;
         ui.painter().galley(pos, galley, color);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A 44-tall pill with a glyph and a label: ink-filled for the page's
+/// primary action, a tonal veil for the one beside it. `lit` tints the
+/// tonal pill's ink with the accent, for a mode that is on.
+pub fn icon_pill(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    primary: bool,
+    lit: bool,
+) -> Response {
+    let font = semibold(14.5);
+    let ink = if primary {
+        palette.on_text()
+    } else if lit {
+        palette.accent
+    } else {
+        palette.text
+    };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let icon_size = 16.0;
+    let content = icon_size + 8.0 + galley.size().x;
+    // a primary pill never shrinks below a comfortable target.
+    let width = (content + 44.0).max(if primary { 124.0 } else { 0.0 });
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered() || response.has_focus();
+        let face = pressed(rect, &response);
+        let fill = match (primary, hovered) {
+            (true, false) => palette.text,
+            (true, true) => palette.text_hover(),
+            (false, false) => palette.surface_hover,
+            (false, true) => palette.surface_active,
+        };
+        ui.painter().rect_filled(face, face.height() / 2.0, fill);
+        let left = rect.center().x - content / 2.0;
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(left + icon_size / 2.0, rect.center().y)
+                + play_glyph_offset(icon, icon_size),
+            Vec2::splat(icon_size),
+        );
+        icon.image(ink, icon_size).paint_at(ui, icon_rect);
+        let pos = egui::pos2(
+            left + icon_size + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(pos, galley, ink);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A 44-point round button on a tonal veil, for the secondary actions that
+/// sit beside the pills.
+pub fn round_icon(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    color: Color32,
+    tooltip: &str,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered() || response.has_focus();
+        let face = pressed(rect, &response);
+        let fill = if hovered {
+            palette.surface_active
+        } else {
+            palette.surface_hover
+        };
+        ui.painter()
+            .circle_filled(face.center(), face.width() / 2.0, fill);
+        paint_icon(
+            ui,
+            icon,
+            face,
+            18.0,
+            if hovered { palette.text } else { color },
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
 }
 
 /// A pill-shaped toggle whose accent fill is the on state; while `busy`, a
@@ -716,28 +1062,19 @@ pub fn pill_toggle(
     let font = semibold(13.0);
     let color = if on { palette.on_accent } else { palette.text };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, color);
-    let padding = Vec2::new(18.0, 8.0);
+    let padding = Vec2::new(16.0, 8.0);
     let size = galley.size() + padding * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
-        let radius = rect.height() / 2.0;
-        if on {
-            let fill = if hovered {
-                palette.accent_hover
-            } else {
-                palette.accent
-            };
-            ui.painter().rect_filled(rect, radius, fill);
-        } else {
-            let stroke_color = if hovered { palette.text } else { palette.dim };
-            ui.painter().rect_stroke(
-                rect,
-                radius,
-                Stroke::new(1.0, stroke_color),
-                egui::StrokeKind::Inside,
-            );
-        }
+        let hovered = response.hovered() || response.has_focus();
+        let face = pressed(rect, &response);
+        let fill = match (on, hovered) {
+            (true, false) => palette.accent,
+            (true, true) => palette.accent_hover,
+            (false, false) => palette.surface_hover,
+            (false, true) => palette.surface_active,
+        };
+        ui.painter().rect_filled(face, face.height() / 2.0, fill);
         if busy {
             paint_spinner(ui, rect.center(), galley.size().y, color);
         } else {
@@ -748,7 +1085,8 @@ pub fn pill_toggle(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A muted button with an icon and label, for row and header actions.
+/// A muted button with an icon and label, for chips and row actions. The
+/// active one is ink-filled, the way a chosen segment is.
 pub fn soft_button(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -757,25 +1095,29 @@ pub fn soft_button(
     active: bool,
 ) -> Response {
     let font = medium(13.0);
-    let color = if active { palette.window } else { palette.text };
+    let color = if active {
+        palette.on_text()
+    } else {
+        palette.text
+    };
     let galley =
         ui.painter()
             .layout_no_wrap(crate::bidi::display_text(label).into_owned(), font, color);
     let icon_size = 15.0;
     let icon_width = if icon.is_some() { icon_size + 6.0 } else { 0.0 };
-    let padding = Vec2::new(12.0, 7.0);
+    let padding = Vec2::new(14.0, 8.0);
     let size = Vec2::new(galley.size().x + icon_width, galley.size().y) + padding * 2.0;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
-        let fill = if active {
-            palette.text
-        } else if hovered {
-            palette.surface_hover
-        } else {
-            palette.surface
+        let hovered = response.hovered() || response.has_focus();
+        let face = pressed(rect, &response);
+        let fill = match (active, hovered) {
+            (true, false) => palette.text,
+            (true, true) => palette.text_hover(),
+            (false, false) => palette.surface,
+            (false, true) => palette.surface_hover,
         };
-        ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+        ui.painter().rect_filled(face, face.height() / 2.0, fill);
         let mut x = rect.left() + padding.x;
         if let Some(icon) = icon {
             let icon_rect = egui::Rect::from_center_size(
@@ -846,6 +1188,67 @@ pub fn text(
     )
 }
 
+/// How much tighter than its natural spacing display type is set. Large
+/// bold type reads loose at the tracking body text needs; text sizes are
+/// left alone.
+pub fn tracking(size: f32) -> f32 {
+    if size >= 18.0 { -size * 0.022 } else { 0.0 }
+}
+
+/// A truncated single-line title: bold, and set tight.
+pub fn title(ui: &mut egui::Ui, label: impl Into<String>, size: f32, color: Color32) -> Response {
+    let label = label.into();
+    // joined scripts keep their natural spacing.
+    if crate::bidi::is_rtl(&label) {
+        return text(ui, label, bold(size), color);
+    }
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(label)
+                .font(bold(size))
+                .extra_letter_spacing(tracking(size))
+                .color(color),
+        )
+        .truncate()
+        .selectable(false),
+    )
+}
+
+/// A title laid out for painting: bold, set tight, wrapped to `width`, and
+/// cut with an ellipsis after `rows` lines.
+pub fn title_galley(
+    painter: &egui::Painter,
+    label: &str,
+    size: f32,
+    color: Color32,
+    width: f32,
+    rows: usize,
+) -> std::sync::Arc<egui::Galley> {
+    if crate::bidi::is_rtl(label) {
+        return crate::bidi::layout(
+            painter,
+            label,
+            bold(size),
+            color,
+            width,
+            rows,
+            Some(crate::bidi::ELLIPSIS),
+        );
+    }
+    let mut job = egui::text::LayoutJob::single_section(
+        label.to_string(),
+        egui::TextFormat {
+            font_id: bold(size),
+            extra_letter_spacing: tracking(size),
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = width;
+    job.wrap.max_rows = rows;
+    painter.layout_job(job)
+}
+
 /// Single-line text that acts like a link: underlines on hover, clickable.
 pub fn link(
     ui: &mut egui::Ui,
@@ -885,8 +1288,13 @@ pub fn link(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The large title that opens a page.
+pub fn page_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
+    title(ui, label, 38.0, palette.text)
+}
+
 pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    text(ui, label, bold(17.0), palette.text)
+    title(ui, label, 22.0, palette.text)
 }
 
 pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {

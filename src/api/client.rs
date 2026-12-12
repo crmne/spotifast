@@ -194,14 +194,23 @@ impl PlayRequest {
 
     fn body(&self) -> Value {
         let mut body = serde_json::Map::new();
-        if let Some(context) = &self.context_uri {
+        // the web api accepts lone tracks and episodes only as uris.
+        // after autoplay, resume the named track rather than the old context.
+        let single_item = self
+            .context_uri
+            .as_deref()
+            .filter(|uri| matches!(crate::util::uri_kind(uri), Some("track" | "episode")))
+            .map(|context| self.offset_uri.as_deref().unwrap_or(context));
+        if let Some(item) = single_item {
+            body.insert("uris".into(), json!([item]));
+        } else if let Some(context) = &self.context_uri {
             body.insert("context_uri".into(), json!(context));
         } else if !self.uris.is_empty() {
             body.insert("uris".into(), json!(self.uris));
         }
-        if let Some(uri) = &self.offset_uri {
+        if let Some(uri) = self.offset_uri.as_ref().filter(|_| single_item.is_none()) {
             body.insert("offset".into(), json!({ "uri": uri }));
-        } else if let Some(position) = self.offset_position {
+        } else if let Some(position) = self.offset_position.filter(|_| single_item.is_none()) {
             body.insert("offset".into(), json!({ "position": position }));
         }
         if self.position_ms > 0 {
@@ -896,9 +905,54 @@ impl ApiClient {
     }
 
     pub async fn artist_top_tracks(&self, id: &str) -> Result<Vec<Track>> {
-        self.get::<TopTracks>(&format!("/artists/{id}/top-tracks"), &[])
+        let refused = match self
+            .get::<TopTracks>(&format!("/artists/{id}/top-tracks"), &[])
             .await
-            .map(|top| top.tracks)
+        {
+            Ok(top) => return Ok(top.tracks),
+            Err(error) => error,
+        };
+        // spotify now refuses top tracks to apps like this one; a search for
+        // the artist's own songs, in spotify's relevance order, stands in.
+        let Ok(artist) = self.artist(id).await else {
+            return Err(refused);
+        };
+        let query = format!("artist:\"{}\"", artist.name.replace('"', ""));
+        let mut popular: Vec<Track> = Vec::new();
+        for offset in [0, self.search_limit] {
+            let Ok(page) = self
+                .get::<SearchResults>(
+                    "/search",
+                    &[
+                        ("q", query.clone()),
+                        ("type", "track".to_string()),
+                        ("limit", self.search_limit.to_string()),
+                        ("offset", offset.to_string()),
+                    ],
+                )
+                .await
+            else {
+                break;
+            };
+            for track in page.tracks.map(|page| page.items).unwrap_or_default() {
+                let theirs = track
+                    .artists
+                    .iter()
+                    .any(|credit| credit.id.as_deref() == Some(id));
+                // a remaster or live cut of a song already listed adds nothing.
+                let seen = popular
+                    .iter()
+                    .any(|kept| same_song(&kept.name, &track.name));
+                if theirs && !seen {
+                    popular.push(track);
+                }
+            }
+        }
+        if popular.is_empty() {
+            return Err(refused);
+        }
+        popular.truncate(10);
+        Ok(popular)
     }
 
     pub async fn artist_albums(
@@ -973,9 +1027,33 @@ impl ApiClient {
     }
 }
 
+/// Two titles name the same song once the version notes are set aside:
+/// "Creep - Remastered 2008" and "Creep (Live)" are both "Creep".
+fn same_song(a: &str, b: &str) -> bool {
+    fn core(title: &str) -> String {
+        title
+            .split(" - ")
+            .next()
+            .unwrap_or(title)
+            .split(" (")
+            .next()
+            .unwrap_or(title)
+            .trim()
+            .to_lowercase()
+    }
+    core(a) == core(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_notes_do_not_make_a_new_song() {
+        assert!(same_song("Creep", "Creep - Remastered 2008"));
+        assert!(same_song("Creep", "creep (Live at the BBC)"));
+        assert!(!same_song("Creep", "Karma Police"));
+    }
 
     #[test]
     fn play_request_body_shapes() {
@@ -988,6 +1066,25 @@ mod tests {
         assert_eq!(
             tracks.body(),
             json!({ "uris": ["spotify:track:a"], "offset": { "position": 0 } })
+        );
+    }
+
+    #[test]
+    fn lone_tracks_and_episodes_use_uris_without_an_offset() {
+        for uri in ["spotify:track:t", "spotify:episode:e"] {
+            let mut request = PlayRequest::context(uri).starting_at_index(0);
+            request.position_ms = 5_000;
+            assert_eq!(
+                request.body(),
+                json!({ "uris": [uri], "position_ms": 5_000 })
+            );
+        }
+        let mut request =
+            PlayRequest::context("spotify:track:a").starting_at_uri("spotify:track:b");
+        request.position_ms = 42_000;
+        assert_eq!(
+            request.body(),
+            json!({ "uris": ["spotify:track:b"], "position_ms": 42_000 })
         );
     }
 

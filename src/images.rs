@@ -17,6 +17,24 @@ use sha1::{Digest, Sha1};
 
 const STALE_AFTER: Duration = Duration::from_secs(150);
 const MAX_ART_BYTES: usize = 8 * 1024 * 1024;
+const BLURRED_ART_PREFIX: &str = "woofer-blur:";
+
+pub fn blurred_art_uri(url: &str) -> String {
+    format!("{BLURRED_ART_PREFIX}{url}")
+}
+
+// a small derived image keeps blur work off the frame loop and texture costs low.
+fn blurred_banner(bytes: &[u8]) -> Result<Arc<[u8]>, String> {
+    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let banner = image
+        .resize_to_fill(256, 128, image::imageops::FilterType::Triangle)
+        .blur(12.0);
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    banner
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(Arc::from(encoded.into_inner()))
+}
 
 enum Entry {
     Pending,
@@ -167,7 +185,17 @@ impl Inner {
         let loader = Arc::clone(self);
         let ctx = ctx.clone();
         self.runtime.spawn(async move {
-            let result = loader.fetch(&url).await;
+            let result = if let Some(original) = url.strip_prefix(BLURRED_ART_PREFIX) {
+                match loader.fetch(original).await {
+                    Ok(bytes) => tokio::task::spawn_blocking(move || blurred_banner(&bytes))
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result),
+                    Err(error) => Err(error),
+                }
+            } else {
+                loader.fetch(&url).await
+            };
             let entry = match result {
                 Ok(bytes) => Entry::Ready {
                     bytes,
@@ -191,8 +219,13 @@ impl BytesLoader for ArtLoader {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        if !(uri.starts_with("https://") || uri.starts_with("http://")) {
+        let original = uri.strip_prefix(BLURRED_ART_PREFIX).unwrap_or(uri);
+        if !(original.starts_with("https://") || original.starts_with("http://")) {
             return Err(LoadError::NotSupported);
+        }
+        // share the portrait download before preparing a derived backdrop.
+        if original != uri && matches!(self.load(ctx, original)?, BytesPoll::Pending { .. }) {
+            return Ok(BytesPoll::Pending { size: None });
         }
         let mut entries = self.inner.entries.lock().unwrap_or_else(|p| p.into_inner());
         match entries.get_mut(uri) {
@@ -281,6 +314,24 @@ pub fn accent_color(bytes: &[u8]) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_banners_soften_edges_without_changing_the_original() {
+        let original = image::RgbImage::from_fn(256, 128, |x, _| {
+            image::Rgb(if x < 128 { [0, 0, 0] } else { [255, 255, 255] })
+        });
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        original
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = encoded.into_inner();
+        let blurred = blurred_banner(&bytes).unwrap();
+        let decoded = image::load_from_memory(&blurred).unwrap().to_rgb8();
+        assert_eq!(decoded.dimensions(), (256, 128));
+        assert!(decoded.get_pixel(127, 64)[0] > 50);
+        assert!(decoded.get_pixel(128, 64)[0] < 205);
+        assert!(blurred_banner(b"broken artwork").is_err());
+    }
 
     /// Native media controls receive a path only once artwork has really
     /// landed. An empty or half-written cache entry is not enough.
