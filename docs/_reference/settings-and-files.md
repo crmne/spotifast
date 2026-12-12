@@ -497,7 +497,7 @@ a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
 update badge for checking its layout. `update-aur`, `update-homebrew`,
-`update-copr`, `update-nixos`, `update-deb`, `update-rpm`, `update-flatpak` and
+`update-apt`, `update-copr`, `update-nixos`, `update-deb`, `update-flatpak` and
 `update-appimage` open the update window of a copy that can't update itself,
 installed that way. `update-ready` opens it with a download ready to install,
 and `settings-updates` filters Settings down to **Update automatically**. `personal-app` shows the introduction to

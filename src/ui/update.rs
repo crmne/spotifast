@@ -6,7 +6,7 @@ use crate::app::App;
 use crate::i18n::{Locale, gettext};
 use crate::model::Action;
 use crate::theme::{self, Icon};
-use crate::updates::{DownloadState, Manager, Route};
+use crate::updates::{DownloadState, Manager, Origin, Route};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.show_update {
@@ -274,6 +274,7 @@ fn how(route: &Route, locale: Locale) -> Option<Cow<'static, str>> {
                     ));
                 }
                 Manager::Aur | Manager::Pacman => "pacman",
+                Manager::Apt => "apt",
                 Manager::Dnf => "dnf",
                 Manager::Zypper => "zypper",
                 Manager::Homebrew | Manager::HomebrewCask => "Homebrew",
@@ -284,21 +285,17 @@ fn how(route: &Route, locale: Locale) -> Option<Cow<'static, str>> {
             };
             managed(name, command.is_some())
         }
-        Route::Copr { command: Some(_) } => gettext(
+        Route::Repository { from: Origin::Copr } => gettext(
             locale,
             // Translators: COPR is Fedora's community package service. A command to copy follows.
-            "Installed from the Fedora COPR. Update it with this command:",
+            "Installed from the Fedora COPR, which no longer gets new versions. Move to Spotifast's package repository with this command:",
         ),
-        Route::Copr { command: None } => managed("dnf", false),
-        Route::Deb { .. } => gettext(
+        Route::Repository {
+            from: Origin::Download,
+        } => gettext(
             locale,
             // Translators: a command to copy follows.
-            "Installed from a DEB package. Download the new one, then install it with this command:",
-        ),
-        Route::Rpm { .. } => gettext(
-            locale,
-            // Translators: a command to copy follows.
-            "Installed from an RPM package. Install the new one with this command:",
+            "Installed from a downloaded package. Add Spotifast's package repository, which updates it with the rest of your system, with this command:",
         ),
         Route::FlatpakBundle { .. } => gettext(
             locale,
