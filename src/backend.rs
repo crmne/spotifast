@@ -1413,6 +1413,16 @@ impl Backend {
         self.offline = offline;
     }
 
+    /// Observe the app's commands in a test without running the playback worker.
+    #[cfg(test)]
+    pub(crate) fn capture_commands(&mut self) -> mpsc::UnboundedReceiver<Command> {
+        self.shutdown();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        self.commands = commands;
+        self.offline = false;
+        receiver
+    }
+
     pub fn send(&self, command: Command) {
         #[cfg(test)]
         if let Command::StoreLibraryCache(cache) = &command {

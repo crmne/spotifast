@@ -25988,6 +25988,82 @@ mod tests {
         assert_eq!(restored.audio_cache_mb, 777);
     }
 
+    #[test]
+    fn pending_soloist_uses_the_saved_cache_limit_before_replaying_a_song() {
+        use crate::soloist::{Failure, Status, Update};
+        for pending in [
+            Status::Starting,
+            Status::Downloading {
+                received: 1,
+                total: 2,
+            },
+            Status::Pairing {
+                name: "owned".into(),
+                version: "test".into(),
+            },
+            Status::Failed(Failure::Stopped),
+        ] {
+            let (ctx, mut app) = listening_on_soloist("soloist-pending-cache");
+            let ready = app.soloist_status.clone();
+            let mut commands = app.backend.capture_commands();
+            app.configure_soloist(true, None);
+            app.on_soloist(Update::Status(pending.clone()));
+            app.apply(
+                Action::PlayUris {
+                    uris: vec!["spotify:track:held".into()],
+                    index: 0,
+                },
+                &ctx,
+            );
+            app.apply(Action::SetSoloistCacheSize(4096), &ctx);
+            app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
+            app.apply_soloist_prefs_when_due(&ctx);
+            assert_eq!(app.soloist_status, pending);
+
+            let retrying = matches!(pending, Status::Failed(_));
+            if retrying {
+                soloist_is_due(&mut app, &ctx);
+            } else {
+                app.on_soloist(Update::Status(ready.clone()));
+                app.bind_soloist_device();
+                assert!(app.soloist_device_id.is_none());
+                app.apply_soloist_prefs_when_due(&ctx);
+            }
+            assert_eq!(app.soloist_status, Status::Starting);
+            assert!(app.queued_play.is_some());
+            assert!(app.backend.take_remote_play_requests().is_empty());
+            app.on_soloist(Update::Status(ready));
+            app.apply_soloist_prefs_when_due(&ctx);
+            app.bind_soloist_device();
+            app.bind_soloist_device();
+            assert!(app.queued_play.is_none());
+            let plays = app.backend.take_remote_play_requests();
+            assert_eq!(plays.len(), 1);
+            assert_eq!(sent_play(&plays[0]).uris, ["spotify:track:held"]);
+            let mut launches = Vec::new();
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    Command::Soloist {
+                        enabled,
+                        cache_size_mb,
+                        ..
+                    } => {
+                        assert!(enabled);
+                        launches.push(Some(cache_size_mb));
+                    }
+                    Command::StopSoloistForRestart => launches.push(None),
+                    _ => {}
+                }
+            }
+            let expected = if retrying {
+                vec![Some(512), Some(4096)]
+            } else {
+                vec![Some(512), None, Some(4096)]
+            };
+            assert_eq!(launches, expected, "{pending:?}");
+        }
+    }
+
     /// A new Soloist preference restarts it, and the restart must not pull
     /// a phone's playback here; Soloist only takes back what it had.
     #[test]
