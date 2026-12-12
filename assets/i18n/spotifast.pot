@@ -2307,28 +2307,26 @@ msgstr ""
 msgid "Changing the cache size restarts Soloist."
 msgstr ""
 
-#: src/ui/soloist.rs:1020
+#: src/ui/soloist.rs:1022
 msgid "Unlimited"
 msgstr ""
 
-#: src/ui/soloist.rs:1032
+#: src/ui/soloist.rs:1034
 msgid "Custom…"
 msgstr ""
 
 #. Translators: {size} is the applied Soloist cache size in megabytes.
-#: src/ui/soloist.rs:1028
+#: src/ui/soloist.rs:1030
 #, rust-format
 msgid "Custom ({size} MB)…"
 msgstr ""
 
-#: src/ui/soloist.rs:1111
+#: src/ui/soloist.rs:1144
 msgid "Audio cache size (MB)"
 msgstr ""
 
-#: src/ui/soloist.rs:1096
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
+#: src/ui/soloist.rs:1130
+msgid "Enter 100 to 2147483647 MB, or 0 for unlimited space."
 msgstr ""
 
 #. Translators: {received} and {total} are numbers of megabytes.

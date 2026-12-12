@@ -2370,31 +2370,27 @@ msgstr "Spotify에서 이 컴퓨터로 바로 받습니다."
 msgid "Changing the cache size restarts Soloist."
 msgstr "캐시 크기를 변경하면 Soloist가 다시 시작됩니다."
 
-#: src/ui/soloist.rs:1020
+#: src/ui/soloist.rs:1022
 msgid "Unlimited"
 msgstr "무제한"
 
-#: src/ui/soloist.rs:1032
+#: src/ui/soloist.rs:1034
 msgid "Custom…"
 msgstr "직접 입력…"
 
 #. Translators: {size} is the applied Soloist cache size in megabytes.
-#: src/ui/soloist.rs:1028
+#: src/ui/soloist.rs:1030
 #, rust-format
 msgid "Custom ({size} MB)…"
 msgstr "직접 입력({size}MB)…"
 
-#: src/ui/soloist.rs:1111
+#: src/ui/soloist.rs:1144
 msgid "Audio cache size (MB)"
 msgstr "오디오 캐시 크기(MB)"
 
-#: src/ui/soloist.rs:1096
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"100~2147483647 MB 사이의 값을 입력하세요. 0을 입력하면 용량 제한이 해제됩니"
-"다. 제한을 변경하면 실행 중인 Soloist가 다시 시작됩니다."
+#: src/ui/soloist.rs:1130
+msgid "Enter 100 to 2147483647 MB, or 0 for unlimited space."
+msgstr "100~2147483647 MB 사이의 값을 입력하세요. 0을 입력하면 용량 제한이 해제됩니다."
 
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.

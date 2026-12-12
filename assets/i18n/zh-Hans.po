@@ -2324,31 +2324,27 @@ msgstr "直接从 Spotify 下载到这台电脑。"
 msgid "Changing the cache size restarts Soloist."
 msgstr "更改缓存大小会重启 Soloist。"
 
-#: src/ui/soloist.rs:1020
+#: src/ui/soloist.rs:1022
 msgid "Unlimited"
 msgstr "不限"
 
-#: src/ui/soloist.rs:1032
+#: src/ui/soloist.rs:1034
 msgid "Custom…"
 msgstr "自定义…"
 
 #. Translators: {size} is the applied Soloist cache size in megabytes.
-#: src/ui/soloist.rs:1028
+#: src/ui/soloist.rs:1030
 #, rust-format
 msgid "Custom ({size} MB)…"
 msgstr "自定义（{size} MB）…"
 
-#: src/ui/soloist.rs:1111
+#: src/ui/soloist.rs:1144
 msgid "Audio cache size (MB)"
 msgstr "音频缓存大小（MB）"
 
-#: src/ui/soloist.rs:1096
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"请输入 100 至 2147483647 MB 之间的值，或输入 0 表示不限制缓存大小。更改上限"
-"时，如果 Soloist 正在运行，它将重新启动。"
+#: src/ui/soloist.rs:1130
+msgid "Enter 100 to 2147483647 MB, or 0 for unlimited space."
+msgstr "请输入 100 至 2147483647 MB 之间的值，或输入 0 表示不限制缓存大小。"
 
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
