@@ -1512,7 +1512,7 @@ pub struct TrackRow<'a> {
     pub show_album: bool,
     pub added_at: Option<&'a str>,
     /// Who put the song here, on playlists made together.
-    pub added_by: Option<&'a str>,
+    pub added_by: Option<&'a (String, String)>,
     pub show_added_by: bool,
     /// Spotify's play count for the song, on album pages and an artist's
     /// popular songs once the counts arrived.
@@ -1809,7 +1809,7 @@ fn track_row_contents(
             pos2(x, rect.top()),
             pos2(x + cols.added_by - 12.0, rect.bottom()),
         );
-        added_by_cell(ui, &palette, &row, cell);
+        added_by_link_cell(ui, ids.scope.with("added-by"), app, &row, cell);
         x += cols.added_by;
     }
     // Date added.
@@ -2321,20 +2321,31 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     }
 }
 
-/// The cell naming who added the song.
-pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
-    if let Some(adder) = row.added_by {
-        let clipped = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
-        crate::bidi::paint_line(
-            &clipped,
-            cell.left(),
-            cell.right(),
-            cell.center().y,
-            adder,
-            theme::regular(13.0),
-            palette.secondary,
-        );
+/// The cell naming who added the song, as a link to their profile, drawn
+/// into `ui` itself where a left-to-right child over `cell` would put it
+/// (`Line`).
+pub(crate) fn added_by_link_cell(
+    ui: &mut Ui,
+    id: egui::Id,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    cell: Rect,
+) {
+    let Some((user, name)) = row.added_by else {
+        return;
+    };
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(cell.intersect(clip));
+    let spacing = ui.spacing().item_spacing.x;
+    let mut line = Line::new(ui, id, cell, spacing);
+    if line
+        .link(name, theme::regular(13.0), app.palette.secondary)
+        .clicked()
+        && let Some(user) = crate::link::user_id(user)
+    {
+        app.actions.push(Action::Open(Page::User(user)));
     }
+    ui.set_clip_rect(clip);
 }
 
 /// The date-added cell.
@@ -3017,7 +3028,7 @@ pub fn linked_shelf(
     clicked
 }
 
-fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
+pub(super) fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
     crate::autoscroll::show(
         ui,
