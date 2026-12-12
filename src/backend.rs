@@ -751,10 +751,14 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// Stop the current process ahead of its replacement without reporting Soloist as off.
+    StopSoloistForRestart,
     Soloist {
         enabled: bool,
         key: Option<String>,
         prefs: crate::soloist::quality::Prefs,
+        #[cfg(windows)]
+        audio_device: Option<String>,
     },
     SoloistDevice(Option<crate::api::models::Device>),
     SoloistUpdate {
@@ -2306,6 +2310,8 @@ impl Worker {
                     enabled,
                     key,
                     prefs,
+                    #[cfg(windows)]
+                    audio_device,
                 } => {
                     if enabled
                         && key.is_none()
@@ -2351,12 +2357,17 @@ impl Worker {
                                 lease: self.credentials.lease(CredentialSlot::Soloist),
                                 http: self.http.clone(),
                                 notify,
-                                audio_config: self.engine_config.clone(),
+                                audio_config: EngineConfig {
+                                    #[cfg(windows)]
+                                    audio_device,
+                                    ..self.engine_config.clone()
+                                },
                                 output_volume: self.soloist_output_volume.clone(),
                                 prefs,
                             }));
                     }
                 }
+                Command::StopSoloistForRestart => self.stop_soloist().await,
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
                         soloist.client.bind(device);

@@ -384,7 +384,7 @@ main fields are:
 | `normalisation` | `false` | Volume normalisation |
 | `autoplay` | `true` | Keep playing similar music at the end |
 | `gapless` | `true` | Gapless playback |
-| `audio_device` | `null` | The output local playback uses, by the id of a device **Audio output** in the device picker lists: PipeWire's or PulseAudio's node name or an ALSA PCM on Linux, the WASAPI endpoint id on Windows, the CoreAudio UID on macOS. `null` is the system default. A device that is not there plays through the default. A name saved by 0.13.3 or earlier opens the output that still has it and is replaced by its id once music plays there; any other name plays through the default and is kept until another choice. The `audio_backend` older versions saved is ignored and no longer written |
+| `audio_device` | `null` | Output chosen under **Audio output** in the device picker. A named output is stored as a PipeWire or PulseAudio node name or ALSA PCM on Linux, a WASAPI endpoint ID on Windows, or a CoreAudio UID on macOS. Windows Soloist uses the same setting when its build supports `--audio-device`. With `null`, the built-in player follows the system default and Soloist uses the Windows default. Soloist 2.0 and later follows changes to that default during playback. |
 | `audio_cache_mb` | `1024` | On-disk audio cache budget |
 | `local_files_folder` | `null` | Folder, with its subfolders, that a playlist's local files play from |
 | `theme` | `system` | Follow the system appearance by default; explicit `dark` and `light` choices remain available |
@@ -449,6 +449,12 @@ main fields are:
 | `proxy_port` | none | Port of a manual HTTP or SOCKS5 proxy |
 | `proxy_username` | none | Optional proxy login for Web requests; authenticated local playback proxying is not supported |
 
+If the saved output is unplugged, the built-in player uses the system default.
+If version 0.13.3 or earlier saved a device name, the built-in player
+replaces it with the matching ID once music plays there. An unmatched name
+stays saved until you choose another output. The legacy `audio_backend`
+field is ignored and no longer written.
+
 ## Command line
 
 ```
@@ -503,8 +509,12 @@ installed that way. `update-ready` opens it with a download ready to install,
 and `settings-updates` filters Settings down to **Update automatically**. `personal-app` shows the introduction to
 registering Spotifast for a listener on a shared grant, and `slow-banner` the
 banner suggesting it when Spotify slows the shared sign-in down. `audio-key-banner` shows the banner for a song
-whose audio key Spotify refused. `audio-outputs` opens the device picker with sample audio
-outputs to choose from, as Spotifast's own output lists them.
+whose audio key Spotify refused. `audio-outputs` opens the device picker
+with sample Windows outputs. On Windows, `--demo-show soloist-playing,audio-outputs`
+opens the same picker with Soloist playing on **This computer**. Click
+**Audio output** to show the endpoint choices. Use
+`soloist-playing,audio-output-fallback` to show Soloist on the system
+default after a previously unavailable saved output has returned.
 `signed-out` and `connecting` show the sign-in card, with the steps for
 registering Spotifast, before and while the session connects;
 `waiting-for-browser` shows it while the browser is open.

@@ -244,7 +244,7 @@ fn saved_output_name<'a>(saved: &'a str, devices: &'a [DeviceInfo]) -> &'a str {
 /// shown by name and saved by its id in `audio_device` (#963). Choosing one
 /// restarts local playback on it. Listed only when asked, so the popup
 /// opens at once; a saved device lists them once, for its name.
-fn output_picker(app: &mut App, ui: &mut egui::Ui) {
+fn output_picker(app: &mut App, ui: &mut egui::Ui, fallback: bool) {
     let palette = app.palette;
     let locale = app.locale;
     let open_id = ui.make_persistent_id("audio-output-open");
@@ -259,6 +259,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     let listed = app.output_devices.get().map_or(&[][..], Vec::as_slice);
     let current_name = current
         .as_deref()
+        .filter(|_| !fallback)
         .map(|saved| saved_output_name(saved, listed).to_string());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
@@ -313,6 +314,13 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     if !open {
         return;
     }
+    // Even a failed device refresh must allow clearing the saved preference.
+    if fallback
+        && app.output_devices.get().is_none()
+        && super::widgets::picker_item(ui, &palette, Some(Icon::Check), &system_default)
+    {
+        app.actions.push(Action::SetAudioDevice(None));
+    }
     match &app.output_devices {
         crate::model::Loadable::Loaded(devices) => {
             // The saved device's row: by its id, or by the name an older
@@ -347,12 +355,16 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
                     for (choice, name, selected) in choices {
+                        // On fallback the default is playing, while the saved
+                        // output can be retried as soon as it is listed again.
+                        let routed = if fallback { choice.is_none() } else { selected };
+                        let retry = fallback && selected && chosen.is_some();
                         if super::widgets::picker_item(
                             ui,
                             &palette,
-                            Some(if selected { Icon::Check } else { Icon::Speaker }),
+                            Some(if routed { Icon::Check } else { Icon::Speaker }),
                             &name,
-                        ) && !selected
+                        ) && (!selected || retry)
                         {
                             app.actions.push(Action::SetAudioDevice(choice));
                         }
@@ -615,8 +627,15 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                         }
                     },
                 );
-                if app.local_ready && !hide_builtin {
-                    output_picker(app, ui);
+                let can_choose_output = if hide_builtin {
+                    app.soloist_output.is_some()
+                } else {
+                    app.local_ready
+                };
+                if can_choose_output {
+                    let fallback = hide_builtin && app.soloist_output.as_ref()
+                        .is_some_and(|route| route.fell_back(app.settings.audio_device.as_deref()));
+                    output_picker(app, ui, fallback);
                 }
             });
         });
