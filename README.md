@@ -83,15 +83,17 @@ Spotify lyrics without changing players.
 
 ## Install
 
-| Platform | Installation |
-|---|---|
-| **macOS** | `brew install --cask crmne/tap/spotifast`, or [download the Mac app](https://spotifast.rocks/download/#macos). |
-| **Arch Linux** | `yay -S spotifast-bin` |
-| **Windows** | The installer or a portable ZIP, for x64 and ARM, from the [Download page](https://spotifast.rocks/download/#windows). |
-| **Debian, Ubuntu** | The [DEB package](https://spotifast.rocks/download/#debian-and-ubuntu), then `sudo apt install ./spotifast_*.deb` |
-| **Fedora** | The [RPM package](https://spotifast.rocks/download/#fedora), then `sudo dnf install ./spotifast-*.rpm` |
-| **Other Linux** | Find Flatpak, AppImage, Nix, and other options on the [Download page](https://spotifast.rocks/download/#linux). |
-| **From source** | Follow [Build from source](https://spotifast.rocks/getting-started/#build-from-source) for dependencies and commands. |
+On Linux and macOS, run:
+
+```sh
+curl -fsSL https://spotifast.rocks/install | sh
+```
+
+On Linux it adds Plenty's signed package repository and installs Spotifast,
+so it updates with your system; on a Mac it uses Homebrew. On Windows, run
+the installer from the [Download page](https://spotifast.rocks/download/#windows).
+If none of that fits, the Download page has
+[every other way to install](https://spotifast.rocks/download/#if-the-installer-doesnt-work).
 
 ## Start listening
 

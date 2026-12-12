@@ -429,7 +429,7 @@ previous installation. Updates keep your settings and sign-ins. On macOS,
 move Spotifast to Applications before updating it.
 
 Package-managed installations update through their package manager,
-including Homebrew, Flatpak, apt, dnf, pacman, Nix, and Cargo. They still
+including Homebrew, Flatpak, apt, dnf, zypper, pacman, Nix, and Cargo. They still
 show the green update button when a new release is out, once Spotifast has
 checked the release's signature. Its window says how this copy was
 installed and shows the command that updates it, with a **Copy** button;
@@ -439,9 +439,8 @@ Spotifast never runs it for you:
 | --- | --- |
 | AUR | `yay -Syu` (or `paru -Syu`) with the package you installed, such as `spotifast-bin` |
 | Homebrew | `brew upgrade --cask spotifast` |
-| Fedora COPR | `sudo dnf upgrade --refresh spotifast` |
-| The release's RPM package | `sudo dnf install` with the new package's address |
-| The release's DEB package | `sudo apt install` with the new package, after **Download from GitHub** |
+| Spotifast's package repository | `sudo apt update && sudo apt install --only-upgrade spotifast`, `sudo dnf upgrade --refresh spotifast` or `sudo zypper refresh && sudo zypper update spotifast` |
+| A downloaded DEB or RPM package, or the retired Fedora COPR | `curl -fsSL https://spotifast.rocks/install \| sh`, which adds the package repository and updates Spotifast from it |
 | The release's Flatpak | `flatpak install --user` with the new bundle, after **Download from GitHub** |
 | Nix profile | `nix profile upgrade` with its element |
 | Cargo | `cargo install` with the crate, or with its repository address |
