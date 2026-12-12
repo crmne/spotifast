@@ -44,9 +44,13 @@ Esto está hecho así a propósito, para no robarle teclas a lo que ya las usaba
 
 ## Versiones
 
-### v0.3 — build completo sobre el main actual (pendiente de publicar)
+### v0.3 — build completo sobre el main actual
 
-La versión 0.3 es el build completo — **MilkDrop + audio nativo de Soloist** — del código de este fork, rebasado sobre el commit `7a1ea40` de upstream. Se publica como release de **este fork** cuando el workflow de GitHub Actions termine de compilar. El `.exe` y su SHA-256 se anotarán aquí en cuanto exista.
+La versión 0.3 es el build completo — **MilkDrop + audio nativo de Soloist** — del código de este fork, rebasado sobre el commit `7a1ea40` de upstream. Compilado con el workflow de este repo en GitHub Actions el 11 de diciembre de 2026.
+
+- Release: https://github.com/BloxMan3661/spotifast-keyboard/releases/tag/v0.3
+- `spotifast.exe`, 39,3 MB
+- SHA-256: `e7209699edff737ba1aa5c5f7cf136a32e6bc3946c4e208bdd8e9b0e8cb55fc8`
 
 ### v0.2 — Spotifast completo con MilkDrop y controles de teclado
 
