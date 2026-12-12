@@ -17,7 +17,7 @@ use crate::theme::{self, Icon, Palette};
 
 /// Where the typed text and the highlighted row are kept between frames.
 fn state_id() -> egui::Id {
-    egui::Id::new("command-palette")
+    egui::Id::unique("command-palette")
 }
 
 /// What the field and the rows are keyed by.
@@ -273,40 +273,50 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 egui::vec2(ui.available_width(), height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    crate::autoscroll::show(ui, area, egui::Vec2b::new(false, true), |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for (index, row) in rows.iter().enumerate() {
-                            // The same question `rows_height` asked, so the
-                            // drawing and the panel's height cannot disagree.
-                            if starts_group(&rows, index)
-                                && let Some(title) = heading(locale, row.kind)
-                            {
-                                ui.add_space(HEADING_SPACE);
-                                heading_line(ui, &palette, &title, heading_h);
-                                ui.add_space(2.0);
+                    crate::autoscroll::show(
+                        ui,
+                        "command-palette-rows",
+                        area,
+                        egui::Vec2b::new(false, true),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for (index, row) in rows.iter().enumerate() {
+                                // The same question `rows_height` asked, so the
+                                // drawing and the panel's height cannot disagree.
+                                if starts_group(&rows, index)
+                                    && let Some(title) = heading(locale, row.kind)
+                                {
+                                    ui.add_space(HEADING_SPACE);
+                                    heading_line(ui, &palette, &title, heading_h);
+                                    ui.add_space(2.0);
+                                }
+                                let (painted, rect) =
+                                    row_button(ui, &palette, row, index == state.selected);
+                                // Three things must hold before the pointer takes
+                                // the highlight: it moved this frame, egui calls
+                                // the row hovered, and the pointer is inside the
+                                // rectangle this row was just drawn in. The last
+                                // is not redundant: `hovered()` comes from the
+                                // previous frame's rectangles by id, so after a
+                                // filter shortens the list a row's id can be
+                                // hovered while it is drawn somewhere else.
+                                if pointer_chooses(
+                                    pointer_moved,
+                                    painted.hovered(),
+                                    rect,
+                                    pointer_pos,
+                                ) {
+                                    hovered = Some(index);
+                                }
+                                if painted.clicked() {
+                                    clicked = Some(index);
+                                }
+                                if index == state.selected && scroll {
+                                    painted.scroll_to_me(Some(egui::Align::Center));
+                                }
                             }
-                            let (painted, rect) =
-                                row_button(ui, &palette, row, index == state.selected);
-                            // Three things must hold before the pointer takes
-                            // the highlight: it moved this frame, egui calls
-                            // the row hovered, and the pointer is inside the
-                            // rectangle this row was just drawn in. The last
-                            // is not redundant: `hovered()` comes from the
-                            // previous frame's rectangles by id, so after a
-                            // filter shortens the list a row's id can be
-                            // hovered while it is drawn somewhere else.
-                            if pointer_chooses(pointer_moved, painted.hovered(), rect, pointer_pos)
-                            {
-                                hovered = Some(index);
-                            }
-                            if painted.clicked() {
-                                clicked = Some(index);
-                            }
-                            if index == state.selected && scroll {
-                                painted.scroll_to_me(Some(egui::Align::Center));
-                            }
-                        }
-                    })
+                        },
+                    )
                 },
             );
             if let Some(index) = hovered
@@ -497,12 +507,7 @@ fn row_button(
         egui::Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            selected,
-            &row.shown,
-        )
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &row.shown)
     });
     if ui.is_rect_visible(rect) {
         // The keyboard's choice wears the same tint a menu item takes under
@@ -1121,9 +1126,9 @@ mod tests {
             frame(&ctx, &mut app, Vec::new());
         }
         // egui records every area it drew. The ordinary dialog builds its
-        // modal under `egui::Id::new("dialog")`, and the palette under its own
+        // modal under `egui::Id::unique("dialog")`, and the palette under its own
         // id, so exactly one of the two may be among them.
-        let dialog_area = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("dialog"));
+        let dialog_area = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("dialog"));
         let palette_area = egui::LayerId::new(egui::Order::Foreground, state_id());
         let (dialog_drawn, palette_drawn) = ctx.memory(|memory| {
             (
