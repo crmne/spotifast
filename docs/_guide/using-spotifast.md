@@ -157,6 +157,14 @@ order when Shuffle is off. Shuffle chooses a random starting song unless you
 choose a specific row. To resume the current song at its paused position,
 use **Play** in the bottom player bar or press `Space`.
 
+The **Title**, **Album** and **Added by** columns sort in the alphabetical
+order of Spotifast's interface language: in Spanish, `Ñ` comes after `N`, and
+in English it sorts as an accented `N`. Each run of digits sorts by its value,
+so `Track 2` comes before `Track 10`. A separator inside a number ends the run,
+so `Track 1,000` comes before `Track 20`. Capital letters, other punctuation
+and invisible formatting do not affect the order. Click a column again to
+reverse the order.
+
 To hear a song immediately after the current one, right-click it and choose
 **Play next**. A selection of songs is inserted in displayed order, ahead of
 the songs already queued. This works while playing or paused on this computer;
@@ -479,7 +487,8 @@ dates come last.
 
 **Name** keeps your Spotify playlist folders, as Spotify does: playlists sort
 by name inside each folder, and folders sort by name among the playlists
-beside them. A search still lists matching playlists flat.
+beside them. Names follow the interface language's alphabetical order, as the
+**Title** column does. A search still lists matching playlists flat.
 
 **Spotify custom order** follows your playlist order and folders from Spotify.
 Set up playback on this computer to load that order. Your playlists stay

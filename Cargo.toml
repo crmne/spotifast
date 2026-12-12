@@ -230,6 +230,11 @@ urlencoding = "2"
 jiff = "0.2"
 mdns-sd = "0.21"
 unicode-bidi = "0.3"
+# Locale-aware order for song tables and library names, which std lacks: ICU
+# collation with compiled data on all platforms, and the locale tag parser its
+# preferences take.
+icu_collator = "~2.3.0"
+icu_locale_core = "2.3"
 hmac = "0.12"
 pbkdf2 = "0.12"
 aes = "0.8"
