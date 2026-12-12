@@ -240,6 +240,19 @@ pub enum ApiRequest {
         track_uri: String,
         hidden: bool,
     },
+    /// The artists the listener asked not to play, over the playback
+    /// session.
+    BannedArtists {
+        generation: u64,
+    },
+    /// Ban an artist, or let them play again.
+    SetArtistBanned {
+        artist_uri: String,
+        banned: bool,
+        /// Orders this write against the others sent for the same artist,
+        /// so a late failure cannot undo a newer choice.
+        generation: u64,
+    },
     MyPlaylists {
         offset: u32,
         generation: u64,
@@ -449,6 +462,7 @@ impl ApiRequest {
                 | Self::NewReleases { .. }
                 | Self::NewReleaseTracks { .. }
                 | Self::HiddenSongs { .. }
+                | Self::BannedArtists { .. }
                 | Self::MyPlaylists { .. }
                 | Self::PlaylistSample { .. }
                 | Self::Contains { .. }
@@ -511,6 +525,16 @@ pub enum ApiResponse {
         playlist_uri: String,
         track_uri: String,
         hidden: bool,
+        result: ApiResult<()>,
+    },
+    BannedArtists {
+        generation: u64,
+        result: ApiResult<Vec<String>>,
+    },
+    ArtistBannedSet {
+        artist_uri: String,
+        banned: bool,
+        generation: u64,
         result: ApiResult<()>,
     },
     MyPlaylists {
@@ -5329,6 +5353,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::HiddenSongs { .. } | ApiRequest::SetHiddenInPlaylist { .. } => {
             Operation::UserData
         }
+        ApiRequest::BannedArtists { .. } | ApiRequest::SetArtistBanned { .. } => {
+            Operation::UserData
+        }
         ApiRequest::SearchCatalogue { .. } => Operation::CatalogSearch,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { kind, .. } | ApiRequest::SearchMore { kind, .. }
@@ -5789,6 +5816,66 @@ async fn handle(
             Vec::new(),
         );
     }
+    if let ApiRequest::BannedArtists { generation } = request {
+        let result = match playback_session(api, engine) {
+            Ok(session) => {
+                let _permit = background_session.acquire().await.ok();
+                match tokio::time::timeout(
+                    SESSION_READ_TIMEOUT,
+                    session_reads::banned_artists(session),
+                )
+                .await
+                {
+                    Ok(answer) => answer.map_err(|error| ApiError::Network(format!("{error:#}"))),
+                    Err(_) => Err(ApiError::Network(
+                        "the banned artists read took too long".into(),
+                    )),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        return (
+            ApiResponse::BannedArtists { generation, result },
+            Vec::new(),
+        );
+    }
+    if let ApiRequest::SetArtistBanned {
+        artist_uri,
+        banned,
+        generation,
+    } = request
+    {
+        let result = match playback_session(api, engine) {
+            Ok(session) => {
+                match tokio::time::timeout(
+                    SESSION_READ_TIMEOUT,
+                    session_reads::set_artist_banned(
+                        session,
+                        &artist_uri,
+                        banned,
+                        jiff::Timestamp::now().as_second(),
+                    ),
+                )
+                .await
+                {
+                    Ok(answer) => answer.map_err(|error| ApiError::Network(format!("{error:#}"))),
+                    Err(_) => Err(ApiError::Network(
+                        "the artist ban write took too long".into(),
+                    )),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        return (
+            ApiResponse::ArtistBannedSet {
+                artist_uri,
+                banned,
+                generation,
+                result,
+            },
+            Vec::new(),
+        );
+    }
     let operation = operation_for(api, &request);
     // A session whose long-lived connection has dropped still answers over
     // its HTTP client, so the engine's presence is the only liveness test;
@@ -5899,7 +5986,9 @@ async fn handle(
         | ApiRequest::NewReleases { .. }
         | ApiRequest::NewReleaseTracks { .. }
         | ApiRequest::HiddenSongs { .. }
-        | ApiRequest::SetHiddenInPlaylist { .. } => unreachable!("handled before Web API routing"),
+        | ApiRequest::SetHiddenInPlaylist { .. }
+        | ApiRequest::BannedArtists { .. }
+        | ApiRequest::SetArtistBanned { .. } => unreachable!("handled before Web API routing"),
         ApiRequest::MyPlaylists { offset, generation } => ApiResponse::MyPlaylists {
             offset,
             generation,

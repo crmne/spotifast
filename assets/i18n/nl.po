@@ -524,6 +524,26 @@ msgstr "Tonen in deze playlist"
 msgid "Hide in this playlist"
 msgstr "Verbergen in deze playlist"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "Dit nummer verbergen"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "Dit nummer tonen"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "Deze artiest niet afspelen"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "Deze artiest weer afspelen"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "Niet zichtbaar in aanbevelingen"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "Ga naar songradio"

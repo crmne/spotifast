@@ -99,6 +99,12 @@ struct Cli {
     #[cfg(feature = "demo")]
     #[arg(long, value_name = "X,Y", value_parser = parse_demo_point, conflicts_with = "demo_drag")]
     demo_click: Option<egui::Pos2>,
+
+    /// Rest the pointer at `X,Y` in points before `--demo-shot`, without
+    /// pressing, for a shot of a hover.
+    #[cfg(feature = "demo")]
+    #[arg(long, value_name = "X,Y", value_parser = parse_demo_point, conflicts_with_all = ["demo_drag", "demo_click"])]
+    demo_hover: Option<egui::Pos2>,
 }
 
 /// Remote control of the running instance, for Raycast scripts, launchers,
@@ -614,12 +620,21 @@ pub(crate) fn run() -> eframe::Result<()> {
             to,
             frame: 0,
             click: false,
+            hover: false,
         })
         .or(cli.demo_click.map(|at| DemoDrag {
             from: at,
             to: at,
             frame: 0,
             click: true,
+            hover: false,
+        }))
+        .or(cli.demo_hover.map(|at| DemoDrag {
+            from: at,
+            to: at,
+            frame: 0,
+            click: false,
+            hover: true,
         }));
     #[cfg(feature = "demo")]
     let demo_inner = cli.demo_size;
@@ -1234,6 +1249,7 @@ mod native_window_tests {
             to,
             frame: 0,
             click: false,
+            hover: false,
         };
         let frames: Vec<_> = (0..=DemoDrag::rest() + DemoDrag::GLIDE + 5)
             .map(|_| drag.events())
@@ -1265,6 +1281,7 @@ mod native_window_tests {
             to: at,
             frame: 0,
             click: true,
+            hover: false,
         };
         let events: Vec<_> = (0..=DemoDrag::rest() + DemoDrag::GLIDE + 5)
             .flat_map(|_| click.events())
@@ -1281,6 +1298,34 @@ mod native_window_tests {
             events
                 .iter()
                 .all(|event| !matches!(event, egui::Event::PointerMoved(pos) if *pos != at))
+        );
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn demo_hover_moves_the_pointer_and_presses_nothing() {
+        let at = parse_demo_point("30, 40").unwrap();
+        let mut hover = DemoDrag {
+            from: at,
+            to: at,
+            frame: 0,
+            click: false,
+            hover: true,
+        };
+        let events: Vec<_> = (0..=DemoDrag::rest() + DemoDrag::GLIDE + 5)
+            .flat_map(|_| hover.events())
+            .collect();
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, egui::Event::PointerButton { .. })),
+            "a hover presses nothing"
+        );
+        assert_eq!(events[0], egui::Event::PointerMoved(at));
+        assert!(
+            events
+                .iter()
+                .all(|event| matches!(event, egui::Event::PointerMoved(pos) if *pos == at))
         );
     }
 
@@ -1421,7 +1466,8 @@ impl Shell {
 /// A scripted pointer for `--demo-drag`: rest on `from`, press there, glide
 /// to `to` and hold, so the shot shows a drag in progress through the same
 /// code a real pointer runs. For `--demo-click`, `from` and `to` are the
-/// same point and the press is released on the next frame.
+/// same point and the press is released on the next frame. For
+/// `--demo-hover`, the pointer only rests there: nothing is pressed.
 #[cfg(feature = "demo")]
 #[derive(Clone, Copy)]
 struct DemoDrag {
@@ -1429,6 +1475,7 @@ struct DemoDrag {
     to: egui::Pos2,
     frame: u32,
     click: bool,
+    hover: bool,
 }
 
 #[cfg(feature = "demo")]
@@ -1455,7 +1502,7 @@ impl DemoDrag {
             self.from.lerp(self.to, t)
         };
         let mut events = vec![egui::Event::PointerMoved(pos)];
-        if frame == rest || (self.click && frame == rest + 1) {
+        if !self.hover && (frame == rest || (self.click && frame == rest + 1)) {
             events.push(egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,

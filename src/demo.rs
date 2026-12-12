@@ -1216,6 +1216,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     },
                 );
             }
+            "artist-banned" => {
+                // The same figure the artist page would get from the
+                // playback session, so the capture shows the byline the
+                // status pill now follows.
+                app.play_counts.insert(artist(0).uri.clone(), 656_199);
+                app.demo_ban_artist(&artist(0).uri);
+            }
             "spotify-access-missing" | "spotify-access-authorizing" => {
                 app.local_ready = false;
                 app.local_playback = if surface == "spotify-access-missing" {
@@ -2368,6 +2375,47 @@ mod tests {
             app.playing_context_uri(),
             playing_before,
             "opening the countdown does not play"
+        );
+        app.backend.shutdown();
+    }
+
+    /// The banned artist's status pill belongs in the text column, right
+    /// under the monthly listeners (or the description), not under the photo.
+    #[test]
+    fn the_banned_badge_sits_under_the_listeners_not_the_photo() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("artist-banned-badge");
+        let artist_uri = artist(0).uri.clone();
+        app.play_counts.insert(artist_uri.clone(), 656_199);
+        app.demo_ban_artist(&artist_uri);
+        app.open(Page::Artist("art0".into()));
+        let _ = accessible_frame_height(&ctx, &mut app, vec![], 1200.0);
+        let tree = accessible_frame_height(&ctx, &mut app, vec![], 1200.0);
+        let bounds_of = |wanted: &str| {
+            tree.nodes.iter().find_map(|(_, node)| {
+                let text = node.label().or(node.value()).unwrap_or("");
+                text.contains(wanted).then_some(node.bounds()).flatten()
+            })
+        };
+        let badge = bounds_of("Artist hidden from mixes").expect("the badge is drawn");
+        let listeners = bounds_of("monthly listeners").expect("the byline is drawn");
+        let play = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Play") && node.role() == Role::Button)
+            .and_then(|(_, node)| node.bounds())
+            .expect("the play button is drawn");
+        assert!(
+            badge.y0 >= listeners.y1 - 2.0,
+            "the badge sits under the listeners: badge {badge:?}, listeners {listeners:?}"
+        );
+        assert!(
+            badge.y0 - listeners.y1 < 40.0,
+            "and right under them: badge {badge:?}, listeners {listeners:?}"
+        );
+        assert!(
+            badge.x0 > play.x0 + 100.0,
+            "and in the text column, not under the photo: badge {badge:?}, play {play:?}"
         );
         app.backend.shutdown();
     }
@@ -4914,6 +4962,7 @@ mod tests {
                                 picked_songs: &[],
                                 picked_positions: &[],
                                 position: None,
+                                hide_in: None,
                             },
                         );
                     }
@@ -5022,6 +5071,7 @@ mod tests {
                                     picked_songs: &[],
                                     picked_positions: &[],
                                     position: None,
+                                    hide_in: None,
                                 },
                             );
                         });
@@ -5145,6 +5195,7 @@ mod tests {
                                 picked_songs: &[],
                                 picked_positions: &[],
                                 position: None,
+                                hide_in: None,
                             },
                         );
                     }
@@ -6672,6 +6723,7 @@ mod tests {
                         picked_songs: &[],
                         picked_positions: &[],
                         position: None,
+                        hide_in: None,
                     },
                 );
             }
@@ -12619,6 +12671,7 @@ mod tests {
                                 },
                                 items_revision: u64::from(empty),
                                 plays_shown_rows: false,
+                                can_hide: false,
                             },
                         );
                     },

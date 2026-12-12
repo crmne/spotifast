@@ -362,6 +362,72 @@ fn hidden_item(
     }
 }
 
+/// The collection set where Spotify's apps keep the artists the listener
+/// asked not to play ("Don't play this artist"), one item per artist.
+const BANNED_ARTISTS: &str = "artistban";
+
+/// Every artist the listener asked not to play, as artist URIs.
+pub async fn banned_artists(session: &Session) -> anyhow::Result<Vec<String>> {
+    let mut banned = Vec::new();
+    let mut token = String::new();
+    // Spotify pages the set; a page that repeats its token would loop.
+    for _ in 0..20 {
+        let page = session
+            .spclient()
+            .get_collection_page(BANNED_ARTISTS, &token, 500)
+            .await?;
+        banned.extend(banned_uris(&page.items));
+        if page.next_page_token.is_empty() || page.next_page_token == token {
+            return Ok(banned);
+        }
+        token = page.next_page_token;
+    }
+    anyhow::bail!("Spotify kept paging the banned artists")
+}
+
+fn banned_uris(
+    items: &[librespot_protocol::collection2v2::CollectionItem],
+) -> impl Iterator<Item = String> + '_ {
+    items
+        .iter()
+        .filter(|item| !item.is_removed)
+        .filter(|item| !item.uri.is_empty())
+        .map(|item| item.uri.clone())
+}
+
+/// Bans an artist, or lets them play again, as Spotify's apps do: one bare
+/// item of the artist-ban set, written only when the user asks.
+pub async fn set_artist_banned(
+    session: &Session,
+    artist_uri: &str,
+    banned: bool,
+    now: i64,
+) -> anyhow::Result<()> {
+    session
+        .spclient()
+        .write_collection(
+            BANNED_ARTISTS,
+            vec![artist_ban_item(artist_uri, banned, now)],
+        )
+        .await?;
+    Ok(())
+}
+
+fn artist_ban_item(
+    artist_uri: &str,
+    banned: bool,
+    now: i64,
+) -> librespot_protocol::collection2v2::CollectionItem {
+    // Spotify's apps write no item data for an artist ban: the URI is the
+    // whole item, and allowing again marks the same item removed.
+    librespot_protocol::collection2v2::CollectionItem {
+        uri: artist_uri.to_owned(),
+        added_at: if banned { now } else { 0 },
+        is_removed: !banned,
+        ..Default::default()
+    }
+}
+
 fn collection_headers() -> reqwest::header::HeaderMap {
     let mut headers = reqwest::header::HeaderMap::new();
     let value =
@@ -3676,6 +3742,30 @@ mod tests {
                 "spotify:track:t".to_string()
             )]
         );
+    }
+
+    /// An artist ban is one bare item: added with only its URI, allowed
+    /// again by marking the same item removed, and a removed or empty item
+    /// never lists the artist.
+    #[test]
+    fn banning_writes_one_bare_artist_item() {
+        let ban = artist_ban_item("spotify:artist:a", true, 1_792_000_000);
+        assert_eq!(ban.uri, "spotify:artist:a");
+        assert!(!ban.is_removed);
+        assert_eq!(ban.added_at, 1_792_000_000);
+        assert!(ban.context_uri.is_none());
+        assert!(ban.item_data.data.is_none());
+        let allow = artist_ban_item("spotify:artist:a", false, 1);
+        assert_eq!(allow.uri, "spotify:artist:a");
+        assert!(allow.is_removed);
+
+        let removed = librespot_protocol::collection2v2::CollectionItem {
+            is_removed: true,
+            ..ban.clone()
+        };
+        let empty = librespot_protocol::collection2v2::CollectionItem::default();
+        let uris: Vec<_> = banned_uris(&[ban, removed, empty]).collect();
+        assert_eq!(uris, ["spotify:artist:a".to_string()]);
     }
 
     /// The live feed keeps each friend's latest song, newest first, says

@@ -523,6 +523,26 @@ msgstr "Bu çalma listesinde göster"
 msgid "Hide in this playlist"
 msgstr "Bu çalma listesinde gizle"
 
+#: src/ui/widgets.rs:2398
+msgid "Hide this song"
+msgstr "Bu şarkıyı gizle"
+
+#: src/ui/widgets.rs:2398
+msgid "Show this song"
+msgstr "Bu şarkıyı göster"
+
+#: src/ui/widgets.rs:1529
+msgid "Hide from recommendations"
+msgstr "Bu sanatçıyı çalma"
+
+#: src/ui/widgets.rs:1531
+msgid "Show in recommendations"
+msgstr "Bu sanatçıyı yeniden çal"
+
+#: src/ui/artist.rs:571
+msgid "Artist hidden from mixes"
+msgstr "Önerilerde gösterilmiyor"
+
 #: src/ui/widgets.rs:1349
 msgid "Go to song radio"
 msgstr "Şarkı radyosuna git"
