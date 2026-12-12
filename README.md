@@ -56,7 +56,7 @@ La versión 0.3 es el build completo — **MilkDrop + audio nativo de Soloist** 
 
 Build completo con MilkDrop y audio nativo de Soloist, sobre Spotifast 0.18.0 (commit `5cfb030` + parche). Probado en Windows el 11 de diciembre de 2026: los controles de teclado funcionan.
 
-- Release: https://github.com/BloxMan3661/spotifast-teclado/releases/tag/v0.2
+- Release: https://github.com/BloxMan3661/spotifast-keyboard/releases/tag/v0.2
 - `spotifast.exe`, 39,3 MB
 - SHA-256: `4c0266fdbc10aed3a9adf4a25cbc87f519b88fc7c093cdc856d1eaa9b821d39a`
 
@@ -64,11 +64,11 @@ Build completo con MilkDrop y audio nativo de Soloist, sobre Spotifast 0.18.0 (c
 
 Mismo parche, compilado **sin MilkDrop** (`--no-default-features`). Para escuchar música funciona igual; solo falta el visualizador MilkDrop.
 
-- Release: https://github.com/BloxMan3661/spotifast-teclado/releases/tag/v0.1
+- Release: https://github.com/BloxMan3661/spotifast-keyboard/releases/tag/v0.1
 - `spotifast.exe`, 37,4 MB
 - SHA-256: `270f5e94aa7e7b39ef0b53ed8d3190c2415641baaec44f3f9239b78b07517bdf`
 
-Las v0.1 y v0.2 viven en el repo privado [BloxMan3661/spotifast-teclado](https://github.com/BloxMan3661/spotifast-teclado/releases); a partir de la v0.3, los releases se publican en este fork.
+Las v0.1 y v0.2 se migraron a este fork desde el repo privado donde se compilaron; todos los releases viven ahora en este fork.
 
 ## Cómo conseguirlo
 
