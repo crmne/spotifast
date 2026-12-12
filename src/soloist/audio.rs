@@ -133,6 +133,7 @@ struct State {
     /// Why the route failed, for the log and for nothing else.
     fault: Mutex<Option<String>>,
     playing: AtomicBool,
+    sounding: AtomicBool,
     volume: AtomicU8,
     /// How far our queue puts the sound behind Soloist's clock.
     delay_ms: AtomicU32,
@@ -158,6 +159,7 @@ impl State {
             failed: AtomicBool::new(false),
             fault: Mutex::new(None),
             playing: AtomicBool::new(false),
+            sounding: AtomicBool::new(false),
             volume: AtomicU8::new(0),
             delay_ms: AtomicU32::new(0),
             #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
@@ -175,6 +177,27 @@ impl State {
             *fault = Some(reason);
         }
         self.failed.store(true, Ordering::Release);
+    }
+
+    fn note_playback(&self, message: &serde_json::Value) {
+        match message["status"].as_str() {
+            Some("playing" | "buffering") => {
+                self.sounding.store(true, Ordering::Release);
+                self.playing.store(true, Ordering::Release);
+            }
+            Some("idle" | "paused") => {
+                self.sounding.store(false, Ordering::Release);
+                self.playing.store(false, Ordering::Release);
+            }
+            _ => {}
+        }
+        match message["is_active"].as_bool() {
+            Some(false) => self.playing.store(false, Ordering::Release),
+            Some(true) => self
+                .playing
+                .store(self.sounding.load(Ordering::Acquire), Ordering::Release),
+            None => {}
+        }
     }
 }
 
@@ -358,16 +381,7 @@ impl Bridge {
                 .route_volume
                 .report(volume.min(100) as u8, Instant::now());
         }
-        if let Some(status) = message["status"].as_str() {
-            match status {
-                "playing" | "buffering" => self.state.playing.store(true, Ordering::Release),
-                "idle" | "paused" => self.state.playing.store(false, Ordering::Release),
-                _ => {}
-            }
-        }
-        if message["is_active"] == false {
-            self.state.playing.store(false, Ordering::Release);
-        }
+        self.state.note_playback(message);
     }
 }
 
@@ -482,6 +496,27 @@ mod tests {
     /// for it rather than be destroyed or fall back to a speaker.
     /// Only a PipeWire that plays audio carries the route, and only one that
     /// runs without playing any is kept from Soloist (#1217).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn playback_resumes_when_soloist_becomes_active_after_its_status() {
+        let state = State::new();
+        let playing = |state: &State| state.playing.load(Ordering::Acquire);
+        state.note_playback(&serde_json::json!({"type":"auth_state", "is_active": false}));
+        assert!(!playing(&state));
+        state.note_playback(&serde_json::json!({"type":"playback_changed", "status":"buffering"}));
+        assert!(playing(&state));
+        state.note_playback(&serde_json::json!({
+            "type":"playback_state", "status":"buffering", "is_active": false
+        }));
+        assert!(!playing(&state));
+        state.note_playback(&serde_json::json!({"type":"device_changed", "is_active": true}));
+        assert!(playing(&state));
+        state.note_playback(&serde_json::json!({"type":"playback_changed", "status":"paused"}));
+        assert!(!playing(&state));
+        state.note_playback(&serde_json::json!({"type":"device_changed", "is_active": true}));
+        assert!(!playing(&state));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn soloist_is_routed_through_pipewire_only_when_it_plays_audio() {
