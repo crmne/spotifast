@@ -1,5 +1,7 @@
 # Spotifast con controles de teclado
 
+**Aviso: este fork fue hecho 100% con IA.**
+
 Fork de [Spotifast](https://github.com/crmne/spotifast) (por [crmne](https://github.com/crmne)) con controles de teclado para el reproductor, probados en Windows.
 
 Spotifast es un cliente de Spotify nativo y rápido, escrito en Rust. Este fork no cambia nada de eso: solo añade atajos de teclado para moverte por la canción y controlar el volumen sin tocar el ratón.
