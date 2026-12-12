@@ -15,6 +15,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         cover_art(app, ctx, url, shown.as_deref(), title);
         return;
     }
+    if let Dialog::QuickSearch = dialog {
+        super::quick_search::show(app, ctx);
+        return;
+    }
     let palette = app.palette;
     let locale = app.locale;
     // fastframe-ui's dialog: the look's surface, scrim, Escape and
@@ -42,8 +46,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let response = builder.show(ctx, &mut open, |ui| {
             ui.set_width(420.0);
             match dialog {
-                // Drawn by cover_art above.
-                Dialog::CoverArt { .. } => {}
+                // Drawn by cover_art and quick_search above.
+                Dialog::CoverArt { .. } | Dialog::QuickSearch => {}
                 Dialog::PersonalAppIntro => {
                     theme::text(ui, gettext(locale, "Register Spotifast with Spotify"), theme::bold(20.0), palette.text);
                     ui.add_space(12.0);
