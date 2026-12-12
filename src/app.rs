@@ -2142,6 +2142,17 @@ impl App {
             .unwrap_or(self.settings.soloist_cache_size_mb)
     }
 
+    pub(crate) fn can_apply_soloist_cache_size(&self, mb: i32) -> bool {
+        // Migration holds settings writes. An update already installing has
+        // handed its restart arguments (including any override) to the helper.
+        crate::soloist::valid_cache_size_mb(mb)
+            && (!self.settings.proxy_password_legacy || mb == self.settings.soloist_cache_size_mb)
+            && !matches!(
+                self.update_download,
+                crate::updates::DownloadState::Installing
+            )
+    }
+
     fn update_install_arguments(&self) -> Vec<String> {
         let mut arguments = self.update_restart_arguments.clone();
         arguments.extend(
@@ -14465,7 +14476,7 @@ impl App {
                 }
             }
             Action::SetSoloistCacheSize(mb) => {
-                if crate::soloist::valid_cache_size_mb(mb) {
+                if self.can_apply_soloist_cache_size(mb) {
                     if self.settings.soloist_enabled && self.soloist_cache_size_mb() != mb {
                         self.soloist_prefs_changed = Some(Instant::now());
                     }
@@ -25967,7 +25978,6 @@ mod tests {
         app.settings.soloist_enabled = true;
         app.soloist_cache_size_override = Some(512);
         app.update_restart_arguments = vec!["--demo".into()];
-        app.save_settings();
         assert!(app.flush_files());
         assert_eq!(Settings::load(&file).soloist_cache_size_mb, 2048);
         assert_eq!(app.soloist_cache_size_mb(), 512);
@@ -25986,6 +25996,72 @@ mod tests {
         let restored = Settings::load(&file);
         assert_eq!(restored.soloist_cache_size_mb, 512);
         assert_eq!(restored.audio_cache_mb, 777);
+    }
+
+    #[test]
+    fn first_soloist_command_after_shutdown_uses_the_applied_cache_size() {
+        let mut app = test_app("soloist-cache-size-relaunch");
+        let dirs = app.dirs.clone();
+        let ctx = egui::Context::default();
+        app.settings.soloist_enabled = true;
+        for mb in [2048, 0] {
+            app.apply(Action::SetSoloistCacheSize(mb), &ctx);
+            app.shutdown();
+            drop(app);
+
+            app = App::new(
+                &Waker::default(),
+                dirs.clone(),
+                Settings::load(&dirs.settings_file()),
+                AppOptions {
+                    restore_sign_in: false,
+                    media_controls: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            let mut commands = app.backend.capture_commands();
+            app.handle_auth(AuthStatus::Connected {
+                username: "listener".into(),
+            });
+            let first =
+                std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+                    Command::Soloist {
+                        enabled,
+                        cache_size_mb,
+                        ..
+                    } => Some((enabled, cache_size_mb)),
+                    _ => None,
+                });
+            assert_eq!(first, Some((true, mb)));
+        }
+    }
+
+    #[test]
+    fn soloist_cache_size_apply_respects_migration_and_update_handoff() {
+        let mut app = test_app("soloist-cache-size-blocked");
+        let ctx = egui::Context::default();
+        app.settings.soloist_enabled = true;
+        app.soloist_cache_size_override = Some(0);
+        app.settings.proxy_password_legacy = true;
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert_eq!(app.settings.soloist_cache_size_mb, 512);
+        assert_eq!(app.soloist_cache_size_override, Some(0));
+        assert!(app.soloist_prefs_changed.is_none());
+
+        app.handle_proxy_password_stored();
+        assert_eq!(app.update_install_arguments(), ["--soloist-cache-size=0"]);
+        app.update_download = crate::updates::DownloadState::Installing;
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert_eq!(app.settings.soloist_cache_size_mb, 512);
+        assert_eq!(app.soloist_cache_size_override, Some(0));
+        assert!(app.soloist_prefs_changed.is_none());
+
+        app.handle_backend_events(vec![Event::UpdateInstalling(Err("test".into()))]);
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert_eq!(app.settings.soloist_cache_size_mb, 2048);
+        assert!(app.soloist_prefs_changed.is_some());
+        assert!(app.update_install_arguments().is_empty());
     }
 
     #[test]

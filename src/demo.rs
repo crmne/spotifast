@@ -9701,7 +9701,39 @@ mod tests {
                 })
             );
         }
-        let valid = accessible_frame(&ctx, &mut app, replace("2147483647"));
+        app.settings.proxy_password_legacy = true;
+        let blocked = accessible_frame(&ctx, &mut app, replace("2147483647"));
+        let apply = accessible_node(&blocked, "Apply settings", Role::Button);
+        assert!(
+            blocked
+                .nodes
+                .iter()
+                .any(|(id, node)| *id == apply && node.is_disabled())
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+
+        app.settings.proxy_password_legacy = false;
+        app.update_download = crate::updates::DownloadState::Installing;
+        let blocked = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(
+            blocked
+                .nodes
+                .iter()
+                .any(|(id, node)| *id == apply && node.is_disabled())
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(apply, AccessibleAction::Click, None)],
+        );
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+        app.update_download = crate::updates::DownloadState::Idle;
+        let valid = accessible_frame(&ctx, &mut app, vec![]);
         let apply = accessible_node(&valid, "Apply settings", Role::Button);
         assert_eq!(app.soloist_cache_size_mb(), 512);
         accessible_frame(
