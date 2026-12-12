@@ -1285,7 +1285,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         version: "1.4.0.34".into(),
                     },
                     "soloist-ready" | "soloist-playing" | "soloist-verifying" => {
-                        app.soloist_output_selectable = cfg!(windows);
+                        app.soloist_output =
+                            cfg!(windows).then(crate::soloist::OutputSelection::default);
                         app.soloist_device_id =
                             (surface != "soloist-verifying").then(|| "demo-soloist".into());
                         if surface == "soloist-playing" {
@@ -9865,7 +9866,7 @@ mod tests {
             cfg!(windows)
         );
         // The same ready player from a build whose help omits --audio-device.
-        app.soloist_output_selectable = false;
+        app.soloist_output = None;
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "This computer", Role::Button);
         assert!(
@@ -13548,6 +13549,44 @@ mod tests {
                 app.soloist_status,
                 crate::soloist::Status::Starting
             ));
+            app.backend.shutdown();
+        }
+    }
+
+    #[cfg(all(windows, feature = "demo"))]
+    #[test]
+    fn windows_soloist_output_fallback_can_retry_or_clear_the_saved_endpoint() {
+        let endpoint = demo_outputs()[1].clone();
+        let id = endpoint.id.as_str();
+        for retry in [true, false] {
+            let (ctx, mut app) = accessible_app("soloist-output-fallback");
+            apply_flags(&mut app, None, Some("soloist-playing,audio-outputs"));
+            app.local_ready = false;
+            accessible_frame(&ctx, &mut app, vec![]);
+            click_device_picker_row(&ctx, &mut app, "Audio output");
+            click_device_picker_row(&ctx, &mut app, &endpoint.name);
+            let settings: Settings = serde_json::from_str(&app.settings.encode().unwrap()).unwrap();
+            assert_eq!(settings.audio_device.as_deref(), Some(id));
+            // The endpoint was unplugged when Soloist restarted with those settings.
+            app.soloist_prefs_changed = None;
+            app.soloist_output = Some(crate::soloist::OutputSelection {
+                requested: settings.audio_device,
+                endpoint: None,
+            });
+            app.output_devices = Loadable::Loaded(vec![]);
+            // The absent saved row remains visible, but cannot retry it yet.
+            click_device_picker_row(&ctx, &mut app, id);
+            assert!(app.soloist_prefs_changed.is_none());
+            assert_eq!(app.settings.audio_device.as_deref(), Some(id));
+            if retry {
+                app.output_devices = Loadable::Loaded(vec![endpoint.clone()]);
+                click_device_picker_row(&ctx, &mut app, &endpoint.name);
+            } else {
+                app.output_devices = Loadable::Failed("test enumeration failure".into());
+                click_device_picker_row(&ctx, &mut app, "System default");
+            }
+            assert!(app.soloist_prefs_changed.is_some());
+            assert_eq!(app.settings.audio_device.as_deref(), retry.then_some(id));
             app.backend.shutdown();
         }
     }

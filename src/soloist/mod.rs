@@ -152,13 +152,37 @@ impl Status {
         }
     }
 }
+
+/// The preference sampled for this launch and the explicit endpoint passed to
+/// Soloist. A missing endpoint means it started with its own default routing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputSelection {
+    pub requested: Option<String>,
+    pub endpoint: Option<fastframe_audio::DeviceId>,
+}
+
+impl OutputSelection {
+    #[cfg(windows)]
+    pub fn matches_preference(&self, saved: Option<&str>) -> bool {
+        self.requested.as_deref() == saved
+            // The built-in player may have migrated a legacy name to its ID.
+            || self.endpoint.as_ref().is_some_and(|id| Some(id.as_str()) == saved)
+    }
+
+    pub fn fell_back(&self, saved: Option<&str>) -> bool {
+        self.endpoint.is_none()
+            && saved.is_some_and(|s| !s.trim().is_empty())
+            && self.requested.as_deref() == saved
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Update {
     Status(Status),
     Audio(bool),
-    /// The running Windows build advertises WASAPI endpoint selection.
+    /// Launch route for a Windows build supporting endpoint selection.
     #[cfg(windows)]
-    AudioDeviceSelection(bool),
+    AudioDeviceSelection(Option<OutputSelection>),
     OutputVolume,
     Changed {
         queue: bool,
@@ -944,7 +968,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     exit_guard::watch(None);
     drop(bridge);
     #[cfg(windows)]
-    notify(Update::AudioDeviceSelection(false));
+    notify(Update::AudioDeviceSelection(None));
     notify(Update::Audio(false));
     notify(Update::Stream(None));
     result

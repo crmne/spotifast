@@ -1,5 +1,6 @@
 //! Output selection for Windows Soloist builds that accept a WASAPI endpoint ID.
-use fastframe_audio::DeviceInfo;
+use super::OutputSelection;
+use fastframe_audio::{DeviceInfo, OpenError};
 
 const FLAG: &str = "--audio-device";
 
@@ -17,20 +18,40 @@ async fn apply_endpoint(
     command: &mut tokio::process::Command,
     supported: bool,
     saved: Option<String>,
-    list: impl FnOnce() -> Option<Vec<DeviceInfo>> + Send + 'static,
-) {
+    list: impl FnOnce() -> Result<Vec<DeviceInfo>, OpenError> + Send + 'static,
+) -> Option<OutputSelection> {
     use crate::sink::Saved;
-    let Some(saved) = saved.filter(|s| supported && !s.trim().is_empty()) else {
-        return;
-    };
-    let id = tokio::task::spawn_blocking(move || match Saved::among(Some(&saved), &list()?) {
-        Saved::Id(id) | Saved::Named { id, .. } => Some(id),
-        Saved::Default => None,
-    })
-    .await;
-    if let Ok(Some(id)) = id {
-        command.args([FLAG, id.as_str()]);
+    if !supported {
+        return None;
     }
+    let mut selection = OutputSelection {
+        requested: saved,
+        endpoint: None,
+    };
+    if let Some(saved) = selection
+        .requested
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        match tokio::task::spawn_blocking(list).await {
+            Ok(Ok(devices)) => match Saved::among(Some(saved), &devices) {
+                Saved::Id(id) | Saved::Named { id, .. } => {
+                    command.args([FLAG, id.as_str()]);
+                    selection.endpoint = Some(id);
+                }
+                Saved::Default => {
+                    log::info!("Saved Soloist output unavailable; using the Windows default")
+                }
+            },
+            Ok(Err(_)) => {
+                log::warn!("Could not enumerate Soloist outputs; using the Windows default")
+            }
+            Err(_) => {
+                log::warn!("Soloist output enumeration worker failed; using the Windows default")
+            }
+        }
+    }
+    Some(selection)
 }
 
 #[cfg(windows)]
@@ -54,14 +75,10 @@ async fn supports_endpoint(exe: &std::path::Path) -> bool {
 pub(super) async fn configure(
     command: &mut tokio::process::Command,
     saved: Option<String>,
-) -> bool {
+) -> Option<OutputSelection> {
     let exe = std::path::Path::new(command.as_std().get_program());
     let supported = supports_endpoint(exe).await;
-    apply_endpoint(command, supported, saved, || {
-        fastframe_audio::output_devices().ok()
-    })
-    .await;
-    supported
+    apply_endpoint(command, supported, saved, fastframe_audio::output_devices).await
 }
 
 #[cfg(test)]
@@ -83,7 +100,7 @@ mod tests {
     #[tokio::test]
     async fn a_saved_id_or_old_name_passes_the_present_endpoint_id() {
         let list = || {
-            Some(vec![DeviceInfo {
+            Ok(vec![DeviceInfo {
                 id: DeviceId::new("wasapi-id"),
                 name: "Headset".into(),
                 is_default: true,
@@ -91,24 +108,52 @@ mod tests {
         };
         for saved in ["wasapi-id", "Headset"] {
             let mut command = Command::new("soloist");
-            apply_endpoint(&mut command, true, Some(saved.into()), list).await;
+            let route = apply_endpoint(&mut command, true, Some(saved.into()), list)
+                .await
+                .unwrap();
+            assert_eq!(route.requested.as_deref(), Some(saved));
+            assert_eq!(route.endpoint.unwrap().as_str(), "wasapi-id");
             let args: Vec<_> = command.as_std().get_args().collect();
             assert_eq!(args, ["--audio-device", "wasapi-id"]);
         }
-        let mut command = Command::new("soloist");
-        apply_endpoint(&mut command, true, Some("unplugged".into()), list).await;
-        apply_endpoint(&mut command, true, Some("Headset".into()), || None).await;
-        assert_eq!(command.as_std().get_args().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn missing_output_or_enumeration_failure_reports_fallback() {
+        for list in [
+            || Ok(Vec::new()),
+            || Err(OpenError::NoDevice),
+            || panic!("test worker failure"),
+        ] {
+            let mut command = Command::new("soloist");
+            let route = apply_endpoint(&mut command, true, Some("saved-id".into()), list)
+                .await
+                .unwrap();
+            assert!(route.fell_back(Some("saved-id")));
+            assert!(!route.fell_back(Some("newer-choice")));
+            assert_eq!(command.as_std().get_args().count(), 0);
+        }
     }
 
     #[tokio::test]
     async fn unsupported_and_default_choices_skip_enumeration() {
         for (supported, saved) in [(false, Some("Headset")), (true, None), (true, Some(" "))] {
             let mut command = Command::new("soloist");
-            apply_endpoint(&mut command, supported, saved.map(str::to_owned), || {
-                panic!("unexpected enumeration")
-            })
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let worker_calls = calls.clone();
+            let route = apply_endpoint(
+                &mut command,
+                supported,
+                saved.map(str::to_owned),
+                move || {
+                    worker_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    Ok(Vec::new())
+                },
+            )
             .await;
+            assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+            assert_eq!(route.is_some(), supported);
+            assert!(!route.is_some_and(|route| route.fell_back(saved)));
             assert_eq!(command.as_std().get_args().count(), 0);
         }
     }

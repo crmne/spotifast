@@ -559,8 +559,7 @@ pub struct App {
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
-    /// The running Soloist build accepts an audio output at launch.
-    pub soloist_output_selectable: bool,
+    pub soloist_output: Option<crate::soloist::OutputSelection>,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
@@ -1392,7 +1391,7 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
-            soloist_output_selectable: false,
+            soloist_output: None,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
             soloist_onboarding,
@@ -2131,11 +2130,17 @@ impl App {
             .find(|stream| stream.uri == uri || stream.uri.is_empty())
     }
 
-    fn soloist_prefs(&self) -> crate::soloist::quality::Prefs {
-        crate::soloist::quality::Prefs {
-            quality: self.settings.soloist_quality,
-            normalize: self.settings.soloist_normalize,
-        }
+    fn configure_soloist(&self, enabled: bool, key: Option<String>) {
+        self.backend.send(Command::Soloist {
+            enabled,
+            key,
+            #[cfg(windows)]
+            audio_device: self.settings.audio_device.clone(),
+            prefs: crate::soloist::quality::Prefs {
+                quality: self.settings.soloist_quality,
+                normalize: self.settings.soloist_normalize,
+            },
+        });
     }
 
     /// Only the Mac rerenderer owns a fader after capture. Windows observes
@@ -3464,7 +3469,7 @@ impl App {
                 if matches!(status, Status::Ready { .. } | Status::Pairing { .. }) {
                     self.soloist_key.clear();
                 } else {
-                    self.soloist_output_selectable = false;
+                    self.soloist_output = None;
                 }
                 if std::mem::discriminant(&status) != std::mem::discriminant(&self.soloist_status) {
                     self.soloist_status_at = Instant::now();
@@ -3494,7 +3499,15 @@ impl App {
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
             #[cfg(windows)]
-            Update::AudioDeviceSelection(supported) => self.soloist_output_selectable = supported,
+            Update::AudioDeviceSelection(output) => {
+                // The built-in picker can accept a newer choice while Soloist
+                // starts. Its launch result carries the preference it sampled.
+                self.soloist_output = output.filter(|_| self.settings.soloist_enabled);
+                if self.soloist_output.as_ref().is_some_and(|route|
+                    !route.matches_preference(self.settings.audio_device.as_deref())) {
+                    self.soloist_prefs_changed.get_or_insert_with(Instant::now);
+                }
+            }
             Update::OutputVolume => self.session_dirty = true,
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
@@ -3600,11 +3613,7 @@ impl App {
         self.soloist_retries += 1;
         self.soloist_status = crate::soloist::Status::Starting;
         self.soloist_status_at = now;
-        self.backend.send(Command::Soloist {
-            enabled: true,
-            key: None,
-            prefs: self.soloist_prefs(),
-        });
+        self.configure_soloist(true, None);
     }
 
     fn bind_soloist_device(&mut self) {
@@ -3673,11 +3682,7 @@ impl App {
                 self.sign_in_url = None;
                 if self.settings.soloist_enabled {
                     self.soloist_status_at = Instant::now();
-                    self.backend.send(Command::Soloist {
-                        enabled: true,
-                        key: None,
-                        prefs: self.soloist_prefs(),
-                    });
+                    self.configure_soloist(true, None);
                 }
                 self.reset_data();
                 // `Me` follows and reads the cache, even for the same
@@ -3692,6 +3697,7 @@ impl App {
                 self.soloist_key.clear();
                 self.soloist_device_id = None;
                 self.soloist_status = crate::soloist::Status::Off;
+                self.soloist_output = None;
                 self.soloist_audio = false;
                 self.soloist_update = None;
                 self.soloist_select = false;
@@ -14415,16 +14421,23 @@ impl App {
                 }
             }
             Action::SetAudioDevice(device) => {
-                if self.settings.audio_device != device {
+                let changed = self.settings.audio_device != device;
+                let retry = self
+                    .soloist_output
+                    .as_ref()
+                    .is_some_and(|route| route.fell_back(device.as_deref()));
+                if changed {
                     self.settings.audio_device = device;
                     self.mark_settings_dirty();
                     // The output is chosen when local playback starts, so
                     // it restarts on the new one, keeping its place.
                     self.apply(Action::RestartEngine, ctx);
-                    if self.settings.soloist_enabled && self.soloist_output_selectable {
-                        // Soloist reads its endpoint at launch, like its quality preferences.
-                        self.soloist_prefs_changed = Some(Instant::now());
-                    }
+                }
+                if (changed || retry)
+                    && self.settings.soloist_enabled
+                    && self.soloist_output.is_some()
+                {
+                    self.soloist_prefs_changed = Some(Instant::now());
                 }
             }
             Action::StartSoloistSetup => {
@@ -14470,6 +14483,7 @@ impl App {
                 self.clear_play_pending();
                 self.supersede_play_search();
                 self.settings.soloist_enabled = enabled;
+                self.soloist_output = None;
                 self.soloist_audio = false;
                 // The old process's formats must not outlive it.
                 self.soloist_streams.clear();
@@ -14490,21 +14504,13 @@ impl App {
                 } else {
                     crate::soloist::Status::Off
                 };
-                self.backend.send(Command::Soloist {
-                    enabled,
-                    key: (!key.trim().is_empty()).then_some(key),
-                    prefs: self.soloist_prefs(),
-                });
+                self.configure_soloist(enabled, (!key.trim().is_empty()).then_some(key));
             }
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
                 // still runs, and starting it again would change nothing.
                 self.soloist_streams.clear();
-                self.backend.send(Command::Soloist {
-                    enabled: false,
-                    key: None,
-                    prefs: self.soloist_prefs(),
-                });
+                self.configure_soloist(false, None);
                 self.apply(Action::SetSoloist(true), ctx);
             }
             Action::RestartEngine => {
@@ -25811,6 +25817,48 @@ mod tests {
             assert_eq!(app.selected_device.is_some(), id == "speaker");
             assert_eq!(app.remote_poll_seq, seq + u64::from(id == "soloist"));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_soloist_output_changed_during_restart_uses_the_latest_choice() {
+        use crate::soloist::{OutputSelection, Status, Update};
+        use fastframe_audio::DeviceId;
+        let (ctx, mut app) = listening_on_soloist("soloist-output-race");
+        app.local_ready = true;
+        app.settings.audio_device = Some("A".into());
+        app.on_soloist(Update::Status(Status::Starting));
+        // The new child already sampled A. The ordinary built-in picker is
+        // still available until the managed device is bound again.
+        app.apply(Action::SetAudioDevice(Some("B".into())), &ctx);
+        assert!(app.soloist_prefs_changed.is_none());
+        let launched = |id: &str| {
+            Update::AudioDeviceSelection(Some(OutputSelection {
+                requested: Some(id.into()),
+                endpoint: Some(DeviceId::new(id)),
+            }))
+        };
+        app.on_soloist(launched("A"));
+        assert_eq!(app.settings.audio_device.as_deref(), Some("B"));
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.bind_soloist_device();
+        let pending = app
+            .soloist_prefs_changed
+            .as_mut()
+            .expect("B needs a restart");
+        *pending -= SOLOIST_PREFS_SETTLE;
+        app.apply_soloist_prefs_when_due(&ctx);
+        assert_eq!(app.soloist_status, Status::Starting);
+        app.on_soloist(launched("B"));
+        assert!(
+            app.soloist_prefs_changed.is_none(),
+            "the matching launch is final"
+        );
+        app.backend.shutdown();
     }
 
     /// A new Soloist preference restarts it, and the restart must not pull
