@@ -9672,16 +9672,105 @@ mod tests {
         app.backend.shutdown();
     }
 
-    #[test]
-    fn soloist_cache_size_applies_only_after_a_valid_edit() {
-        use egui::accesskit::{Action as AccessibleAction, Role};
-        let (ctx, mut app) = accessible_app("soloist-cache-size");
+    fn soloist_cache_settings(name: &str) -> (egui::Context, App) {
+        let (ctx, mut app) = accessible_app(name);
         app.settings.soloist_enabled = true;
         app.soloist_settled = true;
         app.open(Page::Settings);
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::unique("settings-filter"), "cache size".to_owned());
         });
+        (ctx, app)
+    }
+
+    #[test]
+    fn soloist_cache_disclosure_honors_expand_collapse_keyboard_and_pointer() {
+        use egui::accesskit::{Action, Role, TreeUpdate};
+        const HINT: &str = "Enter 100 to 2147483647 MB, or 0 for unlimited space.";
+        let (ctx, mut app) = soloist_cache_settings("soloist-cache-disclosure");
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let custom = accessible_node(&tree, "Custom…", Role::Button);
+        let assert_editor = |tree: &TreeUpdate, open| {
+            let (_, button) = tree.nodes.iter().find(|(id, _)| *id == custom).unwrap();
+            assert_eq!(button.is_expanded(), Some(open));
+            assert!(button.supports_action(if open {
+                Action::Collapse
+            } else {
+                Action::Expand
+            }));
+            let field = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some("Audio cache size (MB)"));
+            let hint = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.value() == Some(HINT) || n.label() == Some(HINT));
+            assert_eq!(field.is_some(), open);
+            assert_eq!(hint.is_some(), open);
+            if let (Some((_, field)), Some((_, hint))) = (field, hint) {
+                assert_eq!(field.description(), Some(HINT));
+                assert!(hint.bounds().unwrap().y0 >= field.bounds().unwrap().y1);
+            }
+        };
+        assert_editor(&tree, false);
+        let request = |action| vec![accessible_action(custom, action, None)];
+        assert_editor(
+            &accessible_frame(&ctx, &mut app, request(Action::Expand)),
+            true,
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![
+                keyboard(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Text("99".into()),
+            ],
+        );
+        let expanded = accessible_frame(&ctx, &mut app, request(Action::Expand));
+        assert_editor(&expanded, true);
+        assert!(expanded.nodes.iter().any(|(_, n)| {
+            n.label() == Some("Audio cache size (MB)") && n.value() == Some("99")
+        }));
+        for _ in 0..2 {
+            let collapsed = accessible_frame(&ctx, &mut app, request(Action::Collapse));
+            assert_editor(&collapsed, false);
+            assert_eq!(collapsed.focus, custom);
+        }
+        let opened = accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        assert_editor(&opened, true);
+        let bounds = opened
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == custom)
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        let center = egui::pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        assert_editor(
+            &accessible_frame(
+                &ctx,
+                &mut app,
+                pointer_click(center, egui::PointerButton::Primary),
+            ),
+            false,
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn soloist_cache_size_applies_only_after_a_valid_edit() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = soloist_cache_settings("soloist-cache-size");
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         assert!(!tree.nodes.iter().any(|(_, node)| {
@@ -9712,6 +9801,18 @@ mod tests {
                     node.label() == Some("Apply settings") && node.is_disabled()
                 })
             );
+            let rejected = accessible_frame(
+                &ctx,
+                &mut app,
+                vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+            );
+            assert_eq!(rejected.focus, field);
+            assert!(
+                rejected
+                    .nodes
+                    .iter()
+                    .any(|(id, n)| *id == field && n.value() == Some(value))
+            );
         }
         app.settings.proxy_password_legacy = true;
         let blocked = accessible_frame(&ctx, &mut app, replace("2147483647"));
@@ -9722,11 +9823,12 @@ mod tests {
                 .iter()
                 .any(|(id, node)| *id == apply && node.is_disabled())
         );
-        accessible_frame(
+        let rejected = accessible_frame(
             &ctx,
             &mut app,
             vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
         );
+        assert_eq!(rejected.focus, field);
         assert_eq!(app.soloist_cache_size_mb(), 512);
 
         app.settings.proxy_password_legacy = false;
@@ -9774,21 +9876,83 @@ mod tests {
             vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
         );
         assert_eq!(app.settings.soloist_cache_size_mb, 100);
+        let closed = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(
+            closed.focus,
+            accessible_node(&closed, "Custom (100 MB)…", Role::Button)
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Tab, egui::Modifiers::NONE)],
+        );
+        let tabbed = accessible_frame(&ctx, &mut app, vec![]);
+        assert_ne!(tabbed.focus, closed.focus);
+        assert!(
+            tabbed
+                .nodes
+                .iter()
+                .any(|(id, node)| *id == tabbed.focus
+                    && node.supports_action(AccessibleAction::Focus))
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn soloist_cache_size_can_adopt_a_custom_launch_override_with_enter() {
+        use egui::accesskit::{Action, Role};
+        let (ctx, mut app) = soloist_cache_settings("soloist-custom-cache-override");
+        for saved in [512, 777] {
+            app.settings.soloist_cache_size_mb = saved;
+            app.soloist_cache_size_override = Some(777);
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let custom = accessible_node(&tree, "Custom (777 MB)…", Role::Button);
+            let editor = accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(custom, Action::Expand, None)],
+            );
+            let field = accessible_node(&editor, "Audio cache size (MB)", Role::TextInput);
+            assert_eq!(editor.focus, field);
+            assert!(
+                editor
+                    .nodes
+                    .iter()
+                    .any(|(id, n)| *id == field && n.value() == Some("777"))
+            );
+            assert!(
+                editor
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some("Apply settings") && !n.is_disabled())
+            );
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+            );
+            let closed = accessible_frame(&ctx, &mut app, vec![]);
+            assert_eq!(app.settings.soloist_cache_size_mb, 777);
+            assert_eq!(app.soloist_cache_size_override, None);
+            assert!(app.soloist_prefs_changed.is_none());
+            assert_eq!(closed.focus, custom);
+            assert!(
+                !closed
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some("Apply settings"))
+            );
+        }
         app.backend.shutdown();
     }
 
     #[test]
     fn soloist_cache_presets_save_on_click_and_respect_a_launch_override() {
         use egui::accesskit::{Action as AccessibleAction, Role};
-        let (ctx, mut app) = accessible_app("soloist-cache-presets");
-        app.settings.soloist_enabled = true;
-        app.soloist_settled = true;
+        let (ctx, mut app) = soloist_cache_settings("soloist-cache-presets");
         app.settings.soloist_cache_size_mb = 777;
         app.soloist_cache_size_override = Some(1024);
-        app.open(Page::Settings);
-        ctx.data_mut(|data| {
-            data.insert_temp(egui::Id::unique("settings-filter"), "cache size".to_owned());
-        });
         accessible_frame(&ctx, &mut app, vec![]);
         for (label, expected) in [
             ("1 GB", 1024),
@@ -9809,17 +9973,46 @@ mod tests {
             assert_eq!(app.soloist_cache_size_override, None);
             assert_eq!(app.soloist_prefs_changed.is_some(), previous != expected);
         }
-        app.soloist_cache_size_override = Some(512);
-        app.soloist_prefs_changed = None;
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let preset = accessible_node(&tree, "512 MB", Role::Button);
-        accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(preset, AccessibleAction::Click, None)],
-        );
-        assert_eq!(app.soloist_cache_size_override, None);
-        assert!(app.soloist_prefs_changed.is_none());
+        for launch_override in [None, Some(512)] {
+            app.soloist_cache_size_override = launch_override;
+            app.soloist_prefs_changed = None;
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let custom = accessible_node(&tree, "Custom…", Role::Button);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(custom, AccessibleAction::Expand, None)],
+            );
+            let invalid = accessible_frame(
+                &ctx,
+                &mut app,
+                vec![
+                    keyboard(egui::Key::A, egui::Modifiers::COMMAND),
+                    egui::Event::Text("99".into()),
+                ],
+            );
+            assert!(
+                invalid
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some("Apply settings") && n.is_disabled())
+            );
+            let preset = accessible_node(&tree, "512 MB", Role::Button);
+            let closed = accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(preset, AccessibleAction::Click, None)],
+            );
+            assert!(
+                !closed
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some("Audio cache size (MB)"))
+            );
+            assert_eq!(app.settings.soloist_cache_size_mb, 512);
+            assert_eq!(app.soloist_cache_size_override, None);
+            assert!(app.soloist_prefs_changed.is_none());
+        }
         app.backend.shutdown();
     }
 

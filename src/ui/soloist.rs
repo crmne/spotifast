@@ -1014,6 +1014,8 @@ fn cache_size_row(
     section: &str,
     row: &RowText<'_>,
 ) {
+    use egui::accesskit::Action as AccessibleAction;
+
     let locale = app.locale;
     let current = app.soloist_cache_size_mb();
     let saved = app.settings.soloist_cache_size_mb;
@@ -1046,54 +1048,86 @@ fn cache_size_row(
     };
     filtered_row_sized(ui, &palette, needle, section, row, width, |ui| {
         let id = egui::Id::unique("soloist-cache-size-draft");
-        // An accepted edit changes the saved or effective value. A blocked one
-        // leaves both intact, so the editor and its exact text stay open.
+        // An accepted edit changes the saved value or clears the launch override.
+        // A blocked one leaves both intact, so the exact draft stays open.
+        let baseline = (saved, app.soloist_cache_size_override);
         let mut draft = ui
-            .data_mut(|data| data.remove_temp::<((i32, i32), String)>(id))
-            .filter(|(original, _)| *original == (current, saved))
+            .data_mut(|data| data.remove_temp::<((i32, Option<i32>), String)>(id))
+            .filter(|(original, _)| *original == baseline)
             .map(|(_, text)| text);
-        ui.with_layout(Layout::top_down(align), |ui| {
-            let mut focus_editor = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = CACHE_BUTTON_GAP;
-                for (mb, label) in presets {
-                    let picked = ui
-                        .add_enabled_ui(app.can_apply_soloist_cache_size(mb), |ui| {
-                            theme::soft_button(ui, &palette, None, label, mb == current)
-                        })
-                        .inner
-                        .clicked();
-                    if picked {
-                        app.actions.push(Action::SetSoloistCacheSize(mb));
+        // Keep keyboard focus on the same controls if the new label makes the row wrap.
+        let controls = egui::UiBuilder::new()
+            .id(id.with("controls"))
+            .layout(Layout::top_down(align));
+        ui.scope_builder(controls, |ui| {
+            let disclosure = ui
+                .horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = CACHE_BUTTON_GAP;
+                    for (mb, label) in presets {
+                        let picked = ui
+                            .add_enabled_ui(app.can_apply_soloist_cache_size(mb), |ui| {
+                                theme::soft_button(ui, &palette, None, label, mb == current)
+                            })
+                            .inner
+                            .clicked();
+                        if picked {
+                            app.actions.push(Action::SetSoloistCacheSize(mb));
+                            if mb == current && mb == saved {
+                                draft = None;
+                            }
+                        }
                     }
-                }
-                let button = theme::soft_button(ui, &palette, None, &custom, custom_value);
-                if button.clicked() {
-                    if draft.is_some() {
-                        draft = None;
-                    } else {
-                        draft = Some(current.to_string());
-                        focus_editor = true;
+                    theme::soft_button(ui, &palette, None, &custom, custom_value)
+                })
+                .inner;
+            let was_open = draft.is_some();
+            let mut open = was_open;
+            if disclosure.clicked() {
+                open = !open;
+            }
+            ui.input_mut(|input| {
+                input.consume_accesskit_action_requests(disclosure.id, |request| {
+                    match request.action {
+                        AccessibleAction::Expand => open = true,
+                        AccessibleAction::Collapse => open = false,
+                        _ => return false,
                     }
-                }
-                ui.ctx()
-                    .accesskit_node_builder(button.id, |node| node.set_expanded(draft.is_some()));
+                    true
+                });
             });
-            if let Some(text) = &mut draft {
-                custom_cache_editor(app, ui, text, focus_editor);
+            ui.ctx().accesskit_node_builder(disclosure.id, |node| {
+                node.set_expanded(open);
+                node.add_action(if open {
+                    AccessibleAction::Collapse
+                } else {
+                    AccessibleAction::Expand
+                });
+            });
+            if open {
+                let text = draft.get_or_insert_with(|| current.to_string());
+                custom_cache_editor(app, ui, text, !was_open, &disclosure);
+            } else if was_open {
+                draft = None;
+                disclosure.request_focus();
             }
         });
         if let Some(text) = draft {
-            ui.data_mut(|data| data.insert_temp(id, ((current, saved), text)));
+            ui.data_mut(|data| data.insert_temp(id, (baseline, text)));
         }
     });
 }
 
-fn custom_cache_editor(app: &mut App, ui: &mut egui::Ui, text: &mut String, focus: bool) {
+fn custom_cache_editor(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    text: &mut String,
+    focus: bool,
+    disclosure: &egui::Response,
+) {
     let locale = app.locale;
     let hint = gettext(
         locale,
-        "Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit restarts Soloist if it is running.",
+        "Enter 100 to 2147483647 MB, or 0 for unlimited space.",
     );
     ui.horizontal_wrapped(|ui| {
         let field = super::widgets::text_edit(
@@ -1102,8 +1136,7 @@ fn custom_cache_editor(app: &mut App, ui: &mut egui::Ui, text: &mut String, focu
             egui::TextEdit::singleline(text)
                 .id(egui::Id::unique("soloist-cache-size"))
                 .desired_width(112.0),
-        )
-        .on_hover_text(hint.as_ref());
+        );
         if focus {
             field.request_focus();
         }
@@ -1115,7 +1148,8 @@ fn custom_cache_editor(app: &mut App, ui: &mut egui::Ui, text: &mut String, focu
         let change = crate::soloist::parse_soloist_cache_size(text.trim())
             .ok()
             .filter(|&mb| {
-                (mb != app.soloist_cache_size_mb() || mb != app.settings.soloist_cache_size_mb)
+                (mb != app.settings.soloist_cache_size_mb
+                    || app.soloist_cache_size_override.is_some())
                     && app.can_apply_soloist_cache_size(mb)
             });
         let applied = ui
@@ -1128,8 +1162,12 @@ fn custom_cache_editor(app: &mut App, ui: &mut egui::Ui, text: &mut String, focu
             && (applied || entered)
         {
             app.actions.push(Action::SetSoloistCacheSize(mb));
+            disclosure.request_focus();
+        } else if entered {
+            field.request_focus();
         }
     });
+    wrapped(ui, &hint, theme::regular(13.0), app.palette.secondary);
 }
 
 fn quality_picker(app: &mut App, ui: &mut egui::Ui) {
