@@ -1877,7 +1877,7 @@ msgstr ""
 "„Aus“ ignoriert Umgebungsvariablen. „System“ nutzt sie und unter macOS und "
 "Windows den Proxy des Betriebssystems."
 
-#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
+#: src/ui/settings.rs:1732 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Einstellungen anwenden"
 
@@ -2428,6 +2428,18 @@ msgstr "Soloist wird heruntergeladen"
 msgid "Directly from Spotify, to this computer."
 msgstr "Direkt von Spotify auf diesen Computer."
 
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+msgid "Audio cache size (MB)"
+msgstr "Größe des Audio-Caches (MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
+msgstr ""
+"Gib 100 bis 2147483647 MB ein oder 0 für unbegrenzten Speicherplatz. Wenn du "
+"das Limit änderst, wird Soloist neu gestartet, sofern es läuft."
+
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
 #: src/ui/soloist.rs:501 src/ui/update.rs:93
@@ -2586,18 +2598,6 @@ msgstr "Status"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Version"
-
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
-msgid "Audio cache size (MB)"
-msgstr "Größe des Audio-Caches (MB)"
-
-#: src/ui/soloist.rs:873
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"Gib 100 bis 2147483647 MB ein oder 0 für unbegrenzten Speicherplatz. Wenn du "
-"das Limit änderst, wird Soloist neu gestartet, sofern es läuft."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

@@ -1868,7 +1868,7 @@ msgstr ""
 "“Uit” negeert omgevingsvariabelen. “Systeem” gebruikt ze, en op macOS en "
 "Windows ook de proxy van het besturingssysteem."
 
-#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
+#: src/ui/settings.rs:1732 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Instellingen toepassen"
 
@@ -2415,6 +2415,18 @@ msgstr "Soloist downloaden"
 msgid "Directly from Spotify, to this computer."
 msgstr "Rechtstreeks van Spotify naar deze computer."
 
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+msgid "Audio cache size (MB)"
+msgstr "Grootte van de audiocache (MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
+msgstr ""
+"Voer 100 tot 2147483647 MB in, of 0 voor onbeperkte opslagruimte. Als "
+"Soloist actief is, start het opnieuw wanneer je de limiet wijzigt."
+
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
 #: src/ui/soloist.rs:501 src/ui/update.rs:93
@@ -2567,18 +2579,6 @@ msgstr "Status"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Versie"
-
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
-msgid "Audio cache size (MB)"
-msgstr "Grootte van de audiocache (MB)"
-
-#: src/ui/soloist.rs:873
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"Voer 100 tot 2147483647 MB in, of 0 voor onbeperkte opslagruimte. Als "
-"Soloist actief is, start het opnieuw wanneer je de limiet wijzigt."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

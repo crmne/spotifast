@@ -1802,7 +1802,7 @@ msgid ""
 "macOS and Windows."
 msgstr ""
 
-#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
+#: src/ui/settings.rs:1732 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr ""
 
@@ -2303,6 +2303,16 @@ msgstr ""
 msgid "Directly from Spotify, to this computer."
 msgstr ""
 
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+msgid "Audio cache size (MB)"
+msgstr ""
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
+msgstr ""
+
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
 #: src/ui/soloist.rs:501 src/ui/update.rs:93
@@ -2443,16 +2453,6 @@ msgstr ""
 
 #: src/ui/soloist.rs:843
 msgid "Version"
-msgstr ""
-
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
-msgid "Audio cache size (MB)"
-msgstr ""
-
-#: src/ui/soloist.rs:873
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
 msgstr ""
 
 #: src/ui/soloist.rs:859

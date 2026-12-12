@@ -1801,7 +1801,7 @@ msgstr ""
 "“关闭”会忽略环境变量。“系统”会使用环境变量，在 macOS 和 Windows 上还会使用操"
 "作系统代理。"
 
-#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
+#: src/ui/settings.rs:1732 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "应用设置"
 
@@ -2320,6 +2320,18 @@ msgstr "正在下载 Soloist"
 msgid "Directly from Spotify, to this computer."
 msgstr "直接从 Spotify 下载到这台电脑。"
 
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+msgid "Audio cache size (MB)"
+msgstr "音频缓存大小（MB）"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
+msgstr ""
+"请输入 100 至 2147483647 MB 之间的值，或输入 0 表示不限制缓存大小。更改上限"
+"时，如果 Soloist 正在运行，它将重新启动。"
+
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
 #: src/ui/soloist.rs:501 src/ui/update.rs:93
@@ -2466,18 +2478,6 @@ msgstr "状态"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "版本"
-
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
-msgid "Audio cache size (MB)"
-msgstr "音频缓存大小（MB）"
-
-#: src/ui/soloist.rs:873
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"请输入 100 至 2147483647 MB 之间的值，或输入 0 表示不限制缓存大小。更改上限"
-"时，如果 Soloist 正在运行，它将重新启动。"
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

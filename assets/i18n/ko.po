@@ -1830,7 +1830,7 @@ msgstr ""
 "끄기는 환경 변수를 무시합니다. 시스템은 환경 변수를 사용하며, macOS와 Windows"
 "에서는 OS 프록시도 사용합니다."
 
-#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
+#: src/ui/settings.rs:1732 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "설정 적용"
 
@@ -2366,6 +2366,18 @@ msgstr "Soloist 다운로드 중"
 msgid "Directly from Spotify, to this computer."
 msgstr "Spotify에서 이 컴퓨터로 바로 받습니다."
 
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+msgid "Audio cache size (MB)"
+msgstr "오디오 캐시 크기(MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
+msgstr ""
+"100~2147483647 MB 사이의 값을 입력하세요. 0을 입력하면 용량 제한이 해제됩니"
+"다. 제한을 변경하면 실행 중인 Soloist가 다시 시작됩니다."
+
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
 #: src/ui/soloist.rs:501 src/ui/update.rs:93
@@ -2518,18 +2530,6 @@ msgstr "상태"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "버전"
-
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
-msgid "Audio cache size (MB)"
-msgstr "오디오 캐시 크기(MB)"
-
-#: src/ui/soloist.rs:873
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"100~2147483647 MB 사이의 값을 입력하세요. 0을 입력하면 용량 제한이 해제됩니"
-"다. 제한을 변경하면 실행 중인 Soloist가 다시 시작됩니다."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

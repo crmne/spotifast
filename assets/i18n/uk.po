@@ -1876,7 +1876,7 @@ msgstr ""
 "«Вимкнено» ігнорує змінні середовища. «Системний» використовує їх, а також "
 "проксі ОС у macOS і Windows."
 
-#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
+#: src/ui/settings.rs:1732 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Застосувати налаштування"
 
@@ -2427,6 +2427,18 @@ msgstr "Завантаження Soloist"
 msgid "Directly from Spotify, to this computer."
 msgstr "Безпосередньо зі Spotify на цей комп’ютер."
 
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+msgid "Audio cache size (MB)"
+msgstr "Розмір аудіокешу (МБ)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
+msgstr ""
+"Введіть від 100 до 2147483647 МБ або 0, щоб зняти обмеження. Якщо Soloist "
+"запущено, він перезапуститься після зміни ліміту."
+
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
 #: src/ui/soloist.rs:501 src/ui/update.rs:93
@@ -2585,18 +2597,6 @@ msgstr "Стан"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Версія"
-
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
-msgid "Audio cache size (MB)"
-msgstr "Розмір аудіокешу (МБ)"
-
-#: src/ui/soloist.rs:873
-msgid ""
-"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
-"restarts Soloist if it is running."
-msgstr ""
-"Введіть від 100 до 2147483647 МБ або 0, щоб зняти обмеження. Якщо Soloist "
-"запущено, він перезапуститься після зміни ліміту."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
