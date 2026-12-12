@@ -467,7 +467,11 @@ pub fn actions_row(
         {
             app.actions.push(Action::SaveRadio(seed.clone()));
         }
-        if let Some(uri) = &actions.play_uri {
+        if let Some(uri) = &actions.play_uri
+            && (!uri.starts_with("spotifast:")
+                || actions.save_radio.is_some()
+                || actions.reload.is_some())
+        {
             let more = theme::icon_button(
                 ui,
                 Icon::Ellipsis,
@@ -754,6 +758,11 @@ fn view_context(base: &RowContext, view_uris: Option<&Arc<[String]>>) -> RowCont
             RowContext::Context {
                 uri,
                 editable_playlist,
+            }
+            | RowContext::View {
+                context_uri: uri,
+                editable_playlist,
+                ..
             } => RowContext::View {
                 uris: Arc::clone(uris),
                 context_uri: uri.clone(),
@@ -2024,6 +2033,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         && !needle.is_empty()
         && table.can_load_more
         && !table.loading
+        && table.error.is_none()
     {
         // Filtering a partially loaded list: keep fetching so matches appear.
         app.actions.push(Action::LoadMore(table.page));
@@ -2032,7 +2042,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             ui,
             app,
             table.page,
-            table.can_load_more && !table.loading,
+            table.can_load_more && !table.loading && table.error.is_none(),
         );
     }
 }
@@ -2552,7 +2562,7 @@ fn view_indices(
     visible
 }
 
-fn total_duration(items: &[TableItem]) -> u64 {
+pub(super) fn total_duration(items: &[TableItem]) -> u64 {
     items
         .iter()
         .map(|(item, _, _)| item.duration_ms() as u64)
@@ -3364,7 +3374,7 @@ fn album_actions<'a>(
     }
 }
 
-fn disabled_actions_row(
+pub(super) fn disabled_actions_row(
     app: &mut App,
     ui: &mut egui::Ui,
     actions: Actions<'_>,
@@ -3433,7 +3443,7 @@ fn album_hero(
     );
 }
 
-fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
+pub(super) fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
     (
         PlayableItem::Track(saved.track.clone()),
         saved.added_at.clone(),
