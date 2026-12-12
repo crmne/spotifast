@@ -1527,6 +1527,19 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.show_devices = true;
                 app.output_devices = Loadable::Loaded(demo_outputs());
             }
+            #[cfg(windows)]
+            "audio-output-fallback" => {
+                // The saved endpoint was absent at launch and is now back.
+                let outputs = demo_outputs();
+                let saved = outputs[1].id.as_str().to_owned();
+                app.settings.audio_device = Some(saved.clone());
+                app.soloist_output = Some(crate::soloist::OutputSelection {
+                    requested: Some(saved),
+                    endpoint: None,
+                });
+                app.output_devices = Loadable::Loaded(outputs);
+                app.show_devices = true;
+            }
             "sonos-idle" => sonos_devices(app, false),
             "sonos-active" => sonos_devices(app, true),
             // The phone plays instead of the speaker, for captures of how
@@ -13579,7 +13592,7 @@ mod tests {
             assert!(app.soloist_prefs_changed.is_none());
             assert_eq!(app.settings.audio_device.as_deref(), Some(id));
             if retry {
-                app.output_devices = Loadable::Loaded(vec![endpoint.clone()]);
+                apply_flags(&mut app, None, Some("audio-output-fallback"));
                 click_device_picker_row(&ctx, &mut app, &endpoint.name);
             } else {
                 app.output_devices = Loadable::Failed("test enumeration failure".into());

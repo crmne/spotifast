@@ -512,7 +512,9 @@ banner suggesting it when Spotify slows the shared sign-in down. `audio-key-bann
 whose audio key Spotify refused. `audio-outputs` opens the device picker
 with sample Windows outputs. On Windows, `--demo-show soloist-playing,audio-outputs`
 opens the same picker with Soloist playing on **This computer**. Click
-**Audio output** to show the endpoint choices.
+**Audio output** to show the endpoint choices. Use
+`soloist-playing,audio-output-fallback` to show Soloist on the system
+default after a previously unavailable saved output has returned.
 `signed-out` and `connecting` show the sign-in card, with the steps for
 registering Spotifast, before and while the session connects;
 `waiting-for-browser` shows it while the browser is open.

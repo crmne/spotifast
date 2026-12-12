@@ -25932,8 +25932,15 @@ mod tests {
         use fastframe_audio::DeviceId;
         let (ctx, mut app) = listening_on_soloist("soloist-output-race");
         app.local_ready = true;
-        app.settings.audio_device = Some("A".into());
-        app.on_soloist(Update::Status(Status::Starting));
+        app.selected_device = Some("own".into());
+        let ready = app.soloist_status.clone();
+        app.on_soloist(Update::AudioDeviceSelection(Some(
+            OutputSelection::default(),
+        )));
+        app.apply(Action::SetAudioDevice(Some("A".into())), &ctx);
+        *app.soloist_prefs_changed.as_mut().unwrap() -= SOLOIST_PREFS_SETTLE;
+        app.apply_soloist_prefs_when_due(&ctx);
+        assert!(app.soloist_select == Some(SoloistSelection::Restore));
         // The new child already sampled A. The ordinary built-in picker is
         // still available until the managed device is bound again.
         app.apply(Action::SetAudioDevice(Some("B".into())), &ctx);
@@ -25946,12 +25953,18 @@ mod tests {
         };
         app.on_soloist(launched("A"));
         assert_eq!(app.settings.audio_device.as_deref(), Some("B"));
-        app.on_soloist(Update::Status(Status::Ready {
-            name: "owned".into(),
-            version: "test".into(),
-            expires: u64::MAX,
-        }));
+        app.apply(
+            Action::PlayUris {
+                uris: vec!["spotify:track:held".into()],
+                index: 0,
+            },
+            &ctx,
+        );
+        assert!(app.queued_play.is_some());
+        app.on_soloist(Update::Status(ready.clone()));
         app.bind_soloist_device();
+        assert!(app.soloist_device_id.is_none());
+        assert!(app.backend.take_remote_play_requests().is_empty());
         let pending = app
             .soloist_prefs_changed
             .as_mut()
@@ -25959,11 +25972,20 @@ mod tests {
         *pending -= SOLOIST_PREFS_SETTLE;
         app.apply_soloist_prefs_when_due(&ctx);
         assert_eq!(app.soloist_status, Status::Starting);
+        assert!(app.soloist_select == Some(SoloistSelection::Restore));
+        assert!(app.queued_play.is_some());
         app.on_soloist(launched("B"));
         assert!(
             app.soloist_prefs_changed.is_none(),
             "the matching launch is final"
         );
+        app.on_soloist(Update::Status(ready));
+        app.bind_soloist_device();
+        app.bind_soloist_device();
+        assert!(app.queued_play.is_none());
+        let plays = app.backend.take_remote_play_requests();
+        assert_eq!(plays.len(), 1);
+        assert_eq!(sent_play(&plays[0]).uris, ["spotify:track:held"]);
         app.backend.shutdown();
     }
 
