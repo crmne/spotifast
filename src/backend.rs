@@ -174,7 +174,10 @@ pub enum RemoteAction {
         request: u64,
     },
     Shuffle,
-    Repeat,
+    /// Numbered like Volume, so a late failure drops only its own choice.
+    Repeat {
+        request: u64,
+    },
 }
 
 /// Which of the two readers of the recently-played endpoint an answer
@@ -1104,7 +1107,13 @@ pub enum Event {
     },
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
-    RemoteChanged,
+    /// It names the device, the song playing there and the songs Previous
+    /// steps back through, oldest first.
+    RemoteChanged {
+        device: String,
+        track: String,
+        previous: Vec<String>,
+    },
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
@@ -1269,6 +1278,8 @@ pub struct Backend {
     #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    remote_step_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1373,6 +1384,8 @@ impl Backend {
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_step_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1517,6 +1530,19 @@ impl Backend {
             }
         ) {
             self.remote_shuffle_requests
+                .lock()
+                .unwrap()
+                .push(request.clone());
+        }
+        #[cfg(test)]
+        if matches!(
+            request,
+            ApiRequest::Remote {
+                action: RemoteAction::Previous | RemoteAction::Seek,
+                ..
+            }
+        ) {
+            self.remote_step_requests
                 .lock()
                 .unwrap()
                 .push(request.clone());
@@ -1701,6 +1727,12 @@ impl Backend {
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
+    }
+
+    /// Previous and seek commands sent to another device.
+    #[cfg(test)]
+    pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_step_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -3702,8 +3734,16 @@ impl Worker {
                     let _ = events.send(Event::AudioDeviceFound { name, id });
                     waker.wake();
                 }
-                EngineEvent::RemoteChanged => {
-                    let _ = events.send(Event::RemoteChanged);
+                EngineEvent::RemoteChanged {
+                    device,
+                    track,
+                    previous,
+                } => {
+                    let _ = events.send(Event::RemoteChanged {
+                        device,
+                        track,
+                        previous,
+                    });
                     waker.wake();
                 }
                 EngineEvent::RemoteVolume { device_id, volume } => {
@@ -6252,7 +6292,7 @@ async fn handle(
                 RemoteAction::Seek => routed!(seek(position_ms, device)),
                 RemoteAction::Volume { .. } => routed!(set_volume(percent, device)),
                 RemoteAction::Shuffle => routed!(set_shuffle(flag, device)),
-                RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
+                RemoteAction::Repeat { .. } => routed!(set_repeat(&repeat, device)),
             };
             ApiResponse::Remote { action, result }
         }
