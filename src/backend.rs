@@ -762,6 +762,9 @@ pub enum Command {
         update: crate::soloist::Update,
     },
     OpenThemesFolder,
+    /// Create a folder if needed and open it in the file manager, off the UI
+    /// thread: on Linux the launcher can wait until the file manager quits.
+    OpenFolder(std::path::PathBuf),
     /// Read or change the login registration, off the UI thread: it reads
     /// and writes a file, the registry or D-Bus, and the Flatpak portal may
     /// ask the person first.
@@ -1120,6 +1123,11 @@ pub enum Event {
         palette: Result<Vec<[u8; 3]>, String>,
     },
     Error(String),
+    /// A folder from `Command::OpenFolder` could not be created or opened.
+    FolderNotOpened {
+        folder: std::path::PathBuf,
+        error: String,
+    },
     /// GitHub answered an update check, or the request failed.
     UpdateChecked {
         manual: bool,
@@ -2405,6 +2413,21 @@ impl Worker {
                             let _ = events.send(Event::Error(format!(
                                 "Couldn't open the themes folder: {error}"
                             )));
+                            waker.wake();
+                        }
+                    });
+                }
+                Command::OpenFolder(folder) => {
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::task::spawn_blocking(move || {
+                        if let Err(error) = std::fs::create_dir_all(&folder)
+                            .and_then(|()| crate::opener::open(&folder))
+                        {
+                            let _ = events.send(Event::FolderNotOpened {
+                                folder,
+                                error: error.to_string(),
+                            });
                             waker.wake();
                         }
                     });
