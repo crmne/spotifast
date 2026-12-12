@@ -178,7 +178,9 @@ impl State {
         }
         self.failed.store(true, Ordering::Release);
     }
+}
 
+impl State {
     fn note_playback(&self, message: &serde_json::Value) {
         match message["status"].as_str() {
             Some("playing" | "buffering") => {
