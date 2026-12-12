@@ -76,7 +76,7 @@ audio route is established, even while paused. This is automatic and separate
 from account verification. Shared controls for the tray, startup and Spotifast updates remain
 under **Application**. **Settings → Spotify Soloist** holds its rows: status,
 with the one action that helps when it needs you, version and expiry, audio
-quality, **Normalize volume**, **Audio cache size (MB)**, **Spotify access** and **Turn off Soloist**, with
+quality, **Normalize volume**, **Audio cache**, **Spotify access** and **Turn off Soloist**, with
 a link to this guide.
 Setup itself stays in setup: with Soloist off, **Set up Soloist** there tries
 your saved key first and asks for one only if it has none.
@@ -177,12 +177,12 @@ bitrate. Hovering the badge lists the bitrate, the quality tier, the decoded
 and output formats and whether normalization is on. It appears only while
 Soloist on this computer plays, and gives way first in a narrow window.
 
-In **Settings → Spotify Soloist → Audio cache size (MB)**, enter `0` for
-unlimited space or a whole number from `100` to `2147483647` MB. Choose
-**Apply settings** or press **Enter** to save it for future launches. Changing
-the active limit restarts the running player. If Soloist needs your key or
-is waiting to retry, its next start uses the saved limit. The initial limit
-is 512 MB.
+In **Settings → Spotify Soloist → Audio cache**, choose **512 MB**, **1 GB**,
+**4 GB**, or **Unlimited**. For another size, choose **Custom…**, enter a
+whole number from `100` to `2147483647` MB, and press **Enter** or choose
+**Apply settings**. Spotifast saves the choice for future launches and
+restarts Soloist when its active limit changes. If Soloist is waiting for a
+key or a retry, it uses the saved limit at its next start. The default is 512 MB.
 [Soloist startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
 
 Library browsing, search and playlist management keep using Spotifast's

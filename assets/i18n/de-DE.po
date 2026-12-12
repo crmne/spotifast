@@ -2428,11 +2428,29 @@ msgstr "Soloist wird heruntergeladen"
 msgid "Directly from Spotify, to this computer."
 msgstr "Direkt von Spotify auf diesen Computer."
 
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+#: src/ui/soloist.rs:873
+msgid "Changing the cache size restarts Soloist."
+msgstr "Wenn du die Cache-Größe änderst, wird Soloist neu gestartet."
+
+#: src/ui/soloist.rs:1020
+msgid "Unlimited"
+msgstr "Unbegrenzt"
+
+#: src/ui/soloist.rs:1032
+msgid "Custom…"
+msgstr "Benutzerdefiniert…"
+
+#. Translators: {size} is the applied Soloist cache size in megabytes.
+#: src/ui/soloist.rs:1028
+#, rust-format
+msgid "Custom ({size} MB)…"
+msgstr "Benutzerdefiniert ({size} MB)…"
+
+#: src/ui/soloist.rs:1111
 msgid "Audio cache size (MB)"
 msgstr "Größe des Audio-Caches (MB)"
 
-#: src/ui/soloist.rs:873
+#: src/ui/soloist.rs:1096
 msgid ""
 "Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
 "restarts Soloist if it is running."

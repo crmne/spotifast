@@ -2324,11 +2324,29 @@ msgstr "正在下載 Soloist"
 msgid "Directly from Spotify, to this computer."
 msgstr "直接從 Spotify 下載到這部電腦。"
 
-#: src/ui/soloist.rs:870 src/ui/soloist.rs:1032
+#: src/ui/soloist.rs:873
+msgid "Changing the cache size restarts Soloist."
+msgstr "變更快取大小時，Soloist 會重新啟動。"
+
+#: src/ui/soloist.rs:1020
+msgid "Unlimited"
+msgstr "無限制"
+
+#: src/ui/soloist.rs:1032
+msgid "Custom…"
+msgstr "自訂…"
+
+#. Translators: {size} is the applied Soloist cache size in megabytes.
+#: src/ui/soloist.rs:1028
+#, rust-format
+msgid "Custom ({size} MB)…"
+msgstr "自訂（{size} MB）…"
+
+#: src/ui/soloist.rs:1111
 msgid "Audio cache size (MB)"
 msgstr "音訊快取大小（MB）"
 
-#: src/ui/soloist.rs:873
+#: src/ui/soloist.rs:1096
 msgid ""
 "Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
 "restarts Soloist if it is running."

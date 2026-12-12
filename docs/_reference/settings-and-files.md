@@ -466,10 +466,10 @@ spotifast [OPTIONS] [LINK]
 
 To override the saved limit for one launch, quit Spotifast and start it
 with, for example, `spotifast --soloist-cache-size 2048`. The override lasts
-through Soloist restarts and Spotifast update relaunches. In **Settings →
-Spotify Soloist → Audio cache size (MB)**, **Apply settings** clears the
-override and saves the chosen limit. Saving the limit already in use lets
-Soloist keep playing.
+through Soloist restarts and Spotifast update relaunches. Choosing a preset
+or applying a custom size in **Settings → Spotify Soloist → Audio cache**
+clears the override and saves the choice. Saving the limit already in use
+lets Soloist keep playing.
 
 `--start-hidden` is what **Start with your computer > In the tray** runs at
 login. Without the tray, or with **Keep music playing when the window closes**
