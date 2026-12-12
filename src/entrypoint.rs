@@ -2,6 +2,7 @@ use spotifast::{app, backend, paths, settings, single_instance, util};
 
 use clap::{CommandFactory, FromArgMatches, Parser};
 use fastframe_shell::window::Geometry;
+use spotifast::soloist::DEFAULT_CACHE_SIZE_MB;
 
 /// A fast, native Spotify client.
 #[derive(Debug, Parser)]
@@ -20,6 +21,10 @@ struct Cli {
     /// Spotify Connect device name for this session.
     #[arg(long)]
     device_name: Option<String>,
+
+    /// Managed Soloist cache limit in MB for this launch (0 for unlimited, otherwise at least 100).
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_SIZE_MB, value_parser = parse_soloist_cache_size)]
+    soloist_cache_size: i32,
 
     /// Log more from librespot and the Web API client.
     #[arg(short, long)]
@@ -99,6 +104,13 @@ struct Cli {
     #[cfg(feature = "demo")]
     #[arg(long, value_name = "X,Y", value_parser = parse_demo_point, conflicts_with = "demo_drag")]
     demo_click: Option<egui::Pos2>,
+}
+
+fn parse_soloist_cache_size(value: &str) -> Result<i32, &'static str> {
+    match value.parse::<i32>() {
+        Ok(mb @ (0 | 100..)) => Ok(mb),
+        _ => Err("expected 0 (unlimited) or a whole number from 100 to 2147483647 MB"),
+    }
 }
 
 /// Remote control of the running instance, for Raycast scripts, launchers,
@@ -494,8 +506,12 @@ pub(crate) fn run() -> eframe::Result<()> {
             spotifast::updates::VERSION,
             settings.newest_run.as_deref(),
         );
-        let relaunch =
-            relaunch_arguments(cli.link.as_deref(), cli.device_name.as_deref(), cli.verbose);
+        let relaunch = relaunch_arguments(
+            cli.link.as_deref(),
+            cli.device_name.as_deref(),
+            cli.verbose,
+            cli.soloist_cache_size,
+        );
         if spotifast::updates::install_kept(
             settings.update_automatically,
             Some(&newest_run),
@@ -550,8 +566,8 @@ pub(crate) fn run() -> eframe::Result<()> {
     if !app::shows_in_dock(settings.mac_show_in_dock, options.tray) {
         fastframe_dock::set_dock_icon_visible(false);
     }
-    #[allow(unused_mut)]
     let mut app = app::App::new(&waker, dirs, settings, options);
+    app.soloist_cache_size_mb = cli.soloist_cache_size;
     if guarded {
         app.remember_newest_run();
         app.enable_desktop_themes();
@@ -600,6 +616,8 @@ pub(crate) fn run() -> eframe::Result<()> {
             app.locale = locale;
         }
     }
+    app.update_restart_arguments
+        .extend(soloist_cache_size_argument(cli.soloist_cache_size));
     #[cfg(feature = "demo")]
     let shot = cli.demo_shot.clone().map(|path| Shot {
         path,
@@ -795,8 +813,14 @@ impl MiniWindow {
 
 /// What the new version starts with after an update installed at start:
 /// the link this launch opens and the options that change the session.
-fn relaunch_arguments(link: Option<&str>, device_name: Option<&str>, verbose: bool) -> Vec<String> {
+fn relaunch_arguments(
+    link: Option<&str>,
+    device_name: Option<&str>,
+    verbose: bool,
+    soloist_cache_size: i32,
+) -> Vec<String> {
     let mut arguments = Vec::new();
+    arguments.extend(soloist_cache_size_argument(soloist_cache_size));
     if let Some(name) = device_name {
         arguments.extend(["--device-name".to_owned(), name.to_owned()]);
     }
@@ -810,6 +834,10 @@ fn relaunch_arguments(link: Option<&str>, device_name: Option<&str>, verbose: bo
         arguments.push(link.to_owned());
     }
     arguments
+}
+
+fn soloist_cache_size_argument(mb: i32) -> Option<String> {
+    (mb != DEFAULT_CACHE_SIZE_MB).then(|| format!("--soloist-cache-size={mb}"))
 }
 
 /// The main window's remembered geometry. A demo run opens at its default
@@ -1610,7 +1638,7 @@ mod tests {
     #[test]
     fn an_update_installed_at_start_relaunches_with_the_launchs_link() {
         let link = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC";
-        let arguments = relaunch_arguments(Some(link), Some("Desk"), true);
+        let arguments = relaunch_arguments(Some(link), Some("Desk"), true, 0);
         // fastframe_update::intercept reads no flag past `--`, and the
         // helper puts its receipt flag after these.
         assert!(!arguments.iter().any(|argument| argument == "--"));
@@ -1620,7 +1648,29 @@ mod tests {
         assert_eq!(cli.link.as_deref(), Some(link));
         assert_eq!(cli.device_name.as_deref(), Some("Desk"));
         assert!(cli.verbose);
-        assert!(relaunch_arguments(None, None, false).is_empty());
+        assert_eq!(cli.soloist_cache_size, 0);
+        assert!(relaunch_arguments(None, None, false, DEFAULT_CACHE_SIZE_MB).is_empty());
+    }
+
+    #[test]
+    fn soloist_cache_size_matches_the_managed_players_range() {
+        assert_eq!(
+            Cli::try_parse_from(["spotifast"])
+                .unwrap()
+                .soloist_cache_size,
+            512
+        );
+        for mb in [0, 100, 2048, i32::MAX] {
+            let cli = Cli::try_parse_from(["spotifast", "--soloist-cache-size", &mb.to_string()])
+                .unwrap();
+            assert_eq!(cli.soloist_cache_size, mb);
+        }
+        for value in ["-1", "1", "99", "100.5", "large", "2147483648"] {
+            assert!(
+                Cli::try_parse_from(["spotifast", "--soloist-cache-size", value]).is_err(),
+                "{value}"
+            );
+        }
     }
 
     /// The login entry's `--start-hidden` starts in the tray, unless the

@@ -558,6 +558,8 @@ pub struct App {
     pub local_ready: bool,
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
+    /// Managed Soloist's cache limit for this launch, in MB (0 means unlimited).
+    pub soloist_cache_size_mb: i32,
     pub soloist_audio: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
@@ -1389,6 +1391,7 @@ impl App {
             local_ready: false,
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
+            soloist_cache_size_mb: crate::soloist::DEFAULT_CACHE_SIZE_MB,
             soloist_audio: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
@@ -2128,11 +2131,16 @@ impl App {
             .find(|stream| stream.uri == uri || stream.uri.is_empty())
     }
 
-    fn soloist_prefs(&self) -> crate::soloist::quality::Prefs {
-        crate::soloist::quality::Prefs {
-            quality: self.settings.soloist_quality,
-            normalize: self.settings.soloist_normalize,
-        }
+    fn configure_soloist(&self, enabled: bool, key: Option<String>) {
+        self.backend.send(Command::Soloist {
+            enabled,
+            key,
+            cache_size_mb: self.soloist_cache_size_mb,
+            prefs: crate::soloist::quality::Prefs {
+                quality: self.settings.soloist_quality,
+                normalize: self.settings.soloist_normalize,
+            },
+        });
     }
 
     /// Only the Mac rerenderer owns a fader after capture. Windows observes
@@ -3591,11 +3599,7 @@ impl App {
         self.soloist_retries += 1;
         self.soloist_status = crate::soloist::Status::Starting;
         self.soloist_status_at = now;
-        self.backend.send(Command::Soloist {
-            enabled: true,
-            key: None,
-            prefs: self.soloist_prefs(),
-        });
+        self.configure_soloist(true, None);
     }
 
     fn bind_soloist_device(&mut self) {
@@ -3664,11 +3668,7 @@ impl App {
                 self.sign_in_url = None;
                 if self.settings.soloist_enabled {
                     self.soloist_status_at = Instant::now();
-                    self.backend.send(Command::Soloist {
-                        enabled: true,
-                        key: None,
-                        prefs: self.soloist_prefs(),
-                    });
+                    self.configure_soloist(true, None);
                 }
                 self.reset_data();
                 // `Me` follows and reads the cache, even for the same
@@ -14477,21 +14477,13 @@ impl App {
                 } else {
                     crate::soloist::Status::Off
                 };
-                self.backend.send(Command::Soloist {
-                    enabled,
-                    key: (!key.trim().is_empty()).then_some(key),
-                    prefs: self.soloist_prefs(),
-                });
+                self.configure_soloist(enabled, (!key.trim().is_empty()).then_some(key));
             }
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
                 // still runs, and starting it again would change nothing.
                 self.soloist_streams.clear();
-                self.backend.send(Command::Soloist {
-                    enabled: false,
-                    key: None,
-                    prefs: self.soloist_prefs(),
-                });
+                self.configure_soloist(false, None);
                 self.apply(Action::SetSoloist(true), ctx);
             }
             Action::RestartEngine => {

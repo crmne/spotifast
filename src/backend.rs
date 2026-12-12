@@ -754,6 +754,7 @@ pub enum Command {
     Soloist {
         enabled: bool,
         key: Option<String>,
+        cache_size_mb: i32,
         prefs: crate::soloist::quality::Prefs,
     },
     SoloistDevice(Option<crate::api::models::Device>),
@@ -2305,6 +2306,7 @@ impl Worker {
                 Command::Soloist {
                     enabled,
                     key,
+                    cache_size_mb,
                     prefs,
                 } => {
                     if enabled
@@ -2353,6 +2355,7 @@ impl Worker {
                                 notify,
                                 audio_config: self.engine_config.clone(),
                                 output_volume: self.soloist_output_volume.clone(),
+                                cache_size_mb,
                                 prefs,
                             }));
                     }
