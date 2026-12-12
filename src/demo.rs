@@ -9674,6 +9674,7 @@ mod tests {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("soloist-cache-size");
         app.settings.soloist_enabled = true;
+        app.soloist_settled = true;
         app.open(Page::Settings);
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::unique("settings-filter"), "cache size".to_owned());
