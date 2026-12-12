@@ -3230,8 +3230,14 @@ pub enum SliderEvent {
 /// being positive: fastframe-ui's, which came from here.
 pub use fastframe_ui::wheel_notches;
 
-/// A thin horizontal slider whose handle appears on hover, for seeking and
-/// volume. `value` is 0..=1.
+#[derive(Clone, Copy)]
+pub enum ThinSliderKind {
+    Seek,
+    Volume,
+}
+
+/// A thin horizontal slider with a handle and a forward preview on hover,
+/// for seeking and volume. `value` is 0..=1.
 pub fn thin_slider(
     ui: &mut Ui,
     palette: &Palette,
@@ -3239,8 +3245,12 @@ pub fn thin_slider(
     label: &str,
     value: f32,
     width: f32,
-    wheel_step: Option<f32>,
+    kind: ThinSliderKind,
 ) -> SliderEvent {
+    let wheel_step = match kind {
+        ThinSliderKind::Seek => None,
+        ThinSliderKind::Volume => Some(0.05),
+    };
     let (_, rect) = ui.allocate_space(vec2(width, 16.0));
     thin_slider_at(ui, palette, id, label, value, rect, wheel_step)
 }
@@ -3357,6 +3367,18 @@ pub fn thin_slider_at(
             bar.min,
             pos2(bar.left() + bar.width() * shown.clamp(0.0, 1.0), bar.max.y),
         );
+        if response.enabled()
+            && matches!(event, SliderEvent::None)
+            && dragging_value.is_none()
+            && let Some(pointer) = response.hover_pos()
+            && pointer.x > filled.right()
+        {
+            // Paint under the current fill so the two parts meet without a seam.
+            let preview =
+                Rect::from_min_max(bar.min, pos2(pointer.x.min(bar.right()), bar.bottom()));
+            let preview_color = Color32::from_gray(if palette.dark { 138 } else { 180 });
+            ui.painter().rect_filled(preview, 2.0, preview_color);
+        }
         let fill = if active { palette.accent } else { palette.text };
         ui.painter().rect_filled(filled, 2.0, fill);
         if active {
@@ -4364,6 +4386,114 @@ mod tests {
     }
 
     #[test]
+    fn thin_slider_only_previews_forward_hover_on_enabled_sliders() {
+        for dark in [true, false] {
+            for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
+                for enabled in [true, false] {
+                    let ctx = egui::Context::default();
+                    let id = egui::Id::unique("hover-preview");
+                    let palette = if dark {
+                        Palette::dark()
+                    } else {
+                        Palette::light()
+                    };
+                    let tint = Color32::from_gray(if dark { 138 } else { 180 });
+                    let frame = |pointer: Option<egui::Pos2>| {
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    vec2(300.0, 100.0),
+                                )),
+                                events: pointer
+                                    .into_iter()
+                                    .map(egui::Event::PointerMoved)
+                                    .collect(),
+                                ..Default::default()
+                            },
+                            |ui| {
+                                ui.add_enabled_ui(enabled, |ui| {
+                                    let event =
+                                        thin_slider(ui, &palette, id, "Test", 0.4, 100.0, kind);
+                                    // Hovering never moves the value.
+                                    assert!(matches!(event, SliderEvent::None));
+                                });
+                            },
+                        );
+                        output.textures_delta.clear();
+                        // Disabled colours can be attenuated by egui. A disabled
+                        // slider still paints only the track and the current fill.
+                        output
+                            .shapes
+                            .iter()
+                            .filter_map(|shape| match &shape.shape {
+                                egui::Shape::Rect(rect) if rect.rect.height() == 4.0 => {
+                                    Some((rect.rect, rect.fill))
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let idle = frame(None);
+                    let rect = ctx.read_response(id).unwrap().rect;
+                    let back = pos2(rect.left() + 20.0, rect.center().y);
+                    assert_eq!(frame(Some(back)).len(), idle.len());
+                    let ahead = pos2(rect.left() + 80.0, rect.center().y);
+                    let preview = frame(Some(ahead));
+                    assert_eq!(preview.len(), idle.len() + usize::from(enabled));
+                    if enabled {
+                        let (preview, _) = preview.iter().find(|(_, fill)| *fill == tint).unwrap();
+                        assert!((preview.right() - ahead.x).abs() < 0.01);
+                    }
+                    let away = pos2(rect.left() + 80.0, rect.bottom() + 40.0);
+                    let left = frame(Some(away));
+                    assert_eq!(left.len(), idle.len(), "the preview clears on leaving");
+                    assert!(left.iter().all(|(_, fill)| *fill != tint));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slider_thumbs_are_solid_twelve_point_circles() {
+        for palette in [Palette::dark(), Palette::light()] {
+            for kind in [ThinSliderKind::Seek, ThinSliderKind::Volume] {
+                let ctx = egui::Context::default();
+                let id = egui::Id::unique("thumb");
+                let frame = |pointer: Option<egui::Pos2>| {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(300.0, 100.0),
+                            )),
+                            events: pointer.into_iter().map(egui::Event::PointerMoved).collect(),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            // The player bar's volume slider is 92 points wide.
+                            thin_slider(ui, &palette, id, "Test", 0.5, 92.0, kind);
+                        },
+                    );
+                    output.textures_delta.clear();
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Circle(circle) => Some((circle.radius, circle.fill)),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert!(frame(None).is_empty());
+                let rect = ctx.read_response(id).unwrap().rect;
+                let thumbs = frame(Some(rect.center()));
+                assert_eq!(thumbs, vec![(6.0, palette.text)], "dark: {}", palette.dark);
+            }
+        }
+    }
+
+    #[test]
     fn thin_slider_responds_on_press_and_commits_without_movement() {
         for enabled in [true, false] {
             let ctx = egui::Context::default();
@@ -4374,8 +4504,15 @@ mod tests {
                 let mut event = SliderEvent::None;
                 run_on(&ctx, size, clip, events, |ui| {
                     ui.add_enabled_ui(enabled, |ui| {
-                        event =
-                            thin_slider(ui, &Palette::dark(), id, "Volume", 0.2, 100.0, Some(0.05));
+                        event = thin_slider(
+                            ui,
+                            &Palette::dark(),
+                            id,
+                            "Volume",
+                            0.2,
+                            100.0,
+                            ThinSliderKind::Volume,
+                        );
                     });
                 });
                 event

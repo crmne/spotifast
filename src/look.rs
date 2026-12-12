@@ -119,7 +119,7 @@ pub fn size_for(edge: f32) -> Size {
 /// [`FramelessIcon`](fastframe_ui::button_styles::FramelessIcon), moved by
 /// the triangle's optical offset ([`crate::theme::play_glyph_offset`]),
 /// which fastframe-ui's style has no room for. Every other icon button
-/// draws with fastframe-ui's own.
+/// but a toggle ([`ToggleIconStyle`]) draws with fastframe-ui's own.
 pub struct PlayIconStyle {
     pub icon: Icon,
     pub size: f32,
@@ -146,6 +146,35 @@ impl ButtonStyle for PlayIconStyle {
             button.rect.center() + crate::theme::play_glyph_offset(self.icon, size),
             Vec2::splat(size),
         );
+        self.icon.image(tint, size).paint_at(ui, icon_rect);
+        focus_ring(ui, button);
+    }
+}
+
+/// A toggle's frameless icon: it keeps its state colour under the pointer
+/// and grows a little instead, so an active toggle never looks off.
+pub struct ToggleIconStyle {
+    pub icon: Icon,
+    pub size: f32,
+    pub color: Color32,
+}
+
+impl ButtonStyle for ToggleIconStyle {
+    fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
+        let state = button.state;
+        let tint = if state.enabled {
+            self.color
+        } else {
+            self.color.gamma_multiply(0.5)
+        };
+        let size = if state.pressed {
+            self.size * 0.92
+        } else if state.enabled && state.hovered {
+            self.size * 1.1
+        } else {
+            self.size
+        };
+        let icon_rect = Rect::from_center_size(button.rect.center(), Vec2::splat(size));
         self.icon.image(tint, size).paint_at(ui, icon_rect);
         focus_ring(ui, button);
     }
