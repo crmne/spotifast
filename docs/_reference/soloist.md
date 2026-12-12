@@ -187,11 +187,10 @@ is ready. Spotifast shows this control when the installed Soloist build
 advertises `--audio-device`, as build 1.4.0.34 does. Selecting a different
 named output restarts the managed player with its WASAPI endpoint ID.
 Switching back to **System default** starts Soloist without `--audio-device`,
-so it opens the Windows default at launch. Soloist also starts on the default
+so it opens the Windows default. Starting with Soloist 2.0, it also follows
+changes to that default during playback. With Soloist 1.4, choose the new
+output in the picker or restart Spotifast. Soloist also starts on the default
 if the saved output is unplugged, and Spotifast keeps your choice.
-If Windows changes its default later, restart Spotifast to pick it up.
-Automatic switching is tracked in
-[Spotifast PR #1329](https://github.com/crmne/spotifast/pull/1329).
 
 Library browsing, search and playlist management keep using Spotifast's
 existing Spotify connections. Soloist's loopback API handles basic playback

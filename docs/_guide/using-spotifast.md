@@ -716,9 +716,8 @@ headphones, an HDMI display or VoiceMeeter. Spotifast saves the device ID as
 
 With Soloist on Windows, **Audio output** appears once your player is ready
 and its build supports output selection. Changing the choice restarts
-Soloist. **System default** uses the Windows default when Soloist starts.
-If you change the default while Soloist is running, restart Spotifast to
-use it, or choose the new output directly in the picker.
+Soloist. With **System default**, Soloist 2.0 and later follows changes to
+the Windows default during playback. Soloist 1.4 uses the default at launch.
 
 With the built-in player, playback restarts on the chosen output at the
 same place in the song. **System default** follows changes as you listen.

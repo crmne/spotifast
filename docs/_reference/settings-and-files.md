@@ -384,7 +384,7 @@ main fields are:
 | `normalisation` | `false` | Volume normalisation |
 | `autoplay` | `true` | Keep playing similar music at the end |
 | `gapless` | `true` | Gapless playback |
-| `audio_device` | `null` | Output chosen under **Audio output** in the device picker. A named output is stored as a PipeWire or PulseAudio node name or ALSA PCM on Linux, a WASAPI endpoint ID on Windows, or a CoreAudio UID on macOS. Windows Soloist uses the same setting when its build supports `--audio-device`. With `null`, the built-in player follows the system default and Soloist uses the Windows default at launch. |
+| `audio_device` | `null` | Output chosen under **Audio output** in the device picker. A named output is stored as a PipeWire or PulseAudio node name or ALSA PCM on Linux, a WASAPI endpoint ID on Windows, or a CoreAudio UID on macOS. Windows Soloist uses the same setting when its build supports `--audio-device`. With `null`, the built-in player follows the system default and Soloist uses the Windows default. Soloist 2.0 and later follows changes to that default during playback. |
 | `audio_cache_mb` | `1024` | On-disk audio cache budget |
 | `local_files_folder` | `null` | Folder, with its subfolders, that a playlist's local files play from |
 | `theme` | `system` | Follow the system appearance by default; explicit `dark` and `light` choices remain available |
