@@ -59,8 +59,7 @@ Windows visuals keep their level as Soloist’s volume falls and stop only when 
 When enabled, Soloist appears as **This computer**; settings show the controls
 that apply to it. Turning it off restores the built-in player's preferences.
 In **Settings → Spotify Soloist → Audio cache size (MB)**, enter a limit and
-choose **Apply settings**. Spotifast saves it and restarts Soloist. The
-default is 512 MB. Use `0` for unlimited space.
+choose **Apply settings**. The default is 512 MB. Use `0` for unlimited space.
 While Soloist starts and its account is verified, the Spotify loading screen shows
 **Verifying Soloist…** and waits to accept playback commands. Setup takes three
 steps, and ends with choosing the named device in Spotify, with the built-in
