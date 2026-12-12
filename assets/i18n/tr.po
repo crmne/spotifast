@@ -2576,11 +2576,11 @@ msgstr "Ses önbelleği boyutu (MB)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"En az 100 MB girin. Sınır koymak istemiyorsanız 0 girin. Değişikliği "
-"uyguladığınızda Soloist yeniden başlar."
+"100 ile 2147483647 MB arasında bir değer girin. Sınırı kaldırmak için 0 "
+"girin. Sınırı değiştirdiğinizde Soloist çalışıyorsa yeniden başlar."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

@@ -2592,11 +2592,11 @@ msgstr "Розмір аудіокешу (МБ)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"Введіть щонайменше 100 МБ або 0, щоб зняти обмеження. Після застосування "
-"зміни Soloist перезапуститься."
+"Введіть від 100 до 2147483647 МБ або 0, щоб зняти обмеження. Якщо Soloist "
+"запущено, він перезапуститься після зміни ліміту."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

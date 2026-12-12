@@ -2525,11 +2525,11 @@ msgstr "오디오 캐시 크기(MB)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"100 MB 이상을 입력하세요. 0을 입력하면 용량 제한이 해제됩니다. 변경 사항을 적"
-"용하면 Soloist가 다시 시작됩니다."
+"100~2147483647 MB 사이의 값을 입력하세요. 0을 입력하면 용량 제한이 해제됩니"
+"다. 제한을 변경하면 실행 중인 Soloist가 다시 시작됩니다."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

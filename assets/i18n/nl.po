@@ -2574,11 +2574,11 @@ msgstr "Grootte van de audiocache (MB)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"Voer minstens 100 MB in, of 0 voor onbeperkte opslagruimte. Soloist start "
-"opnieuw zodra je de wijziging toepast."
+"Voer 100 tot 2147483647 MB in, of 0 voor onbeperkte opslagruimte. Als "
+"Soloist actief is, start het opnieuw wanneer je de limiet wijzigt."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

@@ -2547,11 +2547,11 @@ msgstr "Ljudcachens storlek (MB)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"Ange minst 100 MB eller 0 för obegränsat utrymme. Soloist startar om när du "
-"tillämpar ändringen."
+"Ange 100 till 2147483647 MB eller 0 för obegränsat utrymme. Om Soloist körs "
+"startar det om när du ändrar gränsen."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

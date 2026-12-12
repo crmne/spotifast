@@ -2576,11 +2576,11 @@ msgstr "Tamaño de la caché de audio (MB)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"Introduce al menos 100 MB o 0 para no limitar el espacio. Soloist se "
-"reinicia al aplicar el cambio."
+"Introduce entre 100 y 2147483647 MB, o 0 para no limitar el espacio. Si "
+"Soloist está en ejecución, se reinicia al cambiar el límite."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

@@ -179,9 +179,10 @@ Soloist on this computer plays, and gives way first in a narrow window.
 
 In **Settings → Spotify Soloist → Audio cache size (MB)**, enter `0` for
 unlimited space or a whole number from `100` to `2147483647` MB. Choose
-**Apply settings** or press **Enter** to save it for future launches. If the
-limit in use changes, Spotifast restarts Soloist in the same window. The
-initial limit is 512 MB.
+**Apply settings** or press **Enter** to save it for future launches. Changing
+the active limit restarts the running player. If Soloist needs your key or
+is waiting to retry, its next start uses the saved limit. The initial limit
+is 512 MB.
 [Soloist startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
 
 Library browsing, search and playlist management keep using Spotifast's

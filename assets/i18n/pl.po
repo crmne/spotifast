@@ -2580,11 +2580,11 @@ msgstr "Rozmiar pamięci podręcznej dźwięku (MB)"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"Wpisz co najmniej 100 MB lub 0, aby wyłączyć limit. Zastosowanie zmiany "
-"spowoduje ponowne uruchomienie Soloist."
+"Wpisz wartość od 100 do 2147483647 MB lub 0, aby wyłączyć limit. Jeśli "
+"Soloist jest uruchomiony, zmiana limitu spowoduje jego ponowne uruchomienie."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

@@ -9693,14 +9693,15 @@ mod tests {
                 egui::Event::Text(value.into()),
             ]
         };
-        let invalid = accessible_frame(&ctx, &mut app, replace("99"));
-        assert!(
-            invalid
-                .nodes
-                .iter()
-                .any(|(_, node)| { node.label() == Some("Apply settings") && node.is_disabled() })
-        );
-        let valid = accessible_frame(&ctx, &mut app, replace("3072"));
+        for value in ["99", "2147483648"] {
+            let invalid = accessible_frame(&ctx, &mut app, replace(value));
+            assert!(
+                invalid.nodes.iter().any(|(_, node)| {
+                    node.label() == Some("Apply settings") && node.is_disabled()
+                })
+            );
+        }
+        let valid = accessible_frame(&ctx, &mut app, replace("2147483647"));
         let apply = accessible_node(&valid, "Apply settings", Role::Button);
         assert_eq!(app.soloist_cache_size_mb(), 512);
         accessible_frame(
@@ -9708,7 +9709,7 @@ mod tests {
             &mut app,
             vec![accessible_action(apply, AccessibleAction::Click, None)],
         );
-        assert_eq!(app.soloist_cache_size_mb(), 3072);
+        assert_eq!(app.soloist_cache_size_mb(), i32::MAX);
         app.backend.shutdown();
     }
 

@@ -870,7 +870,7 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
             gettext(locale, "Audio cache size (MB)"),
             gettext(
                 locale,
-                "Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts Soloist.",
+                "Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit restarts Soloist if it is running.",
             ),
         )
         .when(enabled),

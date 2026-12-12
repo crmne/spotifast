@@ -2477,11 +2477,11 @@ msgstr "音訊快取大小（MB）"
 
 #: src/ui/soloist.rs:873
 msgid ""
-"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
-"Soloist."
+"Enter 100 to 2147483647 MB, or 0 for unlimited space. Changing the limit "
+"restarts Soloist if it is running."
 msgstr ""
-"請輸入至少 100 MB 的數值，或輸入 0 表示不限制快取大小。套用變更後，Soloist 會"
-"重新啟動。"
+"請輸入 100 至 2147483647 MB 之間的數值，或輸入 0 表示不限制快取大小。變更上限"
+"時，如果 Soloist 正在執行，便會重新啟動。"
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
