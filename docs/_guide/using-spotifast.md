@@ -709,15 +709,21 @@ won't let this computer play this song right now, see
 
 ## Choosing the audio output
 
-**Audio output**, at the bottom of the device picker, chooses where music
-played on this computer goes: the system's default output, or a sound card,
-headset, HDMI output, or virtual device such as VoiceMeeter. Click it to list
-this computer's outputs, then pick one; local playback restarts on it at the
-same place in the song. **System default** follows the system again, and moves
-with it when the default output changes. The choice is saved as `audio_device`
-in `settings.json`, by the device's own id, so it survives renames and
-reordering. While a saved output is unplugged, music plays through the system
-default, and the output stays listed so you can see and change the choice.
+Open the device picker in the player bar, then click **Audio output** at the
+bottom. Choose **System default** or an output on this computer, such as
+headphones, an HDMI display or VoiceMeeter. Spotifast saves the device ID as
+`audio_device` in `settings.json`, so the choice survives renames and reordering.
+
+With Soloist on Windows, **Audio output** appears once your player is ready
+and its build supports output selection. Changing the choice restarts
+Soloist. **System default** uses the Windows default when Soloist starts.
+If you change the default while Soloist is running, restart Spotifast to
+use it, or choose the new output directly in the picker.
+
+With the built-in player, playback restarts on the chosen output at the
+same place in the song. **System default** follows changes as you listen.
+While a saved output is unplugged, music plays through the system default,
+and the saved output stays listed so you can change it.
 
 On Linux, Spotifast plays through PipeWire when it is running, otherwise
 through a PulseAudio server, and otherwise straight to ALSA. The picker lists

@@ -182,6 +182,15 @@ Its
 include a cache-size limit and a PipeWire output on Linux; Spotifast does not
 yet expose those as Soloist preferences.
 
+On Windows, open the device picker and choose **Audio output** once Soloist
+is ready. Spotifast shows this control when the installed Soloist build
+advertises `--audio-device`, as build 1.4.0.34 does. Selecting a different
+named output restarts the managed player with its WASAPI endpoint ID.
+Switching back to **System default** starts Soloist without `--audio-device`,
+so it opens the Windows default at launch. If Windows changes its default later,
+restart Spotifast to pick it up. Automatic switching is tracked in
+[Spotifast PR #1329](https://github.com/crmne/spotifast/pull/1329).
+
 Library browsing, search and playlist management keep using Spotifast's
 existing Spotify connections. Soloist's loopback API handles basic playback
 controls, state and queue reads. If its event connection drops while Soloist

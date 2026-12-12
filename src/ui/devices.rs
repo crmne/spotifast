@@ -615,7 +615,12 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                         }
                     },
                 );
-                if app.local_ready && !hide_builtin {
+                let can_choose_output = if hide_builtin {
+                    app.soloist_output_selectable
+                } else {
+                    app.local_ready
+                };
+                if can_choose_output {
                     output_picker(app, ui);
                 }
             });

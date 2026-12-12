@@ -52,6 +52,8 @@ On Linux with PipeWire, Soloist also supports Spotifast’s EQ and visualizers
 through a private audio route. [Native audio support](https://spotifast.rocks/soloist/#native-audio)
 adds EQ and visualizers on macOS 14.2 or newer, and visualizers on Windows 11,
 including MilkDrop. Windows Soloist playback does not support audible EQ.
+On Windows, Soloist builds that support output selection offer **Audio output**
+in the device picker. Changing it restarts Soloist on the chosen output.
 The Mac route keeps Soloist at full volume after redirecting its output,
 then applies Spotifast’s volume after the visualizers, including mute. Phone
 volume changes adjust that output level; Spotify’s indicator returns to 100%.

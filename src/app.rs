@@ -559,6 +559,8 @@ pub struct App {
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
+    /// The running Soloist build accepts an audio output at launch.
+    pub soloist_output_selectable: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
     pub soloist_onboarding: crate::settings::SoloistOnboarding,
@@ -1390,6 +1392,7 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
+            soloist_output_selectable: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
             soloist_onboarding,
@@ -3458,7 +3461,11 @@ impl App {
         match update {
             Update::Status(status) => {
                 let ready = matches!(status, Status::Ready { .. });
-                if matches!(status, Status::Ready { .. } | Status::Pairing { .. }) { self.soloist_key.clear(); }
+                if matches!(status, Status::Ready { .. } | Status::Pairing { .. }) {
+                    self.soloist_key.clear();
+                } else {
+                    self.soloist_output_selectable = false;
+                }
                 if std::mem::discriminant(&status) != std::mem::discriminant(&self.soloist_status) {
                     self.soloist_status_at = Instant::now();
                 }
@@ -3486,6 +3493,8 @@ impl App {
                 }
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
+            #[cfg(windows)]
+            Update::AudioDeviceSelection(supported) => self.soloist_output_selectable = supported,
             Update::OutputVolume => self.session_dirty = true,
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
@@ -14412,6 +14421,10 @@ impl App {
                     // The output is chosen when local playback starts, so
                     // it restarts on the new one, keeping its place.
                     self.apply(Action::RestartEngine, ctx);
+                    if self.settings.soloist_enabled && self.soloist_output_selectable {
+                        // Soloist reads its endpoint at launch, like its quality preferences.
+                        self.soloist_prefs_changed = Some(Instant::now());
+                    }
                 }
             }
             Action::StartSoloistSetup => {

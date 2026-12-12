@@ -9,6 +9,8 @@ mod protocol;
 pub mod quality;
 mod redact;
 mod volume;
+#[cfg(any(windows, test))]
+mod windows_output;
 use crate::{
     credentials::{Grant, Lease},
     http::Http,
@@ -154,6 +156,9 @@ impl Status {
 pub enum Update {
     Status(Status),
     Audio(bool),
+    /// The running Windows build advertises WASAPI endpoint selection.
+    #[cfg(windows)]
+    AudioDeviceSelection(bool),
     OutputVolume,
     Changed {
         queue: bool,
@@ -576,6 +581,7 @@ impl Drop for CancelDownload {
         self.0.abort();
     }
 }
+
 async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Result<Outcome> {
     let Player {
         root,
@@ -612,6 +618,11 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         None
     };
     let mut command = tokio::process::Command::new(build.path(root));
+    #[cfg(windows)]
+    let audio_device_selection = tokio::select! {
+        _ = stopped.changed() => return Ok(Outcome::Stopped),
+        supported = windows_output::configure(&mut command, audio_config.audio_device.clone()) => supported,
+    };
     #[cfg(target_os = "linux")]
     if let Some(bridge) = &bridge {
         command.args(["--pipewire-device", &bridge.name]);
@@ -658,6 +669,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // The bond ends the child with Spotifast however Spotifast exits, and
     // is let go only after the child has been reaped below.
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
+    #[cfg(windows)]
+    notify(Update::AudioDeviceSelection(audio_device_selection));
     let started = Instant::now();
     let listening = Arc::new(tokio::sync::Notify::new());
     let mut outputs: Vec<Output> = Vec::new();
@@ -930,6 +943,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     #[cfg(target_os = "macos")]
     exit_guard::watch(None);
     drop(bridge);
+    #[cfg(windows)]
+    notify(Update::AudioDeviceSelection(false));
     notify(Update::Audio(false));
     notify(Update::Stream(None));
     result
