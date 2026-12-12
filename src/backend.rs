@@ -751,9 +751,12 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// Stop the current process ahead of its replacement without reporting Soloist as off.
+    StopSoloistForRestart,
     Soloist {
         enabled: bool,
         key: Option<String>,
+        cache_size_mb: i32,
         prefs: crate::soloist::quality::Prefs,
     },
     SoloistDevice(Option<crate::api::models::Device>),
@@ -1408,6 +1411,16 @@ impl Backend {
     #[cfg_attr(not(any(test, feature = "demo")), allow(dead_code))]
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
+    }
+
+    /// Observe the app's commands in a test without running the playback worker.
+    #[cfg(test)]
+    pub(crate) fn capture_commands(&mut self) -> mpsc::UnboundedReceiver<Command> {
+        self.shutdown();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        self.commands = commands;
+        self.offline = false;
+        receiver
     }
 
     pub fn send(&self, command: Command) {
@@ -2305,6 +2318,7 @@ impl Worker {
                 Command::Soloist {
                     enabled,
                     key,
+                    cache_size_mb,
                     prefs,
                 } => {
                     if enabled
@@ -2353,10 +2367,12 @@ impl Worker {
                                 notify,
                                 audio_config: self.engine_config.clone(),
                                 output_volume: self.soloist_output_volume.clone(),
+                                cache_size_mb,
                                 prefs,
                             }));
                     }
                 }
+                Command::StopSoloistForRestart => self.stop_soloist().await,
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
                         soloist.client.bind(device);

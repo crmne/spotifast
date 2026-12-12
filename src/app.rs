@@ -300,6 +300,12 @@ pub enum SoloistView {
     Setup,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SoloistSelection {
+    Requested,
+    Restore,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Local,
@@ -558,6 +564,8 @@ pub struct App {
     pub local_ready: bool,
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
+    /// An explicit startup override lasts until the user applies a cache size.
+    pub soloist_cache_size_override: Option<i32>,
     pub soloist_audio: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
@@ -565,7 +573,7 @@ pub struct App {
     pub soloist_key: String,
     pub soloist_device_id: Option<String>,
     pub soloist_update: Option<String>,
-    soloist_select: bool,
+    soloist_select: Option<SoloistSelection>,
     /// When `soloist_status` last became what it is now.
     pub(crate) soloist_status_at: Instant,
     /// The app has opened since sign-in, so the loading screen stays away.
@@ -1389,6 +1397,7 @@ impl App {
             local_ready: false,
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
+            soloist_cache_size_override: None,
             soloist_audio: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
@@ -1396,7 +1405,7 @@ impl App {
             soloist_key: String::new(),
             soloist_device_id: None,
             soloist_update: None,
-            soloist_select: false,
+            soloist_select: None,
             soloist_status_at: Instant::now(),
             soloist_settled: false,
             soloist_retry_at: None,
@@ -2128,11 +2137,41 @@ impl App {
             .find(|stream| stream.uri == uri || stream.uri.is_empty())
     }
 
-    fn soloist_prefs(&self) -> crate::soloist::quality::Prefs {
-        crate::soloist::quality::Prefs {
-            quality: self.settings.soloist_quality,
-            normalize: self.settings.soloist_normalize,
-        }
+    pub fn soloist_cache_size_mb(&self) -> i32 {
+        self.soloist_cache_size_override
+            .unwrap_or(self.settings.soloist_cache_size_mb)
+    }
+
+    pub(crate) fn can_apply_soloist_cache_size(&self, mb: i32) -> bool {
+        // Migration holds settings writes. An update already installing has
+        // handed its restart arguments (including any override) to the helper.
+        crate::soloist::valid_cache_size_mb(mb)
+            && (!self.settings.proxy_password_legacy || mb == self.settings.soloist_cache_size_mb)
+            && !matches!(
+                self.update_download,
+                crate::updates::DownloadState::Installing
+            )
+    }
+
+    fn update_install_arguments(&self) -> Vec<String> {
+        let mut arguments = self.update_restart_arguments.clone();
+        arguments.extend(
+            self.soloist_cache_size_override
+                .map(crate::soloist::cache_size_argument),
+        );
+        arguments
+    }
+
+    fn configure_soloist(&self, enabled: bool, key: Option<String>) {
+        self.backend.send(Command::Soloist {
+            enabled,
+            key,
+            cache_size_mb: self.soloist_cache_size_mb(),
+            prefs: crate::soloist::quality::Prefs {
+                quality: self.settings.soloist_quality,
+                normalize: self.settings.soloist_normalize,
+            },
+        });
     }
 
     /// Only the Mac rerenderer owns a fader after capture. Windows observes
@@ -3463,6 +3502,10 @@ impl App {
                     self.soloist_status_at = Instant::now();
                 }
                 if !ready {
+                    if matches!(status, Status::Starting) {
+                        // Sign-in can start a player before its scheduled retry.
+                        self.soloist_retry_at = None;
+                    }
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
                     self.soloist_resume |= self.soloist_device_id.is_some()
@@ -3555,6 +3598,7 @@ impl App {
     }
 
     fn apply_soloist_prefs_when_due(&mut self, ctx: &egui::Context) {
+        use crate::soloist::{Status, Update};
         let Some(changed) = self.soloist_prefs_changed else {
             return;
         };
@@ -3564,17 +3608,29 @@ impl App {
             ctx.request_repaint_after(due - now);
             return;
         }
+        if self.settings.soloist_enabled
+            && matches!(
+                self.soloist_status,
+                Status::Off
+                    | Status::Starting
+                    | Status::Downloading { .. }
+                    | Status::Pairing { .. }
+            )
+        {
+            // Let the in-flight launch finish pairing or report its failure.
+            // A Ready update wakes the app even after the settle timer expires.
+            return;
+        }
         self.soloist_prefs_changed = None;
         self.save_settings();
-        if self.settings.soloist_enabled {
-            // New preferences are no request to play here: Soloist takes
-            // playback back only if it had it, never from another device.
-            let selected = self.targets_own_soloist();
-            self.on_soloist(crate::soloist::Update::Status(
-                crate::soloist::Status::Starting,
-            ));
-            self.apply(Action::RetrySoloist, ctx);
-            self.soloist_select = selected;
+        if self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }) {
+            if self.targets_own_soloist() {
+                self.soloist_select.get_or_insert(SoloistSelection::Restore);
+            }
+            self.on_soloist(Update::Status(Status::Starting));
+            self.soloist_streams.clear();
+            self.backend.send(Command::StopSoloistForRestart);
+            self.relaunch_soloist(now);
         }
     }
 
@@ -3589,19 +3645,25 @@ impl App {
         }
         self.soloist_retry_at = None;
         self.soloist_retries += 1;
+        self.relaunch_soloist(now);
+    }
+
+    fn relaunch_soloist(&mut self, now: Instant) {
+        self.soloist_prefs_changed = None; // This launch reads the current preferences.
         self.soloist_status = crate::soloist::Status::Starting;
         self.soloist_status_at = now;
-        self.backend.send(Command::Soloist {
-            enabled: true,
-            key: None,
-            prefs: self.soloist_prefs(),
-        });
+        self.configure_soloist(true, None);
     }
 
     fn bind_soloist_device(&mut self) {
         let crate::soloist::Status::Ready { name, .. } = &self.soloist_status else {
             return;
         };
+        if self.soloist_device_id.is_none() && self.soloist_prefs_changed.is_some() {
+            // Discovery can arrive before tick restarts the old configuration.
+            // Keep any queued song for the replacement player.
+            return;
+        }
         // Authenticated Web API discovery proves the paired player belongs to
         // the account signed in here. Reject ambiguous names and missing IDs.
         let matching: Vec<_> = self
@@ -3635,13 +3697,15 @@ impl App {
                         != Some(id.as_str())
             });
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
+            let selection = self.soloist_select.take();
             if self.queued_play.is_some() {
                 // A song chosen while the player was away outranks what it
                 // was playing before.
-                self.soloist_select = false;
                 self.selected_device = Some(id);
                 self.replay_queued_play();
-            } else if std::mem::take(&mut self.soloist_select) {
+            } else if selection == Some(SoloistSelection::Requested)
+                || (selection == Some(SoloistSelection::Restore) && !elsewhere)
+            {
                 let play = resume || self.now_playing().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
             } else if resume {
@@ -3664,11 +3728,7 @@ impl App {
                 self.sign_in_url = None;
                 if self.settings.soloist_enabled {
                     self.soloist_status_at = Instant::now();
-                    self.backend.send(Command::Soloist {
-                        enabled: true,
-                        key: None,
-                        prefs: self.soloist_prefs(),
-                    });
+                    self.configure_soloist(true, None);
                 }
                 self.reset_data();
                 // `Me` follows and reads the cache, even for the same
@@ -3685,7 +3745,8 @@ impl App {
                 self.soloist_status = crate::soloist::Status::Off;
                 self.soloist_audio = false;
                 self.soloist_update = None;
-                self.soloist_select = false;
+                self.soloist_select = None;
+                self.soloist_prefs_changed = None;
                 self.soloist_settled = false;
                 self.soloist_retries = 0;
                 self.soloist_resume = false;
@@ -14279,7 +14340,7 @@ impl App {
                 ) {
                     self.backend.send(Command::InstallUpdate {
                         prepared,
-                        arguments: self.update_restart_arguments.clone(),
+                        arguments: self.update_install_arguments(),
                     });
                 }
             }
@@ -14414,6 +14475,18 @@ impl App {
                     self.apply(Action::RestartEngine, ctx);
                 }
             }
+            Action::SetSoloistCacheSize(mb) => {
+                if self.can_apply_soloist_cache_size(mb) {
+                    if self.settings.soloist_enabled && self.soloist_cache_size_mb() != mb {
+                        self.soloist_prefs_changed = Some(Instant::now());
+                    }
+                    self.soloist_cache_size_override = None;
+                    if self.settings.soloist_cache_size_mb != mb {
+                        self.settings.soloist_cache_size_mb = mb;
+                        self.save_settings();
+                    }
+                }
+            }
             Action::StartSoloistSetup => {
                 self.soloist_setup_optional = self.settings.soloist_enabled
                     && self.soloist_onboarding == crate::settings::SoloistOnboarding::Complete;
@@ -14461,7 +14534,8 @@ impl App {
                 // The old process's formats must not outlive it.
                 self.soloist_streams.clear();
                 self.mark_settings_dirty();
-                self.soloist_select = enabled;
+                self.soloist_select = enabled.then_some(SoloistSelection::Requested);
+                self.soloist_prefs_changed = None;
                 self.soloist_update = None;
                 self.soloist_retries = 0;
                 self.soloist_resume &= enabled;
@@ -14477,21 +14551,13 @@ impl App {
                 } else {
                     crate::soloist::Status::Off
                 };
-                self.backend.send(Command::Soloist {
-                    enabled,
-                    key: (!key.trim().is_empty()).then_some(key),
-                    prefs: self.soloist_prefs(),
-                });
+                self.configure_soloist(enabled, (!key.trim().is_empty()).then_some(key));
             }
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
                 // still runs, and starting it again would change nothing.
                 self.soloist_streams.clear();
-                self.backend.send(Command::Soloist {
-                    enabled: false,
-                    key: None,
-                    prefs: self.soloist_prefs(),
-                });
+                self.configure_soloist(false, None);
                 self.apply(Action::SetSoloist(true), ctx);
             }
             Action::RestartEngine => {
@@ -25148,6 +25214,103 @@ mod tests {
         app.retry_soloist_when_due(ctx);
     }
 
+    #[test]
+    fn soloist_preference_edits_leave_failures_and_retry_backoff_alone() {
+        use crate::soloist::{Failure, Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-pref-backoff");
+        app.soloist_retries = 1;
+        for status in [
+            Status::NeedsKey,
+            Status::Failed(Failure::BadBuild),
+            Status::Failed(Failure::Stopped),
+        ] {
+            app.on_soloist(Update::Status(status.clone()));
+            let retry = app.soloist_retry_at;
+            if retry.is_some() {
+                app.apply(
+                    Action::PlayUris {
+                        uris: vec!["spotify:track:held".into()],
+                        index: 0,
+                    },
+                    &ctx,
+                );
+            }
+            app.settings.soloist_normalize = !app.settings.soloist_normalize;
+            app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
+            app.apply_soloist_prefs_when_due(&ctx);
+            assert_eq!(app.soloist_status, status);
+            assert_eq!(app.soloist_retry_at, retry);
+            assert_eq!(app.soloist_retries, 1);
+            assert_eq!(app.queued_play.is_some(), retry.is_some());
+        }
+        assert!(app.soloist_retry_at.is_some());
+        soloist_is_due(&mut app, &ctx);
+        assert_eq!(app.soloist_retries, 2);
+        assert!(app.queued_play.is_some());
+
+        // Sign-in starts a replacement just as the previous retry comes due.
+        app.on_soloist(Update::Status(Status::Failed(Failure::Stopped)));
+        app.soloist_retry_at = Some(Instant::now());
+        app.on_soloist(Update::Status(Status::Starting));
+        let edited = Instant::now();
+        app.soloist_prefs_changed = Some(edited);
+        app.retry_soloist_when_due(&ctx);
+        assert!(app.soloist_retry_at.is_none());
+        assert_eq!(app.soloist_retries, 2);
+        assert_eq!(app.soloist_prefs_changed, Some(edited));
+        assert!(app.queued_play.is_some());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn soloist_rebind_distinguishes_a_preference_restart_from_an_explicit_retry() {
+        use crate::api::models::PlayableItem;
+        use crate::soloist::{Failure, Status, Update};
+        let playing_on = |id: &str| RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some(id.into()),
+                    ..Default::default()
+                }),
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:playing".into(),
+                    ..Default::default()
+                })),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
+        for requested in [false, true] {
+            let (ctx, mut app) = listening_on_soloist("soloist-rebind-phone");
+            app.selected_device = Some("own".into());
+            app.remote = Some(playing_on("own"));
+            let ready = app.soloist_status.clone();
+            if requested {
+                app.on_soloist(Update::Status(Status::Failed(Failure::Stopped)));
+                app.apply(Action::RetrySoloist, &ctx);
+            } else {
+                app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
+                app.apply_soloist_prefs_when_due(&ctx);
+            }
+            assert_eq!(app.soloist_status, Status::Starting);
+            assert!(app.soloist_resume);
+            app.remote = Some(playing_on("phone"));
+            app.on_soloist(Update::Status(ready));
+            app.bind_soloist_device();
+            let transfers = app.backend.take_transfer_requests();
+            if requested {
+                assert!(
+                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, .. }] if device_id == "own")
+                );
+            } else {
+                assert!(transfers.is_empty());
+                assert_eq!(app.target(), Target::Remote(Some("phone".into())));
+            }
+            app.backend.shutdown();
+        }
+    }
+
     /// The report behind the banner: a player that stopped put a returning
     /// listener on the setup page, with its key field, and nothing came back.
     #[test]
@@ -25800,6 +25963,183 @@ mod tests {
         }
     }
 
+    #[test]
+    fn applying_the_effective_soloist_cache_size_saves_it_without_a_restart() {
+        let mut app = test_app("soloist-cache-size-apply");
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        let file = app.dirs.settings_file();
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+        app.settings.audio_cache_mb = 777;
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert!(app.soloist_prefs_changed.is_none()); // Soloist is off.
+        assert_eq!(app.soloist_cache_size_mb(), 2048);
+
+        app.settings.soloist_enabled = true;
+        app.soloist_cache_size_override = Some(512);
+        app.update_restart_arguments = vec!["--demo".into()];
+        assert!(app.flush_files());
+        assert_eq!(Settings::load(&file).soloist_cache_size_mb, 2048);
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+        assert_eq!(
+            app.update_install_arguments(),
+            ["--demo", "--soloist-cache-size=512"]
+        );
+
+        app.apply(Action::SetSoloistCacheSize(99), &ctx);
+        assert_eq!(app.soloist_cache_size_override, Some(512));
+        assert_eq!(app.settings.soloist_cache_size_mb, 2048);
+        app.apply(Action::SetSoloistCacheSize(512), &ctx);
+        assert!(app.soloist_prefs_changed.is_none());
+        assert_eq!(app.update_install_arguments(), ["--demo"]);
+        assert!(app.flush_files());
+        let restored = Settings::load(&file);
+        assert_eq!(restored.soloist_cache_size_mb, 512);
+        assert_eq!(restored.audio_cache_mb, 777);
+    }
+
+    #[test]
+    fn first_soloist_command_after_shutdown_uses_the_applied_cache_size() {
+        let mut app = test_app("soloist-cache-size-relaunch");
+        let dirs = app.dirs.clone();
+        let ctx = egui::Context::default();
+        app.settings.soloist_enabled = true;
+        for mb in [2048, 0] {
+            app.apply(Action::SetSoloistCacheSize(mb), &ctx);
+            app.shutdown();
+            drop(app);
+
+            app = App::new(
+                &Waker::default(),
+                dirs.clone(),
+                Settings::load(&dirs.settings_file()),
+                AppOptions {
+                    restore_sign_in: false,
+                    media_controls: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            let mut commands = app.backend.capture_commands();
+            app.handle_auth(AuthStatus::Connected {
+                username: "listener".into(),
+            });
+            let first =
+                std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+                    Command::Soloist {
+                        enabled,
+                        cache_size_mb,
+                        ..
+                    } => Some((enabled, cache_size_mb)),
+                    _ => None,
+                });
+            assert_eq!(first, Some((true, mb)));
+        }
+    }
+
+    #[test]
+    fn soloist_cache_size_apply_respects_migration_and_update_handoff() {
+        let mut app = test_app("soloist-cache-size-blocked");
+        let ctx = egui::Context::default();
+        app.settings.soloist_enabled = true;
+        app.soloist_cache_size_override = Some(0);
+        app.settings.proxy_password_legacy = true;
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert_eq!(app.settings.soloist_cache_size_mb, 512);
+        assert_eq!(app.soloist_cache_size_override, Some(0));
+        assert!(app.soloist_prefs_changed.is_none());
+
+        app.handle_proxy_password_stored();
+        assert_eq!(app.update_install_arguments(), ["--soloist-cache-size=0"]);
+        app.update_download = crate::updates::DownloadState::Installing;
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert_eq!(app.settings.soloist_cache_size_mb, 512);
+        assert_eq!(app.soloist_cache_size_override, Some(0));
+        assert!(app.soloist_prefs_changed.is_none());
+
+        app.handle_backend_events(vec![Event::UpdateInstalling(Err("test".into()))]);
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert_eq!(app.settings.soloist_cache_size_mb, 2048);
+        assert!(app.soloist_prefs_changed.is_some());
+        assert!(app.update_install_arguments().is_empty());
+    }
+
+    #[test]
+    fn pending_soloist_uses_the_saved_cache_limit_before_replaying_a_song() {
+        use crate::soloist::{Failure, Status, Update};
+        for pending in [
+            Status::Starting,
+            Status::Downloading {
+                received: 1,
+                total: 2,
+            },
+            Status::Pairing {
+                name: "owned".into(),
+                version: "test".into(),
+            },
+            Status::Failed(Failure::Stopped),
+        ] {
+            let (ctx, mut app) = listening_on_soloist("soloist-pending-cache");
+            let ready = app.soloist_status.clone();
+            let mut commands = app.backend.capture_commands();
+            app.configure_soloist(true, None);
+            app.on_soloist(Update::Status(pending.clone()));
+            app.apply(
+                Action::PlayUris {
+                    uris: vec!["spotify:track:held".into()],
+                    index: 0,
+                },
+                &ctx,
+            );
+            app.apply(Action::SetSoloistCacheSize(4096), &ctx);
+            app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
+            app.apply_soloist_prefs_when_due(&ctx);
+            assert_eq!(app.soloist_status, pending);
+
+            let retrying = matches!(pending, Status::Failed(_));
+            if retrying {
+                soloist_is_due(&mut app, &ctx);
+            } else {
+                app.on_soloist(Update::Status(ready.clone()));
+                app.bind_soloist_device();
+                assert!(app.soloist_device_id.is_none());
+                app.apply_soloist_prefs_when_due(&ctx);
+            }
+            assert_eq!(app.soloist_status, Status::Starting);
+            assert!(app.queued_play.is_some());
+            assert!(app.backend.take_remote_play_requests().is_empty());
+            app.on_soloist(Update::Status(ready));
+            app.apply_soloist_prefs_when_due(&ctx);
+            app.bind_soloist_device();
+            app.bind_soloist_device();
+            assert!(app.queued_play.is_none());
+            let plays = app.backend.take_remote_play_requests();
+            assert_eq!(plays.len(), 1);
+            assert_eq!(sent_play(&plays[0]).uris, ["spotify:track:held"]);
+            let mut launches = Vec::new();
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    Command::Soloist {
+                        enabled,
+                        cache_size_mb,
+                        ..
+                    } => {
+                        assert!(enabled);
+                        launches.push(Some(cache_size_mb));
+                    }
+                    Command::StopSoloistForRestart => launches.push(None),
+                    _ => {}
+                }
+            }
+            let expected = if retrying {
+                vec![Some(512), Some(4096)]
+            } else {
+                vec![Some(512), None, Some(4096)]
+            };
+            assert_eq!(launches, expected, "{pending:?}");
+        }
+    }
+
     /// A new Soloist preference restarts it, and the restart must not pull
     /// a phone's playback here; Soloist only takes back what it had.
     #[test]
@@ -25822,6 +26162,15 @@ mod tests {
             });
             app.backend.take_transfer_requests();
             app.settings.soloist_quality = Some(5);
+            app.soloist_cache_size_override = Some(0);
+            let saved_mb = app.settings.soloist_cache_size_mb;
+            app.apply(Action::SetSoloistCacheSize(saved_mb), &ctx);
+            assert_eq!(app.soloist_cache_size_mb(), saved_mb);
+            let scheduled = app
+                .soloist_prefs_changed
+                .expect("changing the effective limit schedules a restart");
+            app.apply(Action::SetSoloistCacheSize(saved_mb), &ctx);
+            assert_eq!(app.soloist_prefs_changed, Some(scheduled));
             app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
             app.apply_soloist_prefs_when_due(&ctx);
             assert!(matches!(app.soloist_status, Status::Starting));

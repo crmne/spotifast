@@ -385,7 +385,8 @@ main fields are:
 | `autoplay` | `true` | Keep playing similar music at the end |
 | `gapless` | `true` | Gapless playback |
 | `audio_device` | `null` | The output local playback uses, by the id of a device **Audio output** in the device picker lists: PipeWire's or PulseAudio's node name or an ALSA PCM on Linux, the WASAPI endpoint id on Windows, the CoreAudio UID on macOS. `null` is the system default. A device that is not there plays through the default. A name saved by 0.13.3 or earlier opens the output that still has it and is replaced by its id once music plays there; any other name plays through the default and is kept until another choice. The `audio_backend` older versions saved is ignored and no longer written |
-| `audio_cache_mb` | `1024` | On-disk audio cache budget |
+| `audio_cache_mb` | `1024` | Built-in player's on-disk audio cache budget |
+| `soloist_cache_size_mb` | `512` | Managed Soloist's on-disk cache limit in MB. Use `0` for unlimited space or a whole number from `100` to `2147483647`. |
 | `local_files_folder` | `null` | Folder, with its subfolders, that a playlist's local files play from |
 | `theme` | `system` | Follow the system appearance by default; explicit `dark` and `light` choices remain available |
 | `language` | `system` | Since 0.10.0: the interface language. `system` follows the operating system's preferred languages and falls back to English; a tag such as `es`, `de-DE`, `pt-BR` or `zh-Hant` selects that language. An unknown tag follows the system |
@@ -457,9 +458,18 @@ spotifast [OPTIONS] [LINK]
   LINK                  A Spotify link to open: spotify:track:…, or an
                         open.spotify.com address
   --device-name <NAME>  Spotify Connect name for this session
+  --soloist-cache-size <MB>
+                        Override the saved Soloist cache limit for this launch
   --start-hidden        Start in the tray, without a window
   -v, --verbose         More logs from librespot and the API client
 ```
+
+To override the saved limit for one launch, quit Spotifast and start it
+with, for example, `spotifast --soloist-cache-size 2048`. The override lasts
+through Soloist restarts and Spotifast update relaunches. Choosing a preset
+or applying a custom size in **Settings → Spotify Soloist → Audio cache**
+clears the override and saves the choice. Saving the limit already in use
+lets Soloist keep playing.
 
 `--start-hidden` is what **Start with your computer > In the tray** runs at
 login. Without the tray, or with **Keep music playing when the window closes**
@@ -759,8 +769,8 @@ Spotify's default, or 2, 3, 4 or 5 for Normal, High, Very high or Lossless;
 preference files before each start. Its personal key lives in the
 system credential store, never in settings. Under the state directory,
 `soloist/builds/` holds downloaded executables, license notices and build
-records; `soloist/accounts/` holds private, account-scoped pairing state and a
-bounded audio cache. `soloist/instance-id` holds a random installation identity
+records; `soloist/accounts/` holds private, account-scoped pairing state and
+the audio cache. `soloist/instance-id` holds a random installation identity
 so computers with the same account and directory layout get distinct player
 names. Turning Soloist off keeps these for next time. Sign-out
 deletes its key and pairing state. See [Soloist setup](/soloist/) for platform

@@ -1427,6 +1427,7 @@ pub enum Action {
         playlist_order: Option<Vec<String>>,
     },
     SetSoloist(bool),
+    SetSoloistCacheSize(i32),
     RetrySoloist,
     StartSoloistSetup,
     EnableSoloist,
