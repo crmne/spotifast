@@ -1057,7 +1057,7 @@ fn cache_size_row(
             .map(|(_, text)| text);
         // Keep keyboard focus on the same controls if the new label makes the row wrap.
         let controls = egui::UiBuilder::new()
-            .id(id.with("controls"))
+            .scope_id(id.with("controls"))
             .layout(Layout::top_down(align));
         ui.scope_builder(controls, |ui| {
             let disclosure = ui
