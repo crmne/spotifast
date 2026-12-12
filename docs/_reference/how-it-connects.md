@@ -755,9 +755,13 @@ mixers (`application.name`, with the `spotifast` icon), with **Spotify
 playback** as its media name and no media role, so its volume is remembered
 for Spotifast rather than shared with other music players.
 The same session checks releases that the Web API calls `single`, so confirmed
-EPs can carry their precise label. Spotifast deduplicates these checks while
-the app session is active. If the engine reconnects, an interrupted check may
-be tried again; if metadata is unavailable, its label stays `Single`.
+EPs can carry their precise label. One metadata request
+(`/extended-metadata/v0/extended-metadata`, `ALBUM_V4`) checks up to 50
+releases at a time, and up to 200 more wait for the next requests; a
+release past those keeps its `Single` label. Spotifast deduplicates these
+checks while the app session is active. If the engine reconnects, an
+interrupted check may be tried again; if metadata is unavailable, its label
+stays `Single`.
 
 The engine discovers access points through `apresolve.spotify.com` and
 connects over TCP in the resolver's preference order: port 4070 first,

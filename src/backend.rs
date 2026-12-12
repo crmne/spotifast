@@ -6,7 +6,7 @@
 //! the interface with `request_repaint`, so the app stays event-driven and
 //! idle when nothing is happening.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,8 +38,12 @@ const PREMIUM_NEEDED: &str = "Local playback needs Spotify Premium.";
 const ALBUM_TYPE_TIMEOUT: Duration = Duration::from_secs(30);
 // Leave time for access-point retries plus resolver and authentication work.
 const ENGINE_CONNECT_TIMEOUT: Duration = Duration::from_secs(75);
-// Keep at most one full Web API album page outstanding for a playback engine.
-const MAX_PENDING_ALBUM_TYPES: usize = 50;
+// Releases waiting for an EP check, beside the batch being read: four
+// batches. More than that arrive only faster than the session answers, and
+// keep their Single label.
+const MAX_PENDING_ALBUM_TYPES: usize = 200;
+/// Albums one metadata read types at once.
+const ALBUM_TYPE_BATCH: usize = 50;
 // Saved shows asked about in one extended-metadata request.
 const AUDIOBOOK_BATCH: usize = 50;
 /// How long resolving a radio station and its songs may take.
@@ -1019,12 +1023,12 @@ pub enum Command {
         engine_generation: u64,
         header: Option<crate::api::models::Playlist>,
     },
-    /// Internal: one precise album type lookup finished.
+    /// Internal: one batch of precise album type lookups finished.
     AlbumTypeResolved {
-        uri: String,
+        uris: Vec<String>,
         session_generation: u64,
         engine_generation: u64,
-        result: Result<bool, String>,
+        result: Result<HashMap<String, bool>, String>,
     },
 }
 
@@ -1786,11 +1790,35 @@ impl Backend {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AlbumTypeRequest {
-    uri: String,
+    uris: Vec<String>,
     session_generation: u64,
     engine_generation: u64,
 }
 
+/// Each asked album's type from one batched answer: an album the answer
+/// leaves out is unavailable, and a failed batch fails every album in it.
+fn album_type_results(
+    uris: Vec<String>,
+    result: Result<HashMap<String, bool>, String>,
+) -> Vec<(String, Result<bool, String>)> {
+    uris.into_iter()
+        .map(|uri| {
+            let answer = match &result {
+                Ok(types) => types
+                    .get(&uri)
+                    .copied()
+                    .ok_or_else(|| "album metadata unavailable".to_string()),
+                Err(error) => Err(error.clone()),
+            };
+            (uri, answer)
+        })
+        .collect()
+}
+
+/// Albums waiting for the streaming session to say whether they are EPs.
+/// One batched metadata read answers up to `ALBUM_TYPE_BATCH` of them at a
+/// time; a batch still running when its engine is replaced goes back to the
+/// front of the queue for the new one.
 #[derive(Default)]
 struct AlbumTypeLookup {
     session_generation: u64,
@@ -1806,7 +1834,7 @@ impl AlbumTypeLookup {
             return;
         }
         for uri in uris {
-            if self.pending.len() + usize::from(self.active.is_some()) >= MAX_PENDING_ALBUM_TYPES {
+            if self.pending.len() >= MAX_PENDING_ALBUM_TYPES {
                 break;
             }
             if self.seen.insert(uri.clone()) {
@@ -1819,8 +1847,12 @@ impl AlbumTypeLookup {
         if self.active.is_some() {
             return None;
         }
+        if self.pending.is_empty() {
+            return None;
+        }
+        let count = self.pending.len().min(ALBUM_TYPE_BATCH);
         let request = AlbumTypeRequest {
-            uri: self.pending.pop_front()?,
+            uris: self.pending.drain(..count).collect(),
             session_generation: self.session_generation,
             engine_generation: self.engine_generation,
         };
@@ -1844,7 +1876,9 @@ impl AlbumTypeLookup {
     fn requeue_active_for_new_engine(&mut self) {
         self.engine_generation = self.engine_generation.wrapping_add(1);
         if let Some(request) = self.active.take() {
-            self.pending.push_front(request.uri);
+            for uri in request.uris.into_iter().rev() {
+                self.pending.push_front(uri);
+            }
         }
     }
 
@@ -3073,13 +3107,13 @@ impl Worker {
                     header,
                 ),
                 Command::AlbumTypeResolved {
-                    uri,
+                    uris,
                     session_generation,
                     engine_generation,
                     result,
                 } => self.on_album_type_resolved(
                     AlbumTypeRequest {
-                        uri,
+                        uris,
                         session_generation,
                         engine_generation,
                     },
@@ -4927,15 +4961,15 @@ impl Worker {
         };
         let commands = self.commands.clone();
         tokio::spawn(async move {
-            let result =
-                match tokio::time::timeout(ALBUM_TYPE_TIMEOUT, engine.album_is_ep(&request.uri))
-                    .await
-                {
-                    Ok(result) => result.map_err(|error| format!("{error:#}")),
-                    Err(_) => Err("album metadata timed out".into()),
-                };
+            let read = session_reads::album_types(engine.session(), &request.uris);
+            let result = match tokio::time::timeout(ALBUM_TYPE_TIMEOUT, read).await {
+                Ok(Ok(types)) => Ok(types),
+                Ok(Err(session_reads::Failure::Retry(error))) => Err(format!("{error:#}")),
+                Ok(Err(session_reads::Failure::Definitive(error))) => Err(error.to_string()),
+                Err(_) => Err("album metadata timed out".into()),
+            };
             let _ = commands.send(Command::AlbumTypeResolved {
-                uri: request.uri,
+                uris: request.uris,
                 session_generation: request.session_generation,
                 engine_generation: request.engine_generation,
                 result,
@@ -4943,14 +4977,17 @@ impl Worker {
         });
     }
 
-    fn on_album_type_resolved(&mut self, request: AlbumTypeRequest, result: Result<bool, String>) {
+    fn on_album_type_resolved(
+        &mut self,
+        request: AlbumTypeRequest,
+        result: Result<HashMap<String, bool>, String>,
+    ) {
         if !self.signed_in || !self.album_type_lookup.finish(&request) {
             return;
         }
-        self.emit(Event::AlbumType {
-            uri: request.uri,
-            result,
-        });
+        for (uri, result) in album_type_results(request.uris, result) {
+            self.emit(Event::AlbumType { uri, result });
+        }
         self.start_album_type_lookup();
     }
 
@@ -7177,11 +7214,12 @@ mod album_type_lookup_tests {
         );
         assert_eq!(lookup.pending.len(), 2);
 
-        let first = lookup.next().expect("first request when an engine appears");
-        assert_eq!(first.uri, "first");
-        assert!(lookup.next().is_none(), "only one lookup may be active");
+        let first = lookup.next().expect("first batch when an engine appears");
+        assert_eq!(first.uris, ["first", "second"], "one read asks for both");
+        lookup.enqueue(true, None, vec!["third".into()]);
+        assert!(lookup.next().is_none(), "only one batch may be active");
         assert!(lookup.finish(&first));
-        assert_eq!(lookup.next().expect("remaining request").uri, "second");
+        assert_eq!(lookup.next().expect("remaining request").uris, ["third"]);
     }
 
     #[test]
@@ -7215,13 +7253,72 @@ mod album_type_lookup_tests {
         assert_eq!(lookup.pending.len(), 2, "external duplicates stay ignored");
 
         let replacement = lookup.next().expect("new engine request");
-        assert_eq!(replacement.uri, "active");
+        assert_eq!(replacement.uris, ["active", "waiting"], "requeued in order");
         assert_eq!(retired.session_generation, replacement.session_generation);
         assert_ne!(retired.engine_generation, replacement.engine_generation);
         assert!(!lookup.finish(&retired));
         assert_eq!(lookup.active.as_ref(), Some(&replacement));
         assert!(lookup.finish(&replacement));
-        assert_eq!(lookup.next().expect("remaining request").uri, "waiting");
+        assert!(lookup.next().is_none());
+    }
+
+    /// A batch takes at most `ALBUM_TYPE_BATCH` albums, and albums asked for
+    /// while a batch runs queue for the next one instead of being dropped.
+    #[test]
+    fn batches_are_bounded_and_work_queues_behind_a_running_batch() {
+        let mut lookup = AlbumTypeLookup::default();
+        let albums = |range: std::ops::Range<usize>| {
+            range
+                .map(|index| format!("spotify:album:{index}"))
+                .collect()
+        };
+        let batch = super::ALBUM_TYPE_BATCH;
+        lookup.enqueue(true, None, albums(0..batch + 10));
+        let running = lookup.next().expect("a full batch");
+        assert_eq!(running.uris, albums(0..batch) as Vec<String>);
+
+        lookup.enqueue(true, None, albums(1000..1010));
+        assert_eq!(lookup.pending.len(), 20, "queued while the batch runs");
+        assert!(lookup.finish(&running));
+        let next = lookup.next().expect("the next batch");
+        assert_eq!(next.uris.len(), 20);
+        assert_eq!(next.uris[0], format!("spotify:album:{batch}"), "in order");
+
+        lookup.enqueue(
+            true,
+            None,
+            albums(2000..2000 + super::MAX_PENDING_ALBUM_TYPES + 5),
+        );
+        assert_eq!(
+            lookup.pending.len(),
+            super::MAX_PENDING_ALBUM_TYPES,
+            "bounded"
+        );
+    }
+
+    /// One batched answer becomes one result per asked album, in order: an
+    /// album the answer left out is unavailable, and a failed read fails
+    /// every album it asked for.
+    #[test]
+    fn a_batched_answer_types_each_album() {
+        let asked = || vec!["ep".to_string(), "single".into(), "gone".into()];
+        let answer =
+            std::collections::HashMap::from([("ep".to_string(), true), ("single".into(), false)]);
+        let results = super::album_type_results(asked(), Ok(answer));
+        assert_eq!(
+            results,
+            [
+                ("ep".to_string(), Ok(true)),
+                ("single".into(), Ok(false)),
+                ("gone".into(), Err("album metadata unavailable".into())),
+            ]
+        );
+        let failed = super::album_type_results(asked(), Err("album metadata timed out".into()));
+        assert!(failed.iter().all(|(_, result)| {
+            result
+                .as_ref()
+                .is_err_and(|e| e == "album metadata timed out")
+        }));
     }
 
     #[test]
@@ -7265,12 +7362,12 @@ mod album_type_lookup_tests {
 
         lookup.enqueue(true, None, vec!["unknown".into()]);
         let unknown = lookup.next().expect("unknown account request");
-        assert_eq!(unknown.uri, "unknown");
+        assert_eq!(unknown.uris, ["unknown"]);
         assert!(lookup.finish(&unknown));
 
         lookup.enqueue(true, Some(true), vec!["premium".into()]);
         let premium = lookup.next().expect("premium account request");
-        assert_eq!(premium.uri, "premium");
+        assert_eq!(premium.uris, ["premium"]);
         assert!(lookup.finish(&premium));
     }
 }
@@ -9808,6 +9905,52 @@ mod authorization_tests {
             MAX_PENDING_ALBUM_TYPES
         );
         assert_eq!(worker.album_type_lookup.seen.len(), MAX_PENDING_ALBUM_TYPES);
+    }
+
+    /// A batch's answer reaches the app as one result per asked release,
+    /// unless an engine replaced since it started answered it.
+    #[test]
+    fn a_batch_of_album_types_reports_each_release_once_and_only_when_current() {
+        let (runtime, mut worker, events) = worker("album-type-batch");
+        let _entered = runtime.enter();
+        verify(&mut worker, ApiSource::Shared, "alice");
+        events.try_iter().for_each(drop);
+        let (ep, gone) = (
+            "spotify:album:ep".to_string(),
+            "spotify:album:gone".to_string(),
+        );
+        worker
+            .album_type_lookup
+            .enqueue(true, None, vec![ep.clone(), gone.clone()]);
+        let request = worker.album_type_lookup.next().expect("one batch");
+        let answer = || Ok(HashMap::from([(ep.clone(), true)]));
+
+        let retired = super::AlbumTypeRequest {
+            engine_generation: request.engine_generation.wrapping_add(1),
+            ..request.clone()
+        };
+        worker.on_album_type_resolved(retired, answer());
+        assert!(
+            events.try_recv().is_err(),
+            "another engine's answer is dropped"
+        );
+
+        worker.on_album_type_resolved(request, answer());
+        let reported: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::AlbumType { uri, result } => Some((uri, result)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (ep, Ok(true)),
+                (gone, Err("album metadata unavailable".to_string())),
+            ]
+        );
+        assert!(worker.album_type_lookup.active.is_none());
     }
 
     #[test]

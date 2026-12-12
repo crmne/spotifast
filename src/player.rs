@@ -27,8 +27,7 @@ use librespot_core::{
     spotify_id::SpotifyId,
 };
 use librespot_metadata::{
-    Album as MetadataAlbum, Metadata, Track as MetadataTrack,
-    album::AlbumType,
+    Metadata, Track as MetadataTrack,
     audio::{AudioItem, UniqueFields},
 };
 use librespot_playback::{
@@ -873,15 +872,6 @@ impl Engine {
             self.spirc.set_volume(volume)?;
         }
         Ok(())
-    }
-
-    /// Whether Spotify classifies this album as an EP in its internal metadata.
-    pub(crate) async fn album_is_ep(&self, album_uri: &str) -> Result<bool> {
-        let uri = SpotifyUri::from_uri(album_uri).context("invalid album URI")?;
-        let album = MetadataAlbum::get(&self.session, &uri)
-            .await
-            .context("album metadata")?;
-        Ok(album.album_type == AlbumType::EP)
     }
 
     /// Spotify's own transcription of a track, as the raw JSON its clients
