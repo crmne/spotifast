@@ -25238,10 +25238,27 @@ mod tests {
 
     #[test]
     fn soloist_rebind_distinguishes_a_preference_restart_from_an_explicit_retry() {
+        use crate::api::models::PlayableItem;
         use crate::soloist::{Failure, Status, Update};
+        let playing_on = |id: &str| RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some(id.into()),
+                    ..Default::default()
+                }),
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:playing".into(),
+                    ..Default::default()
+                })),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
         for requested in [false, true] {
             let (ctx, mut app) = listening_on_soloist("soloist-rebind-phone");
             app.selected_device = Some("own".into());
+            app.remote = Some(playing_on("own"));
             let ready = app.soloist_status.clone();
             if requested {
                 app.on_soloist(Update::Status(Status::Failed(Failure::Stopped)));
@@ -25251,17 +25268,8 @@ mod tests {
                 app.apply_soloist_prefs_when_due(&ctx);
             }
             assert_eq!(app.soloist_status, Status::Starting);
-            app.remote = Some(RemoteSnapshot {
-                state: PlaybackState {
-                    device: Some(Device {
-                        id: Some("phone".into()),
-                        ..Default::default()
-                    }),
-                    is_playing: true,
-                    ..Default::default()
-                },
-                received_at: Instant::now(),
-            });
+            assert!(app.soloist_resume);
+            app.remote = Some(playing_on("phone"));
             app.on_soloist(Update::Status(ready));
             app.bind_soloist_device();
             let transfers = app.backend.take_transfer_requests();
