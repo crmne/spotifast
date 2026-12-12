@@ -1896,6 +1896,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 &drawn.look,
                 &drawn.response,
                 drawn.control,
+                false,
             ) {
                 pick = Some((drawn.row, asked));
             }
