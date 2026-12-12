@@ -3647,10 +3647,6 @@ msgstr "Vai a"
 msgid "Your playlists"
 msgstr "Le tue playlist"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "Nessuna destinazione"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "In uscita"

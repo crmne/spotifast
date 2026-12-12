@@ -3576,10 +3576,6 @@ msgstr "이동"
 msgid "Your playlists"
 msgstr "내 플레이리스트"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "이동할 곳이 없습니다"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "발매작"

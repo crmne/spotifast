@@ -3455,10 +3455,6 @@ msgstr ""
 msgid "Your playlists"
 msgstr ""
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr ""
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr ""

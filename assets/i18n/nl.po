@@ -3637,10 +3637,6 @@ msgstr "Ga naar"
 msgid "Your playlists"
 msgstr "Je playlists"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "Geen bestemmingen"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "Verschijnt"

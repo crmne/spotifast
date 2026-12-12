@@ -3663,10 +3663,6 @@ msgstr "Перейти"
 msgid "Your playlists"
 msgstr "Ваші плейлісти"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "Немає куди перейти"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "Виходить"

@@ -3494,10 +3494,6 @@ msgstr "前往"
 msgid "Your playlists"
 msgstr "你的歌单"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "没有可前往的位置"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "发行日期"

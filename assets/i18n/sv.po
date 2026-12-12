@@ -3608,10 +3608,6 @@ msgstr "Gå till"
 msgid "Your playlists"
 msgstr "Dina spellistor"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "Inga mål"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "Släpps"

@@ -206,10 +206,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if first && let Some(query) = take_demo_query() {
         state.query = query;
     }
-    // The rows are built once, below, after the field has taken this frame's
-    // text. Only their count is needed here, to keep the highlight inside the
-    // list the keys are about to move through.
-    let shown_before = matching(app, &state.query).len();
+    // The rows for the text the palette already holds. They are built again
+    // below only when the field takes new text this frame, so a frame that
+    // types nothing filters the library once.
+    let mut rows = matching(app, &state.query);
+    let shown_before = rows.len();
     if state.selected >= shown_before {
         state.selected = 0;
     }
@@ -237,30 +238,23 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         } else {
             80
         }))
-        .show(ctx, |ui| -> (Vec<Row>, Option<Action>) {
+        .show(ctx, |ui| -> Option<Action> {
             ui.set_width((ctx.content_rect().width() - 80.0).clamp(260.0, 520.0));
             let field = field(ui, &palette, locale, &mut state.query, first);
-            // The one list this frame draws, measures and runs. It is built
-            // here, after the field has taken the text, so a row's index always
-            // belongs to the list it is drawn in: a pointer move onto a row of
-            // the longer list from before this frame cannot leave an index
-            // behind that means a different row now.
-            let rows = matching(app, &state.query);
+            // The one list this frame draws, measures and runs. New text
+            // rebuilds it here, after the field has taken that text, so a
+            // row's index always belongs to the list it is drawn in: a pointer
+            // move onto a row of the longer list from before this frame cannot
+            // leave an index behind that means a different row now.
+            if field.changed() {
+                rows = matching(app, &state.query);
+            }
             if field.changed() || state.selected >= rows.len() {
                 // A new query starts again at the first row that matches it.
                 state.selected = 0;
                 state.scroll = true;
             }
             ui.add_space(6.0);
-            if rows.is_empty() {
-                theme::text(
-                    ui,
-                    gettext(locale, "Nothing to go to"),
-                    theme::regular(13.5),
-                    palette.secondary,
-                );
-                return (Vec::new(), None);
-            }
             let scroll = std::mem::replace(&mut state.scroll, false);
             let mut clicked = None;
             let mut hovered = None;
@@ -319,28 +313,29 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     )
                 },
             );
-            if let Some(index) = hovered
-                && index != state.selected
-            {
+            // The pointer takes the highlight without scrolling the list: the
+            // row it is over is already in view, and a list that moved under a
+            // still pointer would put a different row beneath the click.
+            if let Some(index) = hovered {
                 state.selected = index;
-                state.scroll = true;
             }
-            // The list and the clicked row both leave the closure, so what
-            // Enter runs is the list that was actually drawn.
-            let clicked = clicked
+            clicked
                 .and_then(|index| rows.get(index))
-                .map(|row| row.action.clone());
-            (rows, clicked)
+                .map(|row| row.action.clone())
         });
+    // Where the palette drew itself, as every other dialog records it.
+    app.dialog_rect = Some(response.response.rect);
+    // Esc, and a click on the dimmed page, close the palette the same way the
+    // other dialogs close: through the modal's own answer.
+    let closed = response.should_close();
     // Enter runs the row the list settled on: the same filtered rows the
     // frame drew, with the highlight already moved by the keys, the field's
     // text and a pointer that moved. It is not clamped into the list, so an
     // index that belonged to a list from before this frame cannot resolve to a
     // different row now.
-    let (rows_run, clicked) = response.inner.clone();
-    let chosen = clicked.or_else(|| {
+    let chosen = response.inner.or_else(|| {
         entered
-            .then(|| rows_run.get(state.selected))
+            .then(|| rows.get(state.selected))
             .flatten()
             .map(|row| row.action.clone())
     });
@@ -348,9 +343,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         run(app, action);
         return;
     }
-    // Esc, and a click on the dimmed page, close the palette the same way the
-    // other dialogs close: through the modal's own answer.
-    if response.should_close() {
+    if closed {
         app.actions.push(Action::CloseDialog);
         return;
     }
@@ -803,13 +796,20 @@ mod tests {
         app: &mut App,
         events: Vec<egui::Event>,
     ) -> Vec<(String, egui::Rect)> {
+        painted_in(ctx, app, egui::vec2(1280.0, 800.0), events)
+    }
+
+    /// The same, in a window of this size.
+    fn painted_in(
+        ctx: &egui::Context,
+        app: &mut App,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
         app.actions.clear();
         let mut output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1280.0, 800.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             },
@@ -1341,6 +1341,273 @@ mod tests {
             app.page(),
             &Page::Playlist("pl1".into()),
             "Enter runs the highlighted row, not one the pointer is no longer over"
+        );
+        app.backend.shutdown();
+    }
+
+    /// The primary button going down or coming up at `pos`.
+    fn button(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    }
+
+    /// Moves the pointer to `pos`, lets a frame draw it there, and clicks.
+    fn click(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
+        frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        frame(ctx, app, Vec::new());
+        frame(ctx, app, button(pos, true));
+        frame(ctx, app, button(pos, false));
+    }
+
+    /// Where the palette drew this row's name. The sidebar and the page list
+    /// the same playlists, some of them behind the palette, so what counts is
+    /// text inside the palette's own panel that starts where its rows start,
+    /// at the panel's leading edge.
+    fn row_text(app: &App, painted: &[(String, egui::Rect)], name: &str) -> Option<egui::Rect> {
+        let panel = app.dialog_rect.expect("the palette drew itself");
+        painted
+            .iter()
+            .rfind(|(text, rect)| {
+                text == name && panel.contains_rect(*rect) && rect.left() - panel.left() < 32.0
+            })
+            .map(|(_, rect)| *rect)
+    }
+
+    /// Hovering a row takes the highlight and nothing else. When it also
+    /// scrolled the list to centre that row, the list moved under a still
+    /// pointer, and the click that followed landed on a different row.
+    #[test]
+    fn hovering_a_row_does_not_scroll_the_list_from_under_the_pointer() {
+        let (ctx, mut app) = window("palette-hover-scroll");
+        // Enough playlists that the rows overflow the room they are given.
+        let mut playlists = app.library.playlists.get().cloned().unwrap_or_default();
+        playlists.extend((0..30).map(|index| crate::api::models::Playlist {
+            id: format!("more{index}"),
+            name: format!("Overflow {index:02}"),
+            ..Default::default()
+        }));
+        app.library.playlists = crate::model::Loadable::Loaded(playlists);
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        let before = painted(&ctx, &mut app, Vec::new());
+        let rows = matching(&app, "");
+        let panel = app.dialog_rect.expect("the palette drew itself");
+        assert!(
+            rows_height(&rows, 17.0) > panel.height(),
+            "the list is longer than the palette, so it scrolls"
+        );
+        // The lowest row drawn whole: far from the middle of the list, so
+        // centring it would move every row.
+        let (index, rect) = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                row_text(&app, &before, &row.shown)
+                    .filter(|rect| panel.shrink(12.0).contains_rect(*rect))
+                    .map(|rect| (index, rect))
+            })
+            .last()
+            .expect("the palette draws rows");
+        assert!(
+            index > 8 && index + 1 < rows.len(),
+            "row {index} is a playlist with more rows below it"
+        );
+        let name = rows[index].shown.clone();
+        let pointer = rect.center();
+        // Two moves: the first only tells egui where the pointer is, and the
+        // second is the one that counts as moving onto the row.
+        let beside = pointer - egui::vec2(1.0, 0.0);
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(beside)]);
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(pointer)]);
+        // Long enough for an animated scroll to have finished.
+        for _ in 0..30 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        assert_eq!(
+            ctx.data(|data| data.get_temp::<State>(state_id()))
+                .expect("the palette keeps its state")
+                .selected,
+            index,
+            "the pointer took the highlight"
+        );
+        let after = painted(&ctx, &mut app, Vec::new());
+        assert_eq!(
+            row_text(&app, &after, &name),
+            Some(rect),
+            "{name} stays where it was under the pointer"
+        );
+        frame(&ctx, &mut app, button(pointer, true));
+        frame(&ctx, &mut app, button(pointer, false));
+        let Action::Open(page) = &rows[index].action else {
+            panic!("{name} opens a playlist");
+        };
+        assert_eq!(app.page(), page, "the click opens the row it was over");
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A search run from the palette opens the Search page, so it leaves full
+    /// screen lyrics as opening any other page does. Staying there left the
+    /// results behind the lyrics.
+    #[test]
+    fn a_search_from_the_palette_leaves_full_screen_lyrics() {
+        // A recent search, reached by Up from the first row, which wraps to
+        // the last.
+        let (ctx, mut app) = window("palette-lyrics-recent");
+        app.lyrics_fullscreen = Some(false);
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        let rows = matching(&app, "");
+        let last = rows.last().expect("the palette has rows");
+        assert_eq!(last.kind, Kind::RecentSearch);
+        frame(&ctx, &mut app, key(egui::Key::ArrowUp));
+        frame(&ctx, &mut app, key(egui::Key::Enter));
+        assert_eq!(app.search.query, last.shown, "the recent search ran");
+        assert!(
+            app.lyrics_fullscreen.is_none(),
+            "a recent search leaves full screen lyrics"
+        );
+        assert_eq!(app.page(), &Page::Search);
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+
+        // The fallback row, for text nothing matched.
+        let (ctx, mut app) = window("palette-lyrics-fallback");
+        app.lyrics_fullscreen = Some(false);
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        frame(&ctx, &mut app, vec![egui::Event::Text("zzzz".into())]);
+        frame(&ctx, &mut app, key(egui::Key::Enter));
+        assert_eq!(app.search.query, "zzzz", "the fallback search ran");
+        assert!(
+            app.lyrics_fullscreen.is_none(),
+            "the fallback search leaves full screen lyrics"
+        );
+        assert_eq!(app.page(), &Page::Search);
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn clicking_a_row_closes_the_palette_and_runs_it() {
+        let (ctx, mut app) = window("palette-click-row");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        let rows = painted(&ctx, &mut app, Vec::new());
+        let row = row_text(&app, &rows, "Late night focus").expect("the playlist's row is drawn");
+        click(&ctx, &mut app, row.center());
+        assert_eq!(
+            app.page(),
+            &Page::Playlist("pl1".into()),
+            "the click runs the row it landed on"
+        );
+        assert!(app.dialog.is_none(), "and the palette closes");
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn clicking_the_dimmed_page_closes_the_palette() {
+        let (ctx, mut app) = window("palette-click-outside");
+        app.dialog = Some(Dialog::Palette);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        let page = app.page().clone();
+        let outside = egui::pos2(24.0, 776.0);
+        assert!(
+            !app.dialog_rect
+                .expect("the palette drew itself")
+                .contains(outside),
+            "the click is on the dimmed page, not the palette"
+        );
+        click(&ctx, &mut app, outside);
+        assert!(app.dialog.is_none(), "the palette closes");
+        assert_eq!(app.page(), &page, "and nothing behind it took the click");
+        app.backend.shutdown();
+    }
+
+    /// The palette is narrower than a narrow window and no taller than a short
+    /// one, in light and in dark.
+    #[test]
+    fn the_palette_fits_narrow_and_short_windows() {
+        for (width, height) in [(400.0, 360.0), (360.0, 500.0)] {
+            for light in [false, true] {
+                let (ctx, mut app) = window("palette-small-window");
+                if light {
+                    app.settings.theme = crate::settings::ThemeChoice::Light;
+                    app.actions.push(Action::SettingsChanged);
+                }
+                app.dialog = Some(Dialog::Palette);
+                for _ in 0..3 {
+                    painted_in(&ctx, &mut app, egui::vec2(width, height), Vec::new());
+                }
+                let rect = app.dialog_rect.expect("the palette drew itself");
+                assert!(
+                    rect.left() >= 0.0 && rect.top() >= 0.0,
+                    "{rect:?} starts inside a {width}x{height} window"
+                );
+                assert!(
+                    rect.right() <= width && rect.bottom() <= height,
+                    "{rect:?} ends inside a {width}x{height} window"
+                );
+                app.backend.shutdown();
+            }
+        }
+    }
+
+    /// The palette's key through the whole window: it leaves a dialog that is
+    /// open alone, and opens nothing over the sign-in screen.
+    #[test]
+    fn the_shortcut_opens_nothing_over_a_dialog_or_the_sign_in_screen() {
+        let command_k = || {
+            vec![egui::Event::Key {
+                key: egui::Key::K,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }]
+        };
+        let (ctx, mut app) = window("palette-over-dialog");
+        let edit = Dialog::EditPlaylist {
+            id: "pl1".into(),
+            name: "Late night focus".into(),
+            description: String::new(),
+            public: Some(false),
+            cover: Default::default(),
+        };
+        app.dialog = Some(edit);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        frame(&ctx, &mut app, command_k());
+        frame(&ctx, &mut app, Vec::new());
+        assert!(
+            matches!(&app.dialog, Some(Dialog::EditPlaylist { id, .. }) if id == "pl1"),
+            "the playlist being edited keeps its dialog"
+        );
+        app.backend.shutdown();
+
+        let (ctx, mut app) = window("palette-signed-out");
+        app.user = None;
+        frame(&ctx, &mut app, Vec::new());
+        frame(&ctx, &mut app, command_k());
+        frame(&ctx, &mut app, Vec::new());
+        assert!(
+            app.dialog.is_none(),
+            "nothing opens over the sign-in screen"
         );
         app.backend.shutdown();
     }

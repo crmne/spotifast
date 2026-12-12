@@ -3635,10 +3635,6 @@ msgstr "Git"
 msgid "Your playlists"
 msgstr "Çalma listeleriniz"
 
-#: src/ui/palette.rs:229
-msgid "Nothing to go to"
-msgstr "Gidilecek yer yok"
-
 #: src/ui/prerelease.rs:135
 msgid "Releases"
 msgstr "Yayın tarihi"
