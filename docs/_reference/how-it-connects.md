@@ -279,7 +279,8 @@ song whose audio does not arrive is skipped as before.
   stored in the config directory.
 - On Windows and macOS, desktop media controls load the cover themselves and
   are given a file, so the full-size artwork is downloaded into that cache
-  when a song starts, even when no view on screen is showing it. Linux MPRIS
+  when a song starts (on macOS, only for local playback and paused local
+  previews on this Mac), even when no view on screen is showing it. Linux MPRIS
   carries the Spotify artwork URL for the desktop to resolve and asks for
   nothing extra.
 - Lyrics, in the cache directory, for a month.

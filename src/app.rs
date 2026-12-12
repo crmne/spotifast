@@ -6304,12 +6304,50 @@ impl App {
         self.taskbar_hiding_supported || self.windows_controls_visible()
     }
 
-    fn sync_media_controls(&mut self, ctx: &egui::Context) {
-        let art_file = self
-            .now_playing()
-            .and_then(|now| now.art_url)
-            .and_then(|url| self.media_art_file(ctx, &url));
-        let state = match self.now_playing() {
+    /// Whether `now` is playing on this computer (the built-in player or our
+    /// own Soloist child) rather than on another Spotify Connect device.
+    fn plays_on_this_computer(&self, now: &NowPlaying) -> bool {
+        if now.local {
+            return true;
+        }
+        let Some(soloist_id) = self.soloist_device_id.as_deref() else {
+            return false;
+        };
+        match self.remote_fresh() {
+            Some(remote) => {
+                remote
+                    .state
+                    .device
+                    .as_ref()
+                    .and_then(|device| device.id.as_deref())
+                    == Some(soloist_id)
+            }
+            None => self.targets_own_soloist(),
+        }
+    }
+
+    /// What the desktop's media controls should publish.
+    ///
+    /// On macOS, reporting `Playing` to `MPNowPlayingInfoCenter` tells the
+    /// system this Mac is playing audio, which triggers AirPods Automatic
+    /// Switching and pulls Bluetooth headphones away from the device that is
+    /// actually playing (pausing playback on a phone). Only playback on this
+    /// computer belongs in macOS Now Playing.
+    fn media_controls_now_playing(&self) -> Option<NowPlaying> {
+        let now = self.now_playing()?;
+        if cfg!(target_os = "macos") && !self.plays_on_this_computer(&now) {
+            return None;
+        }
+        Some(now)
+    }
+
+    fn media_controls_state(&mut self, ctx: &egui::Context) -> MediaState {
+        let now = self.media_controls_now_playing();
+        let art_file = now
+            .as_ref()
+            .and_then(|now| now.art_url.as_deref())
+            .and_then(|url| self.media_art_file(ctx, url));
+        match now {
             Some(now) => MediaState {
                 // Still loading reads as paused: Play resumes it.
                 playback: if now.playing {
@@ -6351,7 +6389,11 @@ impl App {
                 repeat: Some(MediaRepeat::Off),
                 ..MediaState::default()
             },
-        };
+        }
+    }
+
+    fn sync_media_controls(&mut self, ctx: &egui::Context) {
+        let state = self.media_controls_state(ctx);
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
@@ -38393,6 +38435,124 @@ mod tests {
         );
         // Written once and not again until the next answer.
         assert!(!app.control_devices_stale);
+    }
+
+    /// Playback on another Spotify Connect device must not claim macOS Now
+    /// Playing, or AirPods Automatic Switching pulls Bluetooth audio to this
+    /// Mac and pauses the phone. Local playback and our own Soloist child still
+    /// publish to Now Playing.
+    #[test]
+    fn remote_playback_on_another_device_is_kept_out_of_macos_now_playing() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+
+        // Playing on a phone: remote, not this computer.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:phone")),
+                device: Some(Device {
+                    id: Some("phone-1".into()),
+                    name: "iPhone".into(),
+                    kind: "Smartphone".into(),
+                    is_active: true,
+                    ..Device::default()
+                }),
+                ..PlaybackState::default()
+            },
+            received_at: Instant::now(),
+        });
+        let phone_now = app.now_playing().expect("remote phone track");
+        assert!(phone_now.playing);
+        assert!(!app.plays_on_this_computer(&phone_now));
+
+        let phone_state = app.media_controls_state(&ctx);
+        if cfg!(target_os = "macos") {
+            assert_eq!(phone_state.playback, MediaPlayback::Stopped);
+            assert_eq!(phone_state.track, None);
+        } else {
+            assert_eq!(phone_state.playback, MediaPlayback::Playing);
+            assert_eq!(
+                phone_state.track.as_ref().map(|track| track.id.as_str()),
+                Some("spotify:track:phone")
+            );
+        }
+
+        // Playing through our own Soloist process on this computer.
+        app.soloist_device_id = Some("soloist-1".into());
+        app.selected_device = Some("soloist-1".into());
+
+        // Remote playback on a device without an ID (such as Sonos) must stay
+        // remote even when the selected command target is still our Soloist.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:sonos")),
+                device: Some(Device {
+                    id: None,
+                    name: "Living Room".into(),
+                    kind: "Speaker".into(),
+                    is_active: true,
+                    ..Device::default()
+                }),
+                ..PlaybackState::default()
+            },
+            received_at: Instant::now(),
+        });
+        let sonos_now = app.now_playing().expect("remote sonos track");
+        assert!(!app.plays_on_this_computer(&sonos_now));
+        let sonos_state = app.media_controls_state(&ctx);
+        if cfg!(target_os = "macos") {
+            assert_eq!(sonos_state.playback, MediaPlayback::Stopped);
+            assert_eq!(sonos_state.track, None);
+        } else {
+            assert_eq!(sonos_state.playback, MediaPlayback::Playing);
+        }
+
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:soloist")),
+                device: Some(Device {
+                    id: Some("soloist-1".into()),
+                    name: "Spotifast".into(),
+                    kind: "Computer".into(),
+                    is_active: true,
+                    ..Device::default()
+                }),
+                ..PlaybackState::default()
+            },
+            received_at: Instant::now(),
+        });
+        let soloist_now = app.now_playing().expect("own soloist track");
+        assert!(app.plays_on_this_computer(&soloist_now));
+        let soloist_state = app.media_controls_state(&ctx);
+        assert_eq!(soloist_state.playback, MediaPlayback::Playing);
+        assert_eq!(
+            soloist_state.track.as_ref().map(|track| track.id.as_str()),
+            Some("spotify:track:soloist")
+        );
+
+        // Playing through the built-in local engine.
+        app.local = LocalState {
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:local".into(),
+                title: "Local Song".into(),
+                ..crate::player::LocalTrack::default()
+            }),
+            ..LocalState::default()
+        };
+        let local_now = app.now_playing().expect("local track");
+        assert!(app.plays_on_this_computer(&local_now));
+        let local_state = app.media_controls_state(&ctx);
+        assert_eq!(local_state.playback, MediaPlayback::Playing);
+        assert_eq!(
+            local_state.track.as_ref().map(|track| track.id.as_str()),
+            Some("spotify:track:local")
+        );
+
+        app.backend.shutdown();
     }
 
     /// `play` and `pause` say what state to end in, so the one that would
