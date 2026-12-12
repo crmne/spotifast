@@ -3317,6 +3317,11 @@ msgstr "Ctrl+F  または  /"
 msgid "Show or hide the sidebar"
 msgstr "サイドバーの表示／非表示"
 
+#. Translators: The hint in the command palette's text field.
+#: src/ui/keys.rs:370 src/ui/palette.rs:386
+msgid "Go to anything"
+msgstr "どこへでも移動"
+
 #: src/ui/keys.rs:361
 msgid "Back or forward"
 msgstr "戻る／進む"
@@ -3594,6 +3599,19 @@ msgstr "最大化"
 #: src/ui/mod.rs:683
 msgid "Restore"
 msgstr "元に戻す"
+
+#: src/ui/palette.rs:149
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Spotifyで「{query}」を検索"
+
+#: src/ui/palette.rs:163
+msgid "Go to"
+msgstr "移動"
+
+#: src/ui/palette.rs:164
+msgid "Your playlists"
+msgstr "あなたのプレイリスト"
 
 #: src/ui/prerelease.rs:135
 msgid "Releases"

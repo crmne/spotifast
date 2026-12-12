@@ -13275,6 +13275,7 @@ impl App {
                 | Action::OpenUri(_)
                 | Action::OpenLink(_)
                 | Action::FocusSearch
+                | Action::Search(_)
                 | Action::Back
                 | Action::Forward
                 | Action::SignOut

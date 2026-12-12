@@ -3314,6 +3314,11 @@ msgstr "Ctrl+F  eller  /"
 msgid "Show or hide the sidebar"
 msgstr "Visa eller dölj sidofältet"
 
+#. Translators: The hint in the command palette's text field.
+#: src/ui/keys.rs:370 src/ui/palette.rs:386
+msgid "Go to anything"
+msgstr "Gå till vad som helst"
+
 #: src/ui/keys.rs:361
 msgid "Back or forward"
 msgstr "Bakåt eller framåt"
@@ -3589,6 +3594,19 @@ msgstr "Maximera"
 #: src/ui/mod.rs:683
 msgid "Restore"
 msgstr "Återställ"
+
+#: src/ui/palette.rs:149
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Sök ”{query}” på Spotify"
+
+#: src/ui/palette.rs:163
+msgid "Go to"
+msgstr "Gå till"
+
+#: src/ui/palette.rs:164
+msgid "Your playlists"
+msgstr "Dina spellistor"
 
 #: src/ui/prerelease.rs:135
 msgid "Releases"

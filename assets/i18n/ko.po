@@ -3283,6 +3283,11 @@ msgstr "Ctrl+F  또는  /"
 msgid "Show or hide the sidebar"
 msgstr "사이드바 표시 또는 숨기기"
 
+#. Translators: The hint in the command palette's text field.
+#: src/ui/keys.rs:370 src/ui/palette.rs:386
+msgid "Go to anything"
+msgstr "어디로든 이동"
+
 #: src/ui/keys.rs:361
 msgid "Back or forward"
 msgstr "뒤로 또는 앞으로"
@@ -3557,6 +3562,19 @@ msgstr "최대화"
 #: src/ui/mod.rs:683
 msgid "Restore"
 msgstr "복원"
+
+#: src/ui/palette.rs:149
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Spotify에서 “{query}” 검색"
+
+#: src/ui/palette.rs:163
+msgid "Go to"
+msgstr "이동"
+
+#: src/ui/palette.rs:164
+msgid "Your playlists"
+msgstr "내 플레이리스트"
 
 #: src/ui/prerelease.rs:135
 msgid "Releases"
