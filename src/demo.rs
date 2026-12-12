@@ -877,10 +877,11 @@ fn sample_lyrics() -> crate::lyrics::Lyrics {
             .map(|(at_ms, text)| crate::lyrics::Line {
                 at_ms: Some(*at_ms),
                 text: (*text).to_string(),
+                ..Default::default()
             })
             .collect(),
         synced: true,
-        instrumental: false,
+        ..Default::default()
     }
 }
 
@@ -3187,9 +3188,16 @@ mod tests {
                     view_frame(&ctx, &mut app, vec![], view);
                     let painted = view_frame(&ctx, &mut app, vec![], view);
                     for message in messages {
+                        // The side panel draws a line word by word, each word
+                        // a text of its own; the full screen draws it whole.
+                        let whole = painted.iter().any(|(text, _)| text == &message);
+                        let by_word = message
+                            .split_whitespace()
+                            .all(|word| painted.iter().any(|(text, _)| text == word));
                         assert!(
-                            painted.iter().any(|(text, _)| text == &message),
-                            "{locale:?}: missing {message}"
+                            whole || by_word,
+                            "{locale:?}: missing {message}; painted: {:?}",
+                            painted.iter().map(|(text, _)| text.as_str()).take(60).collect::<Vec<_>>()
                         );
                     }
                 }

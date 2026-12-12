@@ -892,8 +892,31 @@ const COVER_BLUR: f32 = 1.5;
 /// Softened covers held at once, for library artwork seen recently.
 const HELD_COVERS: usize = 64;
 
+/// How a backdrop is made from its cover: how soft it is, and the colour
+/// grading applied once it is blurred. Grading of 1.0 leaves a colour as it is.
+#[derive(Clone, Copy, PartialEq)]
+pub struct BackdropLook {
+    /// The blur's radius, in points of the small image it is made on.
+    pub blur: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub brightness: f32,
+}
+
+impl Default for BackdropLook {
+    fn default() -> Self {
+        Self {
+            blur: LYRICS_BLUR,
+            saturation: 1.0,
+            contrast: 1.0,
+            brightness: 1.0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct LyricsBackdrop {
+    look: BackdropLook,
     uri: Option<String>,
     requested: bool,
     retry_at: Option<Instant>,
@@ -901,12 +924,19 @@ pub struct LyricsBackdrop {
     texture: Option<egui::TextureHandle>,
     /// Whether `texture` has no see-through pixel.
     opaque: bool,
+    /// How bright `texture` is on average, from 0 to 1.
+    luma: f32,
 }
 
 /// How long a backdrop whose artwork failed to download waits to ask again.
 const BACKDROP_RETRY: Duration = Duration::from_secs(3);
 
 impl LyricsBackdrop {
+    /// Whether a blurred backdrop is ready to paint.
+    pub fn ready(&self) -> bool {
+        self.texture.is_some()
+    }
+
     /// The blurred backdrop for `uri`.
     ///
     /// The artwork is fetched here, from the disk cache or the network,
@@ -921,11 +951,25 @@ impl LyricsBackdrop {
         loader: &ArtLoader,
         uri: Option<&str>,
     ) -> Option<&egui::TextureHandle> {
-        if self.uri.as_deref() != uri {
+        self.texture_with(ctx, loader, uri, BackdropLook::default())
+    }
+
+    /// [`Self::texture`] made with `look`. A change of look makes the
+    /// backdrop again, and the one before stays until it is ready.
+    pub fn texture_with(
+        &mut self,
+        ctx: &egui::Context,
+        loader: &ArtLoader,
+        uri: Option<&str>,
+        look: BackdropLook,
+    ) -> Option<&egui::TextureHandle> {
+        if self.uri.as_deref() != uri || self.look != look {
             *self = Self {
+                look,
                 uri: uri.map(str::to_owned),
                 texture: self.texture.take().filter(|_| uri.is_some()),
                 opaque: self.opaque,
+                luma: self.luma,
                 ..Default::default()
             };
         }
@@ -943,7 +987,7 @@ impl LyricsBackdrop {
                 let result = match inner.fetch(&url).await {
                     Ok(bytes) => inner
                         .runtime
-                        .spawn_blocking(move || blurred_background(&bytes, LYRICS_BLUR))
+                        .spawn_blocking(move || graded_background(&bytes, look))
                         .await
                         .map_err(|error| error.to_string()),
                     Err(error) => Err(error),
@@ -958,6 +1002,9 @@ impl LyricsBackdrop {
                     self.opaque = image
                         .as_ref()
                         .is_some_and(|image| image.pixels().iter().all(|pixel| pixel.a() == 255));
+                    if let Some(image) = &image {
+                        self.luma = mean_luma(image);
+                    }
                     self.texture = image.map(|image| {
                         ctx.load_texture("lyrics-backdrop", image, egui::TextureOptions::LINEAR)
                     });
@@ -980,6 +1027,11 @@ impl LyricsBackdrop {
     /// whatever is painted behind it through them.
     pub fn is_opaque(&self) -> bool {
         self.opaque
+    }
+
+    /// How bright the backdrop last handed out is on average, from 0 to 1.
+    pub fn mean_luma(&self) -> f32 {
+        self.luma
     }
 }
 
@@ -1110,6 +1162,56 @@ impl SoftenedCovers {
         });
         None
     }
+}
+
+/// The blurred backdrop of some artwork, with `look`'s colour grading.
+fn graded_background(bytes: &[u8], look: BackdropLook) -> Option<egui::ColorImage> {
+    let mut image = blurred_background(bytes, look.blur)?;
+    grade(&mut image, look);
+    Some(image)
+}
+
+/// Saturation, then contrast about the middle grey, then brightness: each
+/// channel is clamped once at the end.
+fn grade(image: &mut egui::ColorImage, look: BackdropLook) {
+    if look.saturation == 1.0 && look.contrast == 1.0 && look.brightness == 1.0 {
+        return;
+    }
+    for pixel in image.pixels_mut() {
+        let mut channels = [
+            f32::from(pixel.r()) / 255.0,
+            f32::from(pixel.g()) / 255.0,
+            f32::from(pixel.b()) / 255.0,
+        ];
+        let luma = 0.299 * channels[0] + 0.587 * channels[1] + 0.114 * channels[2];
+        for channel in &mut channels {
+            let saturated = luma + (*channel - luma) * look.saturation;
+            let contrasted = (saturated - 0.5) * look.contrast + 0.5;
+            *channel = (contrasted * look.brightness).clamp(0.0, 1.0);
+        }
+        *pixel = egui::Color32::from_rgb(
+            (channels[0] * 255.0 + 0.5) as u8,
+            (channels[1] * 255.0 + 0.5) as u8,
+            (channels[2] * 255.0 + 0.5) as u8,
+        );
+    }
+}
+
+/// How bright `image` is on average, from 0 to 1.
+fn mean_luma(image: &egui::ColorImage) -> f32 {
+    if image.pixels().is_empty() {
+        return 0.0;
+    }
+    let total: f32 = image
+        .pixels()
+        .iter()
+        .map(|pixel| {
+            0.299 * f32::from(pixel.r())
+                + 0.587 * f32::from(pixel.g())
+                + 0.114 * f32::from(pixel.b())
+        })
+        .sum();
+    total / image.pixels().len() as f32 / 255.0
 }
 
 fn blurred_background(bytes: &[u8], sigma: f32) -> Option<egui::ColorImage> {

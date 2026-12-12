@@ -121,11 +121,17 @@ pub enum Page {
     Playlist(String),
     Album(String),
     Artist(String),
+    /// The songs of one artist, by the artist's id, that are in Liked Songs.
+    ArtistLiked(String),
     Show(String),
     /// Spotify's radio seeded by a song, playlist, album, or artist, by the
     /// seed's URI.
     Radio(String),
     Queue,
+    /// What was listened to most this week, month or year.
+    Stats,
+    /// The Guess the song game.
+    Guess,
     Settings,
 }
 
@@ -144,9 +150,12 @@ impl Page {
             Page::Playlist(id) => format!("playlist:{id}"),
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
+            Page::ArtistLiked(id) => format!("artist-liked:{id}"),
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
+            Page::Stats => "stats".into(),
+            Page::Guess => "guess".into(),
             Page::Settings => "settings".into(),
         }
     }
@@ -163,6 +172,8 @@ impl Page {
             "podcasts" => Page::Podcasts,
             "episodes" => Page::Episodes,
             "queue" => Page::Queue,
+            "stats" => Page::Stats,
+            "guess" => Page::Guess,
             "settings" => Page::Settings,
             other => {
                 let (kind, id) = other.split_once(':')?;
@@ -170,6 +181,7 @@ impl Page {
                     "playlist" => Page::Playlist(id.into()),
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
+                    "artist-liked" => Page::ArtistLiked(id.into()),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
@@ -1200,6 +1212,12 @@ pub enum Action {
         index: u32,
     },
     ShufflePlay(String),
+    /// Plays a playlist, album or Liked Songs in an order that puts what was
+    /// played longest ago first (see `Stats::fair_order`).
+    FairShuffle(String),
+    /// Plays what of a playlist, album or Liked Songs has no play in the
+    /// statistics, in random order.
+    PlayUnheard(String),
     TogglePlay,
     Next,
     Previous,
@@ -1396,7 +1414,10 @@ pub enum Action {
     SetLyricsFullscreen(bool),
     LyricsLineShown(Option<usize>),
     FollowLyrics,
+    /// The listener scrolled the lyrics by hand.
     PauseLyricsFollow,
+    /// Follow again after a scroll by hand, without moving at once.
+    ResumeLyricsFollow,
     RetryLyrics,
     ToggleDevicesPopup,
     /// Ask GitHub for the latest release and report the result to the user.
@@ -1445,6 +1466,19 @@ pub enum Action {
     ClearAudioCache,
     /// Clear local play history.
     ClearPlayHistory,
+    ClearStats,
+    /// Starts a game of Guess the song from the first round.
+    GuessStart,
+    /// Gives the answer at this position for the open round.
+    GuessAnswer(usize),
+    /// Gives the typed name for the open round.
+    GuessType(String),
+    /// Gives up the open round.
+    GuessGiveUp,
+    /// Goes on to the next round.
+    GuessNext,
+    /// Plays the open round's snippet again.
+    GuessReplay,
     /// Open or close the Winamp window.
     ToggleWinampWindow,
     /// The pointer or a key on a view of a Windows Media Player skin.

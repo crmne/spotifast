@@ -10,6 +10,7 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
+use super::holiday_lights::chance;
 use super::widgets::{PlaylistChecks, SliderEvent, thin_slider, thin_slider_at};
 
 /// How much of the playing art's tint the bar's fill carries.
@@ -47,6 +48,7 @@ pub(crate) fn end_tint_session(ctx: &egui::Context) {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let fill = eased_fill(ui.ctx(), palette.panel, app.now_playing_tint());
+    let fill = super::glass(app, fill);
     egui::Panel::bottom("player-bar")
         .exact_size(theme::PLAYER_BAR_HEIGHT)
         .resizable(false)
@@ -59,6 +61,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let now = app.now_playing();
+            // While a song is being guessed, the bar must not give it away.
+            let now = if app.guess.hides_song() && *app.page() == crate::model::Page::Guess {
+                now.map(|now| NowPlaying {
+                    title: "???".into(),
+                    artists: Vec::new(),
+                    subtitle: String::new(),
+                    album_name: String::new(),
+                    album_id: None,
+                    show_id: None,
+                    art_url: None,
+                    art_small: None,
+                    ..now
+                })
+            } else {
+                now
+            };
             // The whole bar, margins included, behind everything else.
             let behind = rect.expand2(vec2(16.0, 0.0));
             if visualizer(app, ui, behind, now.as_ref()) {
@@ -108,6 +126,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             now_playing_block(app, ui, left, now.as_ref());
 
             transport(app, ui, now.as_ref(), center);
+            if app.settings.holiday_decor {
+                holiday_tree(ui, rect, center, side);
+            }
 
             let right_band =
                 Rect::from_min_size(pos2(rect.right() - side, cy - 15.0), vec2(side, 30.0));
@@ -418,6 +439,105 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
     }
 }
 
+/// Whether it is the holiday season: from the 1st of December to the 15th of
+/// January. Looked up once a minute.
+pub(super) fn holiday_season(ctx: &egui::Context) -> bool {
+    let id = egui::Id::new("holiday-season");
+    let now = ctx.input(|input| input.time);
+    if let Some((at, season)) = ctx.data(|data| data.get_temp::<(f64, bool)>(id))
+        && now - at < 60.0
+    {
+        return season;
+    }
+    let today = jiff::Zoned::now().date();
+    let season = today.month() == 12 || (today.month() == 1 && today.day() <= 15);
+    ctx.data_mut(|data| data.insert_temp(id, (now, season)));
+    season
+}
+
+/// A Christmas tree in the empty place of the player bar between the
+/// progress bar and the buttons at the right, in the holiday season. It is
+/// drawn only where it fits, so it never covers anything.
+fn holiday_tree(ui: &egui::Ui, bar: Rect, center: Rect, side: f32) {
+    // The picture's width for its height.
+    const ASPECT: f32 = 189.0 / 256.0;
+    // About how far the progress bar and its time reach right of the middle,
+    // and how wide the buttons at the right are.
+    const PROGRESS_REACH: f32 = 372.0;
+    const BUTTONS: f32 = 340.0;
+    if !holiday_season(ui.ctx()) {
+        return;
+    }
+    let slider = (center.width() - 120.0).clamp(120.0, 620.0);
+    let free_left = center.center().x + slider / 2.0 + (PROGRESS_REACH - 310.0);
+    let free_right = (bar.right() - BUTTONS).max(bar.right() - side);
+    // It stands on the bottom of the bar, as on a floor, and fills its height.
+    let height = (bar.height() - 8.0).max(40.0);
+    let width = height * ASPECT;
+    if free_right - free_left < width + 24.0 {
+        return;
+    }
+    // Near the progress bar, not in the middle of the gap.
+    let middle = free_left + width / 2.0 - 15.0;
+    let rect = Rect::from_min_size(
+        pos2(middle - width / 2.0, bar.bottom() - 4.0 - height),
+        vec2(width, height),
+    );
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    // A shadow under it.
+    let painter = ui.painter();
+    painter.add(egui::Shape::ellipse_filled(
+        pos2(middle, rect.bottom() - 1.0),
+        vec2(width * 0.5, 4.0),
+        Color32::from_black_alpha(90),
+    ));
+    egui::Image::from_bytes(
+        "bytes://holiday-tree.png",
+        include_bytes!("../../assets/holiday/tree.png"),
+    )
+    .paint_at(ui, rect);
+    red_lights(ui, rect);
+}
+
+/// Red lights scattered over the tree. Each one swells and dims on its own
+/// beat, so the whole tree seems to blink.
+fn red_lights(ui: &egui::Ui, tree: Rect) {
+    const LIGHTS: usize = 11;
+    const FRAME_MS: u64 = 33;
+    let time = ui.input(|input| input.time) as f32;
+    let painter = ui.painter();
+    for light in 0..LIGHTS {
+        // Down the tree, and across it no wider than the branches are there.
+        let down = 0.12 + 0.76 * (light as f32 + 0.5 * chance(light, 1)) / LIGHTS as f32;
+        let half = 0.04 + 0.4 * (down - 0.05);
+        let across = (chance(light, 2) * 2.0 - 1.0) * half * 0.9;
+        let centre = pos2(
+            tree.left() + tree.width() * (0.5 + across),
+            tree.top() + tree.height() * down,
+        );
+        let beat = 0.9 + chance(light, 3) * 1.8;
+        let phase = chance(light, 4) * std::f32::consts::TAU;
+        let level = 0.5 + 0.5 * (time * beat + phase).sin();
+        let strength = 0.35 + 0.65 * level;
+        let size = tree.height() * 0.035;
+        super::holiday_lights::glow_dot(painter, centre, size * 2.0, [255, 40, 30], strength * 0.5);
+        painter.circle_filled(
+            centre,
+            size * (0.3 + 0.12 * level),
+            Color32::from_rgb(255, 150 + (level * 60.0) as u8, 130),
+        );
+    }
+    // Keeps moving in a window that is visible but not the active one, as
+    // the time-based motion would jump between the few frames drawn there;
+    // only a minimised window rests.
+    if !ui.input(|input| input.viewport().minimized.unwrap_or(false)) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(FRAME_MS));
+    }
+}
+
 fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option<&NowPlaying>) {
     let palette = app.palette;
     let cy = region.center().y;
@@ -606,10 +726,11 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         let saved = app.is_saved(&now.uri).unwrap_or(false);
         // A liked heart stays green under the pointer, like shuffle.
         let (icon, color, hover, tooltip) = if saved {
+            let (color, hover) = super::liked_heart();
             (
                 Icon::HeartFilled,
-                palette.accent,
-                palette.accent_hover,
+                color,
+                hover,
                 gettext(app.locale, "Add to playlist"),
             )
         } else {
@@ -764,7 +885,10 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
     let hidden = ui.opacity() == 0.0;
 
-    let shuffle_color = if shuffle { palette.accent } else { dim };
+    // A fair shuffle plays in order, so Spotify's shuffle reads as off.
+    let fair = app.fair_context.is_some();
+    let lit = shuffle || fair;
+    let shuffle_color = if lit { palette.accent } else { dim };
     let id = transport_id(ui, "shuffle");
     let shuffle_button = theme::icon_button_in_cell(
         ui,
@@ -773,24 +897,46 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         Icon::Shuffle,
         17.0,
         shuffle_color,
-        if shuffle {
+        if lit {
             palette.accent_hover
         } else {
             palette.text
         },
         hidden,
-        &gettext(app.locale, "Shuffle"),
+        &if fair {
+            gettext(app.locale, "Fair shuffle: click to turn off")
+        } else {
+            gettext(app.locale, "Shuffle")
+        },
     );
+    if fair && !hidden {
+        ui.painter().circle_filled(
+            shuffle_button.rect.center_bottom() - vec2(0.0, 3.0),
+            2.0,
+            palette.accent,
+        );
+    }
     shuffle_button.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::CheckBox,
             ui.is_enabled(),
-            shuffle,
+            lit,
             gettext(app.locale, "Shuffle"),
         )
     });
     if shuffle_button.clicked() {
-        app.actions.push(Action::ToggleShuffle);
+        // Off, then shuffle, then the fair shuffle of what is playing from,
+        // then off again, as the button in a list's header goes.
+        let context = app.playing_context_uri().filter(|uri| {
+            uri.ends_with(":collection")
+                || uri.starts_with("spotify:playlist:")
+                || uri.starts_with("spotify:album:")
+        });
+        app.actions.push(match context {
+            _ if fair => Action::SetShuffle(false),
+            Some(uri) if shuffle => Action::FairShuffle(uri),
+            _ => Action::ToggleShuffle,
+        });
     }
 
     let id = transport_id(ui, "previous");

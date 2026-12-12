@@ -30,18 +30,19 @@ use fastframe_now_playing::{
     Repeat as MediaRepeat, State as MediaState, Track as MediaTrack,
 };
 
-const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(4);
-const REMOTE_POLL_IDLE: Duration = Duration::from_secs(20);
+const REMOTE_POLL_ACTIVE: Duration = Duration::from_secs(60);
+const REMOTE_POLL_IDLE: Duration = Duration::from_secs(60);
 /// The shortest regular gap between playback polls, which spend the Web API
 /// quota.
-const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
+const REMOTE_POLL_MIN: Duration = Duration::from_secs(60);
 /// How long after a command to another device, or a switch to one, polls are
 /// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
 /// optimistic holds run out.
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
 /// With nobody able to see the window and nothing playing anywhere.
-const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(30);
-const REMOTE_FRESH: Duration = Duration::from_secs(60);
+const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(180);
+/// Longer than a few regular polls, so a state does not go stale between them.
+const REMOTE_FRESH: Duration = Duration::from_secs(240);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
@@ -412,7 +413,7 @@ const USER_NAME_RETRY: Duration = Duration::from_secs(60);
 const USER_NAME_TRIES: u32 = 5;
 
 /// Successful artist overviews are revalidated while viewed, at most every ten minutes.
-const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(10 * 60);
+const ARTIST_METADATA_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// Last successful artist overview, retained while a refresh is pending or fails.
 struct ArtistMetadataRead {
@@ -456,6 +457,8 @@ pub struct App {
     /// from. Finding the file touches the disk and the controls are synced
     /// every frame, so the answer is kept until the artwork changes.
     media_art: Option<(String, PathBuf)>,
+    /// Where the media controls last learned the song was.
+    media_position: Option<ToldPosition>,
     tray: Option<fastframe_tray::Tray>,
     /// A hidden start's deadline for a panel to show the tray item: a start
     /// at login can beat the desktop's tray host, and without one by then
@@ -657,6 +660,25 @@ pub struct App {
     pub home: HomeData,
     /// Local play history. See [`crate::history`].
     pub plays: crate::history::History,
+    /// Every counted play, for the listening statistics.
+    pub stats: crate::stats::Stats,
+    /// The Guess the song game.
+    pub guess: crate::guess::Game,
+    /// Set while all of Liked Songs is being loaded for a feature that needs
+    /// every song, not only those scrolled to.
+    liked_all_wanted: bool,
+    /// What is typed in the game and since when, to ask for suggestions only
+    /// once typing pauses.
+    guess_typing: (String, Instant),
+    guess_asked: String,
+    guess_suggest_serial: u64,
+    /// Songs matching what was typed in the game, as (title, artists).
+    pub guess_suggestions: Vec<(String, String)>,
+    /// The context a fair shuffle is playing, until something else plays or
+    /// shuffle is changed by hand.
+    pub fair_context: Option<String>,
+    /// A fair shuffle of Liked Songs waiting for them all to load.
+    fair_shuffle_waiting: Option<Action>,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
     /// Current track timing used to decide when a play counts.
@@ -764,6 +786,11 @@ pub struct App {
     lyrics_fullscreen_restoring: Option<bool>,
     lyrics_restore_maximized: bool,
     pub lyrics_backdrop: crate::images::LyricsBackdrop,
+    /// The blurred cover behind the whole window, made with its own look.
+    pub window_backdrop: crate::images::LyricsBackdrop,
+    /// Spotify's request limit for the person's app is used up, and the sign-in
+    /// is waiting for it to reset.
+    pub quota_exhausted: bool,
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
@@ -774,8 +801,11 @@ pub struct App {
     /// `Loaded(None)` when no lyrics are available.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
     /// Whether the panel follows the current line. Manual scrolling disables
-    /// it until Follow is used or the track changes.
+    /// it until Follow is used, the track changes, or the lyrics are left
+    /// alone with the current line in view.
     pub lyrics_following: bool,
+    /// When the lyrics were last scrolled by hand, in egui's time.
+    pub lyrics_scrolled_at: Option<f64>,
     /// The line the panel last positioned itself for (`Some(None)` before
     /// the first line), so it moves once per change; `None` until it has
     /// positioned itself at all for this track.
@@ -1038,6 +1068,32 @@ const HOME_PODCAST_SHOWS: usize = 8;
 /// endpoint limit is fifty. A shorter page marks the end.
 const RECENTS_PAGE: u32 = 50;
 
+/// A position this far from where the media controls count to is a jump.
+const MEDIA_POSITION_SLACK_MS: u64 = 500;
+
+/// A position the media controls were told. They hear of a new one only with
+/// another song, a play or a pause, or a seek, and count on from the last.
+struct ToldPosition {
+    uri: String,
+    playing: bool,
+    position_ms: u32,
+    at: Instant,
+}
+
+impl ToldPosition {
+    /// Whether `next`, the same song still playing or still paused, is
+    /// somewhere the controls cannot have counted to.
+    fn jumped_to(&self, next: &Self) -> bool {
+        let counted = if self.playing {
+            next.at.saturating_duration_since(self.at).as_millis() as u64
+        } else {
+            0
+        };
+        (u64::from(self.position_ms) + counted).abs_diff(u64::from(next.position_ms))
+            > MEDIA_POSITION_SLACK_MS
+    }
+}
+
 /// Who the desktop's media controls belong to. Links to Spotify, as
 /// `spotify:` URIs or web addresses, are what they may ask Spotifast to open.
 fn media_app() -> fastframe_now_playing::App {
@@ -1238,6 +1294,7 @@ impl App {
         // settings beside it until migration binds that password in the store.
         settings.proxy_password_legacy |= dirs.proxy_secret_file().try_exists().unwrap_or(true);
         let plays = crate::history::History::load(&dirs.history_file());
+        let stats = crate::stats::Stats::load(&dirs.stats_file());
         let tap = crate::vis::AudioTap::new();
         let eq = crate::eq::shared();
         if let Ok(mut shared) = eq.lock() {
@@ -1344,6 +1401,7 @@ impl App {
             #[cfg(target_os = "linux")]
             system_appearance,
             media_art: None,
+            media_position: None,
             tray,
             tray_wait: None,
             autostart: None,
@@ -1460,6 +1518,15 @@ impl App {
             liked_recheck_at: None,
             home: HomeData::default(),
             plays,
+            stats,
+            guess: crate::guess::Game::default(),
+            liked_all_wanted: false,
+            guess_typing: (String::new(), Instant::now()),
+            guess_asked: String::new(),
+            guess_suggest_serial: 0,
+            guess_suggestions: Vec::new(),
+            fair_context: None,
+            fair_shuffle_waiting: None,
             files: fastframe_file::Writer::new(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -1525,12 +1592,15 @@ impl App {
             lyrics_fullscreen_restoring: None,
             lyrics_restore_maximized: false,
             lyrics_backdrop: Default::default(),
+            window_backdrop: Default::default(),
+            quota_exhausted: false,
             softened_covers: Default::default(),
             lyrics_uri: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
+            lyrics_scrolled_at: None,
             lyrics_line_shown: None,
             show_devices: false,
             toasts: Vec::new(),
@@ -1686,6 +1756,9 @@ impl App {
     /// window is (re)created around this long-lived application state.
     pub fn attach(&mut self, ctx: &egui::Context) {
         theme::install(ctx);
+        if !self.settings.font_file.trim().is_empty() {
+            let _ = theme::apply_fonts(ctx, &self.settings.font_file);
+        }
         ctx.add_bytes_loader(std::sync::Arc::new(self.backend.art().clone()));
         ctx.add_image_loader(std::sync::Arc::new(self.backend.art().scaler()));
         // The covers the last window's egui held are gone with it.
@@ -2195,6 +2268,39 @@ impl App {
                 gettext(self.locale, "Connecting to Spotify…")
             }
         }
+    }
+
+    /// Whether Liked Songs play under the name of a playlist Spotify made.
+    /// Started on a phone, they are reported as such a mix (an id starting
+    /// `37i9dQZF1`) that is no playlist of the library, though the songs are
+    /// the Liked ones. Judged by the song that plays being among them.
+    pub fn liked_played_as_spotify_mix(&self) -> bool {
+        let Some(context) = self.playing_context_uri() else {
+            return false;
+        };
+        let Some(id) = context.strip_prefix("spotify:playlist:") else {
+            return false;
+        };
+        if !id.starts_with("37i9dQZF1") || !self.believed_playing() {
+            return false;
+        }
+        // A mix the account saved is a playlist of its own, not Liked Songs.
+        let in_library = self
+            .library
+            .playlists
+            .get()
+            .is_some_and(|playlists| playlists.iter().any(|playlist| playlist.id == id));
+        if in_library {
+            return false;
+        }
+        let Some(current) = self.current_track_uri() else {
+            return false;
+        };
+        self.library
+            .liked
+            .items
+            .iter()
+            .any(|item| item.track.uri == current)
     }
 
     /// Context shown as playing, including pending local play requests.
@@ -3210,6 +3316,7 @@ impl App {
                     self.handle_proxy_restored(config, password)
                 }
                 Event::ProxyPasswordStored => self.handle_proxy_password_stored(),
+                Event::QuotaExhausted(exhausted) => self.quota_exhausted = exhausted,
                 Event::ProxyStorageFailed(error) => {
                     let message = if self.settings.proxy_password_legacy {
                         gettext(
@@ -3490,6 +3597,12 @@ impl App {
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
                     self.poll_remote_soon();
+                    // The first read may catch Soloist in the middle of a
+                    // change: one more look, only where it is answered
+                    // locally and spends no Web API quota.
+                    if self.own_soloist_active() {
+                        self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
+                    }
                     if queue { self.queue_fetched_at = None; }
                 }
             }
@@ -3981,7 +4094,8 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
-            Page::Settings => {}
+            Page::ArtistLiked(_) => self.ensure_liked_songs(),
+            Page::Stats | Page::Guess | Page::Settings => {}
         }
     }
 
@@ -6355,6 +6469,7 @@ impl App {
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
+        self.sync_media_position();
         let playing = self.now_playing().is_some_and(|now| now.playing);
         if let Some(tray) = &mut self.tray
             && self.tray_playing != playing
@@ -6379,6 +6494,34 @@ impl App {
             *slot.lock().unwrap_or_else(|p| p.into_inner()) = snapshot;
             self.control_devices_stale = false;
         }
+    }
+
+    /// Tells the media controls of a position that jumped while the same song
+    /// went on: a seek made on another device or in another app, or Soloist
+    /// catching up after it buffered. Widgets reading the controls would
+    /// otherwise keep counting from the old place.
+    fn sync_media_position(&mut self) {
+        let Some(next) = self.now_playing().map(|now| ToldPosition {
+            uri: now.uri,
+            playing: now.playing,
+            position_ms: now.position_ms,
+            at: Instant::now(),
+        }) else {
+            self.media_position = None;
+            return;
+        };
+        if let Some(told) = &self.media_position
+            && told.uri == next.uri
+            && told.playing == next.playing
+        {
+            if !told.jumped_to(&next) {
+                return;
+            }
+            if let Some(controls) = &self.media_controls {
+                controls.seeked(Duration::from_millis(u64::from(next.position_ms)));
+            }
+        }
+        self.media_position = Some(next);
     }
 
     /// One line for the control channel's `nowplaying` verb: tab-separated
@@ -6991,7 +7134,13 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
+            Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
+            Page::Stats => {}
+            Page::Guess => {
+                self.ensure_liked_songs();
+                self.liked_all_wanted = true;
+            }
         }
     }
 
@@ -10031,6 +10180,15 @@ impl App {
                     self.search.playlists_pending = split;
                 }
             }
+            ApiResponse::SuggestTracks {
+                query: _,
+                serial,
+                result,
+            } => {
+                if serial == self.guess_suggest_serial {
+                    self.guess_suggestions = result.unwrap_or_default();
+                }
+            }
             ApiResponse::PlaySearch {
                 query,
                 serial,
@@ -11183,6 +11341,7 @@ impl App {
         }
         // Whatever starts now outranks a play-search still in flight.
         self.supersede_play_search();
+        self.fair_context = None;
         // A play from a row names its row again after this.
         self.played_row = None;
         self.resume_load = None;
@@ -12112,7 +12271,11 @@ impl App {
             | Action::PlayUris { .. }
             | Action::PlayEpisode { .. }
             | Action::PlayFromRow { .. }
-            | Action::ShufflePlay(_) => true,
+            | Action::ShufflePlay(_)
+            | Action::FairShuffle(_)
+            | Action::GuessStart
+            | Action::GuessNext
+            | Action::GuessReplay => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
             Action::Previous => {
                 let position = if self.resume_only() {
@@ -13230,6 +13393,10 @@ impl App {
                     | Action::PlayUris { .. }
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
+                    | Action::FairShuffle(_)
+                    | Action::GuessStart
+                    | Action::GuessNext
+                    | Action::GuessReplay
             );
         if self.soloist_waiting()
             && !held
@@ -13242,6 +13409,10 @@ impl App {
                     | Action::PlayUris { .. }
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
+                    | Action::FairShuffle(_)
+                    | Action::GuessStart
+                    | Action::GuessNext
+                    | Action::GuessReplay
                     | Action::TogglePlay
                     | Action::Next
                     | Action::Previous
@@ -13493,6 +13664,56 @@ impl App {
                 // which every shuffled play goes through.
                 self.play_request(PlayRequest::context(uri), true);
             }
+            Action::FairShuffle(uri) => {
+                // Liked Songs load as they are scrolled to; a fair order needs
+                // them all, so the rest load first and the shuffle follows.
+                if uri.ends_with(":collection")
+                    && self.wait_for_liked(Action::FairShuffle(uri.clone()))
+                {
+                    return;
+                }
+                let songs: Vec<String> = self
+                    .context_track_uris(&uri)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|song| song.starts_with("spotify:track:"))
+                    .collect();
+                if songs.is_empty() {
+                    // Nothing loaded to order: shuffle as Spotify does.
+                    self.play_request(PlayRequest::context(uri), true);
+                    return;
+                }
+                let ordered = self.stats.fair_order(songs);
+                // Spotify's own shuffle would undo the order.
+                self.set_shuffle(false);
+                let (uris, index) = cap_uris(&ordered, 0);
+                self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
+                self.fair_context = Some(uri);
+            }
+            Action::PlayUnheard(uri) => {
+                if uri.ends_with(":collection")
+                    && self.wait_for_liked(Action::PlayUnheard(uri.clone()))
+                {
+                    return;
+                }
+                let songs: Vec<String> = self
+                    .context_track_uris(&uri)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|song| {
+                        song.starts_with("spotify:track:") && !self.stats.has_heard(song)
+                    })
+                    .collect();
+                if songs.is_empty() {
+                    self.toast(gettext(self.locale, "You have heard everything here."));
+                    return;
+                }
+                // None of them is in the log, so the order is a random one.
+                let ordered = self.stats.fair_order(songs);
+                self.set_shuffle(false);
+                let (uris, index) = cap_uris(&ordered, 0);
+                self.play_request(PlayRequest::tracks(uris).starting_at_index(index), false);
+            }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
                 self.step_resume(true);
@@ -13579,9 +13800,13 @@ impl App {
                 let shuffle = self
                     .now_playing()
                     .map_or(self.shuffle_wanted, |now| now.shuffle);
+                self.fair_context = None;
                 self.set_shuffle(!shuffle);
             }
-            Action::SetShuffle(shuffle) => self.set_shuffle(shuffle),
+            Action::SetShuffle(shuffle) => {
+                self.fair_context = None;
+                self.set_shuffle(shuffle);
+            }
             Action::CycleRepeat => {
                 let mode = self.now_playing().map(|now| now.repeat).unwrap_or_default();
                 self.set_repeat(mode.next());
@@ -14230,7 +14455,17 @@ impl App {
                 self.lyrics_following = true;
                 self.lyrics_line_shown = None;
             }
-            Action::PauseLyricsFollow => self.lyrics_following = false,
+            Action::PauseLyricsFollow => {
+                self.lyrics_following = false;
+                self.lyrics_scrolled_at = Some(ctx.input(|input| input.time));
+            }
+            Action::ResumeLyricsFollow => {
+                // A middle-click scroll still going on keeps the view.
+                if !self.autoscroll.active() {
+                    self.lyrics_following = true;
+                    self.lyrics_scrolled_at = None;
+                }
+            }
             Action::RetryLyrics => {
                 self.lyrics_retries = 0;
                 self.request_lyrics();
@@ -14594,6 +14829,33 @@ impl App {
                 self.plays.save(&self.files, &self.dirs.history_file());
                 self.rebuild_recents();
                 self.toast(gettext(self.locale, "Play history cleared"));
+            }
+            Action::ClearStats => {
+                self.stats.clear();
+                self.stats.settle();
+                self.stats.save(&self.files, &self.dirs.stats_file());
+                self.toast(gettext(self.locale, "Statistics reset"));
+            }
+            Action::GuessStart => {
+                let pool = self.guess_pool();
+                let question = self.guess.begin(&pool);
+                self.play_guess(question);
+            }
+            Action::GuessNext => {
+                let pool = self.guess_pool();
+                let question = self.guess.next(&pool);
+                self.play_guess(question);
+            }
+            Action::GuessAnswer(picked) => {
+                self.guess.answer(picked);
+            }
+            Action::GuessType(text) => {
+                self.guess.answer_text(&text);
+            }
+            Action::GuessGiveUp => self.guess.give_up(),
+            Action::GuessReplay => {
+                let question = self.guess.question.clone();
+                self.play_guess(question);
             }
             Action::ClearAudioCache => {
                 if !self.clearing_audio_cache {
@@ -15280,6 +15542,8 @@ impl App {
         self.handle_notch_commands();
         self.tick(ctx);
         self.note_listening();
+        self.stop_guess_snippet();
+        self.keep_loading_liked();
         // MilkDrop runs in a child process and can outlive the main window.
         // Poll it before applying actions because its keys produce actions.
         #[cfg(feature = "milkdrop")]
@@ -15459,6 +15723,14 @@ impl App {
             self.budget = budget;
             self.power
                 .set_background(budget == crate::power::Budget::Background);
+            if budget == crate::power::Budget::Background {
+                // Nobody can see the window: the backdrops are let go, and
+                // the system takes back the memory the program is not using.
+                self.window_backdrop = Default::default();
+                self.lyrics_backdrop = Default::default();
+                crate::ui::release_backdrops(ctx);
+                crate::memory::trim();
+            }
         }
         if self.follows_reachability && conditions.online != self.reachable {
             self.reachable = conditions.online;
@@ -15480,6 +15752,8 @@ impl App {
                 Event::Suspending(ack) | Event::EndingSession(ack) => {
                     self.save_state();
                     self.plays.save(&self.files, &self.dirs.history_file());
+                    self.stats.settle();
+                    self.stats.save(&self.files, &self.dirs.stats_file());
                     // The system may stop for good after this: the writes
                     // reach the disk before it is told to go ahead, within
                     // the time the system is held for.
@@ -15620,11 +15894,16 @@ impl App {
     fn note_listening(&mut self) {
         let Some(now) = self.now_playing_live() else {
             self.listening = None;
+            self.stats.settle();
+            self.stats.save(&self.files, &self.dirs.stats_file());
             return;
         };
         let listening = match &mut self.listening {
             Some(held) if held.uri == now.uri => held,
             _ => {
+                // The song before is over: its listened time is final.
+                self.stats.settle();
+                self.stats.save(&self.files, &self.dirs.stats_file());
                 self.listening = Some(Listening {
                     uri: now.uri.clone(),
                     listened: std::time::Duration::ZERO,
@@ -15643,20 +15922,28 @@ impl App {
             (true, None) => listening.playing_since = Some(Instant::now()),
             _ => {}
         }
-        if listening.recorded {
-            return;
-        }
         let listened = listening.listened
             + listening
                 .playing_since
                 .map(|since| since.elapsed())
                 .unwrap_or_default();
+        if listening.recorded {
+            // Keep the played song's listened time up to date in memory.
+            self.stats
+                .set_heard(&listening.uri, listened.as_millis() as u64);
+            return;
+        }
         if listened < crate::history::counts_after(now.duration_ms) {
             return;
         }
         listening.recorded = true;
-        self.plays
-            .record(crate::history::played_track(&now), jiff::Timestamp::now());
+        let track = crate::history::played_track(&now);
+        let at = jiff::Timestamp::now();
+        self.stats.record(&track, at);
+        self.stats.set_heard(&now.uri, listened.as_millis() as u64);
+        self.stats.settle();
+        self.stats.save(&self.files, &self.dirs.stats_file());
+        self.plays.record(track, at);
         self.plays.save(&self.files, &self.dirs.history_file());
         self.rebuild_recents();
     }
@@ -15805,6 +16092,12 @@ impl App {
         if autoscroll.stop_following_lyrics {
             self.lyrics_following = false;
         }
+        // A middle-click scroll is a scroll by hand for as long as it lasts.
+        if autoscroll.stop_following_lyrics
+            || (self.autoscroll.active() && self.lyrics_scrolled_at.is_some())
+        {
+            self.lyrics_scrolled_at = Some(ctx.input(|input| input.time));
+        }
         if let Some(offset) = autoscroll.playlist_scroll {
             self.winamp.playlist_scroll = offset;
         }
@@ -15841,6 +16134,19 @@ impl App {
             _ if unseen => REMOTE_POLL_UNSEEN,
             _ => REMOTE_POLL_ACTIVE,
         }
+    }
+
+    /// Whether playback is on this computer's own Soloist, so a poll is
+    /// answered locally.
+    fn own_soloist_active(&self) -> bool {
+        self.targets_own_soloist()
+            && self.remote_fresh().is_some_and(|remote| {
+                remote
+                    .state
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.is_active && device.id == self.soloist_device_id)
+            })
     }
 
     /// The regular gap between playback polls: never shorter than
@@ -16001,6 +16307,234 @@ impl App {
 }
 
 impl App {
+    /// Starts loading all of Liked Songs when they are not, and keeps `action`
+    /// to run once they are. Returns whether it is waiting.
+    fn wait_for_liked(&mut self, action: Action) -> bool {
+        if self.library.liked.is_complete()
+            || self.library.liked.error.is_some()
+            || !self.network_reachable
+        {
+            return false;
+        }
+        self.ensure_liked_songs();
+        self.liked_all_wanted = true;
+        self.fair_shuffle_waiting = Some(action);
+        self.toast(gettext(self.locale, "Loading all your Liked Songs…"));
+        true
+    }
+
+    /// How many of a playlist's, album's or Liked Songs' songs have a play in
+    /// the statistics, as (heard, all). `None` while the list is not whole or
+    /// nothing is counted yet.
+    pub fn heard_share(&self, context_uri: &str) -> Option<(usize, usize)> {
+        if self.stats.is_empty() {
+            return None;
+        }
+        fn share<'a>(
+            stats: &crate::stats::Stats,
+            uris: impl Iterator<Item = &'a str>,
+        ) -> Option<(usize, usize)> {
+            let (mut heard, mut all) = (0, 0);
+            for uri in uris.filter(|uri| uri.starts_with("spotify:track:")) {
+                all += 1;
+                heard += usize::from(stats.has_heard(uri));
+            }
+            (all > 0).then_some((heard, all))
+        }
+        if let Some(id) = context_uri.strip_prefix("spotify:playlist:") {
+            let page = self.playlist_pages.get(id)?;
+            if !page.items.is_complete() {
+                return None;
+            }
+            share(
+                &self.stats,
+                page.items
+                    .items
+                    .iter()
+                    .filter_map(|item| item.playable())
+                    .map(|item| item.uri()),
+            )
+        } else if let Some(id) = context_uri.strip_prefix("spotify:album:") {
+            let page = self.album_pages.get(id)?;
+            if !page.tracks.is_complete() {
+                return None;
+            }
+            share(
+                &self.stats,
+                page.tracks.items.iter().map(|track| track.uri.as_str()),
+            )
+        } else if context_uri.ends_with(":collection") {
+            if !self.library.liked.is_complete() {
+                return None;
+            }
+            share(
+                &self.stats,
+                self.library
+                    .liked
+                    .items
+                    .iter()
+                    .map(|item| item.track.uri.as_str()),
+            )
+        } else {
+            None
+        }
+    }
+
+    /// While a feature wants every Liked Song, asks for the next page until
+    /// they are all here, then runs what waited for them.
+    fn keep_loading_liked(&mut self) {
+        if !self.liked_all_wanted {
+            return;
+        }
+        let liked = &self.library.liked;
+        if liked.is_complete() || liked.error.is_some() || !self.network_reachable {
+            self.liked_all_wanted = false;
+            if liked.is_complete()
+                && let Some(action) = self.fair_shuffle_waiting.take()
+            {
+                self.actions.push(action);
+            }
+            self.fair_shuffle_waiting = None;
+            return;
+        }
+        if liked.can_load_more() && self.liked_songs.cache_checked {
+            self.load_more(Page::LikedSongs);
+        }
+    }
+
+    /// Asks Spotify for songs matching what is typed in the game, once the
+    /// typing has paused, to show as suggestions.
+    pub fn guess_suggest(&mut self, text: &str, ctx: &egui::Context) {
+        const PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+        let text = text.trim();
+        if text.chars().count() < 2 {
+            self.guess_suggestions.clear();
+            self.guess_asked.clear();
+            return;
+        }
+        if self.guess_typing.0 != text {
+            self.guess_typing = (text.to_string(), Instant::now());
+        }
+        if self.guess_asked == text {
+            return;
+        }
+        let waited = self.guess_typing.1.elapsed();
+        if waited < PAUSE {
+            ctx.request_repaint_after(PAUSE - waited);
+            return;
+        }
+        if !self.network_reachable {
+            return;
+        }
+        self.guess_asked = text.to_string();
+        self.guess_suggest_serial = self.guess_suggest_serial.wrapping_add(1);
+        self.backend.api(ApiRequest::SuggestTracks {
+            query: text.to_string(),
+            serial: self.guess_suggest_serial,
+        });
+    }
+
+    /// The loaded Liked Songs the game can ask about.
+    pub(crate) fn guess_pool(&self) -> Vec<crate::guess::Candidate> {
+        self.library
+            .liked
+            .items
+            .iter()
+            .map(|item| &item.track)
+            .filter(|track| {
+                track.uri.starts_with("spotify:track:")
+                    && !track.is_local
+                    && track.is_playable != Some(false)
+                    && track.duration_ms >= 30_000
+                    && !track.name.is_empty()
+            })
+            .map(|track| crate::guess::Candidate {
+                uri: track.uri.clone(),
+                title: track.name.clone(),
+                artists: track
+                    .artists
+                    .iter()
+                    .map(|artist| artist.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                lead: track
+                    .artists
+                    .first()
+                    .map(|artist| artist.name.clone())
+                    .unwrap_or_default(),
+                duration_ms: track.duration_ms,
+            })
+            .collect()
+    }
+
+    /// Plays the snippet of a game round: the song from where the round
+    /// starts it, without Spotify's shuffle moving it.
+    fn play_guess(&mut self, question: Option<crate::guess::Question>) {
+        let Some(question) = question else {
+            return;
+        };
+        self.guess.stopped = false;
+        self.guess.started_at = Some(Instant::now());
+        self.guess_suggestions.clear();
+        self.guess_asked.clear();
+        self.set_shuffle(false);
+        let mut request = PlayRequest::tracks(vec![question.song.uri.clone()]).starting_at_index(0);
+        request.position_ms = question.start_ms;
+        self.play_request(request, false);
+    }
+
+    /// Pauses a round's snippet once it has played long enough. The position
+    /// is the song's own, so a slow start does not shorten it; a song that
+    /// never reports one is stopped by time.
+    fn stop_guess_snippet(&mut self) {
+        // Leaving the page mid-round would show the song everywhere else, so
+        // the round ends: the song is paused and the game is dropped.
+        if self.guess.hides_song() && *self.page() != Page::Guess {
+            let song = self.guess.question.as_ref().map(|q| q.song.uri.clone());
+            let playing = self
+                .now_playing_live()
+                .is_some_and(|now| now.playing && Some(&now.uri) == song.as_ref());
+            self.guess = crate::guess::Game::default();
+            if playing {
+                self.toggle_play();
+            }
+            return;
+        }
+        if !self.guess.hides_song() {
+            return;
+        }
+        if self.guess.stopped {
+            // The snippet is over: playing on from the player bar would let
+            // the song be heard past it, so it is paused again. "Play again"
+            // starts the snippet anew.
+            let song = self.guess.question.as_ref().map(|q| q.song.uri.clone());
+            if self
+                .now_playing_live()
+                .is_some_and(|now| now.playing && Some(&now.uri) == song.as_ref())
+            {
+                self.toggle_play();
+            }
+            return;
+        }
+        let (Some(question), Some(started)) = (&self.guess.question, self.guess.started_at) else {
+            return;
+        };
+        let Some(now) = self.now_playing_live() else {
+            return;
+        };
+        if now.uri != question.song.uri || !now.playing {
+            return;
+        }
+        let end = question.start_ms.saturating_add(question.snippet_ms);
+        let overdue = started.elapsed()
+            > std::time::Duration::from_millis(u64::from(question.snippet_ms) + 8_000);
+        if now.position_ms >= end || overdue {
+            self.guess.stopped = true;
+            self.toggle_play();
+        }
+    }
+
     fn ensure_liked_songs(&mut self) {
         if self.liked_songs.cache_loading || self.liked_songs.refreshing() {
             return;
@@ -17381,10 +17915,11 @@ mod tests {
                     .map(|i| crate::lyrics::Line {
                         at_ms: Some(i * 5000),
                         text: format!("Autoscroll lyric line {i}"),
+                        ..Default::default()
                     })
                     .collect(),
                 synced: true,
-                instrumental: false,
+                ..Default::default()
             }));
             if let Some(remote) = &mut app.remote {
                 remote.state.is_playing = false;
@@ -30003,6 +30538,23 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_follow_again_after_a_hand_scroll_from_the_line_they_left() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.lyrics_line_shown = Some(Some(3));
+        app.actions.push(Action::PauseLyricsFollow);
+        app.apply_actions(&ctx);
+        assert!(!app.lyrics_following);
+        assert!(app.lyrics_scrolled_at.is_some());
+        app.actions.push(Action::ResumeLyricsFollow);
+        app.apply_actions(&ctx);
+        assert!(app.lyrics_following);
+        assert_eq!(app.lyrics_scrolled_at, None);
+        assert_eq!(app.lyrics_line_shown, Some(Some(3)));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn closing_lyrics_leaves_fullscreen() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
@@ -30803,16 +31355,16 @@ mod tests {
             result: Ok(()),
         });
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_ACTIVE, false));
-        app.remote_polled_at = Instant::now() - Duration::from_millis(4_100);
+        app.remote_polled_at = Instant::now() - REMOTE_POLL_ACTIVE - Duration::from_millis(100);
         app.poll_remote_if_due();
         assert!(app.remote_poll_pending, "polled at the usual pace");
 
         app.remote_poll_pending = false;
-        app.remote_polled_at = Instant::now() - Duration::from_millis(4_100);
+        app.remote_polled_at = Instant::now() - Duration::from_secs(5);
         app.remote_command_at = Some(Instant::now() - REMOTE_COMMAND_WINDOW);
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_MIN, false));
         app.poll_remote_if_due();
-        assert!(!app.remote_poll_pending, "back to 15s once the window ends");
+        assert!(!app.remote_poll_pending, "back to the slow pace once the window ends");
 
         app.handle_api(ApiResponse::Transferred {
             device_id: "phone".into(),
@@ -30851,7 +31403,7 @@ mod tests {
         app.remote = Some(song(175_000, now));
         assert_eq!(app.remote_poll_interval(), (Duration::from_secs(6), true));
 
-        let late = Instant::now() - Duration::from_secs(16);
+        let late = Instant::now() - REMOTE_POLL_MIN - Duration::from_secs(1);
         app.remote_polled_at = late;
         app.remote = Some(song(175_000, late));
         app.poll_remote_if_due();
@@ -31153,6 +31705,26 @@ mod tests {
             assert_eq!(app.remote_pushed_at, None);
             app.backend.shutdown();
         }
+    }
+
+    #[test]
+    fn the_media_controls_hear_of_a_position_that_jumped() {
+        let start = Instant::now();
+        let told = |playing, position_ms, after_ms| super::ToldPosition {
+            uri: "spotify:track:a".into(),
+            playing,
+            position_ms,
+            at: start + Duration::from_millis(after_ms),
+        };
+        let playing = told(true, 10_000, 0);
+        assert!(!playing.jumped_to(&told(true, 13_000, 3_000)));
+        assert!(!playing.jumped_to(&told(true, 12_700, 3_000)));
+        assert!(playing.jumped_to(&told(true, 60_000, 3_000)), "ahead");
+        assert!(playing.jumped_to(&told(true, 2_000, 3_000)), "back");
+        assert!(playing.jumped_to(&told(true, 11_000, 3_000)), "stalled");
+        let paused = told(false, 10_000, 0);
+        assert!(!paused.jumped_to(&told(false, 10_000, 3_000)));
+        assert!(paused.jumped_to(&told(false, 40_000, 3_000)));
     }
 
     /// A push left over from before signing out or going offline asks for

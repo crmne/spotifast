@@ -552,12 +552,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
-            right: 8,
-            top,
-            bottom: if expanded_art { 0 } else { 8 },
-        }));
+        .frame(
+            Frame::new()
+                .fill(super::glass(app, palette.panel))
+                .outer_margin(super::gap(app))
+                .corner_radius(super::rounding(app))
+                .inner_margin(Margin {
+                    left: 12,
+                    right: 8,
+                    top,
+                    bottom: if expanded_art { 0 } else { 8 },
+                }),
+        );
     let response = panel.show(ui, |ui| {
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
         if let Some(rect) = art_rect.filter(|_| !floating_art) {
@@ -571,6 +577,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    if app.settings.holiday_decor {
+        // The panel's rect takes in the gap around its plate; the plate is
+        // what the branches hang from.
+        let gap = super::gap(app);
+        let plate = Rect::from_min_max(
+            response.response.rect.min + vec2(f32::from(gap.left), f32::from(gap.top)),
+            response.response.rect.max - vec2(f32::from(gap.right), f32::from(gap.bottom)),
+        );
+        holiday_branches(ui, plate);
+    }
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
@@ -579,6 +595,88 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.push(Action::SettingsChanged);
     }
 }
+
+/// Fir branches hung with lights in the top right corner of the sidebar, the
+/// whole picture fitted above the line under Home and Search, in the holiday
+/// season. They are only painted: clicks go through them.
+fn holiday_branches(ui: &egui::Ui, panel: Rect) {
+    const ASPECT: f32 = 1.0;
+    if !super::player_bar::holiday_season(ui.ctx()) || panel.width() < 200.0 {
+        return;
+    }
+    // They end at the line under Home and Search.
+    let Some(divider) = ui.data(|data| data.get_temp::<f32>(egui::Id::new("sidebar-divider")))
+    else {
+        return;
+    };
+    let top = panel.top();
+    let height = divider - top - 2.0;
+    let width = (height * ASPECT).min(panel.width() * 0.6);
+    if height < 40.0 {
+        return;
+    }
+    let rect = Rect::from_min_size(
+        pos2(panel.right() - width, top),
+        vec2(width, width / ASPECT),
+    );
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    egui::Image::from_bytes(
+        "bytes://holiday-branches.png",
+        include_bytes!("../../assets/holiday/branches.png"),
+    )
+    .paint_at(ui, rect);
+    // The bulbs glow, each at its own pace.
+    let time = ui.input(|input| input.time) as f32;
+    let painter = ui.painter();
+    for (index, (x, y, size)) in BULBS.iter().enumerate() {
+        let shine = 0.6 + 0.4 * (time * 1.5 + index as f32 * 2.3).sin();
+        let centre = rect.min + vec2(x * rect.width(), y * rect.height());
+        let reach = rect.width() * (0.045 + 0.045 * size);
+        super::holiday_lights::glow_dot(painter, centre, reach, [255, 205, 90], 0.55 * shine);
+    }
+    if ui.input(|input| input.focused) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(66));
+    }
+}
+
+/// Where the bulbs are in the branches picture, as shares of its width and
+/// height, with how big each one is.
+const BULBS: [(f32, f32, f32); 31] = [
+    (0.818, 0.018, 0.76),
+    (0.313, 0.044, 0.85),
+    (0.469, 0.052, 0.21),
+    (0.660, 0.067, 0.70),
+    (0.761, 0.071, 0.71),
+    (0.199, 0.096, 0.61),
+    (0.966, 0.114, 0.29),
+    (0.412, 0.121, 0.72),
+    (0.315, 0.147, 0.39),
+    (0.645, 0.208, 0.33),
+    (0.107, 0.225, 0.49),
+    (0.990, 0.238, 0.54),
+    (0.186, 0.246, 0.73),
+    (0.895, 0.311, 0.53),
+    (0.955, 0.351, 1.00),
+    (0.677, 0.381, 1.00),
+    (0.798, 0.481, 0.82),
+    (0.902, 0.553, 0.25),
+    (0.860, 0.644, 0.76),
+    (0.856, 0.664, 0.34),
+    (0.785, 0.699, 0.21),
+    (0.725, 0.706, 0.27),
+    (0.764, 0.715, 1.00),
+    (0.990, 0.737, 0.47),
+    (0.925, 0.774, 0.55),
+    (0.942, 0.822, 0.47),
+    (0.792, 0.901, 0.47),
+    (0.934, 0.928, 0.32),
+    (0.713, 0.939, 0.83),
+    (0.592, 0.952, 0.57),
+    (0.875, 0.967, 0.56),
+];
 
 fn expanded_art_rect(ui: &egui::Ui) -> Rect {
     let side = expanded_art_side(ui);
@@ -1048,9 +1146,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         app.actions.push(Action::FocusSearch);
     }
     ui.add_space(10.0);
+    let divider = ui.cursor().top();
+    ui.data_mut(|data| data.insert_temp(egui::Id::new("sidebar-divider"), divider));
     ui.painter().hline(
         ui.max_rect().x_range().shrink(4.0),
-        ui.cursor().top(),
+        divider,
         egui::Stroke::new(1.0, palette.outline),
     );
     ui.add_space(10.0);
@@ -1368,6 +1468,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
+    // egui fades the rows at the top and bottom of a scrolled list into the
+    // panel's colour. The library runs to its edges.
+    ui.spacing_mut().scroll.fade.strength = 0.0;
     crate::autoscroll::show(
         ui,
         "sidebar-list",
@@ -2201,6 +2304,16 @@ fn drop_row(app: &mut App, entries: &[Entry], pinned_rows: usize, slot: usize, k
 
 /// The purple-to-blue Liked Songs tile.
 pub fn liked_cover(ui: &egui::Ui, rect: Rect, radius: f32) {
+    if super::holiday_decor_on(ui.ctx()) {
+        // In the holiday season, a picture in place of the tile.
+        egui::Image::from_bytes(
+            "bytes://holiday-liked.jpg",
+            include_bytes!("../../assets/holiday/liked-cat.jpg"),
+        )
+        .corner_radius(CornerRadius::same(radius.min(127.0) as u8))
+        .paint_at(ui, rect);
+        return;
+    }
     let texture_id = egui::Id::unique("liked-cover-gradient");
     let texture = ui
         .data(|data| data.get_temp::<egui::TextureHandle>(texture_id))

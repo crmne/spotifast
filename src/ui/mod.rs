@@ -7,11 +7,18 @@ pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
+mod holiday_lights;
+mod holiday_scene;
+mod holiday_snow;
 pub mod home;
 mod keys;
 pub mod library;
 mod line;
 pub mod login;
+mod lyric_blur;
+mod lyric_dots;
+mod lyric_glow;
+mod lyric_motion;
 mod lyrics;
 pub mod new_releases;
 pub mod player_bar;
@@ -23,6 +30,8 @@ pub mod settings;
 pub mod show;
 pub mod sidebar;
 pub mod skin_cards;
+pub mod guess;
+pub mod stats;
 mod soloist;
 pub mod topbar;
 mod update;
@@ -37,9 +46,27 @@ use crate::backend::AuthStatus;
 use crate::model::{Action, Loadable, Page, ToastKind};
 use crate::theme::{self, Icon};
 
+/// Whether the holiday decorations are on now: the setting is on and it is the
+/// season. The setting is noted each frame for the places that draw without
+/// the app at hand.
+pub(crate) fn holiday_decor_on(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(Id::new("holiday-decor")))
+        .unwrap_or(false)
+        && player_bar::holiday_season(ctx)
+}
+
+/// The colour of a liked heart and the one it takes under the pointer: red.
+pub(crate) fn liked_heart() -> (Color32, Color32) {
+    (
+        Color32::from_rgb(0xe8, 0x30, 0x40),
+        Color32::from_rgb(0xff, 0x5a, 0x66),
+    )
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
+    ctx.data_mut(|data| data.insert_temp(Id::new("holiday-decor"), app.settings.holiday_decor));
     keys::handle(app, ctx);
     for path in winamp::dropped_skins(ctx) {
         app.actions.push(Action::InstallSkin(path));
@@ -92,6 +119,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         );
     }
+    window_backdrop(app, ui);
+    // Glass for this frame only: the real palette comes back at the end, so
+    // nothing outside the window's drawing sees the thinned surfaces.
+    let solid_palette = app.palette;
+    if glass_on(app) {
+        app.palette = glassy(solid_palette, glass_factor(app));
+    }
     player_bar::show(app, ui);
     if app.lyrics_fullscreen.is_some() {
         lyrics::fullscreen(app, ui);
@@ -110,6 +144,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         central(app, ui);
     }
+    if app.settings.holiday_decor {
+        holiday_snow::fall(ui, ui.max_rect());
+    }
     keep_room_for_panels(app, ctx);
     devices::popup(app, ctx);
     dialogs::show(app, ctx);
@@ -118,6 +155,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     caption_buttons(ui, &app.palette, app.locale);
     fastframe_titlebar::resize(ui);
+    app.palette = solid_palette;
 }
 
 /// The main window's narrowest width with these panels open: their least
@@ -314,17 +352,310 @@ fn page_tint(app: &mut App) -> Option<Color32> {
     }
 }
 
+/// How much of a panel's own colour stays over the cover behind the window;
+/// the rest lets the blurred art show through. Lower is clearer glass.
+fn glass_factor(app: &App) -> f32 {
+    f32::from(app.settings.glass_opacity.clamp(10, 100)) / 100.0
+}
+
+/// How the blurred cover behind the window is made: how soft, and how
+/// saturated, contrasty and bright. A lower brightness keeps the text
+/// easier to read.
+fn backdrop_look(app: &App) -> crate::images::BackdropLook {
+    let percent = |value: u8, least: u8| f32::from(value.clamp(least, 200)) / 100.0;
+    crate::images::BackdropLook {
+        blur: f32::from(app.settings.glass_blur.clamp(1, 40)),
+        saturation: percent(app.settings.glass_saturation, 0),
+        contrast: percent(app.settings.glass_contrast, 10),
+        brightness: percent(app.settings.glass_brightness, 10),
+    }
+}
+
+/// How far the secondary and dim text colours move toward the main text
+/// colour on a blurred cover, where grey text loses against a bright cover.
+const GLASS_TEXT_LIFT: f32 = 0.45;
+
+/// The palette with its surfaces thinned, for a window on a blurred cover:
+/// the page's cards, pills and rows turn to glass too, a little less clear
+/// than the panels around them.
+fn glassy(mut palette: theme::Palette, factor: f32) -> theme::Palette {
+    let surface = (factor + 0.08).min(1.0);
+    palette.surface = palette.surface.gamma_multiply(surface);
+    palette.surface_hover = palette
+        .surface_hover
+        .gamma_multiply((surface + 0.15).min(1.0));
+    palette.surface_active = palette
+        .surface_active
+        .gamma_multiply((surface + 0.25).min(1.0));
+    palette.secondary = palette.secondary.lerp_to_gamma(palette.text, GLASS_TEXT_LIFT);
+    palette.dim = palette.dim.lerp_to_gamma(palette.text, GLASS_TEXT_LIFT);
+    palette
+}
+
+/// Whether the window sits on a blurred cover. Only the dark look has it:
+/// a dark cover under pale panels would only make them grey.
+fn glass_on(app: &App) -> bool {
+    app.settings.glass_backdrop && app.palette.dark && app.window_backdrop.ready()
+}
+
+/// The space around each panel on a blurred cover, in points, so the cover
+/// shows between the panels as well as through them.
+const PANEL_GAP: i8 = 4;
+
+/// The margin outside a panel's plate: the gap on a blurred cover, none
+/// otherwise, so a window without the backdrop keeps its layout.
+pub(crate) fn gap(app: &App) -> Margin {
+    if glass_on(app) {
+        Margin::same(PANEL_GAP)
+    } else {
+        Margin::same(0)
+    }
+}
+
+/// How round the corners of each panel's plate are on a blurred cover, in
+/// points.
+const PANEL_RADIUS: u8 = 12;
+
+/// The rounding of a panel's plate: round on a blurred cover, square
+/// otherwise, like [`gap`].
+pub(crate) fn rounding(app: &App) -> CornerRadius {
+    if glass_on(app) {
+        CornerRadius::same(PANEL_RADIUS)
+    } else {
+        CornerRadius::same(0)
+    }
+}
+
+/// A panel colour thinned to let the cover behind the window through, or
+/// the colour itself when there is no cover to show.
+pub(crate) fn glass(app: &App, color: Color32) -> Color32 {
+    if glass_on(app) {
+        color.gamma_multiply(glass_factor(app))
+    } else {
+        color
+    }
+}
+
+/// The blurred cover of the playing song across the whole window, under
+/// every panel. The panels are painted after it, and thinned by [`glass`].
+fn window_backdrop(app: &mut App, ui: &mut egui::Ui) {
+    let fade_id = Id::new("window-backdrop-fade");
+    if !app.settings.glass_backdrop || !app.palette.dark {
+        // Off: let go of the blurred cover and the fade's textures.
+        app.window_backdrop = Default::default();
+        ui.data_mut(|data| data.remove::<BackdropFade>(fade_id));
+        return;
+    }
+    let rect = ui.ctx().viewport_rect();
+    let calm = app.settings.holiday_decor && player_bar::holiday_season(ui.ctx());
+    let look = backdrop_look(app);
+    let art = app
+        .now_playing()
+        .and_then(|now| now.art_small.or(now.art_url));
+    // Right after a skip the song playing can go back and forth for a moment
+    // while Spotify catches up, so a new cover is followed only once it has
+    // stayed.
+    let art = steady_art(ui, "window", art);
+    let painter = ui.painter().with_clip_rect(rect);
+    let Some(texture) = app
+        .window_backdrop
+        .texture_with(ui.ctx(), app.backend.art(), art.as_deref(), look)
+        .cloned()
+    else {
+        return;
+    };
+    // When the song changes, the new cover comes up over the old one
+    // rather than replacing it at once.
+    let now = ui.input(|input| input.time);
+    let known: Option<BackdropFade> = ui.data(|data| data.get_temp(fade_id));
+    let fade = match known {
+        Some(fade) if fade.to.id() == texture.id() => fade,
+        Some(fade) => BackdropFade {
+            from: Some(fade.to),
+            to: texture,
+            since: now,
+        },
+        None => BackdropFade {
+            from: None,
+            to: texture,
+            since: now,
+        },
+    };
+    let progress = ((now - fade.since) / BACKDROP_FADE_SECS).clamp(0.0, 1.0) as f32;
+    // A finished fade keeps only the cover it ended on, not the old texture.
+    let kept = if progress >= 1.0 {
+        BackdropFade { from: None, ..fade.clone() }
+    } else {
+        fade.clone()
+    };
+    ui.data_mut(|data| data.insert_temp(fade_id, kept));
+    let paint = |texture: &egui::TextureHandle, tint: Color32| {
+        painter.image(
+            texture.id(),
+            rect,
+            lyrics::cover_uv(rect.size(), texture.size_vec2()),
+            tint,
+        );
+    };
+    let luma = app.window_backdrop.mean_luma();
+    let calm = calm && luma > BACKDROP_CEILING;
+    let full = if calm {
+        Color32::from_gray((255.0 * BACKDROP_CEILING / luma) as u8)
+    } else {
+        Color32::WHITE
+    };
+    if progress < 1.0 {
+        if let Some(from) = &fade.from {
+            paint(from, full);
+        }
+        paint(&fade.to, full.gamma_multiply(progress));
+        ui.ctx().request_repaint();
+    } else {
+        paint(&fade.to, full);
+    }
+    // A bright cover leaves the window to the winter scene, which fades in
+    // and out as the songs change.
+    let bright = calm && luma >= BACKDROP_BRIGHT;
+    let scene = ui
+        .ctx()
+        .animate_bool_with_time(Id::new("window-winter-scene"), bright, 0.8);
+    if scene > 0.0 {
+        holiday_scene::paint(ui, rect, rect, 0.0, scene, true);
+    }
+}
+
+/// How bright the window's backdrop may be on average in the holiday season:
+/// a brighter cover is darkened to this.
+const BACKDROP_CEILING: f32 = 0.2;
+/// How bright a cover's backdrop has to be on average, in the holiday
+/// season, for the winter scene to take the window instead.
+const BACKDROP_BRIGHT: f32 = 0.4;
+
+/// How long the new cover takes to come up over the old one.
+const BACKDROP_FADE_SECS: f64 = 0.8;
+
+/// How long a different cover has to stay before the backdrop follows it.
+const BACKDROP_SETTLE_SECS: f64 = 0.6;
+
+/// The cover the backdrop follows, and the one asking to replace it.
+#[derive(Clone, Default)]
+struct BackdropArt {
+    shown: Option<String>,
+    wanted: Option<String>,
+    since: f64,
+}
+
+/// `art`, held back while it differs from the cover shown for less than
+/// [`BACKDROP_SETTLE_SECS`]. The first cover, and the end of the song, are
+/// followed at once; a cover that comes back to the one shown starts over.
+pub(super) fn steady_art(ui: &egui::Ui, key: &str, art: Option<String>) -> Option<String> {
+    let id = Id::new(("backdrop-art", key));
+    let now = ui.input(|input| input.time);
+    let mut state: BackdropArt = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+    if state.shown.is_none() || art.is_none() || art == state.shown {
+        state.shown = art.clone();
+        state.wanted = art;
+        state.since = now;
+    } else {
+        if state.wanted != art {
+            state.wanted = art.clone();
+            state.since = now;
+        }
+        if now - state.since >= BACKDROP_SETTLE_SECS {
+            state.shown = art;
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+    let shown = state.shown.clone();
+    ui.data_mut(|data| data.insert_temp(id, state));
+    shown
+}
+
+/// The backdrop's cover changing: the one fading out, the one coming in,
+/// and when it began.
+#[derive(Clone)]
+struct BackdropFade {
+    from: Option<egui::TextureHandle>,
+    to: egui::TextureHandle,
+    since: f64,
+}
+
+/// The cover shown under `key`, and the one it replaces while the new one
+/// comes up: the old one if there is one, the new one, and how far the new
+/// one has come, from 0 to 1.
+pub(super) fn fade_between(
+    ui: &egui::Ui,
+    key: &str,
+    texture: egui::TextureHandle,
+) -> (Option<egui::TextureHandle>, egui::TextureHandle, f32) {
+    let id = Id::new(("backdrop-fade", key));
+    let now = ui.input(|input| input.time);
+    let known: Option<BackdropFade> = ui.data(|data| data.get_temp(id));
+    let fade = match known {
+        Some(fade) if fade.to.id() == texture.id() => fade,
+        Some(fade) => BackdropFade {
+            from: Some(fade.to),
+            to: texture,
+            since: now,
+        },
+        None => BackdropFade {
+            from: None,
+            to: texture,
+            since: now,
+        },
+    };
+    let progress = ((now - fade.since) / BACKDROP_FADE_SECS).clamp(0.0, 1.0) as f32;
+    // Once the new one is all the way up, the old one is let go.
+    let kept = if progress >= 1.0 {
+        BackdropFade {
+            from: None,
+            ..fade.clone()
+        }
+    } else {
+        ui.ctx().request_repaint();
+        fade.clone()
+    };
+    ui.data_mut(|data| data.insert_temp(id, kept));
+    (fade.from, fade.to, progress)
+}
+
+/// Lets go of the covers the backdrops keep, for a window nobody can see.
+pub(crate) fn release_backdrops(ctx: &Context) {
+    ctx.data_mut(|data| {
+        for key in ["window", "lyrics"] {
+            data.remove::<BackdropFade>(Id::new(("backdrop-fade", key)));
+        }
+    });
+}
+
+/// How round a panel's corners are, in points: the same as [`rounding`].
+pub(crate) fn rounding_points(app: &App) -> f32 {
+    if glass_on(app) { f32::from(PANEL_RADIUS) } else { 0.0 }
+}
+
 fn central(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tint = page_tint(app);
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.window))
+        .frame(
+            Frame::new()
+                .fill(glass(app, palette.window))
+                .outer_margin(gap(app))
+                .corner_radius(rounding(app)),
+        )
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let page = app.page().clone();
             let overview = matches!(
                 page,
-                Page::Home | Page::Search | Page::Settings | Page::Queue
+                Page::Home
+                    | Page::Search
+                    | Page::Settings
+                    | Page::Queue
+                    | Page::Stats
+                    | Page::Guess
             );
             // The wash belongs to the page's hero, so it scrolls away with
             // it. The page's offset is known once it has been laid out, so
@@ -338,7 +669,10 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                 if app.album_pages.get(id).is_some_and(|page| page.prerelease.is_some()));
             // Countdown pages own their hero gradient. The generic artwork wash
             // otherwise leaves an unrelated color band behind the search bar.
-            if !countdown && let Some((top, bottom)) = header_wash(&palette, overview, tint) {
+            if !countdown
+                && !glass_on(app)
+                && let Some((top, bottom)) = header_wash(&palette, overview, tint)
+            {
                 widgets::paint_vertical_gradient(ui, header_rect(rect, scrolled), top, bottom);
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -390,9 +724,12 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Playlist(id) => collection::playlist(app, ui, &id),
                                 Page::Album(id) => collection::album(app, ui, &id),
                                 Page::Artist(id) => artist::show(app, ui, &id),
+                                Page::ArtistLiked(id) => artist::liked(app, ui, &id),
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),
+                                Page::Stats => stats::page(app, ui),
+                                Page::Guess => guess::page(app, ui),
                                 Page::Settings => settings::show(app, ui),
                             }
                         });

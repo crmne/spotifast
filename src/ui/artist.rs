@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::api::models::{Artist, PlayableItem, pick_image};
+use crate::api::models::{Artist, PlayableItem, Track, pick_image};
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
 use crate::model::{Action, DiscographyFilter, Loadable, Page, RowContext};
@@ -11,6 +11,182 @@ use crate::util;
 
 use super::collection::{Hero, HeroArt, hero, hero_images};
 use super::widgets::{self, TrackRow};
+
+/// The artist's songs in Liked Songs, on a page of their own.
+pub fn liked(app: &mut App, ui: &mut egui::Ui, id: &str) {
+    let palette = app.palette;
+    let locale = app.locale;
+    // The rest of Liked Songs is read only when asked for: each fifty songs
+    // is a request that counts against Spotify's allowance.
+    let load_all_id = egui::Id::new("liked-load-all");
+    let load_all = ui
+        .data(|data| data.get_temp::<bool>(load_all_id))
+        .unwrap_or(false);
+    // A failed load is left failed, so it is not asked again on every frame.
+    let failed = app.library.liked.error.is_some();
+    if load_all && !failed && app.library.liked.can_load_more() {
+        app.load_more(Page::LikedSongs);
+    }
+    let unfinished =
+        !failed && (app.library.liked.can_load_more() || app.library.liked.loading);
+    let load_all = load_all && unfinished;
+    if !load_all {
+        ui.data_mut(|data| data.insert_temp(load_all_id, false));
+    } else {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    let songs: Vec<(Track, Option<String>)> = app
+        .library
+        .liked
+        .items
+        .iter()
+        .filter(|saved| {
+            saved
+                .track
+                .artists
+                .iter()
+                .any(|credit| credit.id.as_deref() == Some(id))
+        })
+        .map(|saved| (saved.track.clone(), saved.added_at.clone()))
+        .collect();
+    let name = songs
+        .first()
+        .and_then(|(track, _)| {
+            track
+                .artists
+                .iter()
+                .find(|credit| credit.id.as_deref() == Some(id))
+                .map(|credit| credit.name.clone())
+        })
+        .or_else(|| app.known_artist(id).map(|artist| artist.name.clone()))
+        .unwrap_or_default();
+    let title = gettext(locale, "{artist}: liked songs").replace("{artist}", &name);
+    let uris: Arc<[String]> = songs
+        .iter()
+        .map(|(track, _)| track.uri.clone())
+        .collect::<Vec<_>>()
+        .into();
+    let items: Vec<PlayableItem> = songs
+        .iter()
+        .map(|(track, _)| PlayableItem::Track(track.clone()))
+        .collect();
+    // These songs are a plain list, not a Spotify context, so "here" means
+    // the song playing is one of them: the button then pauses and resumes.
+    let here = app
+        .now_playing()
+        .is_some_and(|now| uris.contains(&now.uri));
+    let playing_here = here && app.believed_playing();
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        if !items.is_empty()
+            && theme::circle_button(
+                ui,
+                if playing_here {
+                    Icon::PauseFilled
+                } else {
+                    Icon::PlayFilled
+                },
+                56.0,
+                palette.accent,
+                palette.accent_hover,
+                palette.on_accent,
+                &if playing_here {
+                    gettext(locale, "Pause")
+                } else {
+                    gettext(locale, "Play")
+                },
+            )
+            .clicked()
+        {
+            if here {
+                app.actions.push(Action::TogglePlay);
+            } else {
+                app.actions.push(Action::PlayUris {
+                    uris: uris.to_vec(),
+                    index: 0,
+                });
+            }
+        }
+        theme::text(ui, title, theme::bold(28.0), palette.text);
+    });
+    ui.add_space(16.0);
+    if unfinished {
+        ui.horizontal(|ui| {
+            if load_all {
+                theme::subtle(ui, &palette, &gettext(locale, "Loading liked songs…"));
+            } else {
+                theme::subtle(
+                    ui,
+                    &palette,
+                    &gettext(locale, "Only the liked songs loaded so far are listed."),
+                );
+                if theme::pill_button(
+                    ui,
+                    &palette,
+                    &gettext(locale, "Load all liked songs"),
+                    false,
+                )
+                .clicked()
+                {
+                    ui.data_mut(|data| data.insert_temp(load_all_id, true));
+                }
+            }
+        });
+        ui.add_space(12.0);
+    }
+    if items.is_empty() {
+        theme::subtle(
+            ui,
+            &palette,
+            &gettext(locale, "No liked songs by this artist."),
+        );
+        return;
+    }
+    let context = RowContext::Uris(Arc::clone(&uris));
+    for (index, item) in items.iter().enumerate() {
+        widgets::track_row(
+            ui,
+            app,
+            TrackRow {
+                index,
+                number: Some(index + 1),
+                item,
+                context: &context,
+                show_cover: !app.settings.tracklist_compact,
+                show_album: true,
+                added_at: songs[index].1.as_deref(),
+                added_by: None,
+                show_added_by: false,
+                show_plays: false,
+                compact: false,
+                thin: app.settings.tracklist_compact,
+                shift: 0.0,
+                picked: false,
+                picked_songs: &[],
+                picked_positions: &[],
+                position: None,
+            },
+        );
+    }
+}
+
+/// How many of the artist's songs are in Liked Songs, among those loaded.
+fn liked_by_artist(app: &App, artist: &Artist) -> u32 {
+    app.library
+        .liked
+        .items
+        .iter()
+        .filter(|saved| {
+            saved
+                .track
+                .artists
+                .iter()
+                .any(|credit| credit.id.as_deref() == Some(artist.id.as_str()))
+        })
+        .count() as u32
+}
 
 /// Draws the artist page and keeps discography loading placeholders in place.
 pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
@@ -112,6 +288,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 }
             }
             ui.add_space(20.0);
+
+            // How many of this artist's songs are in Liked Songs; the card
+            // opens that page with the artist typed into its filter.
+            let liked_count = liked_by_artist(app, artist);
+            if liked_count > 0 {
+                theme::section_title(ui, &palette, &gettext(locale, "You liked"));
+                ui.add_space(6.0);
+                let card_art = app.art_px(widgets::CARD_ART);
+                let card = widgets::card(
+                    ui,
+                    app,
+                    pick_image(&artist.images, card_art),
+                    &super::collection::song_count(locale, liked_count),
+                    &gettext(locale, "By {artist}").replace("{artist}", &artist.name),
+                    widgets::CardCover::default(),
+                );
+                if card.clicked {
+                    app.actions.push(Action::Open(Page::ArtistLiked(artist.id.clone())));
+                }
+                ui.add_space(20.0);
+            }
 
             if let Some(upcoming) = app.artist_prereleases.get(&artist.uri).cloned()
                 && upcoming.is_upcoming(jiff::Timestamp::now().as_second())

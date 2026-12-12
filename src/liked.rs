@@ -8,7 +8,9 @@ use crate::api::models::{Page, SavedTrack, Track};
 use crate::model::PagedList;
 
 const VERSION: u32 = 1;
-const FRESH_SECONDS: i64 = 15 * 60;
+/// How long Liked Songs stays fresh. A refresh asks again for every row
+/// loaded, a request for each fifty, so it is left for hours, not minutes.
+const FRESH_SECONDS: i64 = 6 * 60 * 60;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cache {
@@ -472,7 +474,7 @@ mod tests {
         assert!(view.is_complete());
         assert!(restored.fresh(10_001));
         assert_eq!(restored.request_offset(), None);
-        assert!(!restored.fresh(10_901));
+        assert!(!restored.fresh(10_001 + FRESH_SECONDS));
         assert!(!restored.fresh(9_999));
     }
 
@@ -542,7 +544,7 @@ mod tests {
         songs.change(item(0).track.uri, false, item(0).track);
         songs.confirm(&item(999).track.uri, true, true);
         songs.confirm(&item(0).track.uri, false, true);
-        songs.absorb(0, page(0, 100, 100), 20_000);
+        songs.absorb(0, page(0, 100, 100), FRESH_SECONDS + 20_000);
         let mut view = PagedList::default();
         songs.sync_view(&mut view);
         assert_eq!(view.items[0].track.uri, item(999).track.uri);
@@ -555,7 +557,7 @@ mod tests {
         restored.sync_view(&mut view);
         assert_eq!(view.items[0].track.uri, item(999).track.uri);
         assert!(
-            !restored.fresh(20_001),
+            !restored.fresh(FRESH_SECONDS + 20_001),
             "unreconciled edits trigger a refresh on restart"
         );
         songs.start_refresh(3);

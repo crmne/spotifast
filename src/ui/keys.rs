@@ -36,6 +36,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // control playback; a text field uses those keys for typing and moving
     // its caret.
     let editing_text = ctx.text_edit_focused();
+    // An open menu has plain letters of its own, such as Q for Add to queue.
+    let menu_open = egui::Popup::is_any_open(ctx);
     let songs_picked = app.picked_rows(app.page()).is_some();
     let mut actions = Vec::new();
     ctx.input_mut(|input| {
@@ -128,7 +130,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             key(Modifiers::COMMAND, Key::ArrowUp, Action::VolumeBy(5));
             key(Modifiers::COMMAND, Key::ArrowDown, Action::VolumeBy(-5));
         }
-        if !editing_text && app.dialog.is_none() {
+        if !editing_text && !menu_open && app.dialog.is_none() {
             key(
                 Modifiers::NONE,
                 Key::Questionmark,
@@ -169,6 +171,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         }
     });
     if !editing_text
+        && !menu_open
         && app.dialog.is_none()
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::B))
         && let Some(now) = app.now_playing().filter(|now| !now.is_episode)

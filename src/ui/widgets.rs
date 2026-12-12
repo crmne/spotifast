@@ -456,11 +456,26 @@ pub fn menu_submenu<R>(
     label: &str,
     add_contents: impl FnOnce(&mut MenuUi<'_>) -> R,
 ) -> Option<R> {
+    menu_submenu_row(ui, palette, icon, label, None, add_contents).inner
+}
+
+/// [`menu_submenu`] that also gives the row, and may show a key on it.
+fn menu_submenu_row<R>(
+    ui: &mut MenuUi<'_>,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    shortcut: Option<egui::KeyboardShortcut>,
+    add_contents: impl FnOnce(&mut MenuUi<'_>) -> R,
+) -> egui::InnerResponse<Option<R>> {
     let mut item = MenuItem::new(label);
     if let Some(icon) = icon {
         item = item.icon(icon.image(palette.secondary, 16.0));
     }
-    ui.submenu(item, add_contents).inner
+    if let Some(shortcut) = shortcut {
+        item = item.shortcut(shortcut);
+    }
+    ui.submenu(item, add_contents)
 }
 
 pub fn menu_separator(ui: &mut MenuUi<'_>, _palette: &Palette) {
@@ -478,19 +493,6 @@ pub fn open_menu<R>(ui: &mut Ui, add: impl FnOnce(&mut MenuUi<'_>) -> R) -> Opti
         .show(&trigger, add)
 }
 
-/// A submenu that holds a field to type in, with its contents in the
-/// submenu's own `Ui`: a click inside it focuses the field or scrolls its
-/// list instead of closing the menu.
-fn menu_submenu_with_field<R>(
-    ui: &mut MenuUi<'_>,
-    palette: &Palette,
-    icon: Option<Icon>,
-    label: &str,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    menu_submenu(ui, palette, icon, label, |menu| add_contents(menu.ui()))
-}
-
 /// A row of a list drawn inside a menu but outside fastframe-ui's rows
 /// (the playlist picker's scrolling, filterable list), in the menu's
 /// geometry. Closes the menu when chosen.
@@ -506,6 +508,126 @@ pub fn picker_separator(ui: &mut Ui, palette: &Palette) {
         rect.center().y,
         Stroke::new(1.0, palette.outline),
     );
+}
+
+/// The song menu's one-key shortcuts, as (key, with Alt).
+const MENU_KEYS: [(egui::Key, bool); 7] = [
+    (egui::Key::P, false),
+    (egui::Key::S, false),
+    (egui::Key::Q, false),
+    (egui::Key::L, false),
+    (egui::Key::R, false),
+    (egui::Key::A, false),
+    (egui::Key::A, true),
+];
+
+/// The pass a menu with one-key entries was last drawn in.
+fn menu_keys_open_id() -> egui::Id {
+    egui::Id::new("menu-keys-open")
+}
+
+/// Set when the next frame should press Enter on the focused menu row.
+fn menu_enter_id() -> egui::Id {
+    egui::Id::new("menu-key-enter")
+}
+
+/// The one-key shortcut pressed for the menu drawn this frame.
+fn menu_key_pressed_id() -> egui::Id {
+    egui::Id::new("menu-key-pressed")
+}
+
+/// Reads the song menu's keys before the open menu does: fastframe-ui's menu
+/// takes every typed letter for its own type-ahead, so Q and the others
+/// would never reach the entries.
+struct MenuKeys;
+
+impl egui::Plugin for MenuKeys {
+    fn debug_name(&self) -> &'static str {
+        "Spotifast menu keys"
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        ctx.data_mut(|data| data.remove::<(egui::Key, bool)>(menu_key_pressed_id()));
+        // A submenu's row, focused by its key last frame, is opened now as
+        // by Enter.
+        if ctx.data_mut(|data| data.remove_temp::<bool>(menu_enter_id())) == Some(true) {
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: Some(egui::Key::Enter),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+        let drawn = ctx.data(|data| data.get_temp::<u64>(menu_keys_open_id()));
+        if drawn.is_none_or(|pass| pass + 2 < ctx.cumulative_pass_nr()) || ctx.text_edit_focused() {
+            return;
+        }
+        let pressed = input.events.iter().find_map(|event| match event {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } if !modifiers.command && !modifiers.ctrl => MENU_KEYS
+                .contains(&(*key, modifiers.alt))
+                .then_some((*key, modifiers.alt)),
+            _ => None,
+        });
+        if let Some(pressed) = pressed {
+            // The key and the letter it types go no further.
+            input.events.retain(|event| match event {
+                egui::Event::Key { key, .. } => *key != pressed.0,
+                egui::Event::Text(text) => text.chars().count() != 1,
+                _ => true,
+            });
+            ctx.data_mut(|data| data.insert_temp(menu_key_pressed_id(), pressed));
+        }
+    }
+}
+
+/// Starts reading the song menu's keys. Added before any menu is, so it
+/// sees the keys first.
+pub fn install_menu_keys(ctx: &egui::Context) {
+    ctx.add_plugin(MenuKeys);
+}
+
+/// A menu entry with a key of its own while the menu is open, shown at its
+/// right edge as in Spotify: Q for Add to queue, Alt+A for the artist. The
+/// key does the same as a click. It is left alone while a field is being
+/// typed in.
+pub fn menu_item_key(
+    ui: &mut MenuUi<'_>,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    enabled: bool,
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+) -> bool {
+    let shortcut = egui::KeyboardShortcut::new(modifiers, key);
+    let mut item = MenuItem::new(label).disabled(!enabled).shortcut(shortcut);
+    if let Some(icon) = icon {
+        item = item.icon(icon.image(palette.secondary, 16.0));
+    }
+    let mut clicked = ui.add(item).clicked() && enabled;
+    let ctx = ui.ui().ctx().clone();
+    // Read first: asking the context inside its own data lock would hang.
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(menu_keys_open_id(), pass));
+    if enabled
+        && !clicked
+        && ctx.data(|data| data.get_temp::<(egui::Key, bool)>(menu_key_pressed_id()))
+            == Some((key, modifiers.alt))
+    {
+        ctx.data_mut(|data| data.remove::<(egui::Key, bool)>(menu_key_pressed_id()));
+        ui.close();
+        clicked = true;
+    }
+    clicked
 }
 
 /// A menu item that may be highlighted as the keyboard's choice, as the
@@ -696,12 +818,17 @@ pub fn picked_menu(
 fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableItem]) {
     let query_id = ui.ui().make_persistent_id("add-to-playlist-query");
     let palette = app.palette;
-    let opened = menu_submenu_with_field(
+    let row = menu_submenu_row(
         ui,
         &palette,
         Some(Icon::ListPlus),
         &gettext(app.locale, "Add to playlist"),
-        |ui| {
+        Some(egui::KeyboardShortcut::new(
+            egui::Modifiers::NONE,
+            egui::Key::P,
+        )),
+        |menu| {
+            let ui = menu.ui();
             let frame = ui.ctx().cumulative_frame_nr();
             let previous = ui
                 .data(|data| data.get_temp::<(u64, String)>(query_id))
@@ -715,7 +842,19 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
             ui.data_mut(|data| data.insert_temp(query_id, (frame, query)));
         },
     );
-    if opened.is_none() {
+    // P focuses the row and presses Enter on it next frame, which opens it.
+    let ctx = ui.ui().ctx().clone();
+    if ctx.data(|data| data.get_temp::<(egui::Key, bool)>(menu_key_pressed_id()))
+        == Some((egui::Key::P, false))
+    {
+        ctx.data_mut(|data| {
+            data.remove::<(egui::Key, bool)>(menu_key_pressed_id());
+            data.insert_temp(menu_enter_id(), true);
+        });
+        ctx.memory_mut(|memory| memory.request_focus(row.response.id));
+        ctx.request_repaint();
+    }
+    if row.inner.is_none() {
         ui.ui()
             .data_mut(|data| data.remove::<(u64, String)>(query_id));
     }
@@ -1129,12 +1268,14 @@ fn item_menu_at(
             items: vec![item.clone()],
         });
     }
-    if menu_item_enabled(
+    if menu_item_key(
         ui,
         &palette,
         Some(Icon::ListEnd),
         &gettext(locale, "Add to queue"),
         queueable,
+        egui::Modifiers::NONE,
+        egui::Key::Q,
     ) {
         app.actions.push(Action::AddToQueue {
             uri: uri.clone(),
@@ -1166,7 +1307,15 @@ fn item_menu_at(
         } else {
             (Icon::Heart, gettext(locale, "Save to Liked Songs"))
         };
-        if menu_item(ui, &palette, Some(icon), &text) {
+        if menu_item_key(
+            ui,
+            &palette,
+            Some(icon),
+            &text,
+            true,
+            egui::Modifiers::NONE,
+            egui::Key::L,
+        ) {
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
         add_to_playlist_menu(ui, app, std::slice::from_ref(item));
@@ -1261,11 +1410,14 @@ fn item_menu_at(
     menu_separator(ui, &palette);
     match item {
         PlayableItem::Track(track) => {
-            if menu_item(
+            if menu_item_key(
                 ui,
                 &palette,
                 Some(Icon::Radio),
                 &gettext(locale, "Go to song radio"),
+                true,
+                egui::Modifiers::NONE,
+                egui::Key::R,
             ) {
                 app.actions.push(Action::OpenSongRadio {
                     uri: uri.clone(),
@@ -1278,11 +1430,14 @@ fn item_menu_at(
                 .filter(|artist| artist.id.is_some())
                 .collect();
             if artists.len() == 1 {
-                if menu_item(
+                if menu_item_key(
                     ui,
                     &palette,
                     Some(Icon::User),
                     &gettext(locale, "Go to artist"),
+                    true,
+                    egui::Modifiers::ALT,
+                    egui::Key::A,
                 ) {
                     app.actions.push(Action::Open(Page::Artist(
                         artists[0].id.clone().unwrap_or_default(),
@@ -1303,11 +1458,14 @@ fn item_menu_at(
             }
             if let Some(album) = &track.album
                 && !album.id.is_empty()
-                && menu_item(
+                && menu_item_key(
                     ui,
                     &palette,
                     Some(Icon::Disc),
                     &gettext(locale, "Go to album"),
+                    true,
+                    egui::Modifiers::NONE,
+                    egui::Key::A,
                 )
             {
                 app.actions
@@ -1328,11 +1486,14 @@ fn item_menu_at(
         }
     }
     menu_separator(ui, &palette);
-    if menu_item(
+    if menu_item_key(
         ui,
         &palette,
         Some(Icon::Copy),
         &gettext(locale, "Copy link"),
+        true,
+        egui::Modifiers::NONE,
+        egui::Key::S,
     ) {
         app.actions.push(Action::CopyLink(uri.clone()));
     }
@@ -1410,6 +1571,26 @@ pub fn context_menu_items(
         )
     {
         app.actions.push(Action::ShufflePlay(uri.to_string()));
+    }
+    if (matches!(kind, "playlist" | "album") || uri.ends_with(":collection"))
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Shuffle),
+            &gettext(locale, "Fair shuffle"),
+        )
+    {
+        app.actions.push(Action::FairShuffle(uri.to_string()));
+    }
+    if (matches!(kind, "playlist" | "album") || uri.ends_with(":collection"))
+        && menu_item(
+            ui,
+            &palette,
+            Some(Icon::Play),
+            &gettext(locale, "Play what you haven't heard"),
+        )
+    {
+        app.actions.push(Action::PlayUnheard(uri.to_string()));
     }
     if kind == "album"
         && menu_item(
@@ -2457,12 +2638,13 @@ fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> b
 /// The Like button's icon, colour, hover colour and name.
 fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
     let palette = app.palette;
-    // A liked heart stays green under the pointer.
+    // A liked heart stays red under the pointer.
     if saved == Some(true) {
+        let (color, hover) = super::liked_heart();
         (
             Icon::HeartFilled,
-            palette.accent,
-            palette.accent_hover,
+            color,
+            hover,
             row_button_name(app.locale, "Remove from Liked Songs"),
         )
     } else {

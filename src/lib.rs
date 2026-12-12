@@ -17,6 +17,8 @@ pub mod device_history;
 pub mod emoji;
 pub mod eq;
 pub mod history;
+pub mod guess;
+pub mod stats;
 pub mod http;
 #[cfg(target_os = "linux")]
 pub mod hyprland;
@@ -28,6 +30,7 @@ pub mod link;
 pub mod local_tags;
 pub mod look;
 pub mod lyrics;
+pub mod memory;
 #[cfg(target_os = "macos")]
 pub mod mac_links;
 pub mod mac_menu;

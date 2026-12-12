@@ -4322,6 +4322,110 @@ msgstr ""
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
 
+#: src/ui/settings.rs
+msgid "Blurred cover background"
+msgstr "Размытый фон из обложки"
+
+#: src/ui/settings.rs
+msgid "Show the playing song's blurred cover behind the window, with see-through panels. Dark themes only."
+msgstr "Размытая обложка играющего трека за окном и полупрозрачные панели. Только для тёмных тем."
+
+#: src/ui/artist.rs
+msgid "You liked"
+msgstr "Тебе понравилось"
+
+#: src/ui/artist.rs
+msgid "By {artist}"
+msgstr "Автор: {artist}"
+
+#: src/ui/artist.rs
+msgid "{artist}: liked songs"
+msgstr "{artist}: любимые треки"
+
+#: src/ui/artist.rs
+msgid "No liked songs by this artist."
+msgstr "У этого исполнителя нет любимых треков."
+
+#: src/ui/settings.rs
+msgid "Panel opacity"
+msgstr "Непрозрачность панелей"
+
+#: src/ui/settings.rs
+msgid "How solid the panels are over the cover. Lower shows more of it through them."
+msgstr "Чем меньше значение, тем лучше сквозь панели видна обложка."
+
+#: src/ui/settings.rs
+msgid "Backdrop brightness"
+msgstr "Яркость фона"
+
+#: src/ui/settings.rs
+msgid "How bright the blurred cover behind the window is."
+msgstr "Яркость размытой обложки за окном."
+
+#: src/ui/settings.rs
+msgid "Backdrop blur"
+msgstr "Размытие фона"
+
+#: src/ui/settings.rs
+msgid "How soft the cover behind the window is. Higher is blurrier."
+msgstr "Насколько размыта обложка за окном. Больше значение, сильнее размытие."
+
+#: src/ui/settings.rs
+msgid "Backdrop contrast"
+msgstr "Контраст фона"
+
+#: src/ui/settings.rs
+msgid "How strongly the cover behind the window separates light from dark."
+msgstr "Насколько сильно обложка за окном разделяет светлое и тёмное."
+
+#: src/ui/settings.rs
+msgid "Backdrop saturation"
+msgstr "Насыщенность фона"
+
+#: src/ui/settings.rs
+msgid "How vivid the colours of the cover behind the window are."
+msgstr "Насколько яркие цвета у обложки за окном."
+
+#: src/ui/artist.rs
+msgid "Loading liked songs…"
+msgstr "Загружаю любимые треки…"
+
+#: src/ui/artist.rs
+msgid "Only the liked songs loaded so far are listed."
+msgstr "Показаны только уже загруженные любимые треки."
+
+#: src/ui/artist.rs
+msgid "Load all liked songs"
+msgstr "Загрузить все любимые треки"
+
+#: src/ui/settings.rs
+msgid "Interface font file"
+msgstr "Файл шрифта интерфейса"
+
+#: src/ui/settings.rs
+msgid "A .ttf or .otf file that draws the interface instead of Inter. Leave empty for Inter. Press Enter to apply."
+msgstr "Файл .ttf или .otf, которым рисуется интерфейс вместо Inter. Пусто, если нужен Inter. Нажмите Enter, чтобы применить."
+
+#: src/ui/settings.rs
+msgid "Lyrics timing"
+msgstr "Время текста песен"
+
+#: src/ui/settings.rs
+msgid "Shows the lyrics earlier (positive) or later (negative), in milliseconds. Raise it if the words come late."
+msgstr "Показывает текст раньше (плюс) или позже (минус), в миллисекундах. Увеличьте значение, если слова появляются с опозданием."
+
+#: src/ui/login.rs
+msgid "Spotify's request limit for your app is used up. Spotifast keeps trying and connects by itself once it resets, which can take hours."
+msgstr "Лимит запросов Spotify для вашего приложения исчерпан. Spotifast продолжает пробовать и подключится сам, когда лимит сбросится: это может занять несколько часов."
+
+#: src/ui/settings.rs
+msgid "Holiday decorations"
+msgstr "Новогоднее оформление"
+
+#: src/ui/settings.rs
+msgid "A Christmas tree, lights and fir branches from 1 December to 15 January."
+msgstr "Ёлка, гирлянда и еловые ветки с 1 декабря по 15 января."
+
 #: src/ui/player_bar.rs:1169
 msgid "Format"
 msgstr "Формат"
@@ -4883,3 +4987,231 @@ msgstr "Без потерь"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Уменьшить анимацию текста"
+
+msgid "Listening statistics"
+msgstr "Статистика прослушиваний"
+
+msgid "Songs played in Spotifast. Counting started when this page first appeared."
+msgstr "Песни, сыгранные в Spotifast. Счёт начался с момента появления этой страницы."
+
+msgid "Week"
+msgstr "Неделя"
+
+msgid "Month"
+msgstr "Месяц"
+
+msgid "Year"
+msgstr "Год"
+
+msgid "All time"
+msgstr "Всё время"
+
+msgid "No plays yet"
+msgstr "Пока нет прослушиваний"
+
+msgid "Songs you play here are counted after about 30 seconds."
+msgstr "Песни, которые вы слушаете здесь, учитываются примерно через 30 секунд."
+
+msgid "{hours} h {minutes} min"
+msgstr "{hours} ч {minutes} мин"
+
+msgid "Plays: {count}"
+msgstr "Прослушиваний: {count}"
+
+msgid "Listened for about {time}"
+msgstr "Слушали около {time}"
+
+msgid "Top artists"
+msgstr "Топ исполнителей"
+
+msgid "Top songs"
+msgstr "Топ песен"
+
+msgid "Top albums"
+msgstr "Топ альбомов"
+
+msgid "Reset statistics"
+msgstr "Сбросить статистику"
+
+msgid "Statistics reset"
+msgstr "Статистика сброшена"
+
+msgid "Show all ({count})"
+msgstr "Показать все ({count})"
+
+msgid "Show fewer"
+msgstr "Свернуть"
+
+msgid "By hour of day"
+msgstr "По часам суток"
+
+msgid "By day of week"
+msgstr "По дням недели"
+
+msgid "{when}: {count} plays"
+msgstr "{when}: {count} раз"
+
+msgid "Mon"
+msgstr "Пн"
+
+msgid "Tue"
+msgstr "Вт"
+
+msgid "Wed"
+msgstr "Ср"
+
+msgid "Thu"
+msgstr "Чт"
+
+msgid "Fri"
+msgstr "Пт"
+
+msgid "Sat"
+msgstr "Сб"
+
+msgid "Sun"
+msgstr "Вс"
+
+msgid "Over time"
+msgstr "По времени"
+
+msgid "Genres"
+msgstr "Жанры"
+
+msgid "From your most played artists, as Spotify lists them."
+msgstr "По самым прослушиваемым исполнителям, как их указывает Spotify."
+
+msgid "New to you: {artists} artists, {songs} songs"
+msgstr "Новое для вас: исполнителей — {artists}, песен — {songs}"
+
+msgid "New artists and songs show once the statistics are older than the period."
+msgstr "Новые исполнители и песни появятся, когда статистика станет старше выбранного периода."
+
+msgid "Longest streak: {days} days in a row"
+msgstr "Самая длинная серия: дней подряд — {days}"
+
+msgid "Current streak: {days} days"
+msgstr "Текущая серия: дней — {days}"
+
+msgid "Fair shuffle"
+msgstr "Честный шаффл"
+
+msgid "Guess the song"
+msgstr "Угадай песню"
+
+msgid "A few seconds of a song from your Liked Songs play. Pick its name from the answers."
+msgstr "Играет несколько секунд песни из ваших «Понравившихся». Выберите её название из вариантов."
+
+msgid "Game over: {score} of {total}"
+msgstr "Игра окончена: {score} из {total}"
+
+msgid "Not enough songs yet"
+msgstr "Пока мало песен"
+
+msgid "Your Liked Songs are loading."
+msgstr "Ваши «Понравившиеся» загружаются."
+
+msgid "The game needs at least six songs in your Liked Songs."
+msgstr "Для игры нужно хотя бы шесть песен в «Понравившихся»."
+
+msgid "Songs to play with: {count}"
+msgstr "Песен для игры: {count}"
+
+msgid "Play again"
+msgstr "Ещё раз"
+
+msgid "Start game"
+msgstr "Начать игру"
+
+msgid "Round {round} of {total}"
+msgstr "Раунд {round} из {total}"
+
+msgid "Score: {score}"
+msgstr "Счёт: {score}"
+
+msgid "Right!"
+msgstr "Верно!"
+
+msgid "Not quite."
+msgstr "Не угадали."
+
+msgid "Finish"
+msgstr "Завершить"
+
+msgid "Next song"
+msgstr "Следующая песня"
+
+msgid "Loading all your Liked Songs…"
+msgstr "Загружаю все ваши «Понравившиеся»…"
+
+msgid "Fair shuffle: click to turn off"
+msgstr "Честный шаффл: нажмите, чтобы выключить"
+
+msgid "Easy"
+msgstr "Лёгкий"
+
+msgid "Medium"
+msgstr "Средний"
+
+msgid "Hard"
+msgstr "Сложный"
+
+msgid "8 seconds, four answers."
+msgstr "8 секунд, четыре варианта."
+
+msgid "5 seconds, four answers, some by the same artist."
+msgstr "5 секунд, четыре варианта, часть от того же исполнителя."
+
+msgid "2.5 seconds, six answers, most by the same artist."
+msgstr "2,5 секунды, шесть вариантов, почти все от того же исполнителя."
+
+msgid "Pick from answers"
+msgstr "Выбор из вариантов"
+
+msgid "Type the name"
+msgstr "Ввод названия"
+
+msgid "Four answers."
+msgstr "Четыре варианта."
+
+msgid "Four answers, some by the same artist."
+msgstr "Четыре варианта, часть от того же исполнителя."
+
+msgid "Six answers, most by the same artist."
+msgstr "Шесть вариантов, почти все от того же исполнителя."
+
+msgid "How much plays:"
+msgstr "Сколько играет:"
+
+msgid "It was: {song}"
+msgstr "Это была: {song}"
+
+msgid "The song's name"
+msgstr "Название песни"
+
+msgid "Check"
+msgstr "Проверить"
+
+msgid "I don't know"
+msgstr "Не знаю"
+
+msgid "Genres show for artists played since their ids began to be kept; there are none yet."
+msgstr "Жанры показываются для исполнителей, сыгранных после того, как стали сохраняться их id; таких пока нет."
+
+msgid "Loading genres…"
+msgstr "Загружаю жанры…"
+
+msgid "Spotify gave no genres for your most played artists."
+msgstr "Spotify не вернул жанров для ваших самых прослушиваемых исполнителей."
+
+msgid "Couldn't ask Spotify for genres: {error}"
+msgstr "Не удалось запросить жанры у Spotify: {error}"
+
+msgid "Play what you haven't heard"
+msgstr "Играть непрослушанное"
+
+msgid "You have heard everything here."
+msgstr "Здесь вы уже всё слушали."
+
+msgid "Heard {percent}%"
+msgstr "Слышали {percent}%"

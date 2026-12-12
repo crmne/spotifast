@@ -318,10 +318,30 @@ pub struct Settings {
     pub home: HomeSettings,
     /// Tint the interface with the colour of the playing album's art.
     pub accent_from_art: bool,
+    /// The playing song's blurred cover behind the whole window, with the
+    /// panels thinned to show it.
+    pub glass_backdrop: bool,
+    /// How solid the panels are over the cover backdrop, in percent.
+    pub glass_opacity: u8,
+    /// How bright the blurred cover is painted behind the window, in percent.
+    pub glass_brightness: u8,
+    /// How soft the blurred cover is.
+    pub glass_blur: u8,
+    /// The backdrop's saturation and contrast, in percent.
+    pub glass_saturation: u8,
+    pub glass_contrast: u8,
+    /// A .ttf or .otf file that draws the interface instead of Inter; empty
+    /// keeps Inter.
+    pub font_file: String,
+    /// Moves the lyrics earlier (positive) or later, in milliseconds.
+    pub lyrics_offset_ms: i16,
     /// A spectrum or waveform of the playing song behind the player bar.
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
     pub player_bar_vis_click: bool,
+    /// The Christmas tree, lights and fir branches, from 1 December to 15
+    /// January.
+    pub holiday_decor: bool,
     /// How many frames a second the player bar's visualizer and the mini
     /// player's analyser draw; 0 is uncapped. MilkDrop has its own.
     pub visualizer_fps: u32,
@@ -524,8 +544,17 @@ impl Default for Settings {
             theme_pair: crate::theme::ThemePair::default(),
             home: HomeSettings::default(),
             accent_from_art: true,
+            glass_backdrop: true,
+            glass_opacity: 57,
+            glass_brightness: 65,
+            glass_blur: 15,
+            glass_saturation: 80,
+            glass_contrast: 100,
+            font_file: String::new(),
+            lyrics_offset_ms: 0,
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
+            holiday_decor: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
             sidebar_visible: true,

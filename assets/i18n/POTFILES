@@ -2,6 +2,8 @@ src/ui/sidebar.rs
 src/i18n.rs
 src/ui/player_bar.rs
 src/ui/queue.rs
+src/ui/guess.rs
+src/ui/stats.rs
 src/ui/lyrics.rs
 src/ui/friends.rs
 src/ui/widgets.rs

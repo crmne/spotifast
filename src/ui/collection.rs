@@ -335,7 +335,8 @@ pub fn actions_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         if let Some(uri) = &actions.play_uri {
-            let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
+            let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str())
+                || (uri.ends_with(":collection") && app.liked_played_as_spotify_mix());
             let now_playing_here = context_here && app.believed_playing();
             let is_filtered = filter.as_ref().is_some_and(|f| !f.trim().is_empty());
             // A radio is mixed afresh each time Spotify is asked, so it
@@ -406,31 +407,57 @@ pub fn actions_row(
                 }
             }
             let shuffle = app.playing_context_shuffle();
-            if theme::icon_button(
+            // A second press turns the fair shuffle on, and a third turns
+            // shuffle off. Radios, shows and the like have no fair shuffle.
+            let can_fair = actions.save_radio.is_none()
+                && (uri.ends_with(":collection")
+                    || uri.starts_with("spotify:playlist:")
+                    || uri.starts_with("spotify:album:"));
+            let fair = can_fair && app.fair_context.as_deref() == Some(uri.as_str());
+            let lit = shuffle || fair;
+            let tooltip = if fair {
+                gettext(locale, "Fair shuffle: click to turn off")
+            } else if shuffle && can_fair {
+                gettext(locale, "Fair shuffle")
+            } else if shuffle {
+                gettext(locale, "Shuffle off")
+            } else {
+                gettext(locale, "Shuffle")
+            };
+            let response = theme::icon_button(
                 ui,
                 Icon::Shuffle,
                 26.0,
-                if shuffle {
+                if lit {
                     palette.accent
                 } else {
                     palette.secondary
                 },
                 // Keep shuffle green under the pointer, or turning it on
                 // looks like nothing happened until the pointer leaves.
-                if shuffle {
+                if lit {
                     palette.accent_hover
                 } else {
                     palette.text
                 },
-                &if shuffle {
-                    gettext(locale, "Shuffle off")
+                &tooltip,
+            );
+            if fair {
+                // A dot under the icon tells the fair shuffle from the plain.
+                ui.painter().circle_filled(
+                    response.rect.center_bottom() + egui::vec2(0.0, 1.0),
+                    2.0,
+                    palette.accent,
+                );
+            }
+            if response.clicked() {
+                app.actions.push(if fair {
+                    Action::SetShuffle(false)
+                } else if shuffle && can_fair {
+                    Action::FairShuffle(uri.clone())
                 } else {
-                    gettext(locale, "Shuffle")
-                },
-            )
-            .clicked()
-            {
-                app.actions.push(Action::SetShuffle(!shuffle));
+                    Action::SetShuffle(!shuffle)
+                });
             }
         }
         if let Some((uri, saved)) = &actions.saved {
@@ -2883,6 +2910,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 song_count(app.locale, count)
             };
             byline.push((count_text, None));
+            if let Some(heard) = heard_text(app, &format!("spotify:playlist:{}", playlist.id)) {
+                byline.push((heard, None));
+            }
             let images = hero_images(
                 &playlist.images,
                 preview
@@ -3410,6 +3440,9 @@ fn album_hero(
         song_count(app.locale, count)
     };
     byline.push((count_text, None));
+    if let Some(heard) = heard_text(app, &format!("spotify:album:{}", album.id)) {
+        byline.push((heard, None));
+    }
     let images = hero_images(
         &album.images,
         preview.map(|album| album.images.as_slice()),
@@ -3504,6 +3537,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         song_count(locale, total)
     };
     let liked_title = gettext(locale, "Liked Songs");
+    let heard = heard_text(app, "spotify:collection");
     hero(
         app,
         ui,
@@ -3513,7 +3547,10 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             kind: gettext(locale, "Playlist"),
             title: &liked_title,
             description: None,
-            byline: vec![(user, None), (count_text, None)],
+            byline: [(user, None), (count_text, None)]
+                .into_iter()
+                .chain(heard.map(|heard| (heard, None)))
+                .collect(),
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -3600,8 +3637,17 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
+/// `Heard 63%`: how much of a list has a play in the statistics.
+fn heard_text(app: &App, context_uri: &str) -> Option<String> {
+    let (heard, all) = app.heard_share(context_uri)?;
+    Some(
+        gettext(app.locale, "Heard {percent}%")
+            .replace("{percent}", &(heard * 100 / all).to_string()),
+    )
+}
+
 /// `1,234 songs` in a playlist, album or Liked Songs byline.
-fn song_count(locale: Locale, count: u32) -> String {
+pub(super) fn song_count(locale: Locale, count: u32) -> String {
     ngettext(
         locale,
         // Translators: {count} is a number of songs.
