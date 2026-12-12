@@ -406,6 +406,12 @@ pub fn populate(app: &mut App) {
     app.playlist_pages.insert("pl1".into(), playlist_page);
     app.user_names.insert("kasia".into(), Some("Kasia".into()));
     app.user_names.insert("sam".into(), Some("Sam".into()));
+    // One contributor has a picture and the other does not, so the Added by
+    // column shows both treatments.
+    app.user_images.insert(
+        "kasia".into(),
+        Some(image(701).first().map(|image| image.url.clone()).unwrap()),
+    );
     // The playlist owner's picture, as the profile view would answer.
     app.user_images.insert(
         "demo".into(),
@@ -4905,6 +4911,7 @@ mod tests {
                                 show_album: false,
                                 added_at: None,
                                 added_by: None,
+                                added_by_id: None,
                                 show_added_by: false,
                                 show_plays: false,
                                 compact: false,
@@ -5013,6 +5020,7 @@ mod tests {
                                     show_album: false,
                                     added_at: None,
                                     added_by: None,
+                                    added_by_id: None,
                                     show_added_by: false,
                                     show_plays: false,
                                     compact: false,
@@ -5136,6 +5144,7 @@ mod tests {
                                 show_album: false,
                                 added_at: None,
                                 added_by: None,
+                                added_by_id: None,
                                 show_added_by: false,
                                 show_plays: false,
                                 compact: false,
@@ -6663,6 +6672,7 @@ mod tests {
                         show_album: false,
                         added_at: Some("2026-01-01T00:00:00Z"),
                         added_by: None,
+                        added_by_id: None,
                         show_added_by: false,
                         show_plays: false,
                         compact: false,
