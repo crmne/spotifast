@@ -847,6 +847,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         )
         .when(!cfg!(target_os = "macos")),
         RowText::new(start_with_computer.clone(), start_detail).when(start_available),
+        RowText::new(
+            gettext(locale, "Seek step"),
+            gettext(
+                locale,
+                "How many seconds the Left and Right arrow keys move in the song. Shift uses the same step.",
+            ),
+        ),
     ];
     for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12] {
         playback_rows[index].available &= built_in;
@@ -1172,6 +1179,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     }
                 });
+            });
+            filtered_row(ui, &palette, &needle, &playback, &playback_rows[16], |ui| {
+                let mut seconds = app.settings.seek_step_seconds.clamp(1, 60);
+                if setting_slider(
+                    ui,
+                    &palette,
+                    &mut seconds,
+                    1..=60,
+                    |slider| slider,
+                    |value| value.suffix(" s"),
+                )
+                .changed()
+                {
+                    app.settings.seek_step_seconds = seconds.clamp(1, 60);
+                    changed = true;
+                }
             });
             ui.add_space(4.0);
             if built_in
