@@ -43,8 +43,10 @@ async fn apply_endpoint(
                     log::info!("Saved Soloist output unavailable; using the Windows default")
                 }
             },
-            Ok(Err(_)) => {
-                log::warn!("Could not enumerate Soloist outputs; using the Windows default")
+            Ok(Err(error)) => {
+                log::warn!(
+                    "Could not enumerate Soloist outputs; using the Windows default. {error}"
+                )
             }
             Err(_) => {
                 log::warn!("Soloist output enumeration worker failed; using the Windows default")
