@@ -2885,6 +2885,12 @@ msgstr "Här finns inget än"
 msgid "Added songs appear here."
 msgstr "Tillagda låtar visas här."
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2492
+#, rust-format
+msgid "Disc {number}"
+msgstr "Skiva {number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "Dina topplåtar"

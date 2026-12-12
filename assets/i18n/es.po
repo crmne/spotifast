@@ -2921,6 +2921,12 @@ msgstr "Todavía no hay nada"
 msgid "Added songs appear here."
 msgstr "Las canciones que añadas aparecen aquí."
 
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2492
+#, rust-format
+msgid "Disc {number}"
+msgstr "Disco {number}"
+
 #: src/ui/collection.rs:1782 src/ui/home.rs:905
 msgid "Your top songs"
 msgstr "Tus canciones más escuchadas"
