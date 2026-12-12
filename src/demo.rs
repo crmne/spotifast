@@ -9618,27 +9618,30 @@ mod tests {
         app.settings.audio_cache_mb = 4096;
         for enabled in [true, false] {
             app.settings.soloist_enabled = enabled;
-            // Soloist has an Audio quality row of its own, so this looks for
-            // the built-in one by what it says.
-            let text = settings_text(&ctx, &mut app, "Audio quality");
-            assert_eq!(
-                text.iter()
-                    .any(|label| label == "Higher bitrates use more data and cache space."),
-                !enabled,
-                "{text:?}"
-            );
-            let text = settings_text(&ctx, &mut app, "Normalize volume");
-            assert_eq!(
-                text.iter()
-                    .any(|label| label == "Keep loud and quiet tracks at a similar level."),
-                !enabled,
-                "{text:?}"
-            );
+            // Both players have these rows. Their descriptions identify the
+            // controls that belong to the built-in player.
+            for (title, description) in [
+                (
+                    "Audio quality",
+                    "Higher bitrates use more data and cache space.",
+                ),
+                (
+                    "Normalize volume",
+                    "Keep loud and quiet tracks at a similar level.",
+                ),
+                ("Audio cache", "Save downloaded audio for later playback."),
+            ] {
+                let text = settings_text(&ctx, &mut app, title);
+                assert_eq!(
+                    text.iter().any(|label| label == description),
+                    !enabled,
+                    "{text:?}"
+                );
+            }
             for title in [
                 "Autoplay",
                 "Gapless playback",
                 "Local files",
-                "Audio cache",
                 "Equalizer",
                 "MilkDrop",
                 "Player bar visualizer",
@@ -9923,14 +9926,20 @@ mod tests {
                 .any(|label| label == "Keep loud and quiet tracks at a similar level."),
             "{text:?}"
         );
-        for title in ["Local files", "Audio cache"] {
-            let text = settings_text(&ctx, &mut app, title);
-            assert_eq!(
-                text.iter().filter(|label| *label == title).count(),
-                1,
-                "{title}: {text:?}"
-            );
-        }
+        let text = settings_text(&ctx, &mut app, "Local files");
+        assert_eq!(
+            text.iter().filter(|label| *label == "Local files").count(),
+            1,
+            "{text:?}"
+        );
+        let text = settings_text(&ctx, &mut app, "Audio cache");
+        assert!(text.iter().any(|label| label == "Unlimited"), "{text:?}");
+        assert!(
+            !text
+                .iter()
+                .any(|label| label == "Save downloaded audio for later playback."),
+            "{text:?}"
+        );
         app.soloist_audio = false;
         assert!(!app.audio_processing_available());
         assert!(!app.visualizers_available());
