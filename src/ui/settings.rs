@@ -15,6 +15,9 @@ use super::widgets;
 const PLAYBACK_DIRTY_ID: &str = "playback-settings-dirty";
 pub(crate) const PERSONAL_APP_FOCUS_ID: &str = "focus-personal-app-setup";
 const SETTINGS_FILTER_ID: &str = "settings-filter";
+pub(super) const AUDIO_CACHE_PRESETS: [(u16, &str); 3] =
+    [(512, "512 MB"), (1024, "1 GB"), (4096, "4 GB")];
+pub(super) const CACHE_BUTTON_GAP: f32 = 6.0;
 
 use super::skin_cards::{self, Card};
 use crate::skin_previews::BUILT_IN;
@@ -167,7 +170,7 @@ pub(super) fn filtered_note(
 }
 
 /// `filtered_row` for a control that needs `control_width` points.
-fn filtered_row_sized(
+pub(super) fn filtered_row_sized(
     ui: &mut egui::Ui,
     palette: &Palette,
     needle: &str,
@@ -1145,7 +1148,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             filtered_row(ui, &palette, &needle, &playback, &playback_rows[8], |ui| {
                 // The control area lays out right-to-left: add the rightmost item first.
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = CACHE_BUTTON_GAP;
                     if widgets::switch(ui, &palette, &audio_cache, &mut app.settings.audio_cache)
                         .changed()
                     {
@@ -1153,8 +1156,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         playback_dirty = true;
                     }
                     if app.settings.audio_cache {
-                        ui.add_space(6.0);
-                        for (mb, label) in [(4096u64, "4 GB"), (1024, "1 GB"), (512, "512 MB")] {
+                        ui.add_space(CACHE_BUTTON_GAP);
+                        for (mb, label) in AUDIO_CACHE_PRESETS.into_iter().rev() {
+                            let mb = u64::from(mb);
                             if theme::soft_button(
                                 ui,
                                 &palette,

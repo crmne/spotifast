@@ -9681,6 +9681,15 @@ mod tests {
         });
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!tree.nodes.iter().any(|(_, node)| {
+            node.label() == Some("Audio cache size (MB)") || node.label() == Some("Apply settings")
+        }));
+        let custom = accessible_node(&tree, "Custom…", Role::Button);
+        let tree = accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(custom, AccessibleAction::Click, None)],
+        );
         let field = accessible_node(&tree, "Audio cache size (MB)", Role::TextInput);
         accessible_frame(
             &ctx,
@@ -9742,6 +9751,128 @@ mod tests {
             vec![accessible_action(apply, AccessibleAction::Click, None)],
         );
         assert_eq!(app.soloist_cache_size_mb(), i32::MAX);
+        let closed = accessible_frame(&ctx, &mut app, vec![]);
+        let custom = accessible_node(&closed, "Custom (2147483647 MB)…", Role::Button);
+        assert!(
+            !closed
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Apply settings"))
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(custom, AccessibleAction::Click, None)],
+        );
+        accessible_frame(&ctx, &mut app, replace("100"));
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.settings.soloist_cache_size_mb, 100);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn soloist_cache_presets_save_on_click_and_respect_a_launch_override() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("soloist-cache-presets");
+        app.settings.soloist_enabled = true;
+        app.soloist_settled = true;
+        app.settings.soloist_cache_size_mb = 777;
+        app.soloist_cache_size_override = Some(1024);
+        app.open(Page::Settings);
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("settings-filter"), "cache size".to_owned());
+        });
+        accessible_frame(&ctx, &mut app, vec![]);
+        for (label, expected) in [
+            ("1 GB", 1024),
+            ("Unlimited", 0),
+            ("4 GB", 4096),
+            ("512 MB", 512),
+        ] {
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let preset = accessible_node(&tree, label, Role::Button);
+            app.soloist_prefs_changed = None;
+            let previous = app.soloist_cache_size_mb();
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(preset, AccessibleAction::Click, None)],
+            );
+            assert_eq!(app.settings.soloist_cache_size_mb, expected);
+            assert_eq!(app.soloist_cache_size_override, None);
+            assert_eq!(app.soloist_prefs_changed.is_some(), previous != expected);
+        }
+        app.soloist_cache_size_override = Some(512);
+        app.soloist_prefs_changed = None;
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let preset = accessible_node(&tree, "512 MB", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(preset, AccessibleAction::Click, None)],
+        );
+        assert_eq!(app.soloist_cache_size_override, None);
+        assert!(app.soloist_prefs_changed.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn soloist_cache_presets_fit_narrow_settings_and_stay_in_order() {
+        let (ctx, mut app) = accessible_app("soloist-cache-preset-layout");
+        app.settings.soloist_enabled = true;
+        app.settings.soloist_cache_size_mb = i32::MAX;
+        app.soloist_settled = true;
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("settings-filter"), "cache size".to_owned());
+        });
+        for (width, rtl) in [(900.0, false), (320.0, false), (900.0, true), (320.0, true)] {
+            let size = egui::vec2(width, 700.0);
+            let view = if rtl {
+                |app: &mut App, ui: &mut egui::Ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        crate::ui::settings::show(app, ui);
+                    });
+                }
+            } else {
+                crate::ui::settings::show
+            };
+            let frame = |app: &mut App| view_frame_sized(&ctx, app, vec![], view, size);
+            frame(&mut app);
+            let drawn = frame(&mut app);
+            let buttons = [
+                "512 MB",
+                "1 GB",
+                "4 GB",
+                "Unlimited",
+                "Custom (2147483647 MB)…",
+            ]
+            .map(|label| {
+                drawn
+                    .iter()
+                    .find(|(text, _)| text == label)
+                    .unwrap_or_else(|| panic!("{label} at {width}"))
+                    .1
+            });
+            assert!(
+                buttons
+                    .iter()
+                    .all(|rect| rect.left() >= 0.0 && rect.right() <= width),
+                "{width}: {buttons:?}"
+            );
+            for pair in buttons.windows(2) {
+                if pair[1].top() >= pair[0].bottom() {
+                    assert_eq!(width, 320.0, "wide controls share one line");
+                } else if rtl {
+                    assert!(pair[1].right() <= pair[0].left(), "{width}: {pair:?}");
+                } else {
+                    assert!(pair[0].right() <= pair[1].left(), "{width}: {pair:?}");
+                }
+            }
+        }
         app.backend.shutdown();
     }
 
