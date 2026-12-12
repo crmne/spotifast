@@ -1,128 +1,217 @@
-# Spotifast con controles de teclado
+<p align="center">
+  <img src="docs/assets/images/logo.svg" alt="Spotifast logo" width="88" height="88">
+</p>
 
-**Aviso: este fork fue hecho 100% con IA.**
+<h1 align="center">Spotifast</h1>
 
-Fork de [Spotifast](https://github.com/crmne/spotifast) (por [crmne](https://github.com/crmne)) con controles de teclado para el reproductor, probados en Windows.
+<p align="center"><strong>Spotify, native and fast.</strong><br>A lightweight music app for Linux, macOS, and Windows.</p>
 
-Spotifast es un cliente de Spotify nativo y rápido, escrito en Rust. Este fork no cambia nada de eso: solo añade atajos de teclado para moverte por la canción y controlar el volumen sin tocar el ratón.
+<p align="center">
+  <a href="https://spotifast.rocks/download/"><strong>Download</strong></a> ·
+  <a href="https://spotifast.rocks/getting-started/">Getting started</a> ·
+  <a href="https://spotifast.rocks/using-spotifast/">User guide</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-> **Fork, no proyecto oficial.** No está afiliado a Spotify ni al proyecto original. Si quieres el Spotifast oficial, está en [crmne/spotifast](https://github.com/crmne/spotifast).
+<p align="center">
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-1ed760" alt="Built with Rust"></a>
+  <a href="https://spotifast.rocks/download/"><img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-24292f" alt="Linux, macOS, and Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1ed760" alt="MIT license"></a>
+</p>
 
-## Qué cambió
+Spotifast is a Spotify client written in Rust with
+[egui](https://www.egui.rs) and [fastframe](https://fastframe.dev), the
+framework behind a family of native desktop apps. It plays music through
+[Spotify Soloist](https://spotifast.rocks/soloist/) or the built-in
+[librespot](https://github.com/librespot-org/librespot) player, and has no browser engine.
 
-Todo el cambio está en 4 archivos, sobre el `main` de upstream en el commit `7a1ea40` (después de Spotifast 0.18.0):
+The interface includes complete
+[translations for all supported languages](docs/_reference/translating.md#languages-and-coverage).
 
-- `src/ui/keys.rs` — los atajos nuevos.
-- `src/settings.rs` — el ajuste nuevo `seek_step_seconds`.
-- `src/ui/settings.rs` — el control deslizante "Seek step" en Configuración > Reproducción.
-- `docs/_guide/using-spotifast.md` — la guía actualizada con los atajos.
+**Playback needs Spotify Premium.** Free accounts can browse and search, but
+cannot play music through Spotifast.
 
-Sin dependencias nuevas. Sin cambios en la interfaz salvo el ajuste nuevo.
+![Spotifast Home with the playlist library, recommendations, queue, and player visible](docs/screenshot.png)
 
-### Atajos nuevos
+<details>
+<summary><strong>Watch Spotifast in action</strong></summary>
 
-| Tecla | Qué hace |
+https://github.com/user-attachments/assets/a5f669ce-b3b7-4f8e-9933-976a78876c7e
+
+</details>
+
+[Features](#your-music-on-your-desktop) · [Install](#install) · [First playback](#start-listening) · [Mini player](#the-winamp-mini-player) · [MilkDrop](#music-in-motion) · [Help](#guides-and-help)
+
+Since 0.15, setup leads with Spotify's
+[Soloist player](https://spotifast.rocks/soloist/), with guided key setup,
+one-time pairing and automatic renewal of expiring builds. New listeners and
+people updating see this choice once after sign-in on supported platforms.
+**Use the built-in player** keeps librespot, with Spotifast's EQ, visualizers,
+local files and full queue editing. The choice is remembered.
+On Linux with PipeWire, Soloist also supports Spotifast’s EQ and visualizers
+through a private audio route. [Native audio support](https://spotifast.rocks/soloist/#native-audio)
+adds EQ and visualizers on macOS 14.2 or newer, and visualizers on Windows 11,
+including MilkDrop. Windows Soloist playback does not support audible EQ.
+The Mac route keeps Soloist at full volume after redirecting its output,
+then applies Spotifast’s volume after the visualizers, including mute. Phone
+volume changes adjust that output level; Spotify’s indicator returns to 100%.
+Windows visuals keep their level as Soloist’s volume falls and stop only when it is muted.
+When enabled, Soloist appears as **This computer**; settings show the controls
+that apply to it. Turning it off restores the built-in player's preferences.
+While Soloist starts and its account is verified, the Spotify loading screen shows
+**Verifying Soloist…** and waits to accept playback commands. Setup takes three
+steps, and ends with choosing the named device in Spotify, with the built-in
+player available as a quiet alternative below the card. If Soloist stops later,
+a banner over the app says so while Spotifast restarts it, and offers **Try
+again** if that does not work. **Settings → Spotify Soloist → Spotify access**
+connects the separate Spotify session for Made for you, listening activity and
+Spotify lyrics without changing players.
+
+## Your music, on your desktop
+
+| Feature | What you can do |
 |---|---|
-| `1`–`9` | Saltar al 10%–90% de la canción |
-| `0` | Saltar al inicio de la canción |
-| `←` / `→` | Retroceder / avanzar por el paso configurable |
-| `Shift` + `←` / `→` | Retroceder / avanzar por el mismo paso |
-| `↑` / `↓` | Subir / bajar el volumen ±5, solo cuando ningún control tiene el foco |
-| `Ctrl` + `↑` / `↓` | Subir / bajar el volumen ±5, siempre (en macOS, `Cmd`) |
+| **Library and search** | Browse playlists, Liked Songs, albums, artists, and podcasts. Discover upcoming albums on artist pages and open their countdown to pre-save. Search the catalogue and edit playlists you own. Copy a song's link, title, or artists from its menu. |
+| **Local files** | Play the local files your playlists list from a folder you choose in Settings, at any sample rate. Names show spaces and accents correctly, including in cached playlists. |
+| **Lyrics** | Spotify lyrics when the playback session is signed in, with LRCLIB as fallback. Temporary LRCLIB overloads retry and try search; older cached lyrics remain available during outages. |
+| **Spotify Connect** | Play on this computer or control playback on your other devices, including Google Cast speakers and groups. Cast devices appear as they are discovered; frequently and recently chosen outputs rise to the top. Remote volume keeps your chosen level while Spotify updates. |
+| **Queue** | Add songs to the queue, or choose **Play next** to put a song or selection first when playing on this computer. |
+| **Themes** | Choose light, dark, system appearance, or custom colours, with one theme for light mode and one for dark mode that switch with the system. On Omarchy, follow your desktop theme, in the panel, selection and muted shades each theme defines ([details](https://spotifast.rocks/settings-and-files/#follow-an-omarchy-theme)). |
+| **Desktop controls** | Use keyboard shortcuts and media keys. Keep music playing from the tray when supported by your desktop and settings, and start Spotifast with your computer, with its window or in the tray. |
+| **Winamp mini player** | Use classic skins with an equalizer, playlist, and animated sound displays. |
+| **MilkDrop** | Watch music-reactive visuals in a separate window or full screen. See platform availability below. |
 
-### El paso configurable
+## Install
 
-En **Configuración > Reproducción** hay un ajuste nuevo, **"Seek step"** (paso de búsqueda): de **1 a 60 segundos**, **5 segundos por defecto**. Es lo que avanzan o retroceden `←` / `→` y `Shift` + `←` / `→`.
+| Platform | Installation |
+|---|---|
+| **macOS** | `brew install --cask crmne/tap/spotifast`, or [download the Mac app](https://spotifast.rocks/download/#macos). |
+| **Arch Linux** | `yay -S spotifast-bin` |
+| **Windows** | The installer or a portable ZIP, for x64 and ARM, from the [Download page](https://spotifast.rocks/download/#windows). |
+| **Debian, Ubuntu** | The [DEB package](https://spotifast.rocks/download/#debian-and-ubuntu), then `sudo apt install ./spotifast_*.deb` |
+| **Fedora** | The [RPM package](https://spotifast.rocks/download/#fedora), then `sudo dnf install ./spotifast-*.rpm` |
+| **Other Linux** | Find Flatpak, AppImage, Nix, and other options on the [Download page](https://spotifast.rocks/download/#linux). |
+| **From source** | Follow [Build from source](https://spotifast.rocks/getting-started/#build-from-source) for dependencies and commands. |
 
-### Cómo se comporta con el foco
+## Start listening
 
-Esto está hecho así a propósito, para no robarle teclas a lo que ya las usaba:
+1. Register Spotifast with Spotify, as the sign-in screen shows: in the
+   [Spotify developer dashboard](https://developer.spotify.com/dashboard),
+   click **Create app**, Spotify's name for this registration, with the
+   redirect URI `http://127.0.0.1:8989/login` and **Web API** ticked. It takes
+   about two minutes and gives you a Client ID. Spotify requires Premium on the
+   account that registers, so a Free account can't do this step itself.
+   [Getting started](https://spotifast.rocks/getting-started/#make-a-spotify-app)
+   has the steps.
+2. Paste the Client ID into Spotifast and choose **Sign in with Spotify**.
+   Approve access in your browser, then return to the app to see your library.
+3. To listen on this computer, open the device menu in the bottom player bar
+   and choose **Set up playback here**, also available in Settings.
+4. Complete the separate playback approval in your browser. Your computer
+   appears as a Spotify Connect device named **Spotifast**.
 
-- Con un campo de texto enfocado (por ejemplo, la búsqueda), las teclas siguen siendo para escribir: no saltan de canción ni buscan.
-- Con la barra de volumen o la de búsqueda enfocadas, `←` / `→` siguen ajustando ese deslizador, como antes.
-- `↑` / `↓` solo cambian el volumen cuando ningún control tiene el foco y no hay ningún menú abierto. Si hay una fila de canción, un botón o un deslizador enfocado, esos controles se quedan con las flechas, como antes.
-- `Ctrl` + `↑` / `Ctrl` + `↓` (`Cmd` en macOS) cambian el volumen siempre.
-- Con un diálogo abierto, los atajos de búsqueda y números no actúan.
+Library access and local playback have separate approvals. Spotifast remembers
+both using your computer's protected storage. See
+[Getting started](https://spotifast.rocks/getting-started/) for the full walkthrough
+and [How it connects](https://spotifast.rocks/how-it-connects/) for the details.
 
-## Versiones
+## The Winamp mini player
 
-### v0.3 — build completo sobre el main actual
+A classic look for your music, with Winamp 2 `.wsz` and Windows Media Player `.wmz` skins, an equalizer,
+a playlist, and animated sound displays. Switch with **Ctrl+M**
+(**Cmd+Shift+M** on macOS), the shrink button, or Settings.
+The spectrum analyser and oscilloscope also work in the collapsed title bar.
 
-La versión 0.3 es el build completo — **MilkDrop + audio nativo de Soloist** — del código de este fork, rebasado sobre el commit `7a1ea40` de upstream. Compilado con el workflow de este repo en GitHub Actions el 11 de diciembre de 2026.
+<p align="center">
+  <img src="docs/assets/images/winamp.png" alt="Spotifast's Winamp mini player with the built-in skin, equalizer, and playlist" width="320">
+</p>
 
-- Release: https://github.com/BloxMan3661/spotifast-keyboard/releases/tag/v0.3
-- `spotifast.exe`, 39,3 MB
-- SHA-256: `e7209699edff737ba1aa5c5f7cf136a32e6bc3946c4e208bdd8e9b0e8cb55fc8`
+[Explore the mini player](https://spotifast.rocks/winamp/), including skins,
+window sizes, controls, and the return to the main player.
 
-### v0.2 — Spotifast completo con MilkDrop y controles de teclado
+## Music in motion
 
-Build completo con MilkDrop y audio nativo de Soloist, sobre Spotifast 0.18.0 (commit `5cfb030` + parche). Probado en Windows el 11 de diciembre de 2026: los controles de teclado funcionan.
+MilkDrop reacts to music playing on this computer, with more than 10,000
+presets downloaded on first use. Open it from the visualiser button,
+Settings, or the mini player's **V** menu.
 
-- Release: https://github.com/BloxMan3661/spotifast-keyboard/releases/tag/v0.2
-- `spotifast.exe`, 39,3 MB
-- SHA-256: `4c0266fdbc10aed3a9adf4a25cbc87f519b88fc7c093cdc856d1eaa9b821d39a`
+![MilkDrop visualiser displaying coloured concentric patterns in Spotifast](docs/assets/images/milkdrop-poster.jpg)
 
-### v0.1 — Spotifast ligero con controles de teclado
+Included on **Linux**, **macOS**, and **Windows Intel/AMD** builds.
+It is not included in the Windows on ARM download.
+[Read the MilkDrop guide](https://spotifast.rocks/milkdrop/) for presets,
+controls, and fullscreen mode.
 
-Mismo parche, compilado **sin MilkDrop** (`--no-default-features`). Para escuchar música funciona igual; solo falta el visualizador MilkDrop.
+## Guides and help
 
-- Release: https://github.com/BloxMan3661/spotifast-keyboard/releases/tag/v0.1
-- `spotifast.exe`, 37,4 MB
-- SHA-256: `270f5e94aa7e7b39ef0b53ed8d3190c2415641baaec44f3f9239b78b07517bdf`
+The complete guide lives at **[spotifast.rocks](https://spotifast.rocks/)**.
 
-Las v0.1 y v0.2 se migraron a este fork desde el repo privado donde se compilaron; todos los releases viven ahora en este fork.
+| You want to… | Read |
+|---|---|
+| Sign in, set up playback, or configure themes, fonts, and proxies | [Getting started](https://spotifast.rocks/getting-started/) |
+| Learn shortcuts, command-line controls, and updates | [Everyday use](https://spotifast.rocks/using-spotifast/) |
+| Check storage sizes, clear cached audio and find stored files | [Settings and files](https://spotifast.rocks/settings-and-files/) |
+| Understand scrolling performance and reduce loading delays | [Make it even faster](https://spotifast.rocks/make-it-even-faster/) |
+| Fix "Spotify refused the audio key" or "Spotify is being slow" | [When something goes wrong](https://spotifast.rocks/troubleshooting/) |
+| Understand what is stored and sent | [Privacy](https://spotifast.rocks/privacy/) · [How it connects](https://spotifast.rocks/how-it-connects/) |
+| Check Spotify and librespot limitations | [What Spotify allows](https://spotifast.rocks/what-spotify-allows/) |
+| Is it safe for my account? | [Account safety](https://spotifast.rocks/what-is-spotifast/#account-safety) |
+| Report a bug or propose a feature | Read [Contributing](CONTRIBUTING.md), then use the [issue forms](https://github.com/crmne/spotifast/issues/new/choose). |
 
-## Cómo conseguirlo
+## Contributing
 
-### Opción 1: descargar el .exe (Windows)
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull
+request. To look at the interface without a Spotify account, run:
 
-Baja el `spotifast.exe` del release que quieras y ejecútalo. No necesita instalación.
-
-Verifica el archivo con su SHA-256 antes de usarlo:
-
-```powershell
-Get-FileHash .\spotifast.exe -Algorithm SHA256
+```sh
+cargo run --features demo -- --demo
 ```
 
-### Opción 2: compilarlo con GitHub Actions (sin instalar nada)
+Translations live in `assets/i18n/`; see
+[Translating Spotifast](docs/_reference/translating.md). Release packaging
+is described in [PACKAGING.md](PACKAGING.md).
 
-Este fork incluye el workflow `.github/workflows/build-windows.yml`:
+## More native apps
 
-1. Ve a la pestaña **Actions** de este repo.
-2. Elige **Build Spotifast Windows (teclado)**.
-3. Pulsa **Run workflow**.
-4. Cuando termine (el build completo tarda unos 35 minutos), descarga el artefacto **Spotifast-Windows-teclado**, que contiene el `spotifast.exe`.
+**Want WhatsApp just as fast and native?** [ZapFast](https://zapfast.rocks)
+is Spotifast's sibling. Both are built on
+[fastframe](https://fastframe.dev).
 
-El workflow compila el build completo (MilkDrop + Soloist nativo) en `windows-latest`, con checkout v6 (el repo usa formato de objetos Git SHA-256), GLEW por vcpkg, entorno MSVC y libclang para `projectm-sys`, y verifica el `.exe` (x64, sin dependencias del runtime de MSVC, `spotifast --version` válido).
+## Spotify Connect updates
 
-### Opción 3: compilarlo en local (Windows)
+With local playback enabled, Spotify pushes changes from other devices over
+Spotifast's existing Connect session. Playback changes trigger a refresh.
+Volume-only changes appear directly for the active playback device without
+an extra request; an unconfirmed volume change made in Spotifast takes
+precedence. Push-triggered refreshes are at least a second apart and wait for
+a pending playback read to finish. Changes received during that read are
+folded into one follow-up.
+Connect pushes are ignored when this computer is the active device both
+before and after. A seek on another device triggers a refresh; the position
+updates Spotify sends as a song plays on cause no requests. Regular polling
+remains the fallback.
 
-Necesitas Rust 1.98 o superior, Visual Studio 2022 con MSVC y Windows SDK, CMake, LLVM y vcpkg con `glew:x64-windows-static` (solo para el build completo).
+## Sonos playback
 
-```powershell
-git clone https://github.com/BloxMan3661/spotifast-keyboard.git
-cd spotifast-keyboard
-cargo build --release --locked
-```
+Sonos speakers use the Spotify Connect session for playback control. Enable
+local playback first, then select the speaker in the device picker.
 
-El `.exe` queda en `target\release\spotifast.exe`.
+## Acknowledgements
 
-Para el build ligero, sin MilkDrop:
+Spotifast uses [librespot](https://github.com/librespot-org/librespot),
+[egui](https://www.egui.rs), [fastframe](https://fastframe.dev), the [Inter](https://rsms.me/inter/)
+typeface (OFL), and [Lucide](https://lucide.dev) icons (ISC).
 
-```powershell
-cargo build --release --no-default-features
-```
+Spotifast is an independent project and is not affiliated with Spotify.
+Spotify is a trademark of Spotify AB.
 
-En Linux o macOS, `cargo build --release --locked` compila igual, con sus dependencias habituales.
+Licensed under the [MIT License](LICENSE).
 
-## Requisitos
+## Star history
 
-Los mismos que Spotifast: **Spotify Premium** para reproducir en local, y una app propia en el [panel de desarrollador de Spotify](https://developer.spotify.com/dashboard) con la URI de redirección `http://127.0.0.1:8989/login` para obtener tu Client ID. La guía completa está en [Getting started](https://spotifast.rocks/getting-started/).
-
-## Contribuir / pull request
-
-Este fork existe para probar y distribuir el parche. Cualquier pull request al proyecto original debe seguir las reglas de [CONTRIBUTING.md](CONTRIBUTING.md) de Spotifast, en especial: un ajuste nuevo necesita la aprobación del mantenedor en un issue antes de proponerse.
-
-## Licencia
-
-MIT, como el proyecto original. Ver [LICENSE](LICENSE).
+<a href="https://www.star-history.com/?repos=crmne%2Fspotifast&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=crmne/spotifast&amp;type=date&amp;theme=dark">
+    <img alt="Spotifast GitHub stars over time" src="https://api.star-history.com/chart?repos=crmne/spotifast&amp;type=date">
+  </picture>
+</a>
