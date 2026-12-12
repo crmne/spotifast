@@ -25,7 +25,7 @@ Debian, Ubuntu, Fedora, openSUSE, Arch and the distributions built on them,
 and prints each command as it runs it. To see the commands without running
 them, add `-s -- --dry-run` after `sh`.
 
-Spotifast needs glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 41 or a
+Spotifast needs glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or a
 newer release of each.
 
 ## macOS
