@@ -3394,6 +3394,9 @@ impl App {
                         self.update_download = crate::updates::DownloadState::Failed(error)
                     }
                 },
+                Event::YouTubeMusicLinkResolved(result) => {
+                    self.actions.push(Action::FinishCopyYouTubeMusicLink(result));
+                }
                 Event::UpdateChecked { manual, result } => {
                     self.update_checking = false;
                     match result {
@@ -14005,6 +14008,20 @@ impl App {
                     self.toast(gettext(self.locale, "Link copied"));
                 }
             }
+            Action::CopyYouTubeMusicLink(query) => {
+                if !query.is_empty() {
+                    self.backend.send(Command::ResolveYouTubeMusicLink(query));
+                }
+            }
+            Action::FinishCopyYouTubeMusicLink(result) => match result {
+                Ok(url) => {
+                    ctx.copy_text(url);
+                    self.toast(gettext(self.locale, "YouTube Music link copied"));
+                }
+                Err(_) => {
+                    self.toast(gettext(self.locale, "Could not find on YouTube Music"));
+                }
+            },
             Action::CopyText(text) => {
                 if !text.is_empty() {
                     ctx.copy_text(text);

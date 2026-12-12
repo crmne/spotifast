@@ -543,6 +543,15 @@ msgstr "Podcast'e git"
 msgid "Copy link"
 msgstr "Bağlantıyı kopyala"
 
+msgid "Copy YouTube Music link"
+msgstr "YouTube Music bağlantısını kopyala"
+
+msgid "YouTube Music link copied"
+msgstr "YouTube Music bağlantısı kopyalandı"
+
+msgid "Could not find on YouTube Music"
+msgstr "YouTube Music'te bulunamadı"
+
 #: src/ui/widgets.rs:1429
 msgid "Copy details"
 msgstr "Ayrıntıları kopyala"
