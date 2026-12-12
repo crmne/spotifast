@@ -28,6 +28,12 @@ fn catalogs_cover_the_template_and_preserve_named_placeholders() {
             .is_some(),
         "the active Wayland hint must remain in the translation template"
     );
+    assert!(
+        template
+            .find_message(Some("column"), "Title", None)
+            .is_some(),
+        "the prerelease column title must remain in the translation template"
+    );
     let mut catalogs = 0;
     for file in std::fs::read_dir("assets/i18n").unwrap() {
         let path = file.unwrap().path();
@@ -81,6 +87,17 @@ fn catalogs_cover_the_template_and_preserve_named_placeholders() {
                 );
                 if text.is_empty() {
                     continue;
+                }
+                if matches!(
+                    source.msgid(),
+                    "Sleep timer" | "End of track" | "Cancel timer" | "min"
+                ) {
+                    assert!(
+                        !text.contains('?'),
+                        "{}: corrupted translation for {}",
+                        path.display(),
+                        source.msgid()
+                    );
                 }
                 assert_eq!(
                     named_placeholders(text),
