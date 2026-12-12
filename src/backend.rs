@@ -751,6 +751,8 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// Stop the current process ahead of its replacement without reporting Soloist as off.
+    StopSoloistForRestart,
     Soloist {
         enabled: bool,
         key: Option<String>,
@@ -2360,6 +2362,7 @@ impl Worker {
                             }));
                     }
                 }
+                Command::StopSoloistForRestart => self.stop_soloist().await,
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
                         soloist.client.bind(device);
