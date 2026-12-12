@@ -16,12 +16,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:174
 #, rust-format
 msgid "Pause {name}"
 msgstr "Pausar {name}"
 
+#. Translators: The play button on a Library cover. {name} is the playlist, album, artist, or podcast.
 #. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
 #: src/ui/sidebar.rs:177
 #, rust-format
@@ -63,6 +65,10 @@ msgstr "Ordem personalizada local"
 #: src/ui/sidebar.rs:366
 msgid "Spotify custom order"
 msgstr "Ordem personalizada do Spotify"
+
+#: src/ui/sidebar.rs:635
+msgid "Library options"
+msgstr "Opções da biblioteca"
 
 #: src/ui/sidebar.rs:805
 msgid "Folder"
@@ -160,6 +166,14 @@ msgstr "Nada por aqui ainda."
 msgid "No matches."
 msgstr "Nenhum resultado."
 
+#: src/ui/sidebar.rs:2589
+msgid "Expand folder"
+msgstr "Expandir a pasta"
+
+#: src/ui/sidebar.rs:2591
+msgid "Collapse folder"
+msgstr "Recolher a pasta"
+
 #: src/ui/sidebar.rs:2042
 msgid "Sort by recently played"
 msgstr "Ordenar por reproduzidos recentemente"
@@ -169,6 +183,12 @@ msgstr "Ordenar por reproduzidos recentemente"
 #: src/ui/prerelease.rs:365 src/ui/search.rs:408 src/ui/show.rs:390
 msgid "Play"
 msgstr "Reproduzir"
+
+#. Translators: The button that opens a Library row's menu. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:2660
+#, rust-format
+msgid "More options for {name}"
+msgstr "Mais opções de {name}"
 
 #: src/ui/sidebar.rs:2081
 msgid "Unpin"
@@ -1766,8 +1786,8 @@ msgid "Use the current cover's colour on pages and the player bar."
 msgstr "Usa a cor da capa atual nas páginas e na barra do player."
 
 #: src/ui/settings.rs:1266
-msgid "Show names without covers in the sidebar."
-msgstr "Mostra os nomes sem capas na barra lateral."
+msgid "Show covers without names in the sidebar."
+msgstr "Mostrar as capas sem os nomes na barra lateral."
 
 #: src/ui/settings.rs:1270
 msgid "Show each track on one line without a cover."
@@ -4858,3 +4878,4 @@ msgstr "Sem perdas"
 
 #~ msgid "Reduce lyrics motion"
 #~ msgstr "Reduzir movimento da letra"
+

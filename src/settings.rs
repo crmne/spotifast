@@ -331,7 +331,7 @@ pub struct Settings {
     pub sidebar_visible: bool,
     /// The playing album's art docked large at the sidebar's bottom.
     pub art_expanded: bool,
-    /// Use compact single-line rows without cover art in the sidebar.
+    /// Show the library sidebar as a narrow column of covers without names.
     pub sidebar_compact: bool,
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
