@@ -3481,6 +3481,10 @@ impl App {
                     self.soloist_status_at = Instant::now();
                 }
                 if !ready {
+                    if matches!(status, Status::Starting) {
+                        // Sign-in can start a player before its scheduled retry.
+                        self.soloist_retry_at = None;
+                    }
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
                     self.soloist_resume |= self.soloist_device_id.is_some()
@@ -25232,6 +25236,18 @@ mod tests {
         assert!(app.soloist_retry_at.is_some());
         soloist_is_due(&mut app, &ctx);
         assert_eq!(app.soloist_retries, 2);
+        assert!(app.queued_play.is_some());
+
+        // Sign-in starts a replacement just as the previous retry comes due.
+        app.on_soloist(Update::Status(Status::Failed(Failure::Stopped)));
+        app.soloist_retry_at = Some(Instant::now());
+        app.on_soloist(Update::Status(Status::Starting));
+        let edited = Instant::now();
+        app.soloist_prefs_changed = Some(edited);
+        app.retry_soloist_when_due(&ctx);
+        assert!(app.soloist_retry_at.is_none());
+        assert_eq!(app.soloist_retries, 2);
+        assert_eq!(app.soloist_prefs_changed, Some(edited));
         assert!(app.queued_play.is_some());
         app.backend.shutdown();
     }
