@@ -1849,7 +1849,7 @@ msgstr ""
 "”Av” ignorerar miljövariabler. ”System” använder dem, och operativsystemets "
 "proxy på macOS och Windows."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Tillämpa inställningar"
 
@@ -2540,6 +2540,18 @@ msgstr "Status"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Version"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "Ljudcachens storlek (MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"Ange minst 100 MB eller 0 för obegränsat utrymme. Soloist startar om när du "
+"tillämpar ändringen."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

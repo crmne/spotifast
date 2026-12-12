@@ -177,10 +177,10 @@ bitrate. Hovering the badge lists the bitrate, the quality tier, the decoded
 and output formats and whether normalization is on. It appears only while
 Soloist on this computer plays, and gives way first in a narrow window.
 
-Spotifast gives Soloist a 512 MB cache by default. To change it for one
-run, quit Spotifast and launch it with `spotifast --soloist-cache-size 2048`
-for a 2048 MB limit, or use `0` for unlimited space. Spotifast passes the
-limit to Soloist each time it starts the player.
+In **Settings → Spotify Soloist → Audio cache size (MB)**, enter a whole
+number of at least 100 MB, or `0` for unlimited space. Choose **Apply
+settings** or press **Enter**. Spotifast saves the limit and restarts Soloist
+in the same window. The initial limit is 512 MB.
 [Soloist startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
 
 Library browsing, search and playlist management keep using Spotifast's

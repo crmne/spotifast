@@ -1830,7 +1830,7 @@ msgstr ""
 "끄기는 환경 변수를 무시합니다. 시스템은 환경 변수를 사용하며, macOS와 Windows"
 "에서는 OS 프록시도 사용합니다."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "설정 적용"
 
@@ -2518,6 +2518,18 @@ msgstr "상태"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "버전"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "오디오 캐시 크기(MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"100 MB 이상을 입력하세요. 0을 입력하면 용량 제한이 해제됩니다. 변경 사항을 적"
+"용하면 Soloist가 다시 시작됩니다."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

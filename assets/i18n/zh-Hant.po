@@ -1803,7 +1803,7 @@ msgstr ""
 "「關閉」會忽略環境變數。「系統」會使用環境變數，在 macOS 和 Windows 上還會使"
 "用作業系統的 Proxy。"
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "套用設定"
 
@@ -2470,6 +2470,18 @@ msgstr "狀態"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "版本"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "音訊快取大小（MB）"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"請輸入至少 100 MB 的數值，或輸入 0 表示不限制快取大小。套用變更後，Soloist 會"
+"重新啟動。"
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

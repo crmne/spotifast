@@ -1802,7 +1802,7 @@ msgid ""
 "macOS and Windows."
 msgstr ""
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr ""
 
@@ -2443,6 +2443,16 @@ msgstr ""
 
 #: src/ui/soloist.rs:843
 msgid "Version"
+msgstr ""
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr ""
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
 msgstr ""
 
 #: src/ui/soloist.rs:859

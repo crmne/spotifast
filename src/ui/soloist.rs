@@ -822,9 +822,10 @@ const STATUS: usize = 1;
 const VERSION: usize = 2;
 const QUALITY: usize = 3;
 const NORMALIZE: usize = 4;
-const ACCESS: usize = 5;
-const TURN_OFF: usize = 6;
-const ROWS: usize = 7;
+const CACHE_SIZE: usize = 5;
+const ACCESS: usize = 6;
+const TURN_OFF: usize = 7;
+const ROWS: usize = 8;
 
 /// What the Settings section's rows say, for drawing and for searching.
 pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
@@ -862,6 +863,14 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
             gettext(
                 locale,
                 "Keep songs at a similar loudness. Off plays each one as it was mastered.",
+            ),
+        )
+        .when(enabled),
+        RowText::new(
+            gettext(locale, "Audio cache size (MB)"),
+            gettext(
+                locale,
+                "Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts Soloist.",
             ),
         )
         .when(enabled),
@@ -975,6 +984,9 @@ pub(super) fn settings(
             app.actions.push(Action::SettingsChanged);
         }
     });
+    filtered_row(ui, &palette, needle, section, &rows[CACHE_SIZE], |ui| {
+        cache_size_control(app, ui);
+    });
     filtered_row(ui, &palette, needle, section, &rows[ACCESS], |ui| {
         super::settings::spotify_access_control(app, ui);
     });
@@ -996,6 +1008,45 @@ pub(super) fn settings(
         }
         ui.add_space(10.0);
     }
+}
+
+fn cache_size_control(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let current = app.soloist_cache_size_mb();
+    let draft = ui.make_persistent_id(("soloist-cache-size-draft", current));
+    let mut text = ui
+        .data(|data| data.get_temp::<String>(draft))
+        .unwrap_or_else(|| current.to_string());
+    ui.horizontal_wrapped(|ui| {
+        let field = super::widgets::text_edit(
+            ui,
+            locale,
+            egui::TextEdit::singleline(&mut text)
+                .id_salt("soloist-cache-size")
+                .desired_width(88.0),
+        );
+        ui.ctx().accesskit_node_builder(field.id, |node| {
+            node.set_label(gettext(locale, "Audio cache size (MB)").as_ref());
+        });
+        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let change = crate::soloist::parse_soloist_cache_size(text.trim())
+            .ok()
+            .filter(|&mb| mb != current || mb != app.settings.soloist_cache_size_mb);
+        let applied = ui
+            .add_enabled_ui(change.is_some(), |ui| {
+                theme::pill_button(ui, &app.palette, &gettext(locale, "Apply settings"), true)
+            })
+            .inner
+            .clicked();
+        if let Some(mb) = change
+            && (applied || entered)
+        {
+            app.actions.push(Action::SetSoloistCacheSize(mb));
+            ui.data_mut(|data| data.remove::<String>(draft));
+        } else if field.changed() {
+            ui.data_mut(|data| data.insert_temp(draft, text));
+        }
+    });
 }
 
 fn quality_picker(app: &mut App, ui: &mut egui::Ui) {

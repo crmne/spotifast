@@ -9670,6 +9670,48 @@ mod tests {
     }
 
     #[test]
+    fn soloist_cache_size_applies_only_after_a_valid_edit() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("soloist-cache-size");
+        app.settings.soloist_enabled = true;
+        app.open(Page::Settings);
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("settings-filter"), "cache size".to_owned());
+        });
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let field = accessible_node(&tree, "Audio cache size (MB)", Role::TextInput);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(field, AccessibleAction::Focus, None)],
+        );
+        let replace = |value: &str| {
+            vec![
+                keyboard(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Text(value.into()),
+            ]
+        };
+        let invalid = accessible_frame(&ctx, &mut app, replace("99"));
+        assert!(
+            invalid
+                .nodes
+                .iter()
+                .any(|(_, node)| { node.label() == Some("Apply settings") && node.is_disabled() })
+        );
+        let valid = accessible_frame(&ctx, &mut app, replace("3072"));
+        let apply = accessible_node(&valid, "Apply settings", Role::Button);
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(apply, AccessibleAction::Click, None)],
+        );
+        assert_eq!(app.soloist_cache_size_mb(), 3072);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn soloist_activity_offers_authorization_for_missing_or_empty_results() {
         let (ctx, mut app) = accessible_app("soloist-activity-access");
         app.settings.soloist_enabled = true;

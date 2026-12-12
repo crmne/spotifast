@@ -1876,7 +1876,7 @@ msgstr ""
 "«Вимкнено» ігнорує змінні середовища. «Системний» використовує їх, а також "
 "проксі ОС у macOS і Windows."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Застосувати налаштування"
 
@@ -2585,6 +2585,18 @@ msgstr "Стан"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Версія"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "Розмір аудіокешу (МБ)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"Введіть щонайменше 100 МБ або 0, щоб зняти обмеження. Після застосування "
+"зміни Soloist перезапуститься."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

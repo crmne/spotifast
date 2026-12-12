@@ -558,8 +558,8 @@ pub struct App {
     pub local_ready: bool,
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
-    /// Managed Soloist's cache limit for this launch, in MB (0 means unlimited).
-    pub soloist_cache_size_mb: i32,
+    /// An explicit startup override lasts until the user applies a cache size.
+    pub soloist_cache_size_override: Option<i32>,
     pub soloist_audio: bool,
     pub soloist_streams: Vec<crate::soloist::quality::Stream>,
     pub soloist_prefs_changed: Option<Instant>,
@@ -1391,7 +1391,7 @@ impl App {
             local_ready: false,
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
-            soloist_cache_size_mb: crate::soloist::DEFAULT_CACHE_SIZE_MB,
+            soloist_cache_size_override: None,
             soloist_audio: false,
             soloist_streams: Vec::new(),
             soloist_prefs_changed: None,
@@ -2131,11 +2131,25 @@ impl App {
             .find(|stream| stream.uri == uri || stream.uri.is_empty())
     }
 
+    pub fn soloist_cache_size_mb(&self) -> i32 {
+        self.soloist_cache_size_override
+            .unwrap_or(self.settings.soloist_cache_size_mb)
+    }
+
+    fn update_install_arguments(&self) -> Vec<String> {
+        let mut arguments = self.update_restart_arguments.clone();
+        arguments.extend(
+            self.soloist_cache_size_override
+                .map(crate::soloist::cache_size_argument),
+        );
+        arguments
+    }
+
     fn configure_soloist(&self, enabled: bool, key: Option<String>) {
         self.backend.send(Command::Soloist {
             enabled,
             key,
-            cache_size_mb: self.soloist_cache_size_mb,
+            cache_size_mb: self.soloist_cache_size_mb(),
             prefs: crate::soloist::quality::Prefs {
                 quality: self.settings.soloist_quality,
                 normalize: self.settings.soloist_normalize,
@@ -14279,7 +14293,7 @@ impl App {
                 ) {
                     self.backend.send(Command::InstallUpdate {
                         prepared,
-                        arguments: self.update_restart_arguments.clone(),
+                        arguments: self.update_install_arguments(),
                     });
                 }
             }
@@ -14412,6 +14426,18 @@ impl App {
                     // The output is chosen when local playback starts, so
                     // it restarts on the new one, keeping its place.
                     self.apply(Action::RestartEngine, ctx);
+                }
+            }
+            Action::SetSoloistCacheSize(mb) => {
+                if crate::soloist::valid_cache_size_mb(mb) {
+                    if self.settings.soloist_enabled && self.soloist_cache_size_mb() != mb {
+                        self.soloist_prefs_changed = Some(Instant::now());
+                    }
+                    self.soloist_cache_size_override = None;
+                    if self.settings.soloist_cache_size_mb != mb {
+                        self.settings.soloist_cache_size_mb = mb;
+                        self.save_settings();
+                    }
                 }
             }
             Action::StartSoloistSetup => {
@@ -25792,6 +25818,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn applying_the_effective_soloist_cache_size_saves_it_without_a_restart() {
+        let mut app = test_app("soloist-cache-size-apply");
+        app.backend.shutdown();
+        let ctx = egui::Context::default();
+        let file = app.dirs.settings_file();
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+        app.settings.audio_cache_mb = 777;
+        app.apply(Action::SetSoloistCacheSize(2048), &ctx);
+        assert!(app.soloist_prefs_changed.is_none()); // Soloist is off.
+        assert_eq!(app.soloist_cache_size_mb(), 2048);
+
+        app.settings.soloist_enabled = true;
+        app.soloist_cache_size_override = Some(512);
+        app.update_restart_arguments = vec!["--demo".into()];
+        app.save_settings();
+        assert!(app.flush_files());
+        assert_eq!(Settings::load(&file).soloist_cache_size_mb, 2048);
+        assert_eq!(app.soloist_cache_size_mb(), 512);
+        assert_eq!(
+            app.update_install_arguments(),
+            ["--demo", "--soloist-cache-size=512"]
+        );
+
+        app.apply(Action::SetSoloistCacheSize(99), &ctx);
+        assert_eq!(app.soloist_cache_size_override, Some(512));
+        assert_eq!(app.settings.soloist_cache_size_mb, 2048);
+        app.apply(Action::SetSoloistCacheSize(512), &ctx);
+        assert!(app.soloist_prefs_changed.is_none());
+        assert_eq!(app.update_install_arguments(), ["--demo"]);
+        assert!(app.flush_files());
+        let restored = Settings::load(&file);
+        assert_eq!(restored.soloist_cache_size_mb, 512);
+        assert_eq!(restored.audio_cache_mb, 777);
+    }
+
     /// A new Soloist preference restarts it, and the restart must not pull
     /// a phone's playback here; Soloist only takes back what it had.
     #[test]
@@ -25814,6 +25876,15 @@ mod tests {
             });
             app.backend.take_transfer_requests();
             app.settings.soloist_quality = Some(5);
+            app.soloist_cache_size_override = Some(0);
+            let saved_mb = app.settings.soloist_cache_size_mb;
+            app.apply(Action::SetSoloistCacheSize(saved_mb), &ctx);
+            assert_eq!(app.soloist_cache_size_mb(), saved_mb);
+            let scheduled = app
+                .soloist_prefs_changed
+                .expect("changing the effective limit schedules a restart");
+            app.apply(Action::SetSoloistCacheSize(saved_mb), &ctx);
+            assert_eq!(app.soloist_prefs_changed, Some(scheduled));
             app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
             app.apply_soloist_prefs_when_due(&ctx);
             assert!(matches!(app.soloist_status, Status::Starting));

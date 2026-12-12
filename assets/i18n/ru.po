@@ -1874,7 +1874,7 @@ msgstr ""
 "«Выкл.» игнорирует переменные окружения. «Системный» использует их, а в "
 "macOS и Windows также прокси ОС."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Применить настройки"
 
@@ -2579,6 +2579,18 @@ msgstr "Состояние"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Версия"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "Размер кэша аудио (МБ)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"Введите не менее 100 МБ или 0, чтобы снять ограничение. После применения "
+"изменения Soloist перезапустится."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

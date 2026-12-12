@@ -30,6 +30,23 @@ use tokio::sync::watch;
 
 pub const DEFAULT_CACHE_SIZE_MB: i32 = 512;
 
+pub(crate) fn valid_cache_size_mb(mb: i32) -> bool {
+    mb == 0 || mb >= 100
+}
+
+pub fn parse_soloist_cache_size(value: &str) -> Result<i32, &'static str> {
+    value
+        .parse::<i32>()
+        .ok()
+        .filter(|&mb| valid_cache_size_mb(mb))
+        .ok_or("expected 0 (unlimited) or a whole number from 100 to 2147483647 MB")
+}
+
+/// Forward a session override when an update relaunches Spotifast.
+pub fn cache_size_argument(mb: i32) -> String {
+    format!("--soloist-cache-size={mb}")
+}
+
 /// No Debug: a personal Soloist key is a usable secret.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Key {

@@ -458,15 +458,16 @@ spotifast [OPTIONS] [LINK]
                         open.spotify.com address
   --device-name <NAME>  Spotify Connect name for this session
   --soloist-cache-size <MB>
-                        Managed Soloist cache limit (default 512 MB)
+                        Override the saved Soloist cache limit for this launch
   --start-hidden        Start in the tray, without a window
   -v, --verbose         More logs from librespot and the API client
 ```
 
-`spotifast --soloist-cache-size 2048` gives the managed Soloist player a
-2048 MB cache for this run, including player restarts. Use `0` for unlimited
-space or a whole number from `100` to `2147483647` MB. Quit Spotifast fully
-before launching it with a different limit.
+Use **Settings → Spotify Soloist → Audio cache size (MB)** to set the saved
+limit. **Apply settings** restarts Soloist while Spotifast stays open.
+The default is 512 MB. Use `0` for unlimited space or a whole number from
+`100` to `2147483647` MB. To override the saved limit for one launch, start
+Spotifast with, for example, `spotifast --soloist-cache-size 2048`.
 
 `--start-hidden` is what **Start with your computer > In the tray** runs at
 login. Without the tray, or with **Keep music playing when the window closes**

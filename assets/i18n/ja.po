@@ -1846,7 +1846,7 @@ msgstr ""
 "「オフ」では環境変数を無視します。「システム」では環境変数と、macOSとWindows"
 "ではOSのプロキシを使います。"
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "設定を適用"
 
@@ -2549,6 +2549,18 @@ msgstr "状態"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "バージョン"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "音声キャッシュのサイズ（MB）"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"100 MB 以上の値を入力してください。0 を入力すると容量が無制限になります。変更"
+"を適用すると Soloist が再起動します。"
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

@@ -1872,7 +1872,7 @@ msgstr ""
 "Desactivado ignora las variables de entorno. Sistema las usa, junto con el "
 "proxy del sistema operativo en macOS y Windows."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Aplicar ajustes"
 
@@ -2569,6 +2569,18 @@ msgstr "Estado"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Versión"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "Tamaño de la caché de audio (MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"Introduce al menos 100 MB o 0 para no limitar el espacio. Soloist se "
+"reinicia al aplicar el cambio."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

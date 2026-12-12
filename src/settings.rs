@@ -268,6 +268,9 @@ pub struct Settings {
     pub soloist_quality: Option<u8>,
     /// Let Soloist normalize the volume of each song.
     pub soloist_normalize: bool,
+    /// Managed Soloist's playback cache limit in MB. Zero means unlimited.
+    #[serde(deserialize_with = "read_soloist_cache_size")]
+    pub soloist_cache_size_mb: i32,
     /// The Spotify Connect name other devices see.
     pub device_name: String,
     /// 96, 160, or 320 kbps.
@@ -506,6 +509,7 @@ impl Default for Settings {
             soloist_enabled: false,
             soloist_quality: None,
             soloist_normalize: true,
+            soloist_cache_size_mb: crate::soloist::DEFAULT_CACHE_SIZE_MB,
             device_name: "Spotifast".to_string(),
             bitrate: 320,
             normalisation: false,
@@ -597,6 +601,15 @@ impl Default for Settings {
             proxy_password_legacy: false,
         }
     }
+}
+
+fn read_soloist_cache_size<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<i32, D::Error> {
+    let value = serde_json::Value::deserialize(reader)?;
+    Ok(value
+        .as_i64()
+        .and_then(|mb| i32::try_from(mb).ok())
+        .filter(|&mb| crate::soloist::valid_cache_size_mb(mb))
+        .unwrap_or(crate::soloist::DEFAULT_CACHE_SIZE_MB))
 }
 
 fn default_buffer_ms() -> u32 {
@@ -1031,6 +1044,36 @@ impl ManualProxy {
 #[cfg(test)]
 mod tests {
     use super::Settings;
+
+    #[test]
+    fn soloist_cache_size_defaults_independently_of_the_built_in_player() {
+        use serde_json::json;
+
+        let legacy: Settings = serde_json::from_value(json!({"audio_cache_mb": 2048})).unwrap();
+        assert_eq!(legacy.soloist_cache_size_mb, 512);
+        for value in [
+            json!(-1),
+            json!(99),
+            json!(2147483648_i64),
+            json!(100.5),
+            json!("bad"),
+        ] {
+            let settings: Settings = serde_json::from_value(json!({
+                "soloist_cache_size_mb": value, "audio_cache_mb": 2048
+            }))
+            .unwrap();
+            assert_eq!(settings.soloist_cache_size_mb, 512);
+            assert_eq!(settings.audio_cache_mb, 2048);
+        }
+        for mb in [0, 100, 2048, i32::MAX] {
+            let settings = Settings {
+                soloist_cache_size_mb: mb,
+                ..Settings::default()
+            };
+            let saved: Settings = serde_json::from_str(&settings.encode().unwrap()).unwrap();
+            assert_eq!(saved.soloist_cache_size_mb, mb);
+        }
+    }
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {

@@ -1862,7 +1862,7 @@ msgstr ""
 "Kapalı, ortam değişkenlerini yok sayar. Sistem, bu değişkenleri ve macOS ile "
 "Windows'ta işletim sistemi proxy'sini kullanır."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Ayarları uygula"
 
@@ -2569,6 +2569,18 @@ msgstr "Durum"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Sürüm"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "Ses önbelleği boyutu (MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"En az 100 MB girin. Sınır koymak istemiyorsanız 0 girin. Değişikliği "
+"uyguladığınızda Soloist yeniden başlar."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"

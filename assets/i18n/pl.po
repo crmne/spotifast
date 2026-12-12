@@ -1872,7 +1872,7 @@ msgstr ""
 "Wyłączone ignoruje zmienne środowiskowe. System ich używa, a w macOS i "
 "Windows także proxy systemu."
 
-#: src/ui/settings.rs:1732 src/ui/login.rs:609
+#: src/ui/settings.rs:1734 src/ui/soloist.rs:1037 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Zastosuj ustawienia"
 
@@ -2573,6 +2573,18 @@ msgstr "Stan"
 #: src/ui/soloist.rs:843
 msgid "Version"
 msgstr "Wersja"
+
+#: src/ui/soloist.rs:870 src/ui/soloist.rs:1029
+msgid "Audio cache size (MB)"
+msgstr "Rozmiar pamięci podręcznej dźwięku (MB)"
+
+#: src/ui/soloist.rs:873
+msgid ""
+"Enter at least 100 MB, or 0 for unlimited space. Applying a change restarts "
+"Soloist."
+msgstr ""
+"Wpisz co najmniej 100 MB lub 0, aby wyłączyć limit. Zastosowanie zmiany "
+"spowoduje ponowne uruchomienie Soloist."
 
 #: src/ui/soloist.rs:859
 msgid "Spotify access"
