@@ -3614,8 +3614,8 @@ impl App {
             }
             self.on_soloist(Update::Status(Status::Starting));
             self.soloist_streams.clear();
-            self.configure_soloist(false, None);
-            self.configure_soloist(true, None);
+            self.backend.send(Command::StopSoloistForRestart);
+            self.relaunch_soloist(now);
         }
     }
 
@@ -3630,6 +3630,10 @@ impl App {
         }
         self.soloist_retry_at = None;
         self.soloist_retries += 1;
+        self.relaunch_soloist(now);
+    }
+
+    fn relaunch_soloist(&mut self, now: Instant) {
         self.soloist_prefs_changed = None; // This launch reads the current preferences.
         self.soloist_status = crate::soloist::Status::Starting;
         self.soloist_status_at = now;
