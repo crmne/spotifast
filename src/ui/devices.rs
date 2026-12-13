@@ -244,7 +244,7 @@ fn saved_output_name<'a>(saved: &'a str, devices: &'a [DeviceInfo]) -> &'a str {
 /// shown by name and saved by its id in `audio_device` (#963). Choosing one
 /// restarts local playback on it. Listed only when asked, so the popup
 /// opens at once; a saved device lists them once, for its name.
-fn output_picker(app: &mut App, ui: &mut egui::Ui, fallback: bool) {
+fn output_picker(app: &mut App, ui: &mut egui::Ui, soloist: bool) {
     let palette = app.palette;
     let locale = app.locale;
     let open_id = ui.make_persistent_id("audio-output-open");
@@ -253,6 +253,11 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, fallback: bool) {
     let system_default = gettext(locale, "System default").into_owned();
     let label = gettext(locale, "Audio output");
     let current = app.settings.audio_device.clone();
+    let fallback = soloist
+        && app
+            .soloist_output
+            .as_ref()
+            .is_some_and(|route| route.fell_back(current.as_deref()));
     if current.is_some() && matches!(app.output_devices, crate::model::Loadable::NotLoaded) {
         app.actions.push(Action::ListOutputDevices);
     }
@@ -306,7 +311,8 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, fallback: bool) {
     );
     if response.clicked() {
         open = !open;
-        if open {
+        // The offline demo supplies its own enumeration result, including errors.
+        if open && !(soloist && app.offline) {
             app.actions.push(Action::ListOutputDevices);
         }
     }
@@ -314,12 +320,37 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, fallback: bool) {
     if !open {
         return;
     }
-    // Even a failed device refresh must allow clearing the saved preference.
-    if fallback
-        && app.output_devices.get().is_none()
-        && super::widgets::picker_item(ui, &palette, Some(Icon::Check), &system_default)
-    {
-        app.actions.push(Action::SetAudioDevice(None));
+    let mut row = |ui: &mut egui::Ui, id: Option<&str>, name: &str, saved: bool, present: bool| {
+        // Only the launch tells us Soloist used the default. An endpoint
+        // vanishing later tells us nothing about where the child now plays.
+        let checked = if fallback {
+            id.is_none()
+        } else {
+            saved && (!soloist || present)
+        };
+        let icon = if checked {
+            Icon::Check
+        } else if fallback && saved && present {
+            Icon::Refresh
+        } else {
+            Icon::Speaker
+        };
+        if super::widgets::picker_item_with_state(
+            ui,
+            &palette,
+            Some(icon),
+            name,
+            !soloist || present,
+            soloist.then_some(checked),
+        ) && (!saved || (soloist && id.is_some() && present))
+        {
+            app.actions
+                .push(Action::SetAudioDevice(id.map(str::to_owned)));
+        }
+    };
+    if soloist && app.output_devices.get().is_none() {
+        // Clearing a saved pin never needs an enumeration result.
+        row(ui, None, &system_default, current.is_none(), true);
     }
     match &app.output_devices {
         crate::model::Loadable::Loaded(devices) => {
@@ -331,43 +362,29 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui, fallback: bool) {
                     .position(|device| device.id.as_str() == saved)
                     .or_else(|| devices.iter().position(|device| device.name == saved))
             });
-            let mut choices: Vec<(Option<String>, String, bool)> =
-                vec![(None, system_default.clone(), current.is_none())];
-            choices.extend(devices.iter().enumerate().map(|(index, device)| {
-                (
-                    Some(device.id.as_str().to_string()),
-                    device.name.clone(),
-                    chosen == Some(index),
-                )
-            }));
-            // A saved device that is unplugged stays listed, so the choice
-            // shows and can be changed.
-            if let Some(saved) = current.as_ref().filter(|_| chosen.is_none()) {
-                choices.push((Some(saved.clone()), saved.clone(), true));
-            }
+            let missing = current.as_deref().filter(|_| chosen.is_none());
             // As tall as its rows, up to six; the popup grows upwards from
             // the button, so the list asks for its height rather than taking
             // what last frame's popup left below it.
-            let height = (choices.len() as f32 * 34.0).min(204.0);
+            let count = 1 + devices.len() + usize::from(missing.is_some());
+            let height = (count as f32 * 34.0).min(204.0);
             egui::ScrollArea::vertical()
                 .id_salt("audio-outputs")
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
-                    for (choice, name, selected) in choices {
-                        // On fallback the default is playing, while the saved
-                        // output can be retried as soon as it is listed again.
-                        let routed = if fallback { choice.is_none() } else { selected };
-                        let retry = fallback && selected && chosen.is_some();
-                        if super::widgets::picker_item(
+                    row(ui, None, &system_default, current.is_none(), true);
+                    for (index, device) in devices.iter().enumerate() {
+                        row(
                             ui,
-                            &palette,
-                            Some(if routed { Icon::Check } else { Icon::Speaker }),
-                            &name,
-                        ) && (!selected || retry)
-                        {
-                            app.actions.push(Action::SetAudioDevice(choice));
-                        }
+                            Some(device.id.as_str()),
+                            &device.name,
+                            chosen == Some(index),
+                            true,
+                        );
+                    }
+                    if let Some(saved) = missing {
+                        row(ui, Some(saved), saved, true, false);
                     }
                 });
         }
@@ -633,9 +650,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                     app.local_ready
                 };
                 if can_choose_output {
-                    let fallback = hide_builtin && app.soloist_output.as_ref()
-                        .is_some_and(|route| route.fell_back(app.settings.audio_device.as_deref()));
-                    output_picker(app, ui, fallback);
+                    output_picker(app, ui, hide_builtin);
                 }
             });
         });

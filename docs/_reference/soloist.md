@@ -169,6 +169,10 @@ account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.
 
+If a preference change restarts Soloist, you can keep listening on another
+Connect device or switch to one in the device picker. Playback stays there
+when Soloist reconnects, including when you have paused the song.
+
 The badge in the player bar shows the codec Soloist reports for the playing
 song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
 bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent
@@ -190,9 +194,13 @@ Switching back to **System default** starts Soloist without `--audio-device`,
 so it opens the Windows default. Starting with Soloist 2.0, it also follows
 changes to that default during playback. With Soloist 1.4, choose the new
 output in the picker or restart Spotifast. Soloist also starts on the default
-if the saved output is unplugged, and Spotifast keeps your choice. When
-the output returns, choose it again to use it. Choose **System default**
-to clear the saved output.
+if the saved output is absent at launch, and Spotifast keeps your choice.
+Reopen **Audio output** to refresh the list when the device returns. A
+retry icon marks the saved output after a fallback at launch. If you
+disconnect and reconnect an output after Soloist has started on it, choose
+its name again, even if it is checked. This restarts Soloist on that output.
+**System default** clears the saved choice even when the output list fails
+to load.
 
 Library browsing, search and playlist management keep using Spotifast's
 existing Spotify connections. Soloist's loopback API handles basic playback

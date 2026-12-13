@@ -718,6 +718,10 @@ With Soloist on Windows, **Audio output** appears once your player is ready
 and its build supports output selection. Changing the choice restarts
 Soloist. With **System default**, Soloist 2.0 and later follows changes to
 the Windows default during playback. Soloist 1.4 uses the default at launch.
+After reconnecting a named output, reopen **Audio output** to refresh the
+list. Choose the output again to restart Soloist on it, even if it already
+has the check mark. **System default** clears the saved choice even if
+Spotifast cannot list the outputs.
 
 With the built-in player, playback restarts on the chosen output at the
 same place in the song. **System default** follows changes as you listen.

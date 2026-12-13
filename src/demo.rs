@@ -1528,16 +1528,27 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.output_devices = Loadable::Loaded(demo_outputs());
             }
             #[cfg(windows)]
-            "audio-output-fallback" => {
-                // The saved endpoint was absent at launch and is now back.
-                let outputs = demo_outputs();
-                let saved = outputs[1].id.as_str().to_owned();
+            "audio-output-fallback"
+            | "audio-output-pinned"
+            | "audio-output-unplugged"
+            | "audio-output-list-failed" => {
+                let mut outputs = demo_outputs();
+                let endpoint = outputs[1].id.clone();
+                let saved = endpoint.as_str().to_owned();
                 app.settings.audio_device = Some(saved.clone());
                 app.soloist_output = Some(crate::soloist::OutputSelection {
                     requested: Some(saved),
-                    endpoint: None,
+                    // Only the fallback scene missed the endpoint at launch.
+                    endpoint: (surface != "audio-output-fallback").then_some(endpoint),
                 });
-                app.output_devices = Loadable::Loaded(outputs);
+                app.output_devices = match surface {
+                    "audio-output-list-failed" => Loadable::Failed("demo enumeration error".into()),
+                    "audio-output-unplugged" => {
+                        outputs.remove(1);
+                        Loadable::Loaded(outputs)
+                    }
+                    _ => Loadable::Loaded(outputs),
+                };
                 app.show_devices = true;
             }
             "sonos-idle" => sonos_devices(app, false),
@@ -13536,6 +13547,29 @@ mod tests {
     }
 
     #[cfg(all(windows, feature = "demo"))]
+    fn assert_output_option(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &str,
+        checked: bool,
+        enabled: bool,
+    ) {
+        use egui::accesskit::{Action, Role};
+        let node = tree
+            .nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.role() == Role::Button && node.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing output option {label}"));
+        assert_eq!(node.toggled(), Some(checked.into()), "{label} check mark");
+        assert_eq!(!node.is_disabled(), enabled, "{label} enabled");
+        assert_eq!(
+            node.supports_action(Action::Click),
+            enabled,
+            "{label} click"
+        );
+    }
+
+    #[cfg(all(windows, feature = "demo"))]
     #[test]
     fn changing_a_windows_soloist_output_restarts_the_managed_player() {
         let endpoint = &demo_outputs()[1];
@@ -13593,13 +13627,105 @@ mod tests {
             assert_eq!(app.settings.audio_device.as_deref(), Some(id));
             if retry {
                 apply_flags(&mut app, None, Some("audio-output-fallback"));
+                let tree = accessible_frame(&ctx, &mut app, vec![]);
+                assert_output_option(&tree, "System default", true, true);
+                assert_output_option(&tree, &endpoint.name, false, true);
+                assert!(app.soloist_prefs_changed.is_none());
                 click_device_picker_row(&ctx, &mut app, &endpoint.name);
             } else {
                 app.output_devices = Loadable::Failed("test enumeration failure".into());
+                assert_output_option(
+                    &accessible_frame(&ctx, &mut app, vec![]),
+                    "System default",
+                    true,
+                    true,
+                );
                 click_device_picker_row(&ctx, &mut app, "System default");
             }
             assert!(app.soloist_prefs_changed.is_some());
             assert_eq!(app.settings.audio_device.as_deref(), retry.then_some(id));
+            app.backend.shutdown();
+        }
+    }
+
+    #[cfg(all(windows, feature = "demo"))]
+    #[test]
+    fn windows_soloist_output_can_clear_a_successful_pin_after_refresh_fails() {
+        let (ctx, mut app) = accessible_app("soloist-output-list-failed");
+        apply_flags(
+            &mut app,
+            None,
+            Some("soloist-playing,audio-output-list-failed"),
+        );
+        let endpoint = &demo_outputs()[1];
+        assert_eq!(
+            app.soloist_output.as_ref().unwrap().endpoint.as_ref(),
+            Some(&endpoint.id)
+        );
+        accessible_frame(&ctx, &mut app, vec![]);
+        click_device_picker_row(&ctx, &mut app, "Audio output");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(matches!(app.output_devices, Loadable::Failed(_)));
+        assert_output_option(&tree, "System default", false, true);
+        assert!(app.soloist_prefs_changed.is_none());
+        click_device_picker_row(&ctx, &mut app, "System default");
+        assert!(app.settings.audio_device.is_none());
+        let restart = app
+            .soloist_prefs_changed
+            .expect("clearing the pin restarts Soloist");
+        click_device_picker_row(&ctx, &mut app, "System default");
+        assert_eq!(app.soloist_prefs_changed, Some(restart));
+        app.backend.shutdown();
+    }
+
+    #[cfg(all(windows, feature = "demo"))]
+    #[test]
+    fn windows_soloist_output_can_reapply_a_pin_even_if_its_absence_was_never_listed() {
+        let endpoint = &demo_outputs()[1];
+        for show_absence in [true, false] {
+            let (ctx, mut app) = accessible_app("soloist-output-replug");
+            let scene = if show_absence {
+                "soloist-playing,audio-output-unplugged"
+            } else {
+                "soloist-playing,audio-output-pinned"
+            };
+            apply_flags(&mut app, None, Some(scene));
+            accessible_frame(&ctx, &mut app, vec![]);
+            click_device_picker_row(&ctx, &mut app, "Audio output");
+            if show_absence {
+                let tree = accessible_frame(&ctx, &mut app, vec![]);
+                assert_output_option(&tree, endpoint.id.as_str(), false, false);
+                assert_output_option(&tree, "System default", false, true);
+                click_device_picker_row(&ctx, &mut app, endpoint.id.as_str());
+            }
+            app.output_devices = Loadable::Loaded(demo_outputs());
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            assert_output_option(&tree, &endpoint.name, true, true);
+            assert_output_option(&tree, "System default", false, true);
+            assert!(
+                app.soloist_prefs_changed.is_none(),
+                "a list refresh cannot restart Soloist"
+            );
+            click_device_picker_row(&ctx, &mut app, &endpoint.name);
+            assert_eq!(
+                app.settings.audio_device.as_deref(),
+                Some(endpoint.id.as_str())
+            );
+            let pending = app
+                .soloist_prefs_changed
+                .expect("explicit reselect should restart Soloist");
+            click_device_picker_row(&ctx, &mut app, &endpoint.name);
+            assert_eq!(
+                app.soloist_prefs_changed,
+                Some(pending),
+                "the retry is already pending"
+            );
+            app.soloist_prefs_changed = Some(pending - std::time::Duration::from_secs(2));
+            app.background_frame(&ctx);
+            assert!(matches!(
+                app.soloist_status,
+                crate::soloist::Status::Starting
+            ));
             app.backend.shutdown();
         }
     }
@@ -13674,6 +13800,12 @@ mod tests {
         assert_eq!(
             rows, 1,
             "the saved name is the listed device, not a row of its own"
+        );
+        click_device_picker_row(&ctx, &mut app, &speakers.name);
+        assert_eq!(
+            app.settings.audio_device.as_deref(),
+            Some(speakers.name.as_str()),
+            "clicking the selected built-in output must not reopen it by ID"
         );
 
         // Another choice made meanwhile is kept.

@@ -414,6 +414,7 @@ pub enum ApiRequest {
         repeat: String,
     },
     Transfer {
+        seq: u64,
         device_id: String,
         play: bool,
     },
@@ -684,6 +685,7 @@ pub enum ApiResponse {
         result: ApiResult<()>,
     },
     Transferred {
+        seq: u64,
         device_id: String,
         result: ApiResult<()>,
     },
@@ -1412,6 +1414,16 @@ impl Backend {
     #[cfg_attr(not(any(test, feature = "demo")), allow(dead_code))]
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
+    }
+
+    /// Observe the app's commands in a test without running the playback worker.
+    #[cfg(test)]
+    pub(crate) fn capture_commands(&mut self) -> mpsc::UnboundedReceiver<Command> {
+        self.shutdown();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        self.commands = commands;
+        self.offline = false;
+        receiver
     }
 
     pub fn send(&self, command: Command) {
@@ -6271,7 +6283,12 @@ async fn handle(
             action: RemoteAction::Play,
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
-        ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
+        ApiRequest::Transfer {
+            seq,
+            device_id,
+            play,
+        } => ApiResponse::Transferred {
+            seq,
             result: routed!(transfer(&device_id, play)),
             device_id,
         },
@@ -6410,9 +6427,10 @@ async fn over_connect(
                 result,
             }
         }
-        ApiRequest::Transfer { device_id, .. } => {
+        ApiRequest::Transfer { seq, device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
             ApiResponse::Transferred {
+                seq: *seq,
                 result: connect.transfer(session, device_id).await,
                 device_id: device_id.clone(),
             }
