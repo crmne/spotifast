@@ -1003,6 +1003,36 @@ fn report(event: &Event) {
     }
 }
 
+/// Whether a window at `pos` of `size`, in logical points, has its middle on
+/// a screen that is connected now.
+fn on_a_monitor(event_loop: &ActiveEventLoop, pos: [f32; 2], size: [f32; 2]) -> bool {
+    let middle = [pos[0] + size[0] / 2.0, pos[1] + size[1] / 2.0];
+    event_loop.available_monitors().any(|monitor| {
+        let scale = monitor.scale_factor();
+        let at = monitor.position().to_logical::<f32>(scale);
+        let extent = monitor.size().to_logical::<f32>(scale);
+        inside(middle, [at.x, at.y], [extent.width, extent.height])
+    })
+}
+
+fn inside(point: [f32; 2], at: [f32; 2], size: [f32; 2]) -> bool {
+    (at[0]..at[0] + size[0]).contains(&point[0]) && (at[1]..at[1] + size[1]).contains(&point[1])
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::inside;
+
+    #[test]
+    fn a_spot_left_of_every_screen_is_off() {
+        let screen = ([0.0, 0.0], [1920.0, 1080.0]);
+        // The middle of a 640x480 window saved at (-807, 93).
+        assert!(!inside([-487.0, 333.0], screen.0, screen.1));
+        assert!(inside([200.0, 333.0], screen.0, screen.1));
+        assert!(inside([-1000.0, 10.0], [-1920.0, 0.0], [1920.0, 1080.0]));
+    }
+}
+
 /// Builds the window, a GL context and surface for it, and projectM. With
 /// frames to publish, the window only exists to hold the context, and never
 /// shows.
@@ -1018,7 +1048,12 @@ pub(super) fn build(
         .with_resizable(true)
         .with_min_inner_size(LogicalSize::new(MIN_SIZE[0], MIN_SIZE[1]))
         .with_inner_size(LogicalSize::new(args.size[0], args.size[1]));
-    if let Some(pos) = args.pos {
+    // A saved spot on a screen that has since been unplugged or moved would
+    // open the window where nobody can see it; let the system place it then.
+    if let Some(pos) = args
+        .pos
+        .filter(|pos| on_a_monitor(event_loop, *pos, args.size))
+    {
         attributes = attributes.with_position(LogicalPosition::new(pos[0], pos[1]));
     }
 
