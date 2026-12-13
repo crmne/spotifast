@@ -267,6 +267,14 @@ msgstr "Poprzedni"
 msgid "Loading…"
 msgstr "Wczytywanie…"
 
+#: src/ui/widgets.rs:3085
+msgid "Scroll right"
+msgstr "Przewiń w prawo"
+
+#: src/ui/widgets.rs:3078
+msgid "Scroll left"
+msgstr "Przewiń w lewo"
+
 #: src/ui/player_bar.rs:841 src/ui/friends.rs:208 src/ui/collection.rs:372
 msgid "Pause"
 msgstr "Wstrzymaj"

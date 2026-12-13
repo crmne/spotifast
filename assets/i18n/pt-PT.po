@@ -262,6 +262,14 @@ msgstr "Anterior"
 msgid "Loading…"
 msgstr "A carregar…"
 
+#: src/ui/widgets.rs:3085
+msgid "Scroll right"
+msgstr "Deslocar para a direita"
+
+#: src/ui/widgets.rs:3078
+msgid "Scroll left"
+msgstr "Deslocar para a esquerda"
+
 #: src/ui/player_bar.rs:841 src/ui/friends.rs:208 src/ui/collection.rs:372
 msgid "Pause"
 msgstr "Pausar"

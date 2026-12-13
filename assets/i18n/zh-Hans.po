@@ -258,6 +258,14 @@ msgstr "上一首"
 msgid "Loading…"
 msgstr "加载中…"
 
+#: src/ui/widgets.rs:3085
+msgid "Scroll right"
+msgstr "向右滚动"
+
+#: src/ui/widgets.rs:3078
+msgid "Scroll left"
+msgstr "向左滚动"
+
 #: src/ui/player_bar.rs:841 src/ui/friends.rs:208 src/ui/collection.rs:372
 msgid "Pause"
 msgstr "暂停"

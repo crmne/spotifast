@@ -258,6 +258,14 @@ msgstr "이전"
 msgid "Loading…"
 msgstr "불러오는 중…"
 
+#: src/ui/widgets.rs:3085
+msgid "Scroll right"
+msgstr "오른쪽으로 스크롤"
+
+#: src/ui/widgets.rs:3078
+msgid "Scroll left"
+msgstr "왼쪽으로 스크롤"
+
 #: src/ui/player_bar.rs:841 src/ui/friends.rs:208 src/ui/collection.rs:372
 msgid "Pause"
 msgstr "일시정지"

@@ -258,6 +258,14 @@ msgstr "前へ"
 msgid "Loading…"
 msgstr "読み込み中…"
 
+#: src/ui/widgets.rs:3085
+msgid "Scroll right"
+msgstr "右へスクロール"
+
+#: src/ui/widgets.rs:3078
+msgid "Scroll left"
+msgstr "左へスクロール"
+
 #: src/ui/player_bar.rs:841 src/ui/friends.rs:208 src/ui/collection.rs:372
 msgid "Pause"
 msgstr "一時停止"
