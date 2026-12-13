@@ -860,6 +860,10 @@ msgstr "专辑"
 msgid "Podcast"
 msgstr "播客"
 
+#: src/app.rs:4929
+msgid "Spotifast couldn't save your settings to disk."
+msgstr "Spotifast 未能将你的设置保存到磁盘。"
+
 #. Translators: {count} is the number of visualizer presets added.
 #: src/app.rs:4975
 #, rust-format

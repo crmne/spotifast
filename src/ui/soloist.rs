@@ -1149,7 +1149,8 @@ fn custom_cache_editor(
             .ok()
             .filter(|&mb| {
                 (mb != app.settings.soloist_cache_size_mb
-                    || app.soloist_cache_size_override.is_some())
+                    || app.soloist_cache_size_override.is_some()
+                    || app.settings_write_failed())
                     && app.can_apply_soloist_cache_size(mb)
             });
         let applied = ui

@@ -169,6 +169,10 @@ account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.
 
+If a preference change restarts Soloist, you can keep listening on another
+Connect device or switch to one in the device picker. Playback stays there
+when Soloist reconnects, including when you have paused the song.
+
 The badge in the player bar shows the codec Soloist reports for the playing
 song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
 bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent

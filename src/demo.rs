@@ -9935,7 +9935,7 @@ mod tests {
             let closed = accessible_frame(&ctx, &mut app, vec![]);
             assert_eq!(app.settings.soloist_cache_size_mb, 777);
             assert_eq!(app.soloist_cache_size_override, None);
-            assert!(app.soloist_prefs_changed.is_none());
+            assert!(app.soloist_cache_changed.is_none());
             assert_eq!(closed.focus, custom);
             assert!(
                 !closed
@@ -9962,7 +9962,7 @@ mod tests {
         ] {
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             let preset = accessible_node(&tree, label, Role::Button);
-            app.soloist_prefs_changed = None;
+            app.soloist_cache_changed = None;
             let previous = app.soloist_cache_size_mb();
             accessible_frame(
                 &ctx,
@@ -9971,11 +9971,11 @@ mod tests {
             );
             assert_eq!(app.settings.soloist_cache_size_mb, expected);
             assert_eq!(app.soloist_cache_size_override, None);
-            assert_eq!(app.soloist_prefs_changed.is_some(), previous != expected);
+            assert_eq!(app.soloist_cache_changed.is_some(), previous != expected);
         }
         for launch_override in [None, Some(512)] {
             app.soloist_cache_size_override = launch_override;
-            app.soloist_prefs_changed = None;
+            app.soloist_cache_changed = None;
             let tree = accessible_frame(&ctx, &mut app, vec![]);
             let custom = accessible_node(&tree, "Custom…", Role::Button);
             accessible_frame(
@@ -10011,7 +10011,7 @@ mod tests {
             );
             assert_eq!(app.settings.soloist_cache_size_mb, 512);
             assert_eq!(app.soloist_cache_size_override, None);
-            assert!(app.soloist_prefs_changed.is_none());
+            assert!(app.soloist_cache_changed.is_none());
         }
         app.backend.shutdown();
     }

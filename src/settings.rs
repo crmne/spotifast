@@ -604,10 +604,11 @@ impl Default for Settings {
 }
 
 fn read_soloist_cache_size<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<i32, D::Error> {
-    let value = serde_json::Value::deserialize(reader)?;
-    Ok(value
-        .as_i64()
-        .and_then(|mb| i32::try_from(mb).ok())
+    // Consume the whole field before checking its range. Even 1e309 is valid
+    // JSON and must not prevent loading the rest of a legacy profile.
+    let value = Box::<serde_json::value::RawValue>::deserialize(reader)?;
+    Ok(serde_json::from_str::<i32>(value.get())
+        .ok()
         .filter(|&mb| crate::soloist::valid_cache_size_mb(mb))
         .unwrap_or(crate::soloist::DEFAULT_CACHE_SIZE_MB))
 }
@@ -1044,6 +1045,27 @@ impl ManualProxy {
 #[cfg(test)]
 mod tests {
     use super::Settings;
+
+    #[test]
+    fn an_unrepresentable_soloist_cache_size_preserves_the_legacy_profile() {
+        let path = std::env::temp_dir().join(format!(
+            "spotifast-cache-number-{}.json",
+            std::process::id()
+        ));
+        for value in ["1e309", r#"{"invalid":[1e309]}"#] {
+            let original = format!(
+                r#"{{"audio_cache_mb":777,"soloist_cache_size_mb":{value},"volume":37,"proxy_password":"dummy-legacy-password"}}"#
+            );
+            std::fs::write(&path, original).unwrap();
+            let settings = Settings::load(&path);
+            assert_eq!(settings.soloist_cache_size_mb, 512);
+            assert_eq!(settings.audio_cache_mb, 777);
+            assert_eq!(settings.volume, 37);
+            assert!(settings.proxy_password_legacy);
+            assert_eq!(settings.proxy_password, "dummy-legacy-password");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn soloist_cache_size_defaults_independently_of_the_built_in_player() {
