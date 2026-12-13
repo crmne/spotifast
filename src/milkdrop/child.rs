@@ -1006,30 +1006,76 @@ fn report(event: &Event) {
 /// Whether a window at `pos` of `size`, in logical points, has its middle on
 /// a screen that is connected now.
 fn on_a_monitor(event_loop: &ActiveEventLoop, pos: [f32; 2], size: [f32; 2]) -> bool {
-    let middle = [pos[0] + size[0] / 2.0, pos[1] + size[1] / 2.0];
-    event_loop.available_monitors().any(|monitor| {
+    let screens = event_loop.available_monitors().map(|monitor| {
         let scale = monitor.scale_factor();
         let at = monitor.position().to_logical::<f32>(scale);
         let extent = monitor.size().to_logical::<f32>(scale);
-        inside(middle, [at.x, at.y], [extent.width, extent.height])
-    })
+        ([at.x, at.y], [extent.width, extent.height])
+    });
+    middle_on_a_screen(pos, size, screens)
 }
 
-fn inside(point: [f32; 2], at: [f32; 2], size: [f32; 2]) -> bool {
-    (at[0]..at[0] + size[0]).contains(&point[0]) && (at[1]..at[1] + size[1]).contains(&point[1])
+/// Whether a window at `pos` of `size` has its middle on one of `screens`,
+/// each given as its top-left corner and its size, all in logical points.
+fn middle_on_a_screen(
+    pos: [f32; 2],
+    size: [f32; 2],
+    screens: impl IntoIterator<Item = ([f32; 2], [f32; 2])>,
+) -> bool {
+    let middle = [pos[0] + size[0] / 2.0, pos[1] + size[1] / 2.0];
+    screens.into_iter().any(|(at, extent)| {
+        (at[0]..at[0] + extent[0]).contains(&middle[0])
+            && (at[1]..at[1] + extent[1]).contains(&middle[1])
+    })
 }
 
 #[cfg(test)]
 mod placement_tests {
-    use super::inside;
+    use super::middle_on_a_screen;
+
+    const WINDOW: [f32; 2] = [640.0, 480.0];
+    /// Two 1920x1080 screens side by side, the primary on the left.
+    const SIDE_BY_SIDE: [([f32; 2], [f32; 2]); 2] = [
+        ([0.0, 0.0], [1920.0, 1080.0]),
+        ([1920.0, 0.0], [1920.0, 1080.0]),
+    ];
 
     #[test]
-    fn a_spot_left_of_every_screen_is_off() {
-        let screen = ([0.0, 0.0], [1920.0, 1080.0]);
-        // The middle of a 640x480 window saved at (-807, 93).
-        assert!(!inside([-487.0, 333.0], screen.0, screen.1));
-        assert!(inside([200.0, 333.0], screen.0, screen.1));
-        assert!(inside([-1000.0, 10.0], [-1920.0, 0.0], [1920.0, 1080.0]));
+    fn a_spot_left_of_every_screen_is_dropped() {
+        assert!(!middle_on_a_screen([-807.0, 93.0], WINDOW, SIDE_BY_SIDE));
+    }
+
+    #[test]
+    fn a_spot_on_the_second_screen_is_kept() {
+        assert!(middle_on_a_screen([2100.0, 100.0], WINDOW, SIDE_BY_SIDE));
+        assert!(!middle_on_a_screen(
+            [2100.0, 100.0],
+            WINDOW,
+            [SIDE_BY_SIDE[0]]
+        ));
+    }
+
+    #[test]
+    fn a_screen_left_of_the_primary_counts() {
+        let left = [([-1920.0, 0.0], [1920.0, 1080.0]), SIDE_BY_SIDE[0]];
+        assert!(middle_on_a_screen([-807.0, 93.0], WINDOW, left));
+    }
+
+    #[test]
+    fn a_window_partly_off_the_edge_is_kept_by_its_middle() {
+        // The corner is off the screen, but the middle (220, 333) is on it.
+        assert!(middle_on_a_screen([-100.0, 93.0], WINDOW, SIDE_BY_SIDE));
+        // Here the corner is on the screen, but the middle (2160, 333) is not.
+        assert!(!middle_on_a_screen(
+            [1840.0, 93.0],
+            WINDOW,
+            [SIDE_BY_SIDE[0]]
+        ));
+    }
+
+    #[test]
+    fn no_screens_drops_any_spot() {
+        assert!(!middle_on_a_screen([0.0, 0.0], WINDOW, []));
     }
 }
 
