@@ -196,44 +196,57 @@ impl Stats {
         }
     }
 
+    /// Adds the plays in `history`, Spotify's list of what was played lately,
+    /// that the log does not have: those heard elsewhere, such as on a phone,
+    /// or while this app was closed. A play is the log's own when it has the
+    /// same song at about the same time, so what this app wrote down itself
+    /// is not counted twice. Returns how many were added.
+    pub fn absorb_recent(&mut self, history: &[crate::api::models::PlayHistory]) -> usize {
+        let mut added = 0;
+        for item in history {
+            let Some(at) = item
+                .played_at
+                .as_deref()
+                .and_then(|text| text.parse::<jiff::Timestamp>().ok())
+                .map(|at| at.as_second())
+            else {
+                continue;
+            };
+            if item.track.uri.is_empty() {
+                continue;
+            }
+            // Spotify stamps the end of a play and this app its 30th second.
+            let slack = i64::from(item.track.duration_ms / 1000) + 90;
+            let known = self
+                .listens
+                .iter()
+                .rev()
+                .take_while(|listen| listen.at >= at - slack)
+                .any(|listen| listen.uri == item.track.uri && (listen.at - at).abs() <= slack);
+            if known {
+                continue;
+            }
+            let place = self.listens.partition_point(|listen| listen.at <= at);
+            self.listens.insert(place, listen_of(&item.track, at));
+            self.heard.insert(item.track.uri.clone());
+            added += 1;
+        }
+        if added > 0 {
+            if self.listens.len() > KEPT {
+                let extra = self.listens.len() - KEPT;
+                self.listens.drain(..extra);
+            }
+            self.dirty = true;
+        }
+        added
+    }
+
     /// Writes down that `track` was played at `at`.
     pub fn record(&mut self, track: &crate::api::models::Track, at: jiff::Timestamp) {
-        let named: Vec<_> = track
-            .artists
-            .iter()
-            .filter(|artist| !artist.name.is_empty())
-            .collect();
         if !track.uri.is_empty() {
             self.heard.insert(track.uri.clone());
         }
-        self.listens.push(Listen {
-            at: at.as_second(),
-            uri: track.uri.clone(),
-            title: track.name.clone(),
-            artists: named.iter().map(|artist| artist.name.clone()).collect(),
-            artist_ids: named
-                .iter()
-                .map(|artist| artist.id.clone().unwrap_or_default())
-                .collect(),
-            album_id: track
-                .album
-                .as_ref()
-                .map(|album| album.id.clone())
-                .unwrap_or_default(),
-            album: track
-                .album
-                .as_ref()
-                .map(|album| album.name.clone())
-                .unwrap_or_default(),
-            heard: 0,
-            ms: track.duration_ms,
-            art: track
-                .album
-                .as_ref()
-                .and_then(|album| album.images.first())
-                .map(|image| image.url.clone())
-                .unwrap_or_default(),
-        });
+        self.listens.push(listen_of(track, at.as_second()));
         if self.listens.len() > KEPT {
             let extra = self.listens.len() - KEPT;
             self.listens.drain(..extra);
@@ -528,6 +541,43 @@ fn ranked(tally: HashMap<String, Ranked>) -> Vec<Ranked> {
     list
 }
 
+/// The log's entry for `track` played at `at`, in seconds since the epoch.
+fn listen_of(track: &crate::api::models::Track, at: i64) -> Listen {
+    let named: Vec<_> = track
+        .artists
+        .iter()
+        .filter(|artist| !artist.name.is_empty())
+        .collect();
+    Listen {
+        at,
+        uri: track.uri.clone(),
+        title: track.name.clone(),
+        artists: named.iter().map(|artist| artist.name.clone()).collect(),
+        artist_ids: named
+            .iter()
+            .map(|artist| artist.id.clone().unwrap_or_default())
+            .collect(),
+        album_id: track
+            .album
+            .as_ref()
+            .map(|album| album.id.clone())
+            .unwrap_or_default(),
+        album: track
+            .album
+            .as_ref()
+            .map(|album| album.name.clone())
+            .unwrap_or_default(),
+        heard: 0,
+        ms: track.duration_ms,
+        art: track
+            .album
+            .as_ref()
+            .and_then(|album| album.images.first())
+            .map(|image| image.url.clone())
+            .unwrap_or_default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,6 +605,33 @@ mod tests {
 
     fn at(seconds: i64) -> jiff::Timestamp {
         jiff::Timestamp::from_second(seconds).unwrap()
+    }
+
+    #[test]
+    fn plays_heard_elsewhere_are_added_once_and_the_log_stays_in_order() {
+        use crate::api::models::PlayHistory;
+        let played = |uri: &str, seconds: i64| PlayHistory {
+            track: track(uri, uri, &["X"], "Album"),
+            played_at: Some(at(seconds).to_string()),
+            context: None,
+        };
+        let mut stats = Stats::default();
+        let start = 100 * DAY;
+        stats.record(&track("a", "a", &["X"], "Album"), at(start + 30));
+        // The same play as Spotify stamps it, its end; one from before; and
+        // the same song played again much later.
+        let added = stats.absorb_recent(&[
+            played("a", start + 180),
+            played("b", start - 1_000),
+            played("a", start + 5_000),
+        ]);
+        assert_eq!(added, 2);
+        let times: Vec<i64> = stats.listens.iter().map(|listen| listen.at).collect();
+        assert_eq!(times, [start - 1_000, start + 30, start + 5_000]);
+        // Asking again changes nothing.
+        let again = stats.absorb_recent(&[played("b", start - 1_000), played("a", start + 5_000)]);
+        assert_eq!(again, 0);
+        assert!(stats.has_heard("b"));
     }
 
     #[test]

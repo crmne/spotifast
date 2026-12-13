@@ -679,6 +679,8 @@ pub struct App {
     pub fair_context: Option<String>,
     /// A fair shuffle of Liked Songs waiting for them all to load.
     fair_shuffle_waiting: Option<Action>,
+    /// When plays made elsewhere were last pulled into the statistics.
+    stats_synced: Option<Instant>,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
     /// Current track timing used to decide when a play counts.
@@ -1527,6 +1529,7 @@ impl App {
             guess_suggestions: Vec::new(),
             fair_context: None,
             fair_shuffle_waiting: None,
+            stats_synced: None,
             files: fastframe_file::Writer::new(),
             listening: None,
             recents: crate::model::CursorList::default(),
@@ -7136,7 +7139,7 @@ impl App {
             }
             Page::ArtistLiked(_) => self.ensure_liked_songs(),
             Page::Settings => self.refresh_autostart(),
-            Page::Stats => {}
+            Page::Stats => self.stats_synced = None,
             Page::Guess => {
                 self.ensure_liked_songs();
                 self.liked_all_wanted = true;
@@ -9157,6 +9160,14 @@ impl App {
                     match result {
                         Ok(page) => self.absorb_recents(page, limit),
                         Err(error) => self.recents.error = Some(error.to_string()),
+                    }
+                }
+                RecentsFor::Stats => {
+                    if let Ok(page) = &result {
+                        if self.stats.absorb_recent(&page.items) > 0 {
+                            self.stats.settle();
+                            self.stats.save(&self.files, &self.dirs.stats_file());
+                        }
                     }
                 }
             },
@@ -15544,6 +15555,7 @@ impl App {
         self.note_listening();
         self.stop_guess_snippet();
         self.keep_loading_liked();
+        self.sync_recent_plays();
         // MilkDrop runs in a child process and can outlive the main window.
         // Poll it before applying actions because its keys produce actions.
         #[cfg(feature = "milkdrop")]
@@ -16382,6 +16394,28 @@ impl App {
 
     /// While a feature wants every Liked Song, asks for the next page until
     /// they are all here, then runs what waited for them.
+    /// Pulls Spotify's last 50 plays into the statistics, so songs played on
+    /// a phone while Spotifast was closed still count. Runs at most every
+    /// ten minutes; opening the Statistics page forces it.
+    fn sync_recent_plays(&mut self) {
+        if self.user.is_none() || !self.network_reachable {
+            return;
+        }
+        let due = self
+            .stats_synced
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(600));
+        if !due {
+            return;
+        }
+        self.stats_synced = Some(Instant::now());
+        self.backend.api(ApiRequest::RecentlyPlayed {
+            who: RecentsFor::Stats,
+            generation: 0,
+            before: None,
+            limit: 50,
+        });
+    }
+
     fn keep_loading_liked(&mut self) {
         if !self.liked_all_wanted {
             return;
