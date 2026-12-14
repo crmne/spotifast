@@ -3646,12 +3646,7 @@ impl App {
                 self.transfer_remote(id, play);
             } else if resume {
                 self.transfer_remote(id, true);
-            } else if !self.local.is_active()
-                && self.selected_device.is_none()
-                && self
-                    .remote_fresh()
-                    .is_none_or(|remote| !remote.state.is_playing)
-            {
+            } else if !self.local.is_active() && self.selected_device.is_none() && !elsewhere {
                 self.selected_device = Some(id);
             }
             self.poll_remote_soon();
@@ -25574,6 +25569,80 @@ mod tests {
         assert!(app.queued_play.is_none());
         assert_eq!(app.selected_device.as_deref(), Some("own"));
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_stale_report_of_soloist_playing_still_selects_it() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-stale-playing");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.settings.soloist_enabled = true;
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+        app.local_ready = true;
+        let own = Device {
+            id: Some("own".into()),
+            name: "owned".into(),
+            ..Default::default()
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(own.clone()),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices = vec![own];
+        app.bind_soloist_device();
+        assert_eq!(app.selected_device.as_deref(), Some("own"));
+        app.remote = None;
+        assert_eq!(app.target(), Target::Remote(Some("own".into())));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn playing_on_another_device_does_not_select_soloist() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-playing-elsewhere");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.settings.soloist_enabled = true;
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    name: "Phone".into(),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices = vec![Device {
+            id: Some("own".into()),
+            name: "owned".into(),
+            ..Default::default()
+        }];
+        app.bind_soloist_device();
+        assert!(app.selected_device.is_none());
         app.backend.shutdown();
     }
 
