@@ -12001,9 +12001,7 @@ impl App {
                 // so it still goes out if Spotify refuses that write.
                 if (settle || self.connect_volume_drag_writes())
                     && let Some(pending) = &mut self.pending_remote_volume
-                    && (settle
-                        || self.queued_remote_volume.is_some()
-                        || pending.percent != percent)
+                    && (settle || self.queued_remote_volume.is_some() || pending.percent != percent)
                 {
                     pending.percent = percent;
                     self.queued_remote_volume = Some((percent, device_id, settle));
