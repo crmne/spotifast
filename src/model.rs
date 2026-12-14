@@ -908,6 +908,11 @@ pub struct PlaylistPage {
     /// When to read the metadata again while Spotify still reports the
     /// pre-write snapshot.
     pub snapshot_recheck_at: Option<Instant>,
+    /// Number of times the Web API was asked for a cover the playlist's
+    /// header lacked, since the last write here.
+    pub cover_reads: u8,
+    /// When to ask the Web API for that cover again.
+    pub cover_read_at: Option<Instant>,
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.
