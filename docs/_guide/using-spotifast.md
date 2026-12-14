@@ -163,6 +163,10 @@ the songs already queued. This works while playing or paused on this computer;
 the option is disabled when controlling another device. **Add to queue** puts
 songs after those already queued. See [The Queue's Rules](/queue/).
 
+On a trackpad, swipe left with two fingers on a song to reveal the queue
+buttons. Keep pulling and the green **Add to queue** button expands.
+Release after a long swipe to queue the song, or swipe back to cancel.
+
 The **Shuffle** button beside **Play** selects the playback order without
 starting the playlist. Select Shuffle first, then press **Play**.
 
