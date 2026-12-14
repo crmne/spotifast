@@ -60,6 +60,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     show_album: false,
                                     added_at: None,
                                     added_by: None,
+                                    added_by_id: None,
                                     show_added_by: false,
                                     show_plays,
                                     compact: false,
