@@ -38559,7 +38559,11 @@ mod tests {
             app.resume_track = Some(uris[2].clone());
             app.resume_position_ms = 0;
 
-            let action = if forward { Action::Next } else { Action::Previous };
+            let action = if forward {
+                Action::Next
+            } else {
+                Action::Previous
+            };
             app.apply(action, &egui::Context::default());
             app.refresh_frame_now();
             let moved_to = if forward { &uris[3] } else { &uris[1] };
