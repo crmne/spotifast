@@ -104,7 +104,8 @@ pub enum Operation {
 /// playlist the shared app would have been asked for: other people's, which
 /// no personal app may read, and the account's own when it has no personal
 /// app. A personal app keeps its own playlists, which it reads quickly and
-/// with every field.
+/// with every field; only a sorted table's bulk pages go to the session
+/// first, in `backend::handle`.
 fn session_serves(operation: Operation, personal_ready: bool) -> bool {
     if matches!(
         operation,

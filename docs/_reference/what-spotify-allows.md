@@ -70,13 +70,24 @@ clients. Spotifast uses its session for:
   own when there is no personal app, so they open without a Web API quota. Whether a
   playlist is public, the owner's name when the session gives none, and the
   mosaic of a playlist without a cover of its own, come from the Web API's
-  library list. These rows carry
-  no per-market availability flag. A song the Web API had already greyed
-  out, on an earlier page or in the cache of an earlier visit, stays greyed
-  out when the session reads the rows. This knowledge belongs to the signed-in
+  library list. Once Spotify has named the account's country, these rows say
+  whether the account may play each song, judged from the song's release date
+  and its country restrictions on the account's catalogue, as librespot's
+  player judges a track before playing it. A song withheld here that Spotify
+  links to another release of the same recording stays unknown: librespot
+  refuses it, while Spotify's own players may play the other release. Rows
+  also carry the recording's ISRC, so a song liked on another release shows
+  as liked. A song the Web API had already greyed out, on
+  an earlier page or in the cache of an earlier visit, stays greyed out when
+  the session reads the rows. This knowledge belongs to the signed-in
   account, and a newer Web API answer takes precedence over an older disk
-  cache. A song the session reads first has unknown availability; if it cannot
-  play, it is skipped when reached, as it would be anywhere else.
+  cache. A song read before the session knows the country has unknown
+  availability; if it cannot play, it is skipped when reached, as it would be
+  anywhere else.
+- **Sorted and filtered playlists.** While a sort or a filter waits on a
+  playlist's remaining rows, the account's own playlists included, they are
+  read over the session 500 at a time instead of 50, with the Web API as
+  fallback.
 - **Library playlists the Web API lists blank.** The library list gives
   some of Spotify's own playlists, "This Is" ones among them, no name,
   cover, description, or songs. Spotifast reads each one's header over the
