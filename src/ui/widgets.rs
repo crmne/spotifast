@@ -495,7 +495,7 @@ fn menu_submenu_with_field<R>(
 /// (the playlist picker's scrolling, filterable list), in the menu's
 /// geometry. Closes the menu when chosen.
 pub fn picker_item(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
-    menu_item_response(ui, palette, icon, label, true, false).1
+    picker_item_with_state(ui, palette, icon, label, true, None)
 }
 
 /// The line between groups of [`picker_item`]s.
@@ -508,17 +508,16 @@ pub fn picker_separator(ui: &mut Ui, palette: &Palette) {
     );
 }
 
-/// A menu item that may be highlighted as the keyboard's choice, as the
-/// pointer would highlight it. Returns its response and whether it was
-/// clicked.
-fn menu_item_response(
+/// A picker row with an optional check mark reported to assistive technology.
+/// A disabled row stays legible and has no click or keyboard action.
+pub(super) fn picker_item_with_state(
     ui: &mut Ui,
     palette: &Palette,
     icon: Option<Icon>,
     label: &str,
     enabled: bool,
-    highlighted: bool,
-) -> (egui::Response, bool) {
+    checked: Option<bool>,
+) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, 28.0),
@@ -529,7 +528,7 @@ fn menu_item_response(
         },
     );
     if ui.is_rect_visible(rect) {
-        if (response.hovered() || highlighted) && enabled {
+        if response.hovered() && enabled {
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
         }
@@ -570,9 +569,7 @@ fn menu_item_response(
     response.widget_info(|| {
         let mut info =
             egui::WidgetInfo::labeled(egui::Role::Button, enabled && ui.is_enabled(), label);
-        if highlighted {
-            info.selected = Some(true);
-        }
+        info.selected = checked;
         info
     });
     theme::focus_ring(ui, &response);
@@ -583,7 +580,7 @@ fn menu_item_response(
     if clicked {
         ui.close();
     }
-    (response, clicked)
+    clicked
 }
 
 /// The frame of a popup that is not a menu (the device picker's panel),
