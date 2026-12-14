@@ -11011,6 +11011,13 @@ impl App {
             });
     }
 
+    /// Forgets a play waiting for Spotify's answer or for the device list,
+    /// so it cannot start after the listener asked for something newer.
+    fn drop_held_play(&mut self) {
+        self.play_sent = None;
+        self.gone_device_check = None;
+    }
+
     /// Settles a play Spotify answered 404 for, now that its device list is
     /// in. A device still listed keeps the listener's choice, and the play
     /// fails as Spotify said. A device gone from the list is forgotten, and
@@ -13619,9 +13626,11 @@ impl App {
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
+                self.drop_held_play();
                 self.step_resume(true);
             }
             Action::Next => {
+                self.drop_held_play();
                 self.resume_load = None;
                 // Move the queue head to the playing row immediately. Do not
                 // pop when there is no active playback target.
@@ -13637,6 +13646,7 @@ impl App {
             // Previous restarts after three seconds and otherwise steps back,
             // matching librespot.
             Action::Previous if self.resume_only() => {
+                self.drop_held_play();
                 if self.resume_position_ms > RESTART_BEFORE_PREVIOUS {
                     self.resume_position_ms = 0;
                     self.session_dirty = true;
@@ -13645,6 +13655,7 @@ impl App {
                 }
             }
             Action::Previous => {
+                self.drop_held_play();
                 self.resume_load = None;
                 // Next names its expected destination so the row moves before
                 // the engine does. Previous has no forward queue row to name;
@@ -14101,6 +14112,8 @@ impl App {
             Action::ActivateReceiver(receiver) => {
                 self.audio_key_banner = false;
                 if self.activating_receiver.is_none() {
+                    // The new choice replaces a play waiting for the old device.
+                    self.drop_held_play();
                     if let Some(key) = receiver.preference_key() {
                         self.remember_device_choice(&key);
                     }
@@ -38448,6 +38461,61 @@ mod tests {
         app.transfer_remote("speaker".into(), false);
         assert!(app.gone_device_check.is_none());
         app.backend.shutdown();
+    }
+
+    /// Next, Previous or a network receiver chosen while a refused play
+    /// waits for the device list replaces that play: it never starts here
+    /// once the list shows the device gone.
+    #[test]
+    fn a_newer_choice_drops_the_play_waiting_for_the_device_list() {
+        for step in ["next", "previous", "receiver"] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.remote = None;
+            app.local = LocalState {
+                connected: true,
+                ..Default::default()
+            };
+            app.local_ready = true;
+            app.shuffle_wanted = false;
+            app.devices_loading = false;
+            app.selected_device = Some("departed-phone".into());
+            app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.gone_device_check.is_some(), "{step}");
+            app.backend.take_player_commands();
+
+            let ctx = egui::Context::default();
+            let action = match step {
+                "next" => Action::Next,
+                "previous" => Action::Previous,
+                _ => Action::ActivateReceiver(Box::new(crate::zeroconf::Receiver {
+                    name: "Room".into(),
+                    device_id: Some(crate::cast::device_id("Room")),
+                    address: "192.0.2.1".parse().unwrap(),
+                    port: 8009,
+                    path: "/".into(),
+                    cast: true,
+                })),
+            };
+            app.apply(action, &ctx);
+            app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+            let loads = app
+                .backend
+                .take_player_commands()
+                .into_iter()
+                .filter(|command| matches!(command, PlayerCommand::Load(_)))
+                .count();
+            assert_eq!(loads, 0, "{step}: the held play stays unplayed");
+            assert!(app.gone_device_check.is_none(), "{step}");
+            app.backend.shutdown();
+        }
     }
 
     #[test]

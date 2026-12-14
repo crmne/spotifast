@@ -721,7 +721,8 @@ for a device that is still there. A device gone from the list (a Sonos on the
 network excepted) is forgotten and the play starts where playback goes
 without it: this computer when its player is ready. A device still listed
 keeps the choice and the play fails with Spotify's message. The play shows as
-asked while the list loads, and a new play or Play press replaces it.
+asked while the list loads. A new play, a Play press, Next, Previous or
+another device chosen replaces it.
 
 The engine prepares the next two songs of the queue while one plays, so Next
 starts the following song without waiting for it to load. For each, it reads
