@@ -362,6 +362,15 @@ without another download. When only a small known thumbnail is available, a
 softened preview may appear while the larger image loads. If the completed
 response has no cover, the page shows its placeholder instead of an old image.
 
+Playlists and Liked Songs also download the covers of the songs within a
+screen above and below the visible rows, so a song scrolled into view shows its
+cover at once. The queue does the same for the songs within two screens, once
+the visible rows' own covers have arrived or failed, and the Albums, Artists
+and Podcasts grids in Your Library for the cards within a screen above and
+below. These use the same artwork URLs and cache as the visible rows and add no
+Web API request. On a connection the system reports as metered (Windows), no
+cover is fetched ahead: covers load as they come into view.
+
 Since 0.8.0, album and playlist scrollbars can request a distant track
 page through the existing session or Web API read path, without fetching all
 preceding tracks. These reads run one at a time per list and retain the existing
