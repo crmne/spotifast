@@ -4265,3 +4265,70 @@ msgstr ""
 "데, 이 PC 또는 가상 머신에서는 제공되지 않습니다. 그래픽 드라이버를 설치하거"
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "공개 플레이리스트 {count}개"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "팔로잉 {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "나를 팔로우함"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "프로필"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Spotify에서 프로필 편집"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "공개 플레이리스트"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "팔로워"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "팔로잉"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "이 프로필을 보려면 Spotify를 연결하세요."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "나만 볼 수 있음"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "이번 달 인기 아티스트"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "이번 달 인기 곡"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify에서 이 목록을 표시하지 못했습니다."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "표시할 공개 목록이 없습니다."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "프로필"

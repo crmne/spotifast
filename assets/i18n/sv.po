@@ -4308,3 +4308,72 @@ msgstr ""
 "här datorn eller virtuella maskinen har ingen. Installera grafikdrivrutinen "
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} offentlig spellista"
+msgstr[1] "{count} offentliga spellistor"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "Följer {count}"
+msgstr[1] "Följer {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Följer dig"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Redigera profilen i Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Offentliga spellistor"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Följare"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Följer"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Anslut Spotify för att se den här profilen."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Bara synligt för dig"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Toppartister den här månaden"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Topplåtar den här månaden"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify kunde inte visa den här listan."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Det finns ingen offentlig lista att visa."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profiler"

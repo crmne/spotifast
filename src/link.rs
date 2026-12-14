@@ -50,13 +50,35 @@ pub fn canonical_context_uri(uri: &str) -> String {
 /// Web API answers 400 `Invalid context uri` and the collection will not play.
 /// Unreserved characters stay as they are, so an alphanumeric id is unchanged.
 pub fn liked_songs_uri(user_id: &str) -> String {
+    format!("spotify:user:{}:collection", encode_user_id(user_id))
+}
+
+/// An account id as Spotify writes it in a URI or a link: percent-encoded,
+/// unreserved characters as they are.
+pub fn encode_user_id(user_id: &str) -> String {
     const USER_ID: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'_')
         .remove(b'.')
         .remove(b'~');
     let id = percent_encoding::utf8_percent_encode(user_id, USER_ID);
-    format!("spotify:user:{id}:collection")
+    id.to_string()
+}
+
+/// An account id kept encoded, as people read it: `zo%C3%A9` reads `zoé`.
+/// An id of unreserved characters is unchanged.
+pub fn shown_user_id(id: &str) -> std::borrow::Cow<'_, str> {
+    percent_encoding::percent_decode_str(id).decode_utf8_lossy()
+}
+
+/// The account id a URI or link segment names, in the encoded form the app
+/// keeps it in, or `None` when it is not one. The segment is decoded once,
+/// so `a%2Elistener` is `a.listener` and `zo%C3%A9` stays as it is.
+pub fn user_id(segment: &str) -> Option<String> {
+    let id = percent_encoding::percent_decode_str(segment)
+        .decode_utf8()
+        .ok()?;
+    valid_user_id(&id).then(|| encode_user_id(&id))
 }
 
 /// The canonical `spotify:<kind>:<id>` behind `text`, or `None` when it is
@@ -110,6 +132,9 @@ pub fn parse(text: &str) -> Option<String> {
         return None;
     };
     let kind = kind.to_ascii_lowercase();
+    if kind == "user" && segments.len() == 2 {
+        return user_id(id).map(|id| format!("spotify:user:{id}"));
+    }
     if !KINDS.contains(&kind.as_str()) || !is_id(id) {
         return None;
     }
@@ -178,8 +203,19 @@ fn is_web_host(host: &str) -> bool {
     )
 }
 
-/// Spotify ids are base62; anything else on a link is not one, whatever
-/// hands it over.
+/// A decoded account id. Older accounts chose their own, so it can hold any
+/// letter, but nothing that would split a URI, a saved route or a request
+/// path, and no `%` that a second decoding would read.
+fn valid_user_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id != "."
+        && id != ".."
+        && !id
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '?' | '#' | '%'))
+}
+
 fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
@@ -299,6 +335,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn profile_links_open_a_persistable_page() {
+        use crate::model::Page;
+        for (link, id) in [
+            ("spotify:user:a.listener", "a.listener"),
+            ("https://open.spotify.com/user/a.listener", "a.listener"),
+            (
+                "https://open.spotify.com/user/a%2Elistener?si=abc#top",
+                "a.listener",
+            ),
+            ("spotify:user:zo%C3%A9", "zo%C3%A9"),
+            ("spotify:user:zoé", "zo%C3%A9"),
+            ("https://open.spotify.com/intl-de/user/zo%c3%a9", "zo%C3%A9"),
+        ] {
+            let uri = parse(link).unwrap();
+            assert_eq!(Page::from_uri(&uri), Some(Page::User(id.into())), "{link}");
+        }
+        for page in [
+            Page::User("a".into()),
+            Page::Followers("a".into()),
+            Page::Following("zo%C3%A9".into()),
+        ] {
+            assert_eq!(Page::decode(&page.encode()), Some(page));
+        }
+        assert_eq!(
+            Page::decode("user:zoé"),
+            Some(Page::User("zo%C3%A9".into()))
+        );
+        for link in [
+            "https://open.spotify.com/user/../other",
+            "https://open.spotify.com/user/a%2Fb",
+            "https://open.spotify.com/user/%2E%2E",
+            "spotify:user:a%3Ab",
+            "spotify:user:a%2525",
+            "spotify:user:%FF",
+        ] {
+            assert!(parse(link).is_none(), "{link}");
+        }
+        assert_eq!(Page::decode("user:a%2Fb"), None);
+    }
+
     /// What is not a page here, or not Spotify's at all, is refused rather
     /// than guessed at.
     #[test]
@@ -309,7 +386,6 @@ mod tests {
             "spotify:",
             "spotify:track",
             "spotify:track:",
-            "spotify:user:carmine",
             "spotify:search:bad%0Aquery",
             "spotify:station:track:4uLU6hMCjMI75M1A2tKUQC",
             "spotify:local:Artist:Album:Song:180",
@@ -317,7 +393,6 @@ mod tests {
             "spotify:track:a b",
             "https://example.com/track/4uLU6hMCjMI75M1A2tKUQC",
             "https://open.spotify.com/",
-            "https://open.spotify.com/user/carmine",
             "https://open.spotify.com/intl-it/",
             "file:///etc/passwd",
             "4uLU6hMCjMI75M1A2tKUQC",

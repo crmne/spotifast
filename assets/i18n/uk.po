@@ -4375,3 +4375,74 @@ msgstr ""
 "комп’ютер чи ця віртуальна машина його не надає. Установіть графічний "
 "драйвер або увімкніть GPU-прискорення для віртуальної машини. Відкрити "
 "{url}, щоб дізнатися більше?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} публічний плейліст"
+msgstr[1] "{count} публічні плейлісти"
+msgstr[2] "{count} публічних плейлістів"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} підписка"
+msgstr[1] "{count} підписки"
+msgstr[2] "{count} підписок"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Стежить за вами"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Профіль"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Змінити профіль у Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Публічні плейлісти"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Підписники"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Підписки"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Підключіть Spotify, щоб бачити цей профіль."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Видно лише вам"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Топ-виконавці цього місяця"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Топ-пісні цього місяця"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify не вдалося показати цей список."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Немає публічного списку для показу."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Профілі"

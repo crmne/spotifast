@@ -4366,3 +4366,74 @@ msgstr ""
 "komputer lub ta maszyna wirtualna go nie zapewnia. Zainstaluj sterownik "
 "graficzny albo włącz akcelerację GPU maszyny wirtualnej. Otworzyć {url}, aby "
 "dowiedzieć się więcej?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} publiczna playlista"
+msgstr[1] "{count} publiczne playlisty"
+msgstr[2] "{count} publicznych playlist"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} obserwowany"
+msgstr[1] "{count} obserwowanych"
+msgstr[2] "{count} obserwowanych"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Obserwuje Cię"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Edytuj profil w Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Publiczne playlisty"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Obserwujący"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Obserwowani"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Połącz Spotify, aby zobaczyć ten profil."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Widoczne tylko dla Ciebie"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Najczęściej słuchani wykonawcy w tym miesiącu"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Najczęściej słuchane utwory w tym miesiącu"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify nie mógł wyświetlić tej listy."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Brak publicznej listy do pokazania."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profile"

@@ -4352,3 +4352,72 @@ msgstr ""
 "questo PC o macchina virtuale non lo fornisce. Installa il driver grafico, "
 "oppure attiva l’accelerazione GPU della macchina virtuale. Aprire {url} per "
 "saperne di più?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} playlist pubblica"
+msgstr[1] "{count} playlist pubbliche"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} seguito"
+msgstr[1] "{count} seguiti"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Ti segue"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profilo"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Modifica il profilo in Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Playlist pubbliche"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Follower"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Seguiti"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Collega Spotify per vedere questo profilo."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Visibile solo a te"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Artisti più ascoltati questo mese"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Brani più ascoltati questo mese"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify non è riuscito a mostrare questo elenco."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Nessun elenco pubblico da mostrare."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profili"

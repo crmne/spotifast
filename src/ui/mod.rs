@@ -16,6 +16,7 @@ mod lyrics;
 pub mod new_releases;
 pub mod player_bar;
 mod prerelease;
+mod profile;
 pub mod queue;
 pub mod radio;
 pub mod search;
@@ -274,7 +275,11 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .and_then(|page| page.playlist.get())
             .or_else(|| app.known_playlist(id))
             .and_then(|playlist| pick_image(&playlist.images, 64))
-            .map(str::to_string),
+            .map(str::to_string)
+            .or_else(|| {
+                let playlist = app.profile_playlist(id)?;
+                pick_image(&playlist.images, 64).map(str::to_string)
+            }),
         Page::Album(id) => app
             .album_pages
             .get(id)
@@ -389,6 +394,9 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 }
                                 Page::Playlist(id) => collection::playlist(app, ui, &id),
                                 Page::Album(id) => collection::album(app, ui, &id),
+                                Page::User(ref id)
+                                | Page::Followers(ref id)
+                                | Page::Following(ref id) => profile::show(app, ui, id, &page),
                                 Page::Artist(id) => artist::show(app, ui, &id),
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
