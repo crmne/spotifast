@@ -14,6 +14,7 @@ mod line;
 pub mod login;
 mod lyrics;
 pub mod new_releases;
+pub mod palette;
 pub mod player_bar;
 mod prerelease;
 pub mod queue;
@@ -75,8 +76,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             player_bar::show(app, ui);
         }
         lyrics::immersive_click(app, ui);
-        devices::popup(app, ctx);
-        dialogs::show(app, ctx);
+        // The same overlays the ordinary window draws, from the same function:
+        // full screen MilkDrop and lyrics take the whole window, but Cmd+K and
+        // every dialog still open over them.
+        modals(app, ctx);
         toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
         return;
     }
@@ -111,13 +114,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         central(app, ui);
     }
     keep_room_for_panels(app, ctx);
-    devices::popup(app, ctx);
-    dialogs::show(app, ctx);
+    // The same overlays the immersive branch draws. Both call this one
+    // function, so neither can be missing an overlay the other has.
+    modals(app, ctx);
     update::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette, app.locale);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     caption_buttons(ui, &app.palette, app.locale);
     fastframe_titlebar::resize(ui);
+}
+
+/// Everything drawn over the page, whichever view is under it: the device
+/// picker, a dialog, and the command palette. Both the ordinary window and the
+/// immersive one call this, so an overlay cannot be present in one and missing
+/// from the other.
+pub(crate) fn modals(app: &mut App, ctx: &Context) {
+    devices::popup(app, ctx);
+    // `dialogs::show` steps aside for the palette, which draws its own modal.
+    dialogs::show(app, ctx);
+    palette::show(app, ctx);
 }
 
 /// The main window's narrowest width with these panels open: their least
