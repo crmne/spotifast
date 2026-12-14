@@ -38,6 +38,7 @@ use librespot_playback::{
     player::{Player, PlayerEvent},
 };
 use librespot_protocol::connect::{Cluster, ClusterUpdate};
+use librespot_protocol::player::PlayerState;
 use sha1::{Digest, Sha1};
 
 use crate::api::models::ArtistRef;
@@ -336,12 +337,65 @@ pub enum EngineEvent {
     /// Spotify pushed a change to playback on another device: a switch,
     /// play or pause, a seek, another song or collection, shuffle or repeat.
     RemoteChanged,
+    LocalHistory(LocalHistory),
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
     RemoteVolume {
         device_id: String,
         volume: u16,
     },
+}
+
+/// The songs immediately behind the one playing on this computer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalHistory {
+    pub track: String,
+    pub previous: Vec<String>,
+}
+
+const PREVIOUS_KEPT: usize = 20;
+
+/// Stop at an unknown row, but cross a context boundary as Previous does.
+fn previous_tracks(state: &PlayerState) -> Vec<String> {
+    let mut previous = Vec::new();
+    let mut crossed_delimiter = false;
+    for track in state.prev_tracks.iter().rev() {
+        if track.uri == "spotify:delimiter" && !crossed_delimiter {
+            crossed_delimiter = true;
+            continue;
+        }
+        if !track.uri.starts_with("spotify:track:") {
+            break;
+        }
+        previous.push(track.uri.clone());
+        if previous.len() == PREVIOUS_KEPT {
+            break;
+        }
+        crossed_delimiter = false;
+    }
+    previous.reverse();
+    previous
+}
+
+async fn watch_local_history(
+    mut states: tokio::sync::watch::Receiver<Option<PlayerState>>,
+    notify: Notify,
+) {
+    let mut shown = None;
+    states.mark_changed();
+    while states.changed().await.is_ok() {
+        let state = states.borrow_and_update();
+        let history = state.as_ref().map_or_else(LocalHistory::default, |state| {
+            LocalHistory {
+                track: state.track.uri.clone(),
+                previous: previous_tracks(state),
+            }
+        });
+        if shown.as_ref() != Some(&history) {
+            shown = Some(history.clone());
+            notify(EngineEvent::LocalHistory(history));
+        }
+    }
 }
 
 /// The parts of a Connect cluster push that the interface shows for
@@ -620,6 +674,11 @@ impl Engine {
             // rest of its file as it did.
             player.set_session(session.clone());
         }
+
+        tokio::spawn(watch_local_history(
+            spirc.watch_player_state(),
+            Arc::clone(&notify),
+        ));
 
         // Subscribed before the Spirc task starts the dealer, while its
         // builder still takes subscriptions. Without it the interface still

@@ -9,6 +9,11 @@ under **Playing next**, are the songs you queued yourself. Below them,
 under **Next up**, are the songs that come next in whatever playlist or
 album is playing. Your songs always play first.
 
+For the first three seconds of a song on this computer, **Previous**
+can show the song behind it as soon as you press the button. Spotifast
+uses up to 20 songs from the built-in player's history, including when
+you press Previous twice quickly. The player still decides what plays.
+
 Above both, **Playing from** names where the playing song came from: the
 playlist, album, artist, or podcast, which opens when clicked, Liked
 Songs, or a radio named after the song, playlist, album, or artist it is
