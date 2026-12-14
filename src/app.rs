@@ -11013,9 +11013,19 @@ impl App {
 
     /// Forgets a play waiting for Spotify's answer or for the device list,
     /// so it cannot start after the listener asked for something newer.
-    fn drop_held_play(&mut self) {
-        self.play_sent = None;
-        self.gone_device_check = None;
+    /// Says whether one was waiting.
+    fn drop_held_play(&mut self) -> bool {
+        let sent = self.play_sent.take().is_some();
+        self.gone_device_check.take().is_some() || sent
+    }
+
+    /// Next or Previous through the saved song replaces a held play. The
+    /// song that play showed is not coming, so the saved song shows again.
+    fn drop_held_play_for_resume(&mut self) {
+        if self.drop_held_play() {
+            self.intent_track = None;
+            self.optimistic_playing = None;
+        }
     }
 
     /// Settles a play Spotify answered 404 for, now that its device list is
@@ -13626,7 +13636,7 @@ impl App {
             }
             Action::TogglePlay => self.toggle_play(),
             Action::Next if self.resume_only() => {
-                self.drop_held_play();
+                self.drop_held_play_for_resume();
                 self.step_resume(true);
             }
             Action::Next => {
@@ -13646,7 +13656,7 @@ impl App {
             // Previous restarts after three seconds and otherwise steps back,
             // matching librespot.
             Action::Previous if self.resume_only() => {
-                self.drop_held_play();
+                self.drop_held_play_for_resume();
                 if self.resume_position_ms > RESTART_BEFORE_PREVIOUS {
                     self.resume_position_ms = 0;
                     self.session_dirty = true;
@@ -38514,6 +38524,48 @@ mod tests {
                 .count();
             assert_eq!(loads, 0, "{step}: the held play stays unplayed");
             assert!(app.gone_device_check.is_none(), "{step}");
+            app.backend.shutdown();
+        }
+    }
+
+    /// Next or Previous through the saved song while a refused play waits
+    /// for the device list shows where it went at once: the song the held
+    /// play showed is not coming.
+    #[test]
+    fn a_resume_step_over_a_held_play_shows_the_song_it_moves_to() {
+        for forward in [true, false] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.remote = None;
+            app.local = LocalState {
+                connected: true,
+                ..Default::default()
+            };
+            app.local_ready = true;
+            app.shuffle_wanted = false;
+            app.devices_loading = false;
+            app.selected_device = Some("departed-phone".into());
+            app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.gone_device_check.is_some());
+            let uris = app.context_track_uris("spotify:playlist:pl0").unwrap();
+            app.resume_context = Some("spotify:playlist:pl0".into());
+            app.resume_track = Some(uris[2].clone());
+            app.resume_position_ms = 0;
+
+            let action = if forward { Action::Next } else { Action::Previous };
+            app.apply(action, &egui::Context::default());
+            app.refresh_frame_now();
+            let moved_to = if forward { &uris[3] } else { &uris[1] };
+            assert_eq!(app.resume_track.as_ref(), Some(moved_to));
+            assert_eq!(&app.now_playing().unwrap().uri, moved_to);
+            assert!(app.gone_device_check.is_none());
             app.backend.shutdown();
         }
     }
