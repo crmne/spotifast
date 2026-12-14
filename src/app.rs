@@ -124,7 +124,7 @@ const CLOCK_EASE_MIN: f64 = 0.05;
 const CLOCK_EASE_SPAN_MS: f64 = 3_000.0;
 /// A gap with the device's clock wider than this is real: the shown clock
 /// jumps to it rather than eases.
-const CLOCK_JUMP_MS: i64 = 2_000;
+const CLOCK_JUMP_MS: f64 = 2_000.0;
 /// Least time between polls that Spotify's pushes ask for. Turning another
 /// device's volume knob pushes several changes a second; this answers the
 /// first at once and folds the rest into one poll a second later.
@@ -238,7 +238,8 @@ struct TrackIntent {
 #[derive(Clone, Debug, PartialEq)]
 struct ShownClock {
     uri: String,
-    position_ms: u32,
+    /// Kept to a fraction of a millisecond; the bar shows it rounded.
+    position_ms: f64,
     at: Instant,
     /// The seek and the song request this clock last saw. A new one moved
     /// playback on purpose, and the clock jumps with it.
@@ -251,18 +252,20 @@ struct ShownClock {
 /// a gap by running up to a quarter faster or slower, in about three
 /// seconds, so a late report never makes it freeze, leap ahead or step
 /// back. A gap over two seconds is real, and the clock jumps to it.
-fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> u32 {
-    let elapsed = now.saturating_duration_since(clock.at).as_millis() as i64;
-    let predicted = i64::from(clock.position_ms) + elapsed;
-    let gap = i64::from(target_ms) - predicted;
+/// Works in fractions of a millisecond: a frame lasts about 16 ms, and
+/// whole milliseconds would round each frame's step away.
+fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> f64 {
+    let elapsed = now.saturating_duration_since(clock.at).as_secs_f64() * 1_000.0;
+    let predicted = clock.position_ms + elapsed;
+    let gap = f64::from(target_ms) - predicted;
     if gap.abs() > CLOCK_JUMP_MS {
-        return target_ms;
+        return f64::from(target_ms);
     }
-    let span = gap.abs() as f64 / CLOCK_EASE_SPAN_MS;
+    let span = gap.abs() / CLOCK_EASE_SPAN_MS;
     let rate = span.clamp(CLOCK_EASE_MIN, CLOCK_EASE_MAX);
-    let step = ((elapsed as f64 * rate) as i64).min(gap.abs());
-    let shown = predicted + step * gap.signum();
-    shown.clamp(0, i64::from(u32::MAX)) as u32
+    let step = (elapsed * rate).min(gap.abs());
+    let shown = predicted + step.copysign(gap);
+    shown.clamp(0.0, f64::from(u32::MAX))
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -2570,6 +2573,7 @@ impl App {
                     .remote_started_at
                     .is_some_and(|started| started >= intent.at)
         });
+        let mut position_ms = f64::from(now.position_ms);
         if now.playing
             && accepted
             && let Some(clock) = &self.shown_clock
@@ -2577,16 +2581,17 @@ impl App {
             && (seek_at.is_none() || seek_at == clock.seek_at)
             && (intent_at.is_none() || intent_at == clock.intent_at)
         {
-            let eased = eased_position(clock, now.position_ms, at);
-            now.position_ms = if now.duration_ms > 0 {
-                eased.min(now.duration_ms)
-            } else {
-                eased
-            };
+            position_ms = eased_position(clock, now.position_ms, at);
+            if now.duration_ms > 0 {
+                position_ms = position_ms.min(f64::from(now.duration_ms));
+            }
+            // Only the bar rounds: the clock keeps the fraction, so short
+            // frames neither stall the easing nor fall behind real time.
+            now.position_ms = position_ms.round() as u32;
         }
         self.shown_clock = Some(ShownClock {
             uri: now.uri.clone(),
-            position_ms: now.position_ms,
+            position_ms,
             at,
             seek_at,
             intent_at,
@@ -21811,19 +21816,47 @@ mod tests {
         let start = Instant::now();
         let clock = ShownClock {
             uri: "spotify:track:a".into(),
-            position_ms: 10_000,
+            position_ms: 10_000.0,
             at: start,
             seek_at: None,
             intent_at: None,
         };
         let later = start + Duration::from_secs(1);
-        let ahead = eased_position(&clock, 10_400, later);
+        let shown = |target| eased_position(&clock, target, later).round() as u32;
+        let ahead = shown(10_400);
         assert!((10_750..11_000).contains(&ahead), "{ahead}");
-        let behind = eased_position(&clock, 11_600, later);
+        let behind = shown(11_600);
         assert!((11_001..=11_250).contains(&behind), "{behind}");
-        assert_eq!(eased_position(&clock, 11_020, later), 11_020);
-        assert_eq!(eased_position(&clock, 14_000, later), 14_000);
-        assert_eq!(eased_position(&clock, 5_000, later), 5_000);
+        assert_eq!(shown(11_020), 11_020);
+        assert_eq!(shown(14_000), 14_000);
+        assert_eq!(shown(5_000), 5_000);
+    }
+
+    /// At 60 frames a second each frame's correction is under a
+    /// millisecond. The shown clock still closes a gap with a device
+    /// 100 ms ahead within a few seconds, and never falls behind real time.
+    #[test]
+    fn the_shown_clock_closes_a_small_gap_at_sixty_frames_a_second() {
+        let start = Instant::now();
+        let mut clock = ShownClock {
+            uri: "spotify:track:a".into(),
+            position_ms: 10_000.0,
+            at: start,
+            seek_at: None,
+            intent_at: None,
+        };
+        let mut gap = f64::MAX;
+        for frame in 1..=240_u64 {
+            let now = start + Duration::from_micros(16_667 * frame);
+            let real = 10_000.0 + now.duration_since(start).as_secs_f64() * 1_000.0;
+            let device = (real + 100.0).round() as u32;
+            let shown = eased_position(&clock, device, now);
+            assert!(shown >= real - 1.0, "frame {frame}: {shown} < {real}");
+            gap = f64::from(device) - shown;
+            clock.position_ms = shown;
+            clock.at = now;
+        }
+        assert!(gap.abs() < 2.0, "after four seconds the gap is {gap} ms");
     }
 
     /// A song asked of another device stays at its start until the device
