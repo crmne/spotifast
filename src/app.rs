@@ -8627,7 +8627,9 @@ impl App {
 
     /// A confirmed add can precede the new header by several reads. Start
     /// looking for the mosaic even if every one of those headers is stale.
-    fn cover_after_write(&mut self, id: &str) {
+    /// A write that `added` songs counts on its own: a new playlist gets its
+    /// first songs while every count read so far still says none.
+    fn cover_after_write(&mut self, id: &str, added: bool) {
         let page = self.playlist_pages.get(id);
         let header = page.and_then(|page| page.playlist.get());
         let listed = self.library_entry(id);
@@ -8643,13 +8645,43 @@ impl App {
             return;
         }
         // A saved queue can contain songs whose details are still loading.
-        if sources.any(|p| p.track_total() > 0)
+        if added
+            || sources.any(|p| p.track_total() > 0)
             || page.is_some_and(|p| p.refresh_after_write || p.items.total.unwrap_or(0) > 0)
         {
             let page = self.playlist_pages.entry(id.to_owned()).or_default();
             page.cover_reads = 0;
             page.cover_read_at = None;
             self.schedule_cover_read(id);
+        }
+    }
+
+    /// Gives a playlist's library rows a cover where they have none: the
+    /// list shown, a refresh still coming in and a pending addition, so a
+    /// finishing refresh does not put the bare row back.
+    fn fill_blank_library_cover(&mut self, id: &str, images: &[crate::api::models::Image]) {
+        if let Some(incoming) = &mut self.library.playlists_incoming
+            && let Some(row) = incoming
+                .iter_mut()
+                .find(|p| p.id == id && p.images.is_empty())
+        {
+            row.images = images.to_vec();
+        }
+        for edit in &mut self.library.playlists_edits {
+            if let Some(row) = &mut edit.added
+                && row.id == id
+                && row.images.is_empty()
+            {
+                row.images = images.to_vec();
+            }
+        }
+        if let Some(playlists) = self.library.playlists.get_mut()
+            && let Some(listed) = playlists
+                .iter_mut()
+                .find(|listed| listed.id == id && listed.images.is_empty())
+        {
+            listed.images = images.to_vec();
+            self.store_library_cache();
         }
     }
 
@@ -8672,21 +8704,6 @@ impl App {
                 return;
             }
         };
-        if let Some(incoming) = &mut self.library.playlists_incoming
-            && let Some(row) = incoming
-                .iter_mut()
-                .find(|p| p.id == id && p.images.is_empty())
-        {
-            row.images = images.clone();
-        }
-        for edit in &mut self.library.playlists_edits {
-            if let Some(row) = &mut edit.added
-                && row.id == id
-                && row.images.is_empty()
-            {
-                row.images = images.clone();
-            }
-        }
         if let Some(page) = self.playlist_pages.get_mut(id) {
             page.cover_read_at = None;
             if let Some(playlist) = page.playlist.get_mut()
@@ -8695,14 +8712,7 @@ impl App {
                 playlist.images = images.clone();
             }
         }
-        if let Some(playlists) = self.library.playlists.get_mut()
-            && let Some(listed) = playlists
-                .iter_mut()
-                .find(|listed| listed.id == id && listed.images.is_empty())
-        {
-            listed.images = images.clone();
-            self.store_library_cache();
-        }
+        self.fill_blank_library_cover(id, &images);
         if let Some(image) = pick_image(&images, 64) {
             self.tint_for(Some(image));
         }
@@ -9508,15 +9518,10 @@ impl App {
                     }
                     // A new playlist's cover is Spotify's mosaic of its first
                     // songs, made once they are in. The library list, which
-                    // had none to show at its creation, takes it too.
-                    if !playlist.images.is_empty()
-                        && let Some(playlists) = self.library.playlists.get_mut()
-                        && let Some(listed) = playlists
-                            .iter_mut()
-                            .find(|listed| listed.id == id && listed.images.is_empty())
-                    {
-                        listed.images = playlist.images.clone();
-                        self.store_library_cache();
+                    // had none to show at its creation, takes it too, also in
+                    // a refresh still coming in.
+                    if !playlist.images.is_empty() {
+                        self.fill_blank_library_cover(&id, &playlist.images);
                     }
                     // The session's header never carries that mosaic, and
                     // Spotify makes it a moment after the songs are in, so a
@@ -9847,6 +9852,7 @@ impl App {
             ApiResponse::PlaylistItemsChanged {
                 id,
                 message,
+                added,
                 result,
             } => {
                 self.playlist_busy = false;
@@ -9875,7 +9881,7 @@ impl App {
                                 playlist.snapshot_id = snapshot.clone();
                             }
                         }
-                        self.cover_after_write(&id);
+                        self.cover_after_write(&id, added);
                         self.checkpoint_playlist_cache(&id);
                         // Reconcile metadata in the background. The mutation
                         // response and local rows are enough to keep the page;
@@ -20872,6 +20878,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "fresh".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("written".into())),
         });
         assert!(planned(&app), "no fresh header needed");
@@ -20904,6 +20911,106 @@ mod tests {
         let page = &app.playlist_pages["fresh"];
         assert_eq!(page.playlist.get().unwrap().images[0].url, mosaic);
         assert!(page.cover_read_at.is_none());
+    }
+
+    /// Save as playlist creates the playlist and then adds its songs. The
+    /// confirmed add is enough to look for the mosaic, even while every read
+    /// so far still describes the empty playlist.
+    #[test]
+    fn a_confirmed_add_to_a_new_playlist_looks_for_its_mosaic() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        app.library.playlists = Loadable::Loaded(Vec::new());
+        app.library.playlists_whole = true;
+        app.dialog = Some(Dialog::CreatePlaylist {
+            name: "Road trip".into(),
+            public: false,
+            add_uris: vec!["spotify:track:new".into()],
+        });
+        let empty = Playlist {
+            id: "road".into(),
+            uri: "spotify:playlist:road".into(),
+            name: "Road trip".into(),
+            owner: crate::api::models::Owner {
+                id: Some("alice".into()),
+                ..Default::default()
+            },
+            items_count: Some(crate::api::models::TrackCount { total: 0 }),
+            ..Playlist::default()
+        };
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(empty.clone())));
+        let generation = app
+            .playlist_pages
+            .entry("road".into())
+            .or_default()
+            .generation;
+        app.handle_api(ApiResponse::Playlist {
+            id: "road".into(),
+            generation,
+            result: Ok(empty),
+        });
+        assert!(app.playlist_pages["road"].cover_read_at.is_none());
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: "road".into(),
+            message: String::new(),
+            added: true,
+            result: Ok(Some("written".into())),
+        });
+        assert!(app.playlist_pages["road"].cover_read_at.is_some());
+        app.backend.shutdown();
+    }
+
+    /// A header that brings a new playlist's cover during a Library refresh
+    /// fills the row coming in too, so the finished refresh keeps the cover.
+    #[test]
+    fn a_cover_from_the_header_survives_a_library_refresh() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let blank = Playlist {
+            id: "fresh".into(),
+            uri: "spotify:playlist:fresh".into(),
+            name: "Fresh".into(),
+            ..Playlist::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
+        app.library.playlists_incoming = Some(vec![blank]);
+        app.playlist_pages.insert(
+            "fresh".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        let mosaic = "https://mosaic.scdn.co/640/fresh";
+        app.handle_api(ApiResponse::Playlist {
+            id: "fresh".into(),
+            generation: 1,
+            result: Ok(Playlist {
+                id: "fresh".into(),
+                name: "Fresh".into(),
+                images: vec![Image {
+                    url: mosaic.into(),
+                    width: Some(640),
+                    height: Some(640),
+                }],
+                ..Playlist::default()
+            }),
+        });
+        app.handle_api(ApiResponse::MyPlaylists {
+            offset: 0,
+            generation: app.library.playlists_generation,
+            result: Ok(ApiPage {
+                items: Vec::new(),
+                ..Default::default()
+            }),
+        });
+        assert_eq!(app.library.playlists_incoming, None);
+        assert_eq!(app.library_entry("fresh").unwrap().images[0].url, mosaic);
+        app.backend.shutdown();
     }
 
     #[test]
@@ -30699,6 +30806,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("first-write".into())),
         });
         let generation = app.playlist_pages["edited"].generation;
@@ -30726,6 +30834,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("second-write".into())),
         });
         app.handle_api(metadata("first-write"));
@@ -32283,6 +32392,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "changed".into(),
             message: "Added to Playlist".into(),
+            added: false,
             result: Ok(Some("new".into())),
         });
 
@@ -32411,6 +32521,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "best".into(),
             message: "Added to The best music ever".into(),
+            added: false,
             result: Ok(Some("new".into())),
         });
 
@@ -32486,6 +32597,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "best".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("new".into())),
         });
         assert_eq!(
@@ -32621,6 +32733,7 @@ mod tests {
             app.handle_api(ApiResponse::PlaylistItemsChanged {
                 id: "target".into(),
                 message: String::new(),
+                added: false,
                 result: Ok(Some("new-snapshot".into())),
             });
             assert_eq!(
@@ -32791,6 +32904,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "target".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("after-paste".into())),
         });
 
@@ -32962,6 +33076,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Err(crate::api::ApiError::Network("offline".into())),
         });
         let generation = app.playlist_pages["edited"].generation;
@@ -33036,6 +33151,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("first-write".into())),
         });
         app.handle_api(metadata("first-write", 2));
@@ -33044,6 +33160,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "edited".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("second-write".into())),
         });
         app.handle_api(metadata("first-write", 2));
@@ -33314,6 +33431,7 @@ mod tests {
         app.handle_api(ApiResponse::PlaylistItemsChanged {
             id: "best".into(),
             message: String::new(),
+            added: false,
             result: Ok(Some("after".into())),
         });
 
@@ -33753,6 +33871,7 @@ mod tests {
             app.handle_api(ApiResponse::PlaylistItemsChanged {
                 id: "mix".into(),
                 message: String::new(),
+                added: false,
                 result: Ok(Some(snapshot.into())),
             });
             assert_eq!(app.playlist_pages["mix"].cache_saved_through, saved);
