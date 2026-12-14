@@ -385,12 +385,12 @@ async fn watch_local_history(
     states.mark_changed();
     while states.changed().await.is_ok() {
         let state = states.borrow_and_update();
-        let history = state.as_ref().map_or_else(LocalHistory::default, |state| {
-            LocalHistory {
+        let history = state
+            .as_ref()
+            .map_or_else(LocalHistory::default, |state| LocalHistory {
                 track: state.track.uri.clone(),
                 previous: previous_tracks(state),
-            }
-        });
+            });
         if shown.as_ref() != Some(&history) {
             shown = Some(history.clone());
             notify(EngineEvent::LocalHistory(history));
