@@ -734,8 +734,9 @@ When playback moves away from the selected device to another device
 that is playing, the controls follow it. A Connect push or a playback
 poll can report the move, even when the new device first reports paused,
 as it often does while another app starts the move. During a play or transfer started in Spotifast,
-the controls wait for a fresh poll to confirm the switch once the request
-settles. A transfer has a six-second hold.
+the controls wait for a poll sent after the request settles to confirm the
+switch: the answer to an earlier poll may still describe playback from
+before the choice. A transfer has a six-second hold.
 
 Spotify also pushes the Connect cluster to the session over its existing
 Dealer connection whenever playback changes anywhere. Spotifast reads the
