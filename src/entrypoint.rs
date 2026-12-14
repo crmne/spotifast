@@ -2,6 +2,7 @@ use spotifast::{app, backend, paths, settings, single_instance, util};
 
 use clap::{CommandFactory, FromArgMatches, Parser};
 use fastframe_shell::window::Geometry;
+use spotifast::soloist::{cache_size_argument, parse_soloist_cache_size};
 
 /// A fast, native Spotify client.
 #[derive(Debug, Parser)]
@@ -20,6 +21,10 @@ struct Cli {
     /// Spotify Connect device name for this session.
     #[arg(long)]
     device_name: Option<String>,
+
+    /// Override the saved Soloist cache limit for this launch (MB, 0 for unlimited, otherwise at least 100).
+    #[arg(long, value_name = "MB", value_parser = parse_soloist_cache_size)]
+    soloist_cache_size: Option<i32>,
 
     /// Log more from librespot and the Web API client.
     #[arg(short, long)]
@@ -494,8 +499,12 @@ pub(crate) fn run() -> eframe::Result<()> {
             spotifast::updates::VERSION,
             settings.newest_run.as_deref(),
         );
-        let relaunch =
-            relaunch_arguments(cli.link.as_deref(), cli.device_name.as_deref(), cli.verbose);
+        let relaunch = relaunch_arguments(
+            cli.link.as_deref(),
+            cli.device_name.as_deref(),
+            cli.verbose,
+            cli.soloist_cache_size,
+        );
         if spotifast::updates::install_kept(
             settings.update_automatically,
             Some(&newest_run),
@@ -550,8 +559,8 @@ pub(crate) fn run() -> eframe::Result<()> {
     if !app::shows_in_dock(settings.mac_show_in_dock, options.tray) {
         fastframe_dock::set_dock_icon_visible(false);
     }
-    #[allow(unused_mut)]
     let mut app = app::App::new(&waker, dirs, settings, options);
+    app.soloist_cache_size_override = cli.soloist_cache_size;
     if guarded {
         app.remember_newest_run();
         app.enable_desktop_themes();
@@ -795,8 +804,14 @@ impl MiniWindow {
 
 /// What the new version starts with after an update installed at start:
 /// the link this launch opens and the options that change the session.
-fn relaunch_arguments(link: Option<&str>, device_name: Option<&str>, verbose: bool) -> Vec<String> {
+fn relaunch_arguments(
+    link: Option<&str>,
+    device_name: Option<&str>,
+    verbose: bool,
+    soloist_cache_size: Option<i32>,
+) -> Vec<String> {
     let mut arguments = Vec::new();
+    arguments.extend(soloist_cache_size.map(cache_size_argument));
     if let Some(name) = device_name {
         arguments.extend(["--device-name".to_owned(), name.to_owned()]);
     }
@@ -1610,7 +1625,7 @@ mod tests {
     #[test]
     fn an_update_installed_at_start_relaunches_with_the_launchs_link() {
         let link = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC";
-        let arguments = relaunch_arguments(Some(link), Some("Desk"), true);
+        let arguments = relaunch_arguments(Some(link), Some("Desk"), true, Some(512));
         // fastframe_update::intercept reads no flag past `--`, and the
         // helper puts its receipt flag after these.
         assert!(!arguments.iter().any(|argument| argument == "--"));
@@ -1620,7 +1635,29 @@ mod tests {
         assert_eq!(cli.link.as_deref(), Some(link));
         assert_eq!(cli.device_name.as_deref(), Some("Desk"));
         assert!(cli.verbose);
-        assert!(relaunch_arguments(None, None, false).is_empty());
+        assert_eq!(cli.soloist_cache_size, Some(512));
+        assert!(relaunch_arguments(None, None, false, None).is_empty());
+    }
+
+    #[test]
+    fn soloist_cache_size_matches_the_managed_players_range() {
+        assert_eq!(
+            Cli::try_parse_from(["spotifast"])
+                .unwrap()
+                .soloist_cache_size,
+            None
+        );
+        for mb in [0, 100, 512, 2048, i32::MAX] {
+            let cli = Cli::try_parse_from(["spotifast", "--soloist-cache-size", &mb.to_string()])
+                .unwrap();
+            assert_eq!(cli.soloist_cache_size, Some(mb));
+        }
+        for value in ["-1", "1", "99", "100.5", "large", "2147483648"] {
+            assert!(
+                Cli::try_parse_from(["spotifast", "--soloist-cache-size", value]).is_err(),
+                "{value}"
+            );
+        }
     }
 
     /// The login entry's `--start-hidden` starts in the tray, unless the

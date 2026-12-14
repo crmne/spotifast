@@ -414,6 +414,7 @@ pub enum ApiRequest {
         repeat: String,
     },
     Transfer {
+        seq: u64,
         device_id: String,
         play: bool,
     },
@@ -684,6 +685,7 @@ pub enum ApiResponse {
         result: ApiResult<()>,
     },
     Transferred {
+        seq: u64,
         device_id: String,
         result: ApiResult<()>,
     },
@@ -751,9 +753,12 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// Stop the current process ahead of its replacement without reporting Soloist as off.
+    StopSoloistForRestart,
     Soloist {
         enabled: bool,
         key: Option<String>,
+        cache_size_mb: i32,
         prefs: crate::soloist::quality::Prefs,
     },
     SoloistDevice(Option<crate::api::models::Device>),
@@ -1039,6 +1044,10 @@ pub struct LyricsRequest {
 
 pub enum Event {
     Soloist(crate::soloist::Update),
+    SoloistLaunched {
+        cache_size_mb: i32,
+        prefs: crate::soloist::quality::Prefs,
+    },
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
     LocalFilesFolderChosen(Option<std::path::PathBuf>),
@@ -1408,6 +1417,16 @@ impl Backend {
     #[cfg_attr(not(any(test, feature = "demo")), allow(dead_code))]
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
+    }
+
+    /// Observe the app's commands in a test without running the playback worker.
+    #[cfg(test)]
+    pub(crate) fn capture_commands(&mut self) -> mpsc::UnboundedReceiver<Command> {
+        self.shutdown();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        self.commands = commands;
+        self.offline = false;
+        receiver
     }
 
     pub fn send(&self, command: Command) {
@@ -2305,6 +2324,7 @@ impl Worker {
                 Command::Soloist {
                     enabled,
                     key,
+                    cache_size_mb,
                     prefs,
                 } => {
                     if enabled
@@ -2353,10 +2373,16 @@ impl Worker {
                                 notify,
                                 audio_config: self.engine_config.clone(),
                                 output_volume: self.soloist_output_volume.clone(),
+                                cache_size_mb,
                                 prefs,
                             }));
+                        self.emit(Event::SoloistLaunched {
+                            cache_size_mb,
+                            prefs,
+                        });
                     }
                 }
+                Command::StopSoloistForRestart => self.stop_soloist().await,
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
                         soloist.client.bind(device);
@@ -6260,7 +6286,12 @@ async fn handle(
             action: RemoteAction::Play,
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
-        ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
+        ApiRequest::Transfer {
+            seq,
+            device_id,
+            play,
+        } => ApiResponse::Transferred {
+            seq,
             result: routed!(transfer(&device_id, play)),
             device_id,
         },
@@ -6399,9 +6430,10 @@ async fn over_connect(
                 result,
             }
         }
-        ApiRequest::Transfer { device_id, .. } => {
+        ApiRequest::Transfer { seq, device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
             ApiResponse::Transferred {
+                seq: *seq,
                 result: connect.transfer(session, device_id).await,
                 device_id: device_id.clone(),
             }
@@ -8990,6 +9022,34 @@ mod authorization_tests {
         worker.connect_engine(Credentials::with_password("alice", "grant"));
         assert!(!worker.engine_busy);
         assert!(worker.pending_playback_grant.is_some());
+    }
+
+    #[test]
+    fn a_duplicate_soloist_start_reports_only_the_limit_the_worker_accepted() {
+        let (runtime, mut worker, events) = worker("soloist-cache-duplicate");
+        let _entered = runtime.enter();
+        verify(&mut worker, ApiSource::Shared, "listener");
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let start = |mb| Command::Soloist {
+            enabled: true,
+            key: None,
+            cache_size_mb: mb,
+            prefs: crate::soloist::quality::Prefs::default(),
+        };
+        commands.send(start(512)).unwrap();
+        commands.send(start(4096)).unwrap();
+        commands.send(Command::StopSoloistForRestart).unwrap();
+        commands.send(start(4096)).unwrap();
+        commands.send(Command::Shutdown).unwrap();
+        runtime.block_on(worker.run(receiver));
+        let limits: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::SoloistLaunched { cache_size_mb, .. } => Some(cache_size_mb),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(limits, [512, 4096]);
     }
 
     pub(super) fn worker(

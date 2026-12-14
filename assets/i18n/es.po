@@ -884,6 +884,10 @@ msgstr "Álbum"
 msgid "Podcast"
 msgstr "Pódcast"
 
+#: src/app.rs:4929
+msgid "Spotifast couldn't save your settings to disk."
+msgstr "Spotifast no pudo guardar tus ajustes en el disco."
+
 #. Translators: {count} is the number of visualizer presets added.
 #: src/app.rs:5111
 #, rust-format
@@ -2426,6 +2430,32 @@ msgstr "Descargando Soloist"
 #: src/ui/soloist.rs:494 src/ui/soloist.rs:789
 msgid "Directly from Spotify, to this computer."
 msgstr "Directamente de Spotify a esta computadora."
+
+#: src/ui/soloist.rs:873
+msgid "Changing the cache size restarts Soloist."
+msgstr "Al cambiar el tamaño de la caché, se reinicia Soloist."
+
+#: src/ui/soloist.rs:1022
+msgid "Unlimited"
+msgstr "Sin límite"
+
+#: src/ui/soloist.rs:1034
+msgid "Custom…"
+msgstr "Personalizado…"
+
+#. Translators: {size} is the applied Soloist cache size in megabytes.
+#: src/ui/soloist.rs:1030
+#, rust-format
+msgid "Custom ({size} MB)…"
+msgstr "Personalizado ({size} MB)…"
+
+#: src/ui/soloist.rs:1144
+msgid "Audio cache size (MB)"
+msgstr "Tamaño de la caché de audio (MB)"
+
+#: src/ui/soloist.rs:1130
+msgid "Enter 100 to 2147483647 MB, or 0 for unlimited space."
+msgstr "Introduce entre 100 y 2147483647 MB, o 0 para no limitar el espacio."
 
 #. Translators: {received} and {total} are numbers of megabytes.
 #. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
