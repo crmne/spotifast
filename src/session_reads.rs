@@ -998,7 +998,11 @@ pub async fn station(session: &Session, station: &str) -> anyhow::Result<Vec<Tra
             Failure::Definitive(error) => anyhow::anyhow!("{error}"),
             Failure::Retry(error) => error,
         })?;
-    Ok(resolved_station(&uris, &found))
+    Ok(resolved_station(
+        &uris,
+        &found,
+        station_songs(&context).len(),
+    ))
 }
 
 /// The station's songs, with its song seed first, or an error when Spotify
@@ -1035,15 +1039,24 @@ fn track_seed(station: &str) -> Option<SpotifyUri> {
     }
 }
 
-/// The station's usable songs in resolved order. A song Spotify has no
-/// details for, such as a seed which is gone or withheld, is left out.
-fn resolved_station(uris: &[SpotifyUri], found: &HashMap<String, PlayableItem>) -> Vec<Track> {
+/// The station's usable songs in resolved order, no more than `length`, the
+/// number of songs Spotify's station holds. Spotify's own song radio counts
+/// its seed among them, while the songs the station returns leave it out, so
+/// a seed put in front takes the last song's place; a station of one other
+/// song keeps it after the seed. A song Spotify has no details for, such as
+/// a seed which is gone or withheld, is left out.
+fn resolved_station(
+    uris: &[SpotifyUri],
+    found: &HashMap<String, PlayableItem>,
+    length: usize,
+) -> Vec<Track> {
     uris.iter()
         .map(SpotifyUri::to_uri)
         .filter_map(|uri| match found.get(&uri) {
             Some(PlayableItem::Track(track)) => Some(track.clone()),
             _ => None,
         })
+        .take(length.max(2))
         .collect()
 }
 
@@ -3362,7 +3375,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            resolved_station(&uris, &found)
+            resolved_station(&uris, &found, 3)
                 .iter()
                 .map(|track| track.uri.as_str())
                 .collect::<Vec<_>>(),
@@ -3379,12 +3392,65 @@ mod tests {
             }),
         );
         assert_eq!(
-            resolved_station(&uris, &found)
+            resolved_station(&uris, &found, 3)
                 .iter()
                 .map(|track| track.uri.as_str())
                 .collect::<Vec<_>>(),
             [STATION_SEED, STATION_OTHER, STATION_THIRD]
         );
+    }
+
+    fn numbered_song(n: usize) -> String {
+        format!("spotify:track:{n:022}")
+    }
+
+    fn station_track(uri: &str) -> PlayableItem {
+        PlayableItem::Track(Track {
+            uri: uri.into(),
+            ..Default::default()
+        })
+    }
+
+    /// Spotify's own song radio is as long as the station, its seed
+    /// counted, while the songs the station returns leave the seed out. The
+    /// seed put in front takes the last song's place, so 50 stay 50.
+    #[test]
+    fn a_song_radio_keeps_the_length_of_spotifys_station() {
+        let station = format!("spotify:station:track:{STATION_SEED_ID}");
+        let others: Vec<String> = (0..50).map(numbered_song).collect();
+        let raw: Vec<&str> = others.iter().map(String::as_str).collect();
+        let uris = station_uris(&station, &station_context(&raw)).unwrap();
+        let mut found: HashMap<String, PlayableItem> = others
+            .iter()
+            .map(|uri| (uri.clone(), station_track(uri)))
+            .collect();
+        found.insert(STATION_SEED.into(), station_track(STATION_SEED));
+        let resolved = |found: &HashMap<String, PlayableItem>| -> Vec<String> {
+            resolved_station(&uris, found, raw.len())
+                .into_iter()
+                .map(|track| track.uri)
+                .collect()
+        };
+        let songs = resolved(&found);
+        assert_eq!(songs.len(), 50);
+        assert_eq!(songs[0], STATION_SEED);
+        assert_eq!(songs[1..], others[..49], "the last song makes way");
+
+        // A seed Spotify cannot play leaves all of the station's songs.
+        found.remove(STATION_SEED);
+        assert_eq!(resolved(&found), others);
+
+        // A station of one other song keeps it after the seed.
+        let uris = station_uris(&station, &station_context(&[STATION_OTHER])).unwrap();
+        let found = HashMap::from([
+            (STATION_SEED.to_string(), station_track(STATION_SEED)),
+            (STATION_OTHER.to_string(), station_track(STATION_OTHER)),
+        ]);
+        let songs: Vec<String> = resolved_station(&uris, &found, 1)
+            .into_iter()
+            .map(|track| track.uri)
+            .collect();
+        assert_eq!(songs, [STATION_SEED, STATION_OTHER]);
     }
 
     /// The seed joins the station's one metadata batch, but an answer Spotify
