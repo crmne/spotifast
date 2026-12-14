@@ -1680,6 +1680,43 @@ mod pipewire {
         callback
     }
 
+    /// The format both streams offer, serialized for `connect`.
+    fn stream_format() -> anyhow::Result<Vec<u8>> {
+        let mut format = spa::param::audio::AudioInfoRaw::new();
+        format.set_format(spa::param::audio::AudioFormat::F32LE);
+        format.set_channels(2);
+        // Without positions PipeWire names the channels aux0 and aux1, and
+        // Wine stalls on the input it sees as a sink (#1542).
+        let mut position = [0; spa::sys::SPA_AUDIO_MAX_CHANNELS as usize];
+        position[0] = spa::sys::SPA_AUDIO_CHANNEL_FL;
+        position[1] = spa::sys::SPA_AUDIO_CHANNEL_FR;
+        format.set_position(position);
+        let mut format_properties: Vec<spa::pod::Property> = format.into();
+        // Keep all EQ bands below Nyquist. PipeWire can still convert this
+        // stream for a low-rate device such as a hands-free Bluetooth output.
+        format_properties.push(spa::pod::Property::new(
+            spa::param::format::FormatProperties::AudioRate.as_raw(),
+            spa::pod::Value::Choice(spa::pod::ChoiceValue::Int(spa::utils::Choice(
+                spa::utils::ChoiceFlags::empty(),
+                spa::utils::ChoiceEnum::Range {
+                    default: 48_000,
+                    min: 44_100,
+                    max: 384_000,
+                },
+            ))),
+        ));
+        let value = spa::pod::Value::Object(spa::pod::Object {
+            type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+            id: spa::param::ParamType::EnumFormat.as_raw(),
+            properties: format_properties,
+        });
+        let (bytes, _) = spa::pod::serialize::PodSerializer::serialize(
+            std::io::Cursor::new(Vec::new()),
+            &value,
+        )?;
+        Ok(bytes.into_inner())
+    }
+
     pub(super) fn run(
         name: &str,
         config: crate::player::EngineConfig,
@@ -1968,34 +2005,7 @@ mod pipewire {
                 *chunk.size_mut() = size as u32;
             }))
             .register()?;
-        let mut format = spa::param::audio::AudioInfoRaw::new();
-        format.set_format(spa::param::audio::AudioFormat::F32LE);
-        format.set_channels(2);
-        let mut format_properties: Vec<spa::pod::Property> = format.into();
-        // Keep all EQ bands below Nyquist. PipeWire can still convert this
-        // stream for a low-rate device such as a hands-free Bluetooth output.
-        format_properties.push(spa::pod::Property::new(
-            spa::param::format::FormatProperties::AudioRate.as_raw(),
-            spa::pod::Value::Choice(spa::pod::ChoiceValue::Int(spa::utils::Choice(
-                spa::utils::ChoiceFlags::empty(),
-                spa::utils::ChoiceEnum::Range {
-                    default: 48_000,
-                    min: 44_100,
-                    max: 384_000,
-                },
-            ))),
-        ));
-        let value = spa::pod::Value::Object(spa::pod::Object {
-            type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-            id: spa::param::ParamType::EnumFormat.as_raw(),
-            properties: format_properties,
-        });
-        let bytes = spa::pod::serialize::PodSerializer::serialize(
-            std::io::Cursor::new(Vec::new()),
-            &value,
-        )?
-        .0
-        .into_inner();
+        let bytes = stream_format()?;
         let mut params = [spa::pod::Pod::from_bytes(&bytes)
             .ok_or_else(|| anyhow::anyhow!("Invalid audio format"))?];
         // RT_PROCESS runs both `process` callbacks on PipeWire's realtime data
@@ -2163,6 +2173,24 @@ mod pipewire {
             assert!(!connection_lost(0, -2));
             assert!(!connection_lost(28, -32));
             assert!(!connection_lost(28, -2));
+        }
+
+        /// `audio.position` on the streams doesn't reach the format they
+        /// offer, so the positions must be in it (#1542).
+        #[test]
+        fn the_streams_offer_front_left_and_right() {
+            let bytes = stream_format().unwrap();
+            let mut info = spa::param::audio::AudioInfoRaw::new();
+            info.parse(spa::pod::Pod::from_bytes(&bytes).unwrap())
+                .unwrap();
+            assert_eq!(info.channels(), 2);
+            assert_eq!(
+                info.position()[..2],
+                [
+                    spa::sys::SPA_AUDIO_CHANNEL_FL,
+                    spa::sys::SPA_AUDIO_CHANNEL_FR
+                ]
+            );
         }
 
         #[test]
