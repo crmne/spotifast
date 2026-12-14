@@ -1192,6 +1192,9 @@ struct DrawnRow {
     track_index: usize,
     number: usize,
     shift: f32,
+    /// How far left a swipe moved its cells, within `rect`.
+    slide: f32,
+    rect: Rect,
     look: widgets::RowLook,
     response: egui::Response,
     /// Its play control, the number cell, once drawn.
@@ -1312,6 +1315,8 @@ impl SongRows<'_, '_> {
             track_index,
             number,
             shift,
+            slide: 0.0,
+            rect,
             look: widgets::RowLook {
                 unavailable: false,
                 is_current: false,
@@ -1329,6 +1334,8 @@ impl SongRows<'_, '_> {
         ui.set_clip_rect(clip);
         let shifted = rect.translate(vec2(0.0, shift));
         drawn.look = widgets::row_look(ui, self.app, &track_row, shifted, &drawn.response);
+        drawn.slide = widgets::row_swipe(ui, self.app, &track_row, shifted);
+        drawn.rect = shifted;
         // The table's style paints the picked and hovered rows
         // (SongTableStyle); a row reached with the keyboard keeps the hover
         // wash the song lists give it, which the table does not know of.
@@ -1545,9 +1552,15 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             cell.rect.shrink2(vec2(view.padding.x, 0.0)).x_range(),
             cell.rect.y_range(),
         )
-        .translate(vec2(0.0, drawn.shift));
+        .translate(vec2(-drawn.slide, drawn.shift));
         let trimmed = full.with_max_x((full.right() - 12.0).max(full.left()));
         let app = &mut *self.app;
+        // A swiped row's cells stay within what the swipe leaves of it.
+        let cell_clip = ui.clip_rect();
+        if drawn.slide > 0.0 {
+            let left = drawn.rect.with_max_x(drawn.rect.right() - drawn.slide);
+            ui.set_clip_rect(cell_clip.intersect(left));
+        }
         match cell.key {
             column::NUMBER => {
                 let control = full.with_min_x(full.left() + 8.0);
@@ -1582,6 +1595,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             }
             _ => {}
         }
+        ui.set_clip_rect(cell_clip);
     }
 }
 
@@ -6192,6 +6206,138 @@ mod tests {
             None,
             "a drag is not a click"
         );
+    }
+
+    /// A short swipe reveals the queue buttons. A long swipe adds the
+    /// song on release, even when Play next is available.
+    #[test]
+    fn swiping_a_song_row_left_uncovers_its_queue_button() {
+        let mut table = KeyboardTable::new();
+        let tree = table.frame(vec![]);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label().is_some_and(|label| label.starts_with("Play ")))
+            .and_then(|(_, node)| node.bounds())
+            .expect("a song row");
+        let over = pos2(
+            (bounds.x0 + bounds.x1) as f32 / 2.0,
+            (bounds.y0 + bounds.y1) as f32 / 2.0,
+        );
+        let uri = table.items[0].0.uri().to_string();
+        let wheel = |delta: Vec2, phase, source| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            modifiers: egui::Modifiers::NONE,
+            phase,
+            source,
+        };
+        let trackpad = egui::MouseWheelSource::Trackpad;
+        let moved = egui::TouchPhase::Move;
+        let lifted = egui::TouchPhase::End;
+        let button = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .and_then(|(_, node)| node.bounds())
+        };
+        let settle = |table: &mut KeyboardTable| {
+            let mut tree = table.frame(vec![]);
+            for _ in 0..30 {
+                tree = table.frame(vec![]);
+            }
+            tree
+        };
+        table.frame(vec![egui::Event::PointerMoved(over)]);
+
+        // Too short a swipe shuts again.
+        table.frame(vec![wheel(vec2(-20.0, 0.0), moved, trackpad)]);
+        table.frame(vec![wheel(Vec2::ZERO, lifted, trackpad)]);
+        assert!(button(&settle(&mut table), "Add to queue").is_none());
+
+        // A scroll down the list is no swipe, and neither is the glide
+        // after the fingers lift.
+        table.frame(vec![wheel(vec2(-30.0, -80.0), moved, trackpad)]);
+        table.frame(vec![wheel(Vec2::ZERO, lifted, trackpad)]);
+        settle(&mut table);
+        table.frame(vec![wheel(
+            vec2(-300.0, 0.0),
+            moved,
+            egui::MouseWheelSource::Momentum,
+        )]);
+        assert!(button(&settle(&mut table), "Add to queue").is_none());
+
+        for local in [false, true] {
+            if local {
+                table.app.local_ready = true;
+                table.app.local.track = Some(crate::player::LocalTrack {
+                    uri: uri.clone(),
+                    ..Default::default()
+                });
+                table.app.local.playback = crate::player::Playback::Paused;
+            }
+            // Only this computer's player can put a song first.
+            table.frame(vec![egui::Event::PointerMoved(over)]);
+            table.frame(vec![wheel(vec2(-30.0, 2.0), moved, trackpad)]);
+            table.frame(vec![wheel(vec2(-30.0, 0.0), moved, trackpad)]);
+            table.frame(vec![wheel(Vec2::ZERO, lifted, trackpad)]);
+            let tree = settle(&mut table);
+            let add = button(&tree, "Add to queue").expect("the row rests open");
+            let next = button(&tree, "Play next");
+            assert_eq!(next.is_some(), local);
+            assert!(table.app.actions.is_empty());
+
+            let bounds = next.unwrap_or(add);
+            let at = pos2(
+                (bounds.x0 + bounds.x1) as f32 / 2.0,
+                (bounds.y0 + bounds.y1) as f32 / 2.0,
+            );
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            table.frame(vec![egui::Event::PointerMoved(at), press(true)]);
+            table.frame(vec![press(false)]);
+            match table.app.actions.as_slice() {
+                [Action::PlayNext { items }] if local => {
+                    assert_eq!(items.len(), 1);
+                    assert_eq!(items[0].uri(), uri);
+                }
+                [Action::AddToQueue { uri: queued, .. }] if !local => assert_eq!(*queued, uri),
+                actions => panic!("unexpected actions {actions:?}"),
+            }
+            assert!(button(&settle(&mut table), "Add to queue").is_none());
+
+            // A long swipe always adds the song to the end.
+            table.app.actions.clear();
+            table.frame(vec![egui::Event::PointerMoved(over)]);
+            let width = widgets::SWIPE_BUTTON * if local { 2.0 } else { 1.0 };
+            table.frame(vec![wheel(vec2(-width, 0.0), moved, trackpad)]);
+            table.frame(vec![wheel(
+                vec2(-widgets::SWIPE_COMMIT, 0.0),
+                moved,
+                trackpad,
+            )]);
+            assert!(
+                table.app.actions.is_empty(),
+                "nothing before the fingers lift"
+            );
+            table.frame(vec![wheel(Vec2::ZERO, lifted, trackpad)]);
+            assert!(matches!(table.app.actions.as_slice(),
+                [Action::AddToQueue { uri: queued, .. }] if *queued == uri));
+            assert!(button(&settle(&mut table), "Add to queue").is_none());
+            table.app.actions.clear();
+        }
+
+        // An open row shuts when the list scrolls.
+        table.frame(vec![egui::Event::PointerMoved(over)]);
+        table.frame(vec![wheel(vec2(-60.0, 0.0), moved, trackpad)]);
+        table.frame(vec![wheel(Vec2::ZERO, lifted, trackpad)]);
+        assert!(button(&settle(&mut table), "Add to queue").is_some());
+        table.frame(vec![wheel(vec2(0.0, -40.0), moved, trackpad)]);
+        assert!(button(&settle(&mut table), "Add to queue").is_none());
     }
 
     /// The table has no scrolling of its own: a wheel over its rows

@@ -1760,6 +1760,13 @@ fn track_row_contents(
     start_row_drag(ui, app, &row, &response);
     let look = row_look(ui, app, &row, rect, &response);
     paint_row_fill(ui, &palette, rect, row.picked, look.hovered, true);
+    // A swiped row draws its cells moved aside, within its own bounds.
+    let slide = row_swipe(ui, app, &row, rect);
+    let row_clip = ui.clip_rect();
+    if slide > 0.0 {
+        ui.set_clip_rect(row_clip.intersect(rect.with_max_x(rect.right() - slide)));
+    }
+    let rect = rect.translate(vec2(-slide, 0.0));
     // The row highlight also shows keyboard focus. Do not add an outline
     // when a mouse click gives the row focus for arrow-key navigation.
     // Without a spinner its id stays taken all the same (`slots`), as do
@@ -1858,6 +1865,7 @@ fn track_row_contents(
         None
     }
     .map(|width| Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(width, row_height)));
+    ui.set_clip_rect(row_clip);
     let pick = row_clicks(ui, app, &row, &look, &response, control);
     crate::autoscroll::row(ui, &response);
     (response, pick)
@@ -1900,6 +1908,273 @@ pub(crate) fn row_look(
         playing: is_current && app.believed_playing(),
         hovered: ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus()),
     }
+}
+
+/// How wide each button is that a swiped song row uncovers.
+pub(crate) const SWIPE_BUTTON: f32 = 56.0;
+/// How far past its buttons a row swipes before letting go adds the song
+/// to the queue, as the Add to queue button does.
+pub(crate) const SWIPE_COMMIT: f32 = 70.0;
+/// How long a wheel that reports no phases rests before its swipe ends.
+const SWIPE_REST: f64 = 0.2;
+
+/// Return the row displacement and the width of Add to queue.
+fn swipe_widths(offset: f32, width: f32) -> (f32, f32) {
+    if offset <= width {
+        return (offset, SWIPE_BUTTON);
+    }
+    // Resist the pull and shrink Play next as Add to queue expands.
+    let extra = offset - width;
+    let pulled = width + extra * 0.5;
+    let remaining = (width - SWIPE_BUTTON) * (1.0 - extra / SWIPE_COMMIT).max(0.0);
+    (pulled, pulled - remaining)
+}
+
+/// The one swiped row: under the fingers, or let go and resting open.
+#[derive(Clone, Copy)]
+struct RowSwipe {
+    row: egui::Id,
+    /// How far the fingers pulled the row, or where it rests.
+    offset: f32,
+    /// Whether the fingers are on it.
+    tracking: bool,
+    /// Whether it stays open once the fingers lift.
+    open: bool,
+    /// When the swipe last moved, and the frame its row last drew.
+    moved: f64,
+    frame: u64,
+    /// Whether the wheel says when the fingers lift.
+    phased: bool,
+}
+
+/// Slides a song row left to uncover its queue buttons. A long swipe
+/// queues the song on release. Returns how far to shift the row's cells.
+pub(crate) fn row_swipe(ui: &Ui, app: &mut App, row: &TrackRow<'_>, rect: Rect) -> f32 {
+    let uri = row.item.uri();
+    if matches!(row.context, RowContext::Queue) || !ui.is_enabled() || !app.can_queue(uri) {
+        return 0.0;
+    }
+    let id = egui::Id::unique("row-swipe");
+    let row_id = id.with((row.index, uri));
+    let frame = ui.ctx().cumulative_frame_nr();
+    let held: Option<RowSwipe> = ui.data(|data| data.get_temp(id));
+    let mine = held.filter(|swipe| swipe.row == row_id);
+    // A swipe under the fingers stays with its row; a row resting open
+    // gives way to the next swipe, and one that no longer draws is over.
+    let other =
+        held.is_some_and(|swipe| swipe.row != row_id && swipe.tracking && swipe.frame + 1 >= frame);
+    if mine.is_none() && (other || !ui.rect_contains_pointer(rect)) {
+        return 0.0;
+    }
+    let play_next = app.queue_locally_reorderable();
+    let width = SWIPE_BUTTON * if play_next { 2.0 } else { 1.0 };
+    let tray = rect.with_min_x(rect.right() - width);
+    let (delta, ended, phased, now, dt, scrolling, pressed_away) = ui.input(|input| {
+        let (delta, ended, phased) = swipe_motion(input);
+        (
+            delta,
+            ended,
+            phased,
+            input.time,
+            input.stable_dt.min(0.05),
+            input.smooth_scroll_delta.y.abs() >= 1.0,
+            input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_none_or(|pos| !tray.contains(pos)),
+        )
+    });
+    let sideways = delta.x != 0.0 && delta.x.abs() > 2.0 * delta.y.abs() && !scrolling;
+    let mut swipe = match mine {
+        Some(swipe) => swipe,
+        // Only a swipe that sets out to the left, on a list at rest.
+        None if sideways && delta.x < 0.0 => RowSwipe {
+            row: row_id,
+            offset: 0.0,
+            tracking: false,
+            open: false,
+            moved: now,
+            frame,
+            phased,
+        },
+        None => return 0.0,
+    };
+    swipe.frame = frame;
+    if !swipe.tracking && sideways {
+        swipe.tracking = true;
+        swipe.phased = phased;
+        swipe.moved = now;
+    }
+    if swipe.tracking {
+        swipe.offset = (swipe.offset - delta.x).max(0.0);
+        if delta.x != 0.0 {
+            swipe.moved = now;
+        }
+        // The list stays put under a swipe.
+        ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+        if ended || (!swipe.phased && now - swipe.moved >= SWIPE_REST) {
+            swipe.tracking = false;
+            if swipe.offset >= width + SWIPE_COMMIT {
+                app.actions.push(queue_song(row));
+                swipe.open = false;
+            } else {
+                swipe.open = swipe.offset >= width / 2.0;
+            }
+        } else if !swipe.phased {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(SWIPE_REST));
+        }
+    } else if scrolling || delta.y != 0.0 || pressed_away {
+        swipe.open = false;
+    }
+
+    let pulled = swipe_buttons(ui, app, row, rect, &mut swipe, width);
+    if !swipe.tracking {
+        // Settle open across the buttons, or shut.
+        let target = if swipe.open { width } else { 0.0 };
+        let seconds = crate::motion::seconds(ui.ctx(), 0.05);
+        swipe.offset = if seconds > 0.0 && (swipe.offset - target).abs() > 0.5 {
+            ui.ctx().request_repaint();
+            target + (swipe.offset - target) * (-dt / seconds).exp()
+        } else {
+            target
+        };
+        if !swipe.open && swipe.offset == 0.0 {
+            ui.data_mut(|data| data.remove::<RowSwipe>(id));
+            return 0.0;
+        }
+    }
+    ui.data_mut(|data| data.insert_temp(id, swipe));
+    pulled.min(rect.width())
+}
+
+/// The movement under the fingers, whether it ended and whether the
+/// device reports a release at all.
+fn swipe_motion(input: &egui::InputState) -> (Vec2, bool, bool) {
+    let mut delta = Vec2::ZERO;
+    let mut ended = false;
+    let mut phased = false;
+    for event in &input.events {
+        let egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: moved,
+            phase,
+            source,
+            modifiers,
+        } = event
+        else {
+            continue;
+        };
+        // The glide after the fingers lift is not the swipe.
+        if *source == egui::MouseWheelSource::Momentum || modifiers.any() {
+            continue;
+        }
+        phased |= *source == egui::MouseWheelSource::Trackpad;
+        delta += *moved;
+        ended |= matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel);
+    }
+    (delta, ended, phased)
+}
+
+/// The action shared by a full swipe and the Add to queue button.
+fn queue_song(row: &TrackRow<'_>) -> Action {
+    Action::AddToQueue {
+        uri: row.item.uri().to_string(),
+        label: row.item.name().to_string(),
+    }
+}
+
+/// Draws the buttons before the row's cells cover them. Play next gives
+/// way to Add to queue as the swipe goes past the buttons.
+fn swipe_buttons(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    rect: Rect,
+    swipe: &mut RowSwipe,
+    width: f32,
+) -> f32 {
+    let palette = app.palette;
+    let locale = app.locale;
+    let (pulled, queue_width) = swipe_widths(swipe.offset, width);
+    let shown = rect.with_min_x(rect.right() - pulled.min(rect.width()));
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(shown));
+    painter.rect_filled(shown, CornerRadius::same(6), palette.surface_active);
+    let ready = swipe.offset >= width / 2.0;
+    let buttons = [
+        (
+            Icon::ListEnd,
+            "Add to queue",
+            palette.accent,
+            palette.on_accent,
+        ),
+        (
+            Icon::SkipForward,
+            "Play next",
+            palette.surface_active,
+            palette.text,
+        ),
+    ];
+    let mut right = rect.right();
+    for (slot, (icon, label, fill, color)) in buttons.into_iter().enumerate() {
+        let size = if slot == 0 {
+            queue_width.min(rect.width())
+        } else {
+            (pulled - queue_width).clamp(0.0, SWIPE_BUTTON)
+        };
+        if size <= 0.0 {
+            continue;
+        }
+        let button = rect.with_max_x(right).with_min_x(right - size);
+        right -= size;
+        let label = gettext(locale, label);
+        let pressable = swipe.open && !swipe.tracking;
+        let response = pressable.then(|| {
+            let response = ui.interact(
+                button.intersect(shown),
+                swipe.row.with(slot),
+                Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref())
+            });
+            response.on_hover_text(label.as_ref())
+        });
+        let hovered = response.as_ref().is_some_and(|response| response.hovered());
+        let (fill, color) = if ready {
+            (fill, color)
+        } else {
+            (palette.surface_active, palette.dim)
+        };
+        painter.rect_filled(
+            button,
+            CornerRadius::same(6),
+            if hovered {
+                fill.gamma_multiply(0.85)
+            } else {
+                fill
+            },
+        );
+        let center = button.left_center() + Vec2::new(size.min(SWIPE_BUTTON) * 0.5, 0.0);
+        if size >= 18.0 {
+            let opacity = ((size - 18.0) / (SWIPE_BUTTON - 18.0)).min(1.0);
+            icon.image(color.gamma_multiply(opacity), 18.0)
+                .paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
+        }
+        if response.is_some_and(|response| response.clicked()) {
+            swipe.open = false;
+            if slot == 0 {
+                app.actions.push(queue_song(row));
+            } else {
+                app.actions.push(Action::PlayNext {
+                    items: vec![row.item.clone()],
+                });
+            }
+        }
+    }
+
+    pulled
 }
 
 /// Names the row for assistive technology: the song it plays.
@@ -4010,6 +4285,22 @@ mod tests {
     use crate::model::{Action, Page};
     use crate::paths::AppDirs;
     use crate::settings::Settings;
+
+    #[test]
+    fn swipe_expands_add_to_queue_continuously_past_the_buttons() {
+        for width in [SWIPE_BUTTON, 2.0 * SWIPE_BUTTON] {
+            let mut previous = SWIPE_BUTTON;
+            for step in 1..=SWIPE_COMMIT as usize + 1 {
+                let (pulled, green) = swipe_widths(width + step as f32, width);
+                assert!(green > previous && green - previous < 2.0);
+                assert!(green <= pulled);
+                if width == SWIPE_BUTTON || step as f32 >= SWIPE_COMMIT {
+                    assert_eq!(green, pulled);
+                }
+                previous = green;
+            }
+        }
+    }
 
     #[test]
     fn editing_a_proxy_endpoint_clears_its_password_but_password_entry_is_preserved() {
