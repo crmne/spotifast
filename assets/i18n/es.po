@@ -223,10 +223,6 @@ msgstr "{name}, carpeta, contraída"
 msgid "{name}, folder, expanded"
 msgstr "{name}, carpeta, expandida"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Haz clic para cambiar el visualizador"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "No se está reproduciendo nada"
@@ -1732,15 +1728,7 @@ msgstr "Desplazamiento con clic central"
 msgid "Custom title bar"
 msgstr "Barra de título personalizada"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Visualizador en la barra de reproducción"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Hacer clic en la barra de reproducción para cambiar el visualizador"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Tema del modo claro"
 
@@ -1821,33 +1809,11 @@ msgstr ""
 "Dibuja la barra de título y los botones de ventana propios de Spotifast en "
 "lugar de los del escritorio."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Muestra la canción en movimiento detrás de los controles de la barra de "
-"reproducción mientras suena aquí."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Permitir que los clics en el espacio vacío de la barra de reproducción "
-"alternen el visualizador."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Cuadros por segundo"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Con qué frecuencia dibujan los visualizadores de la barra de reproducción y "
-"del minirreproductor. Las tasas más bajas usan menos recursos. MilkDrop "
-"tiene la suya."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Espectro"
 
@@ -4353,3 +4319,55 @@ msgstr ""
 "Spotifast necesita un controlador gráfico con OpenGL 2.0 o posterior, y este "
 "PC o máquina virtual no lo ofrece. Instala el controlador gráfico o activa "
 "la aceleración por GPU de la máquina virtual. ¿Abrir {url} para saber más?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "El visualizador solo muestra la música que suena en esta computadora"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Haz clic para cambiar el visualizador"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "La repetición está desactivada. Haz clic para repetir todo."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Repitiendo todo. Haz clic para repetir esta canción."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Repitiendo esta canción. Haz clic para desactivar la repetición."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Visualizador en la barra de reproducción"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Hacer clic en la barra de reproducción para cambiar el visualizador"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Muestra la canción en movimiento detrás de los controles de la barra de "
+"reproducción. Solo la música que suena en esta computadora, no en un altavoz "
+"ni en otro dispositivo."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Permitir que los clics en el espacio vacío de la barra de reproducción "
+"alternen el visualizador."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Con qué frecuencia dibujan los visualizadores de la barra de reproducción y "
+"del minirreproductor. Las tasas más bajas usan menos recursos. MilkDrop "
+"tiene la suya."

@@ -219,10 +219,6 @@ msgstr "{name}, 폴더, 접힘"
 msgid "{name}, folder, expanded"
 msgstr "{name}, 폴더, 펼쳐짐"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "클릭하여 시각화 변경"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "재생 중인 항목 없음"
@@ -1702,15 +1698,7 @@ msgstr "가운데 클릭 자동 스크롤"
 msgid "Custom title bar"
 msgstr "사용자 지정 제목 표시줄"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "플레이어 바 시각화"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "플레이어 바를 클릭하여 시각화 변경"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "라이트 모드 테마"
 
@@ -1783,30 +1771,11 @@ msgid ""
 "Draw Spotifast's own title bar and window buttons instead of the desktop's."
 msgstr "데스크톱 대신 Spotifast 자체의 제목 표시줄과 창 버튼을 그립니다."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"이 컴퓨터에서 재생하는 동안 플레이어 바의 컨트롤 뒤에 곡의 움직임을 표시합니"
-"다."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr "플레이어 바의 빈 공간을 클릭하면 시각화를 순환합니다."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "프레임 레이트"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"플레이어 바와 미니 플레이어 시각화를 그리는 빈도입니다. 낮을수록 리소스를 적"
-"게 사용합니다. MilkDrop은 별도로 설정합니다."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "스펙트럼"
 
@@ -4267,3 +4236,51 @@ msgstr ""
 "데, 이 PC 또는 가상 머신에서는 제공되지 않습니다. 그래픽 드라이버를 설치하거"
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "시각화는 이 컴퓨터에서 재생하는 음악만 표시합니다"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "클릭하여 시각화 변경"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "반복이 꺼져 있습니다. 클릭하면 전체 반복합니다."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "전체 반복 중입니다. 클릭하면 이 곡을 반복합니다."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "이 곡을 반복 중입니다. 클릭하면 반복을 끕니다."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "플레이어 바 시각화"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "플레이어 바를 클릭하여 시각화 변경"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"플레이어 바의 컨트롤 뒤에 곡의 움직임을 표시합니다. 이 컴퓨터에서 재생하는 음"
+"악만 표시되며, 스피커나 다른 기기의 음악은 표시되지 않습니다."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr "플레이어 바의 빈 공간을 클릭하면 시각화를 순환합니다."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"플레이어 바와 미니 플레이어 시각화를 그리는 빈도입니다. 낮을수록 리소스를 적"
+"게 사용합니다. MilkDrop은 별도로 설정합니다."

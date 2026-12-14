@@ -223,10 +223,6 @@ msgstr "{name}, pasta, recolhida"
 msgid "{name}, folder, expanded"
 msgstr "{name}, pasta, expandida"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Clique para trocar o visualizador"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "Nada tocando"
@@ -1726,15 +1722,7 @@ msgstr "Rolagem automática com o botão do meio"
 msgid "Custom title bar"
 msgstr "Barra de título personalizada"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Visualizador na barra do player"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Clique na barra de reprodução para mudar o visualizador"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Tema do modo claro"
 
@@ -1812,32 +1800,11 @@ msgstr ""
 "Desenha a barra de título e os botões de janela do próprio Spotifast em vez "
 "dos do ambiente de área de trabalho."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Mostra a música em movimento atrás dos controles da barra do player enquanto "
-"toca aqui."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Permitir que cliques no espaço vazio da barra de reprodução alternem o "
-"visualizador."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Taxa de quadros"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Com que frequência os visualizadores da barra do player e do miniplayer "
-"desenham. Taxas menores usam menos recursos. O MilkDrop tem a sua própria."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Espectro"
 
@@ -4339,3 +4306,54 @@ msgstr ""
 "O Spotifast precisa de um driver gráfico com OpenGL 2.0 ou mais recente, e "
 "este PC ou máquina virtual não oferece um. Instale o driver gráfico ou ative "
 "a aceleração por GPU da máquina virtual. Abrir {url} para saber mais?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "O visualizador só mostra a música que toca neste computador"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Clique para trocar o visualizador"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "A repetição está desativada. Clique para repetir tudo."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Repetindo tudo. Clique para repetir esta música."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Repetindo esta música. Clique para desativar a repetição."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Visualizador na barra do player"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Clique na barra de reprodução para mudar o visualizador"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Mostra a música em movimento atrás dos controles da barra do player. Só a "
+"música que toca neste computador, não em uma caixa de som ou outro "
+"dispositivo."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Permitir que cliques no espaço vazio da barra de reprodução alternem o "
+"visualizador."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Com que frequência os visualizadores da barra do player e do miniplayer "
+"desenham. Taxas menores usam menos recursos. O MilkDrop tem a sua própria."
