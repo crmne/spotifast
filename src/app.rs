@@ -221,6 +221,8 @@ struct TrackIntent {
     position_ms: u32,
     at: Instant,
     confirmation: TrackConfirmation,
+    /// The song a slow speaker may still report while a new play starts.
+    previous_remote: Option<String>,
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -2366,6 +2368,7 @@ impl App {
             position_ms,
             at: Instant::now(),
             confirmation,
+            previous_remote: None,
         });
     }
 
@@ -2397,8 +2400,8 @@ impl App {
 
     /// A poll issued before the command cannot settle its intent. Spotify's
     /// first later answer may still describe the old track, so a mismatch is
-    /// held and checked once more. Agreement, or two later mismatches, settles
-    /// on the reported state.
+    /// held and checked once more. On a slow speaker, the previous song may
+    /// persist for the full hold before it counts as a mismatch.
     fn reconcile_remote_track_intent(&mut self, poll: u64, reported: Option<&str>) {
         let mut settled = false;
         let mut recheck = false;
@@ -2409,11 +2412,20 @@ impl App {
             } = &mut intent.confirmation
             && poll > *after_poll
         {
-            if reported == Some(intent.uri.as_str()) || *mismatches > 0 {
+            // While a speaker switches songs, repeated reports of its old
+            // song (or no song at all) are still the same stale answer.
+            let stale = intent.at.elapsed() < PLAYBACK_HOLD
+                && intent
+                    .previous_remote
+                    .as_deref()
+                    .is_some_and(|old| reported.is_none() || reported == Some(old));
+            if reported == Some(intent.uri.as_str()) || (!stale && *mismatches > 0) {
                 settled = true;
             } else {
                 *after_poll = poll;
-                *mismatches += 1;
+                if !stale {
+                    *mismatches += 1;
+                }
                 recheck = true;
             }
         }
@@ -11317,7 +11329,28 @@ impl App {
             if let Some(context) = &request.context_uri {
                 self.cache_track_from_context(context, &uri);
             }
+            // A speaker still switching to an earlier pick reports no song
+            // yet; that pick is then the stale answer to hold out against.
+            let replaced = self.intent_track.take().map(|intent| intent.uri);
             self.expect_track(uri, request.position_ms);
+            if let Some(remote) = self.remote_fresh()
+                && remote
+                    .state
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.is_restricted || device.id.is_none())
+                && let Some(previous) = remote
+                    .state
+                    .item
+                    .as_ref()
+                    .map(|item| item.uri().to_owned())
+                    .or(replaced)
+                && let Some(intent) = &mut self.intent_track
+                && matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+                && previous != intent.uri
+            {
+                intent.previous_remote = Some(previous);
+            }
         } else {
             self.intent_track = None;
         }
@@ -21644,6 +21677,122 @@ mod tests {
             app.current_track_uri().as_deref(),
             Some("spotify:track:honey")
         );
+    }
+
+    /// What Spotify reports while a Sonos plays `uri`. The Web API names a
+    /// Sonos without a device id.
+    fn sonos_playing(uri: &str) -> PlaybackState {
+        PlaybackState {
+            device: Some(crate::api::models::Device {
+                is_restricted: true,
+                ..Default::default()
+            }),
+            item: Some(queued_song(uri)),
+            is_playing: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn playlist_play_on_sonos_keeps_the_clicked_song_over_repeated_old_polls() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let previous = "spotify:track:previous";
+        let selected = "spotify:track:selected";
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing(previous),
+            received_at: Instant::now(),
+        });
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: selected.into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+
+        for reported in [
+            Some(previous),
+            None,
+            Some(previous),
+            Some(previous),
+            Some(selected),
+        ] {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(reported.map(sonos_playing)),
+            });
+            assert_eq!(app.current_track_uri().as_deref(), Some(selected));
+            assert!(app.row_is_played_copy(&pl1_row(), 0, selected));
+            assert_eq!(app.intent_track.is_some(), reported != Some(selected));
+        }
+        app.backend.shutdown();
+    }
+
+    /// A second pick while the Sonos is still switching to the first, and
+    /// reports no song, holds out against those empty reports too.
+    #[test]
+    fn a_second_sonos_pick_while_the_speaker_reports_no_song_stays_shown() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let first = "spotify:track:first";
+        let second = "spotify:track:second";
+        let empty = || PlaybackState {
+            item: None,
+            ..sonos_playing(first)
+        };
+        let report = |app: &mut App, state: PlaybackState| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing("spotify:track:previous"),
+            received_at: Instant::now(),
+        });
+        let pick = |app: &mut App, uri: &str, index| {
+            app.apply(
+                Action::PlayFromRow {
+                    context: pl1_row(),
+                    uri: uri.into(),
+                    index,
+                },
+                &egui::Context::default(),
+            );
+        };
+        pick(&mut app, first, 0);
+        report(&mut app, empty());
+        assert_eq!(app.current_track_uri().as_deref(), Some(first));
+
+        pick(&mut app, second, 1);
+        for state in [empty(), empty(), sonos_playing(first), empty()] {
+            report(&mut app, state);
+            assert_eq!(app.current_track_uri().as_deref(), Some(second));
+            assert!(app.row_is_played_copy(&pl1_row(), 1, second));
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_speaker_still_reporting_the_old_song_after_the_hold_wins() {
+        let mut app = headless_app();
+        app.selected_device = Some("sonos".into());
+        app.expect_track("spotify:track:selected".into(), 0);
+        let intent = app.intent_track.as_mut().unwrap();
+        intent.previous_remote = Some("spotify:track:old".into());
+        intent.at -= PLAYBACK_HOLD;
+        for _ in 0..2 {
+            app.remote_poll_seq += 1;
+            app.reconcile_remote_track_intent(app.remote_poll_seq, Some("spotify:track:old"));
+        }
+        assert!(app.intent_track.is_none());
+        app.backend.shutdown();
     }
 
     /// Remote state is polled rather than pushed. Ignore a poll already in
