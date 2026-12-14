@@ -1721,14 +1721,6 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.attach();
         }
-        // eframe restores the full screen fullscreen lyrics left behind when
-        // the app closed in them, without the lyrics. The mode they came
-        // from is known. Otherwise, away from macOS's full-screen button, it
-        // was an ordinary window: on Windows only fullscreen lyrics make the
-        // frameless window full screen, and on Linux a compositor's would
-        // come back with no title bar and nothing in the app to leave it
-        // (#1127).
-        let lyrics_left = self.session_lyrics_fullscreen_from.take();
         if self.settings.winamp_window {
             // The mini player sizes itself; the big window's geometry
             // waits here for its return. eframe may have restored the big
@@ -1741,6 +1733,19 @@ impl App {
             if self.settings.winamp_on_top && self.window_level_supported {
                 self.winamp_level_reassert = 3;
             }
+        }
+    }
+
+    pub fn leave_restored_full_screen(&mut self, ctx: &egui::Context) {
+        // eframe restores the full screen fullscreen lyrics left behind when
+        // the app closed in them, without the lyrics. The mode they came
+        // from is known. Otherwise, away from macOS's full-screen button, it
+        // was an ordinary window: on Windows only fullscreen lyrics make the
+        // frameless window full screen, and on Linux a compositor's would
+        // come back with no title bar and nothing in the app to leave it
+        // (#1127).
+        let lyrics_left = self.session_lyrics_fullscreen_from.take();
+        if self.settings.winamp_window {
             return;
         }
         let restored_full_screen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
@@ -20836,15 +20841,29 @@ mod tests {
             app.session_lyrics_fullscreen_from = left;
 
             let ctx = egui::Context::default();
-            let mut raw_input = egui::RawInput::default();
-            raw_input
-                .viewports
-                .entry(egui::ViewportId::ROOT)
-                .or_default()
-                .fullscreen = Some(true);
-            let mut output = ctx.run_ui(raw_input, |_ui| app.attach(&ctx));
-            output.textures_delta.clear();
-            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            let input = |fullscreen| {
+                let mut raw_input = egui::RawInput::default();
+                raw_input
+                    .viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .fullscreen = Some(fullscreen);
+                raw_input
+            };
+            // On Windows eframe turns the restored full screen on after the
+            // app is created, so only the first frame sees it.
+            let mut commands = Vec::new();
+            for mut output in [
+                ctx.run_ui(input(false), |_ui| app.attach(&ctx)),
+                ctx.run_ui(input(true), |_ui| app.leave_restored_full_screen(&ctx)),
+            ] {
+                output.textures_delta.clear();
+                commands.extend(
+                    output.viewport_output[&egui::ViewportId::ROOT]
+                        .commands
+                        .clone(),
+                );
+            }
             let modes: Vec<_> = commands
                 .iter()
                 .filter(|command| matches!(command, Fullscreen(_) | Maximized(_)))
