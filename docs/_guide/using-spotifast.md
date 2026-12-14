@@ -301,9 +301,14 @@ The default local output smooths volume and mute changes over 30 ms. Explicit
 track changes and play/pause/stop use nominal 50 ms fades. Stopping can shorten
 the fade to the queued audio. Natural track transitions remain gapless.
 
-Left and right arrows adjust a focused volume slider by five percentage
-points, or the seek slider by one percent of the song. Screen readers can
-also read and set these sliders' values. `Ctrl+F` (`Cmd+F` on macOS) focuses
+Left and right arrows seek back or forward by the step in Settings
+(Playback, Seek step; 5 seconds by default, 1 to 60 seconds). Up and
+down arrows change the volume when nothing has focus; a focused song
+row, slider or other control keeps them, so up and down still move
+between song rows and a focused slider still adjusts with left and
+right. `Ctrl+↑` / `Ctrl+↓` always change the volume, and number keys
+`1` to `9` jump to 10% to 90% of the song, while `0` jumps to the
+start. Screen readers can also read and set these sliders' values. `Ctrl+F` (`Cmd+F` on macOS) focuses
 search and selects the current query, so typing replaces it. Since 0.9.0,
 `Space` plays or pauses the current song even when a song row or control has
 focus. Text fields keep Space for typing. Unmodified letter shortcuts still
@@ -318,8 +323,11 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | Shortcut | What it does |
 | --- | --- |
 | `Space` | Play or pause |
+| `1`–`9` / `0` | Jump to 10%–90% of the song, or to the start |
+| `←` / `→` | Seek back or forward by the step in Settings |
+| `↑` / `↓` | Volume, when nothing has focus |
 | `Ctrl+←` / `Ctrl+→` | Previous or next |
-| `Shift+←` / `Shift+→` | Seek 10 seconds |
+| `Shift+←` / `Shift+→` | Seek back or forward by the step in Settings |
 | `Ctrl+↑` / `Ctrl+↓` | Volume |
 | `M` | Mute |
 | `B` | Like or unlike the playing song |

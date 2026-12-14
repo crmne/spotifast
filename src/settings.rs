@@ -327,6 +327,10 @@ pub struct Settings {
     pub visualizer_fps: u32,
     /// Last local volume, 0..=65535.
     pub volume: u16,
+    /// Seconds each Left or Right arrow press moves in the song, 1..=60.
+    /// Files without it, and values outside that range, use 5.
+    #[serde(default = "default_seek_step_seconds")]
+    pub seek_step_seconds: u32,
     /// Whether the library sidebar is visible.
     pub sidebar_visible: bool,
     /// The playing album's art docked large at the sidebar's bottom.
@@ -528,6 +532,7 @@ impl Default for Settings {
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
+            seek_step_seconds: default_seek_step_seconds(),
             sidebar_visible: true,
             art_expanded: false,
             sidebar_compact: false,
@@ -603,7 +608,27 @@ fn default_buffer_ms() -> u32 {
     crate::sink::DEFAULT_BUFFER_MS
 }
 
+fn default_seek_step_seconds() -> u32 {
+    5
+}
+
 impl Settings {
+    /// The seek step in seconds, clamped to the 1..=60 range the
+    /// Settings page offers.
+    pub fn seek_step_seconds_clamped(&self) -> u32 {
+        self.seek_step_seconds.clamp(1, 60)
+    }
+
+    /// The seek step in milliseconds, for `Action::SeekBy`.
+    pub fn seek_step_ms(&self) -> i64 {
+        i64::from(self.seek_step_seconds_clamped()) * 1000
+    }
+
+    /// Bring a loaded or hand-edited step back into its range.
+    pub(crate) fn clamp_seek_step(&mut self) {
+        self.seek_step_seconds = self.seek_step_seconds_clamped();
+    }
+
     /// The local files folder, when one is set.
     pub fn local_files_folder(&self) -> Option<std::path::PathBuf> {
         self.local_files_folder
@@ -704,6 +729,7 @@ impl Settings {
                 });
                 settings.migrate_proxy(text);
                 settings.forget_unusable_screen_rate();
+                settings.clamp_seek_step();
                 settings.proxy_password_legacy = !settings.proxy_password.is_empty();
                 settings
             }
@@ -711,9 +737,13 @@ impl Settings {
         }
     }
 
-    /// The settings as their file holds them.
+    /// The settings as their file holds them, with the seek step
+    /// clamped to its range so a hand-edited value never saves back
+    /// outside it.
     pub fn encode(&self) -> Option<String> {
-        serde_json::to_string_pretty(self)
+        let mut settings = self.clone();
+        settings.clamp_seek_step();
+        serde_json::to_string_pretty(&settings)
             .map_err(|error| log::warn!("unable to encode settings: {error}"))
             .ok()
     }
@@ -1145,6 +1175,42 @@ mod tests {
         let text = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(restored.queue_width, 300.0);
+    }
+
+    /// The seek step is 5 seconds unless chosen: an old file without the
+    /// field loads 5, a chosen step round-trips, and a value outside
+    /// 1..=60 seconds is clamped on load, on save, and when read as
+    /// milliseconds.
+    #[test]
+    fn seek_step_defaults_to_five_seconds_and_clamps() {
+        assert_eq!(Settings::default().seek_step_seconds, 5);
+        assert_eq!(Settings::default().seek_step_ms(), 5_000);
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.seek_step_seconds, 5);
+        assert_eq!(old.seek_step_ms(), 5_000);
+        let chosen: Settings = serde_json::from_str(r#"{"seek_step_seconds": 15}"#).unwrap();
+        assert_eq!(chosen.seek_step_seconds, 15);
+        assert_eq!(chosen.seek_step_ms(), 15_000);
+        let encoded = chosen.encode().unwrap();
+        let restored: Settings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(restored.seek_step_seconds, 15);
+        for (saved, clamped) in [(0, 1), (61, 60), (120, 60)] {
+            let settings: Settings =
+                serde_json::from_value(serde_json::json!({"seek_step_seconds": saved})).unwrap();
+            assert_eq!(settings.seek_step_ms(), i64::from(clamped) * 1000);
+            let saved_value: serde_json::Value =
+                serde_json::from_str(&settings.encode().unwrap()).unwrap();
+            assert_eq!(saved_value["seek_step_seconds"], clamped);
+            let dir = std::env::temp_dir().join(format!(
+                "spotifast-seek-step-{saved}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::create_dir_all(&dir);
+            let path = dir.join("settings.json");
+            std::fs::write(&path, format!(r#"{{"seek_step_seconds": {saved}}}"#)).unwrap();
+            assert_eq!(Settings::load(&path).seek_step_seconds, clamped);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// Older files keep the Dock icon; hiding it survives a save (#837).
