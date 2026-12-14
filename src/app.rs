@@ -653,6 +653,8 @@ pub struct App {
 
     pub library: Library,
     liked_songs: crate::liked::LikedSongs,
+    liked_artist_counts: HashMap<String, usize>,
+    liked_artist_counts_rev: u64,
     liked_recheck_at: Option<Instant>,
     pub home: HomeData,
     /// Local play history. See [`crate::history`].
@@ -1457,6 +1459,8 @@ impl App {
             window_title: String::new(),
             library: Library::default(),
             liked_songs: crate::liked::LikedSongs::default(),
+            liked_artist_counts: HashMap::new(),
+            liked_artist_counts_rev: u64::MAX,
             liked_recheck_at: None,
             home: HomeData::default(),
             plays,
@@ -3873,6 +3877,24 @@ impl App {
                     self.load_more(Page::LikedSongs);
                 }
             }
+            Page::ArtistLikedSongs(id) => {
+                if !self.liked_songs.cache_checked {
+                    self.ensure_liked_songs();
+                } else if !self.library.liked.loaded_once
+                    || self.library.liked.error.is_some()
+                    || self.library.liked.can_load_more()
+                {
+                    self.library.liked.error = None;
+                    self.load_more(Page::LikedSongs);
+                }
+                if self
+                    .artist_pages
+                    .get(&id)
+                    .is_none_or(|page| page.artist.needs_load())
+                {
+                    self.ensure_loaded(Page::Artist(id));
+                }
+            }
             Page::Albums => {
                 if !self.library.albums.loaded_once || self.library.albums.error.is_some() {
                     self.library.albums.error = None;
@@ -3949,6 +3971,11 @@ impl App {
                         }
                     }
                     self.ensure_loaded(Page::Artist(id));
+                } else if !self.liked_songs.cache_checked {
+                    self.ensure_liked_songs();
+                } else if self.library.liked.error.is_some() || self.library.liked.can_load_more() {
+                    self.library.liked.error = None;
+                    self.load_more(Page::LikedSongs);
                 }
             }
             Page::Show(id) => {
@@ -3989,6 +4016,8 @@ impl App {
     fn reset_data(&mut self) {
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
+        self.liked_artist_counts.clear();
+        self.liked_artist_counts_rev = u64::MAX;
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.local_transfer_sequence = None;
@@ -6953,6 +6982,13 @@ impl App {
                 }
             }
             Page::Artist(id) => {
+                self.ensure_liked_songs();
+                if self.liked_songs.cache_checked
+                    && self.library.liked.can_load_more()
+                    && self.network_reachable
+                {
+                    self.load_more(Page::LikedSongs);
+                }
                 let page = self.artist_pages.entry(id.clone()).or_default();
                 if self.network_reachable {
                     if page.artist.needs_load() {
@@ -6969,6 +7005,22 @@ impl App {
                             .api(ApiRequest::RelatedArtists { id: id.clone() });
                     }
                     self.request_contains(vec![format!("spotify:artist:{id}")]);
+                }
+            }
+            Page::ArtistLikedSongs(id) => {
+                self.ensure_liked_songs();
+                if self.liked_songs.cache_checked
+                    && self.library.liked.can_load_more()
+                    && self.network_reachable
+                {
+                    self.load_more(Page::LikedSongs);
+                }
+                if self
+                    .artist_pages
+                    .get(&id)
+                    .is_none_or(|page| page.artist.needs_load())
+                {
+                    self.ensure_loaded(Page::Artist(id));
                 }
             }
             Page::Show(id) => {
@@ -7386,13 +7438,15 @@ impl App {
 
     pub fn load_more(&mut self, page: Page) {
         if !self.network_reachable {
-            if matches!(page, Page::LikedSongs) && !self.liked_songs.cache_checked {
+            if matches!(page, Page::LikedSongs | Page::ArtistLikedSongs(_))
+                && !self.liked_songs.cache_checked
+            {
                 self.ensure_liked_songs();
             }
             return;
         }
         match page {
-            Page::LikedSongs => {
+            Page::LikedSongs | Page::ArtistLikedSongs(_) => {
                 if !self.liked_songs.cache_checked {
                     self.ensure_liked_songs();
                 } else if let Some(offset) = self.liked_songs.request_offset() {
@@ -7679,7 +7733,7 @@ impl App {
                 self.load_new_releases();
                 self.load_new_release_page(true);
             }
-            Page::LikedSongs => {
+            Page::LikedSongs | Page::ArtistLikedSongs(_) => {
                 self.refresh_liked_songs();
                 return;
             }
@@ -9830,7 +9884,11 @@ impl App {
                     self.checkpoint_liked_songs(false);
                     self.replay_liked_play();
                 }
-                if succeeded && (more || self.table_sorts.contains_key(&Page::LikedSongs)) {
+                if succeeded
+                    && (more
+                        || self.table_sorts.contains_key(&Page::LikedSongs)
+                        || matches!(self.page(), Page::Artist(_) | Page::ArtistLikedSongs(_)))
+                {
                     self.load_more(Page::LikedSongs);
                 }
             }
@@ -10826,7 +10884,7 @@ impl App {
             Page::Album(id) => {
                 protected_albums.insert(id.clone());
             }
-            Page::Artist(id) => {
+            Page::Artist(id) | Page::ArtistLikedSongs(id) => {
                 protected_artists.insert(id.clone());
             }
             Page::Show(id) => {
@@ -16062,7 +16120,10 @@ impl App {
             && self.network_reachable
         {
             self.refresh_liked_songs();
-        } else if self.table_sorts.contains_key(&Page::LikedSongs) && self.network_reachable {
+        } else if (self.table_sorts.contains_key(&Page::LikedSongs)
+            || matches!(self.page(), Page::Artist(_) | Page::ArtistLikedSongs(_)))
+            && self.network_reachable
+        {
             self.load_more(Page::LikedSongs);
         }
         self.replay_liked_play();
@@ -16075,6 +16136,7 @@ impl App {
         }
         self.load_generation = self.load_generation.wrapping_add(1);
         self.liked_songs.start_refresh(self.load_generation);
+        self.library.liked.error = None;
         self.library.liked.loading = true;
         self.load_more(Page::LikedSongs);
     }
@@ -16082,6 +16144,30 @@ impl App {
     /// Whether Liked Songs at `revision` is a prefix of the rows shown now.
     pub(crate) fn liked_view_extends(&self, revision: u64) -> bool {
         self.liked_songs.view_extends(&self.library.liked, revision)
+    }
+
+    /// Number of loaded Liked Songs crediting `artist_id` (any credited artist).
+    /// Cached per `library.liked.revision` so redraws stay O(1).
+    pub fn liked_song_count_for_artist(&mut self, artist_id: &str) -> usize {
+        if self.liked_artist_counts_rev != self.library.liked.revision {
+            self.liked_artist_counts.clear();
+            for item in &self.library.liked.items {
+                for (index, artist) in item.track.artists.iter().enumerate() {
+                    if let Some(id) = artist.id.as_deref().filter(|id| !id.is_empty())
+                        && !item.track.artists[..index]
+                            .iter()
+                            .any(|prev| prev.id.as_deref() == Some(id))
+                    {
+                        *self.liked_artist_counts.entry(id.to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
+            self.liked_artist_counts_rev = self.library.liked.revision;
+        }
+        self.liked_artist_counts
+            .get(artist_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn sync_liked_songs(&mut self) {
@@ -16142,6 +16228,13 @@ impl App {
                     .get()
                     .and_then(|results| results.tracks.as_ref())
                     .and_then(|tracks| tracks.items.iter().find(|track| track.uri == uri).cloned())
+            })
+            .or_else(|| {
+                self.artist_pages.values().find_map(|page| {
+                    page.top_tracks
+                        .get()
+                        .and_then(|tracks| tracks.iter().find(|track| track.uri == uri).cloned())
+                })
             });
         let missing = track.is_none();
         let track = track.unwrap_or_else(|| Track {
@@ -39602,5 +39695,70 @@ mod tests {
         let server_err =
             widgets::sanitize_error_message("500 Internal Server Error", Locale::English);
         assert_eq!(server_err.as_ref(), "500 Internal Server Error");
+    }
+
+    #[test]
+    fn liked_song_count_for_artist_matches_any_credit_and_updates_on_change() {
+        let mut app = test_app("artist-liked-count");
+        let make_track = |id: &str, artists: &[&str]| Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            artists: artists
+                .iter()
+                .map(|a| ArtistRef {
+                    id: Some((*a).into()),
+                    name: (*a).into(),
+                    uri: Some(format!("spotify:artist:{a}")),
+                })
+                .collect(),
+            ..Track::default()
+        };
+
+        let first = make_track("t1", &["a1"]);
+        let feat = make_track("t2", &["a2", "a1", "a1"]);
+        let other = make_track("t3", &["a2"]);
+        app.library.liked.items = vec![
+            SavedTrack {
+                added_at: None,
+                track: first,
+            },
+            SavedTrack {
+                added_at: None,
+                track: feat,
+            },
+            SavedTrack {
+                added_at: None,
+                track: other,
+            },
+        ];
+        app.library.liked.loaded_once = true;
+        app.library.liked.revision = 1;
+
+        assert_eq!(app.liked_song_count_for_artist("a1"), 2);
+        assert_eq!(app.liked_song_count_for_artist("a2"), 2);
+        assert_eq!(app.liked_song_count_for_artist("a3"), 0);
+
+        app.library.liked.items.remove(0);
+        app.library.liked.revision = 2;
+        assert_eq!(app.liked_song_count_for_artist("a1"), 1);
+
+        // Account switch clears cached counts even if the new library starts at the same revision.
+        app.reset_data();
+        app.library.liked.revision = 2;
+        assert_eq!(app.liked_song_count_for_artist("a1"), 0);
+
+        // Liking an unplayed artist Popular track updates the count immediately.
+        let popular = make_track("pop1", &["a9"]);
+        app.artist_pages.insert(
+            "a9".into(),
+            ArtistPage {
+                top_tracks: Loadable::Loaded(vec![popular.clone()]),
+                ..ArtistPage::default()
+            },
+        );
+        assert!(app.change_liked_song(&popular.uri, true));
+        app.sync_liked_songs();
+        assert_eq!(app.liked_song_count_for_artist("a9"), 1);
     }
 }

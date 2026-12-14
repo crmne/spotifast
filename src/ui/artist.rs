@@ -9,7 +9,11 @@ use crate::model::{Action, DiscographyFilter, Loadable, Page, RowContext};
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::collection::{Hero, HeroArt, hero, hero_images};
+use super::collection::{
+    Actions, Hero, HeroArt, Table, ViewOptions, actions_row, disabled_actions_row, hero,
+    hero_images, liked_row, prepare_table_view, remember_table_items, songs_and_duration, table,
+    table_items_hit, total_duration,
+};
 use super::widgets::{self, TrackRow};
 
 /// Draws the artist page and keeps discography loading placeholders in place.
@@ -28,6 +32,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
         Loadable::Loaded(artist) => {
             artist_hero(app, ui, artist, preview.as_deref());
             artist_actions(app, ui, artist);
+            let liked_count = app.liked_song_count_for_artist(&artist.id);
+            if liked_count > 0 {
+                liked_songs_row(app, ui, artist, liked_count);
+                ui.add_space(20.0);
+            }
             // The same overview supplies both play counts and the upcoming release.
             app.actions
                 .push(Action::RequestPlayCounts(artist.uri.clone()));
@@ -365,6 +374,261 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
     app.artist_pages.insert(id.to_string(), page);
 }
 
+/// Draws the Liked Songs sub-page for a single artist: their liked tracks in
+/// liked order, playable and shuffleable like an ordinary track list.
+pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
+    let key = Page::ArtistLikedSongs(id.to_string());
+    let palette = app.palette;
+    let locale = app.locale;
+    let revision = app.library.liked.revision;
+    let names = app.user_names_revision;
+    let items = if let Some(items) = table_items_hit(app, &key, revision, revision, names) {
+        items
+    } else {
+        let rows = app
+            .library
+            .liked
+            .items
+            .iter()
+            .filter(|saved| {
+                saved
+                    .track
+                    .artists
+                    .iter()
+                    .any(|artist| artist.id.as_deref() == Some(id))
+            })
+            .map(liked_row)
+            .collect();
+        remember_table_items(app, key.clone(), revision, revision, names, rows)
+    };
+    let artist = app
+        .artist_pages
+        .get(id)
+        .and_then(|page| page.artist.get())
+        .or_else(|| app.known_artist(id))
+        .cloned();
+    let artist_name = artist
+        .as_ref()
+        .map(|a| a.name.clone())
+        .or_else(|| {
+            items.first().and_then(|(item, _, _)| match item {
+                PlayableItem::Track(track) => track
+                    .artists
+                    .iter()
+                    .find(|a| a.id.as_deref() == Some(id))
+                    .map(|a| a.name.clone()),
+                _ => None,
+            })
+        })
+        .unwrap_or_default();
+    let liked_title = if artist_name.is_empty() {
+        gettext(locale, "Liked Songs").into_owned()
+    } else {
+        gettext(locale, "Liked songs by {artist}").replace("{artist}", &artist_name)
+    };
+    let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
+    let count_text = songs_and_duration(locale, count, total_duration(&items));
+    let mut byline = Vec::new();
+    if !artist_name.is_empty() {
+        byline.push((artist_name, Some(Page::Artist(id.to_string()))));
+    }
+    byline.push((count_text, None));
+    let images = artist
+        .as_ref()
+        .map(|a| hero_images(&a.images, None, false, HeroArt::of(app)))
+        .unwrap_or_default();
+    hero(
+        app,
+        ui,
+        Hero {
+            images,
+            liked: artist.as_ref().is_none_or(|a| a.images.is_empty()),
+            kind: gettext(locale, "Liked Songs"),
+            title: &liked_title,
+            description: None,
+            byline,
+            byline_tooltip: None,
+            avatar: None,
+            round: artist.as_ref().is_some_and(|a| !a.images.is_empty()),
+        },
+    );
+    let context_uri = format!("spotifast:artist-liked:{id}");
+    let filter_id = ui.make_persistent_id(("artist-liked-filter", id));
+    let mut filter = ui
+        .data(|data| data.get_temp::<String>(filter_id))
+        .unwrap_or_default();
+    let needle = filter.trim().to_lowercase();
+    let sort = app.table_sorts.get(&key).copied();
+    let table_view = prepare_table_view(
+        ui,
+        app,
+        &key,
+        &items,
+        ViewOptions {
+            needle: &needle,
+            sort,
+            plays_shown_rows: true,
+        },
+        revision,
+    );
+    let view_uris = table_view.view_uris.as_ref().map(Arc::clone);
+    let actions = Actions {
+        play_uri: Some(context_uri.clone()),
+        view: view_uris,
+        saved: None,
+        saved_icons: (Icon::Heart, Icon::HeartFilled),
+        saved_tooltips: Default::default(),
+        owned_playlist: None,
+        reload: None,
+        name: &liked_title,
+        save_radio: None,
+        plays_shown_rows: true,
+    };
+    if !app.network_reachable {
+        disabled_actions_row(app, ui, actions, Some(&mut filter));
+    } else {
+        actions_row(app, ui, actions, Some(&mut filter));
+    }
+    ui.data_mut(|data| data.insert_temp(filter_id, filter.clone()));
+    if items.is_empty()
+        && !app.library.liked.loading
+        && app.library.liked.error.is_none()
+        && !app.library.liked.can_load_more()
+    {
+        theme::subtle(
+            ui,
+            &palette,
+            &gettext(locale, "No liked songs by this artist."),
+        );
+        return;
+    }
+    let uris: Arc<[String]> = items
+        .iter()
+        .map(|(item, _, _)| item.uri().to_string())
+        .collect::<Vec<_>>()
+        .into();
+    let loading = app.library.liked.loading;
+    let error = app.library.liked.error.clone();
+    let can_load_more = app.library.liked.can_load_more();
+    table(
+        app,
+        ui,
+        Table {
+            items: &items,
+            row_offset: 0,
+            pagination: None,
+            context: RowContext::View {
+                uris,
+                context_uri,
+                editable_playlist: None,
+            },
+            show_album: true,
+            show_cover: true,
+            show_added: true,
+            show_added_by: false,
+            show_plays: false,
+            page: key,
+            loading,
+            error: error.as_deref(),
+            can_load_more,
+            filter: &filter,
+            items_revision: revision,
+            plays_shown_rows: true,
+        },
+    );
+}
+
+fn artist_liked_count_label(locale: Locale, count: usize) -> String {
+    let n = u32::try_from(count).unwrap_or(u32::MAX);
+    ngettext(
+        locale,
+        // Translators: {count} is the number of liked songs by this artist.
+        "You've liked {count} song",
+        "You've liked {count} songs",
+        n,
+    )
+    .replace("{count}", &util::format_count(count as u64))
+}
+
+fn liked_songs_row(app: &mut App, ui: &mut egui::Ui, artist: &Artist, count: usize) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let title = gettext(locale, "Liked Songs");
+    let subtitle = artist_liked_count_label(locale, count);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(440.0), 64.0),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            format!("{title}: {subtitle}"),
+        )
+    });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    ui.painter().rect_filled(
+        rect,
+        theme::RADIUS as f32,
+        if response.hovered() || response.has_focus() {
+            palette.surface_hover
+        } else {
+            egui::Color32::TRANSPARENT
+        },
+    );
+    let avatar =
+        egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::Vec2::splat(48.0));
+    widgets::paint_cover(
+        ui,
+        &palette,
+        pick_image(&artist.images, app.art_px(48.0)),
+        avatar,
+        24.0,
+        Icon::User,
+        Some(app.backend.art()),
+    );
+    // Small heart badge in the avatar's bottom-right corner.
+    let badge_center = avatar.right_bottom() - egui::vec2(6.0, 6.0);
+    ui.painter()
+        .circle_filled(badge_center, 10.0, palette.accent);
+    theme::paint_icon(
+        ui,
+        Icon::HeartFilled,
+        egui::Rect::from_center_size(badge_center, egui::Vec2::splat(16.0)),
+        11.0,
+        palette.on_accent,
+    );
+    let left = avatar.right() + 14.0;
+    let right = rect.right() - 12.0;
+    for (text, y, font, color) in [
+        (title.as_ref(), 14.0, theme::semibold(15.0), palette.text),
+        (
+            subtitle.as_str(),
+            36.0,
+            theme::regular(13.0),
+            palette.secondary,
+        ),
+    ] {
+        let galley = widgets::ellipsized(ui, text, font, color, (right - left).max(1.0), 1);
+        let x = if galley.job.halign == egui::Align::RIGHT {
+            right
+        } else {
+            left
+        };
+        ui.painter()
+            .galley(egui::pos2(x, rect.top() + y), galley, color);
+    }
+    if response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        app.actions
+            .push(Action::Open(Page::ArtistLikedSongs(artist.id.clone())));
+    }
+}
+
 fn upcoming_release(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -601,5 +865,24 @@ mod tests {
             ["8,123,456 monthly listeners", "1,200 followers", "indie"]
         );
         assert_eq!(texts(None), ["1,200 followers", "indie"]);
+    }
+
+    #[test]
+    fn artist_liked_count_label_handles_singular_and_plural() {
+        assert_eq!(
+            artist_liked_count_label(Locale::English, 1),
+            "You've liked 1 song"
+        );
+        assert_eq!(
+            artist_liked_count_label(Locale::English, 12),
+            "You've liked 12 songs"
+        );
+    }
+
+    #[test]
+    fn artist_liked_page_round_trips_encoding() {
+        let page = Page::ArtistLikedSongs("art123".into());
+        assert_eq!(page.encode(), "artist-liked:art123");
+        assert_eq!(Page::decode("artist-liked:art123"), Some(page));
     }
 }
