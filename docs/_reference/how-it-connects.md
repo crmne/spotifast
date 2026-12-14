@@ -571,6 +571,17 @@ without its device id. Commands for it, starting a song or playlist included,
 then name no device and go to the device the session's Connect cluster names
 as playing, which the session knows from the moment it connects.
 
+Volume writes over this route spend no Web API requests, so dragging the
+volume slider changes a restricted device's volume as the slider moves, while
+the Web API reports that device as restricted or without an id. One write is
+on its way at a time: the newest level waits for Spotify's answer to the write
+before it and goes next, so an older level never lands after a newer one, and
+the level at release goes last. A write left unanswered for two seconds stops
+holding up the next one. During a drag, Spotifast sends at most one change
+every 250 ms and at most 20 in 30 seconds. After a refusal, live updates
+pause for 30 seconds. The release still sends the final level. Other
+remote devices get their volume on release.
+
 Spotify does not always report a restricted device as such, for example a
 Sonos that another app is already steering when Spotifast starts. When the Web
 API refuses a command as restricted, Spotifast remembers the device it named,
