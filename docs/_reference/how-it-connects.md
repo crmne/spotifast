@@ -560,7 +560,8 @@ uses the Web API for subsequent control requests.
 
 When a song starts on a restricted device or one Spotify reports without
 an id, Spotifast keeps the chosen song highlighted for up to six seconds
-while Spotify still reports the previous song or no song. A matching
+while Spotify still reports the previous song, a song picked moments
+earlier, or no song. A matching
 report confirms the choice immediately. Two reports of a different song
 still correct the selection.
 
