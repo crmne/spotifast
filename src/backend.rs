@@ -768,6 +768,14 @@ pub enum Command {
     Autostart(AutostartRequest),
     /// Read the names of this computer's audio outputs, off the UI thread.
     ListOutputDevices,
+    /// Answer a chat message with a local AI process.
+    Chat {
+        id: u64,
+        provider: crate::chat::Provider,
+        message: String,
+    },
+    /// Kill the running chat process.
+    ChatCancel,
     ProxyRestored {
         lease: CredentialLease,
         result: Result<crate::credentials::Loaded, crate::credentials::Error>,
@@ -1084,6 +1092,10 @@ pub enum Event {
     Receivers(Vec<crate::zeroconf::Receiver>),
     /// This computer's audio outputs, for the device picker.
     OutputDevices(Result<Vec<fastframe_audio::DeviceInfo>, String>),
+    Chat {
+        id: u64,
+        event: crate::chat::Event,
+    },
     /// Local playback opened on the device an older build saved by `name`,
     /// whose `id` the setting holds from now on.
     AudioDeviceFound {
@@ -1936,6 +1948,8 @@ struct Worker {
     /// The Soloist key entered this session, kept for later starts in case
     /// the credential store could not save it (#1473). Signing out drops it.
     soloist_session_key: Option<String>,
+    /// Dropping it kills the chat process.
+    chat_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     dirs: AppDirs,
     credentials: CredentialStore,
     web_tokens: [Option<Arc<WebTokens>>; 2],
@@ -2075,6 +2089,7 @@ impl Worker {
             soloist: None,
             soloist_generation: 0,
             soloist_session_key: None,
+            chat_cancel: None,
             #[cfg(not(test))]
             credentials: CredentialStore::new(dirs.clone()),
             #[cfg(test)]
@@ -2367,6 +2382,27 @@ impl Worker {
                         self.emit(Event::Soloist(update));
                     }
                 }
+                Command::Chat {
+                    id,
+                    provider,
+                    message,
+                } => {
+                    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+                    // A request still running is cancelled by the new one.
+                    self.chat_cancel = Some(cancel);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(crate::chat::run(
+                        provider,
+                        message,
+                        cancelled,
+                        move |event| {
+                            let _ = events.send(Event::Chat { id, event });
+                            waker.wake();
+                        },
+                    ));
+                }
+                Command::ChatCancel => self.chat_cancel = None,
                 Command::ListOutputDevices => {
                     let events = self.events.clone();
                     let waker = self.waker.clone();

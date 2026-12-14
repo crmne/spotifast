@@ -335,6 +335,8 @@ pub struct Settings {
     pub sidebar_compact: bool,
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
+    /// The AI command the Chat tab runs.
+    pub chat_provider: crate::chat::Provider,
     pub sidebar_width: f32,
     pub lyrics_width: f32,
     pub queue_width: f32,
@@ -532,6 +534,7 @@ impl Default for Settings {
             art_expanded: false,
             sidebar_compact: false,
             sidebar_grid: false,
+            chat_provider: crate::chat::Provider::Claude,
             sidebar_width: 250.0,
             lyrics_width: 360.0,
             queue_width: 360.0,
@@ -1435,6 +1438,20 @@ mod tests {
     fn older_settings_default_to_standard_sidebar() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(!settings.sidebar_compact);
+    }
+
+    #[test]
+    fn the_chat_provider_round_trips_and_older_settings_use_claude() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.chat_provider, crate::chat::Provider::Claude);
+
+        let settings = Settings {
+            chat_provider: crate::chat::Provider::Codex,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.chat_provider, crate::chat::Provider::Codex);
     }
 
     #[test]

@@ -1317,6 +1317,9 @@ pub enum Action {
     RefreshDevices,
     /// List this computer's audio outputs for the device picker.
     ListOutputDevices,
+    ChatSend(String),
+    ChatCancel,
+    SetChatProvider(crate::chat::Provider),
     /// Start Spotifast when the person logs in, this way, or not at all.
     SetStartWithComputer(Option<fastframe_autostart::Start>),
     /// Play through this output, by name; `None` is the system default.

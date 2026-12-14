@@ -1661,6 +1661,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    let chat = gettext(locale, "Chat");
+    let chat_rows = [RowText::new(
+        gettext(locale, "AI provider"),
+        gettext(
+            locale,
+            "The command that answers the Chat tab. It must be installed and in your PATH.",
+        ),
+    )];
+    if section_matches(&needle, &chat, &chat_rows) {
+        any_visible = true;
+        section(ui, &palette, &chat, |ui| {
+            filtered_row(ui, &palette, &needle, &chat, &chat_rows[0], |ui| {
+                let current = app.settings.chat_provider;
+                egui::ComboBox::from_id_salt("chat_provider")
+                    .selected_text(current.program())
+                    .width(200.0_f32.min(ui.available_width()))
+                    .show_ui(ui, |ui| {
+                        for provider in crate::chat::Provider::ALL {
+                            if ui
+                                .selectable_label(current == provider, provider.program())
+                                .clicked()
+                                && current != provider
+                            {
+                                app.actions.push(Action::SetChatProvider(provider));
+                            }
+                        }
+                    });
+            });
+        });
+    }
+
     let proxy = gettext(locale, "Proxy");
     let proxy_rows = [RowText::new(
         gettext(locale, "Mode, host, port, username and password"),

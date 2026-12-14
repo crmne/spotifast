@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 pub mod artist;
+pub mod chat;
 pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
@@ -16,7 +17,6 @@ mod lyrics;
 pub mod new_releases;
 pub mod player_bar;
 mod prerelease;
-pub mod chat;
 pub mod queue;
 pub mod radio;
 pub mod search;

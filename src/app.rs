@@ -619,6 +619,7 @@ pub struct App {
     pub devices_loading: bool,
     /// This computer's audio outputs, listed when the device picker asks.
     pub output_devices: Loadable<Vec<fastframe_audio::DeviceInfo>>,
+    pub chat: crate::chat::State,
     devices_fetched_at: Option<Instant>,
     /// The last device list read failed. A Soloist that just signed in is
     /// then looked for at the usual pace, not once a second, so a failing
@@ -1424,6 +1425,7 @@ impl App {
             activating_play: false,
             devices_loading: false,
             output_devices: Loadable::NotLoaded,
+            chat: Default::default(),
             devices_fetched_at: None,
             devices_failed: false,
             devices_failure: None,
@@ -3144,6 +3146,7 @@ impl App {
                 Event::Receivers(receivers) => self.receivers = receivers,
                 Event::Autostart { request, result } => self.on_autostart(request, result),
                 Event::AudioDeviceFound { name, id } => self.on_audio_device_found(&name, id),
+                Event::Chat { id, event } => self.chat.apply(id, event),
                 Event::OutputDevices(result) => {
                     self.output_devices = match result {
                         Ok(devices) => Loadable::Loaded(devices),
@@ -14395,6 +14398,26 @@ impl App {
                 self.autostart_wanted = Some(start);
                 if !self.autostart_busy {
                     self.send_autostart(crate::backend::AutostartRequest::Set(start));
+                }
+            }
+            Action::ChatSend(message) => {
+                if !self.chat.is_running() {
+                    let id = self.chat.start();
+                    self.backend.send(Command::Chat {
+                        id,
+                        provider: self.settings.chat_provider,
+                        message,
+                    });
+                }
+            }
+            Action::ChatCancel => {
+                self.chat.cancel();
+                self.backend.send(Command::ChatCancel);
+            }
+            Action::SetChatProvider(provider) => {
+                if self.settings.chat_provider != provider {
+                    self.settings.chat_provider = provider;
+                    self.mark_settings_dirty();
                 }
             }
             Action::ListOutputDevices => {
