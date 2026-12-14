@@ -11407,7 +11407,7 @@ impl App {
             // playing, which a Sonos is.
             Target::Remote(device_id) => {
                 self.queued_play = None;
-                self.note_playback_choice();
+                self.note_playback_choice(device_id.as_deref());
                 // Soloist cannot load Liked Songs as a context: Spotify
                 // answers its lookup of the collection with 404, and it
                 // stops. Hand it the loaded songs as a list instead.
@@ -12204,7 +12204,7 @@ impl App {
     }
 
     fn transfer(&mut self, device_id: String) {
-        self.note_playback_choice();
+        self.note_playback_choice(Some(&device_id));
         self.transfer_started = Some(Instant::now());
         if self
             .pending_remote_volume
@@ -12280,9 +12280,14 @@ impl App {
 
     /// The listener chose where playback goes. A switch seen before that,
     /// or reported by a poll sent before it, must not undo the choice.
-    fn note_playback_choice(&mut self) {
+    fn note_playback_choice(&mut self, device: Option<&str>) {
         self.deferred_takeover = None;
         self.takeover_after_poll = Some(self.remote_poll_seq);
+        if let Some(device) = device {
+            // Playback goes there now: a later switch counts from it, even
+            // when the poll that would report it playing is skipped.
+            self.takeover_origin = Some(device.to_owned());
+        }
     }
 
     /// Polls also catch a switch when there is no Connect session. A
@@ -12315,7 +12320,7 @@ impl App {
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
-        self.note_playback_choice();
+        self.note_playback_choice(Some(&device_id));
         self.transfer_started = Some(Instant::now());
         self.selected_device = Some(device_id.clone());
         self.backend.api(ApiRequest::Transfer { device_id, play });
@@ -21867,6 +21872,42 @@ mod tests {
             result: Ok(Some(speaker)),
         });
         assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
+    /// Another app moving playback on right after our own transfer: the
+    /// switch counts from the device chosen here, even though the poll
+    /// that reported it playing fell inside the hold.
+    #[test]
+    fn a_switch_right_after_a_transfer_counts_from_the_chosen_device() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        let playing = |device: &str| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: true,
+            ..Default::default()
+        };
+        app.selected_device = Some("phone".into());
+        app.check_takeover(Some(&playing("phone")));
+        app.transfer_remote("speaker".into(), true);
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(playing("speaker"))),
+        });
+        app.transfer_started = None;
+        app.poll_remote(true);
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(playing("tv"))),
+        });
+        assert_eq!(app.selected_device.as_deref(), Some("tv"));
         app.backend.shutdown();
     }
 
