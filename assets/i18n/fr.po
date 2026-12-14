@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-12 12:41+0100\n"
+"POT-Creation-Date: 2026-12-14 16:41+0100\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: French\n"
@@ -359,7 +359,7 @@ msgstr "Décodé en"
 msgid "Output"
 msgstr "Sortie"
 
-#: src/ui/player_bar.rs:1234 src/ui/settings.rs:1467
+#: src/ui/player_bar.rs:1234 src/ui/settings.rs:1471
 msgid "Off"
 msgstr "Désactivé"
 
@@ -469,7 +469,7 @@ msgid "Couldn't fetch the lyrics: {error}"
 msgstr "Impossible de récupérer les paroles : {error}"
 
 #: src/ui/lyrics.rs:266 src/ui/lyrics.rs:596 src/ui/lyrics.rs:978
-#: src/ui/settings.rs:432 src/ui/settings.rs:733 src/ui/soloist.rs:481
+#: src/ui/settings.rs:436 src/ui/settings.rs:737 src/ui/soloist.rs:481
 #: src/ui/soloist.rs:712 src/ui/soloist.rs:722 src/ui/soloist.rs:766
 #: src/ui/soloist.rs:774 src/ui/soloist.rs:1046
 msgid "Try again"
@@ -749,7 +749,7 @@ msgstr "Téléchargement de Soloist depuis Spotify…"
 msgid "Verifying Soloist…"
 msgstr "Vérification de Soloist…"
 
-#: src/app.rs:2195 src/ui/settings.rs:429 src/ui/settings.rs:719
+#: src/app.rs:2195 src/ui/settings.rs:433 src/ui/settings.rs:723
 #: src/ui/login.rs:273
 msgid "Connecting to Spotify…"
 msgstr "Connexion à Spotify…"
@@ -1323,7 +1323,7 @@ msgid "Preset name"
 msgstr "Nom du préréglage"
 
 #. Translators: a search keyword for saving equalizer presets.
-#: src/ui/settings.rs:101 src/ui/settings.rs:2269
+#: src/ui/settings.rs:101 src/ui/settings.rs:2273
 msgid "Save preset"
 msgstr "Enregistrer le préréglage"
 
@@ -1333,7 +1333,7 @@ msgstr "Enregistrer le préréglage"
 msgid "Delete “{name}”"
 msgstr "Supprimer « {name} »"
 
-#: src/ui/settings.rs:396
+#: src/ui/settings.rs:400
 msgid ""
 "Play the local files your playlists list from a folder on this computer."
 msgstr ""
@@ -1341,7 +1341,7 @@ msgstr ""
 "ordinateur."
 
 #. Translators: {count} is a number of songs, {folder} a folder on this computer.
-#: src/ui/settings.rs:405
+#: src/ui/settings.rs:409
 #, rust-format
 msgid "{count} song in {folder}"
 msgid_plural "{count} songs in {folder}"
@@ -1349,61 +1349,61 @@ msgstr[0] "{count} titre dans {folder}"
 msgstr[1] "{count} titres dans {folder}"
 
 #. Translators: {folder} is a folder on this computer.
-#: src/ui/settings.rs:412
+#: src/ui/settings.rs:416
 #, rust-format
 msgid "Looking for songs in {folder}…"
 msgstr "Recherche de titres dans {folder}…"
 
-#: src/ui/settings.rs:423
+#: src/ui/settings.rs:427
 msgid "Connected"
 msgstr "Connecté"
 
-#: src/ui/settings.rs:425 src/ui/settings.rs:714
+#: src/ui/settings.rs:429 src/ui/settings.rs:718
 msgid "Finish authorizing in your browser."
 msgstr "Terminez l’autorisation dans votre navigateur."
 
-#: src/ui/settings.rs:430
+#: src/ui/settings.rs:434
 msgid "Waiting for network…"
 msgstr "En attente du réseau…"
 
-#: src/ui/settings.rs:431 src/ui/settings.rs:696
+#: src/ui/settings.rs:435 src/ui/settings.rs:700
 msgid "Authorize"
 msgstr "Autoriser"
 
-#: src/ui/settings.rs:467 src/ui/keys.rs:408 src/ui/topbar.rs:509
+#: src/ui/settings.rs:471 src/ui/keys.rs:408 src/ui/topbar.rs:509
 #: src/ui/topbar.rs:569
 msgid "Settings"
 msgstr "Paramètres"
 
-#: src/ui/settings.rs:485
+#: src/ui/settings.rs:489
 msgid "Search settings"
 msgstr "Rechercher dans les paramètres"
 
-#: src/ui/settings.rs:501
+#: src/ui/settings.rs:505
 msgid "Spotify Soloist"
 msgstr "Spotify Soloist"
 
-#: src/ui/settings.rs:506
+#: src/ui/settings.rs:510
 msgid "Playback lossless setup key download updates"
 msgstr "Lecture sans perte configuration clé téléchargement mises à jour"
 
-#: src/ui/settings.rs:521
+#: src/ui/settings.rs:525
 msgid "Open folder"
 msgstr "Ouvrir le dossier"
 
-#: src/ui/settings.rs:533 src/ui/topbar.rs:430
+#: src/ui/settings.rs:537 src/ui/topbar.rs:430
 msgid "Account"
 msgstr "Compte"
 
-#: src/ui/settings.rs:534 src/ui/topbar.rs:527
+#: src/ui/settings.rs:538 src/ui/topbar.rs:527
 msgid "Sign out"
 msgstr "Se déconnecter"
 
-#: src/ui/settings.rs:537
+#: src/ui/settings.rs:541
 msgid "Spotify registration"
 msgstr "Inscription auprès de Spotify"
 
-#: src/ui/settings.rs:541
+#: src/ui/settings.rs:545
 msgid ""
 "You're still on the shared sign-in Spotifast used before, which Spotify can "
 "stop accepting at any time. Register Spotifast to keep listening."
@@ -1412,207 +1412,207 @@ msgstr ""
 "Spotify peut cesser de l’accepter à tout moment. Inscrivez Spotifast pour "
 "continuer à écouter."
 
-#: src/ui/settings.rs:546
+#: src/ui/settings.rs:550
 msgid "Spotifast connects with the Client ID you registered with Spotify."
 msgstr ""
 "Spotifast se connecte avec le Client ID que vous avez inscrit auprès de "
 "Spotify."
 
-#: src/ui/settings.rs:551 src/ui/dialogs.rs:54 src/ui/login.rs:456
+#: src/ui/settings.rs:555 src/ui/dialogs.rs:54 src/ui/login.rs:456
 #: src/ui/mod.rs:439
 msgid "Register Spotifast"
 msgstr "Inscrire Spotifast"
 
-#: src/ui/settings.rs:554
+#: src/ui/settings.rs:558
 msgid "It takes about two minutes in Spotify's developer dashboard."
 msgstr ""
 "Cela prend environ deux minutes dans le tableau de bord développeur de "
 "Spotify."
 
-#: src/ui/settings.rs:559
+#: src/ui/settings.rs:563
 msgid "Spotifast registered"
 msgstr "Spotifast est inscrit"
 
-#: src/ui/settings.rs:563
+#: src/ui/settings.rs:567
 msgid ""
 "Supported requests use your Client ID. Other requests use the shared sign-in."
 msgstr ""
 "Les requêtes prises en charge utilisent votre Client ID. Les autres "
 "utilisent la connexion partagée."
 
-#: src/ui/settings.rs:568
+#: src/ui/settings.rs:572
 msgid "Spotifast uses your Client ID for Spotify's Web API."
 msgstr "Spotifast utilise votre Client ID pour la Web API de Spotify."
 
-#: src/ui/settings.rs:574
+#: src/ui/settings.rs:578
 msgid "Authorize your Client ID"
 msgstr "Autoriser votre Client ID"
 
-#: src/ui/settings.rs:577
+#: src/ui/settings.rs:581
 msgid "Spotify opens in your browser to verify the account."
 msgstr "Spotify s’ouvre dans votre navigateur pour vérifier le compte."
 
-#: src/ui/settings.rs:607
+#: src/ui/settings.rs:611
 msgid "Spotify Free, local playback needs Premium"
 msgstr "Spotify Free, la lecture locale nécessite Premium"
 
 #. Translators: {username} is the Spotify account's user name.
-#: src/ui/settings.rs:621
+#: src/ui/settings.rs:625
 #, rust-format
 msgid "Connected as {username}"
 msgstr "Connecté en tant que {username}"
 
-#: src/ui/settings.rs:654 src/ui/login.rs:386
+#: src/ui/settings.rs:658 src/ui/login.rs:386
 msgid "Client ID"
 msgstr "Client ID"
 
-#: src/ui/settings.rs:684
+#: src/ui/settings.rs:688
 msgid "Setup guide"
 msgstr "Guide de configuration"
 
-#: src/ui/settings.rs:708
+#: src/ui/settings.rs:712
 msgctxt "playback status"
 msgid "Ready"
 msgstr "Prête"
 
-#: src/ui/settings.rs:709
+#: src/ui/settings.rs:713
 msgid "This computer is a Spotify Connect device."
 msgstr "Cet ordinateur est un appareil Spotify Connect."
 
-#: src/ui/settings.rs:713
+#: src/ui/settings.rs:717
 msgctxt "playback status"
 msgid "Setting up"
 msgstr "Configuration"
 
-#: src/ui/settings.rs:718
+#: src/ui/settings.rs:722
 msgctxt "playback status"
 msgid "Connecting"
 msgstr "Connexion"
 
-#: src/ui/settings.rs:723
+#: src/ui/settings.rs:727
 msgctxt "playback status"
 msgid "Waiting for network"
 msgstr "En attente du réseau"
 
-#: src/ui/settings.rs:726
+#: src/ui/settings.rs:730
 msgid "Waiting for network connectivity to resume playback."
 msgstr "En attente d’une connexion réseau pour reprendre la lecture."
 
-#: src/ui/settings.rs:731
+#: src/ui/settings.rs:735
 msgctxt "playback status"
 msgid "Unavailable"
 msgstr "Indisponible"
 
-#: src/ui/settings.rs:736
+#: src/ui/settings.rs:740
 msgctxt "playback status"
 msgid "Not set up"
 msgstr "Non configurée"
 
-#: src/ui/settings.rs:739
+#: src/ui/settings.rs:743
 msgid "Requires Spotify Premium and a one-time browser sign-in."
 msgstr "Nécessite Spotify Premium et une connexion unique dans le navigateur."
 
-#: src/ui/settings.rs:741
+#: src/ui/settings.rs:745
 msgid "Enable playback here"
 msgstr "Activer la lecture ici"
 
-#: src/ui/settings.rs:748
+#: src/ui/settings.rs:752
 msgid "Playback on this computer"
 msgstr "Lecture sur cet ordinateur"
 
-#: src/ui/settings.rs:750
+#: src/ui/settings.rs:754
 msgid "Application"
 msgstr "Application"
 
-#: src/ui/settings.rs:752 src/ui/soloist.rs:861 src/ui/soloist.rs:970
+#: src/ui/settings.rs:756 src/ui/soloist.rs:861 src/ui/soloist.rs:970
 msgid "Normalize volume"
 msgstr "Normaliser le volume"
 
-#: src/ui/settings.rs:753
+#: src/ui/settings.rs:757
 msgid "Autoplay"
 msgstr "Lecture automatique"
 
-#: src/ui/settings.rs:754
+#: src/ui/settings.rs:758
 msgid "Gapless playback"
 msgstr "Lecture sans blanc"
 
-#: src/ui/settings.rs:755
+#: src/ui/settings.rs:759
 msgid "Keep music playing when the window closes"
 msgstr "Continuer la lecture à la fermeture de la fenêtre"
 
-#: src/ui/settings.rs:756
+#: src/ui/settings.rs:760
 msgid "Audio cache"
 msgstr "Cache audio"
 
-#: src/ui/settings.rs:757
+#: src/ui/settings.rs:761
 msgid "Apply and restart playback"
 msgstr "Appliquer et redémarrer la lecture"
 
-#: src/ui/settings.rs:758
+#: src/ui/settings.rs:762
 msgid "Restart local playback to apply these settings."
 msgstr "Redémarrez la lecture locale pour appliquer ces paramètres."
 
-#: src/ui/settings.rs:759
+#: src/ui/settings.rs:763
 msgid "Show in Dock"
 msgstr "Afficher dans le Dock"
 
-#: src/ui/settings.rs:760
+#: src/ui/settings.rs:764
 msgid "Start with your computer"
 msgstr "Démarrer avec l’ordinateur"
 
 #. Translators: {status} is a playback state such as Ready or Not set up.
-#: src/ui/settings.rs:774
+#: src/ui/settings.rs:778
 #, rust-format
 msgid "Status: {status}"
 msgstr "État : {status}"
 
-#: src/ui/settings.rs:778
+#: src/ui/settings.rs:782
 msgid "Device name"
 msgstr "Nom de l’appareil"
 
-#: src/ui/settings.rs:779
+#: src/ui/settings.rs:783
 msgid "How this computer appears in Spotify Connect."
 msgstr "Nom de cet ordinateur dans Spotify Connect."
 
-#: src/ui/settings.rs:782 src/ui/soloist.rs:856 src/ui/soloist.rs:1031
+#: src/ui/settings.rs:786 src/ui/soloist.rs:856 src/ui/soloist.rs:1031
 msgid "Audio quality"
 msgstr "Qualité audio"
 
-#: src/ui/settings.rs:783
+#: src/ui/settings.rs:787
 msgid "Higher bitrates use more data and cache space."
 msgstr "Un débit plus élevé consomme plus de données et d’espace de cache."
 
-#: src/ui/settings.rs:787
+#: src/ui/settings.rs:791
 msgid "Keep loud and quiet tracks at a similar level."
 msgstr "Maintient les titres forts et faibles à un niveau similaire."
 
-#: src/ui/settings.rs:791
+#: src/ui/settings.rs:795
 msgid "Keep playing similar songs when your music ends."
 msgstr "Continue avec des titres similaires quand votre musique se termine."
 
-#: src/ui/settings.rs:795
+#: src/ui/settings.rs:799
 msgid "Play tracks without silence between them."
 msgstr "Lit les titres sans silence entre eux."
 
-#: src/ui/settings.rs:802
+#: src/ui/settings.rs:806
 msgid ""
 "Spotifast hides to the system tray. Quit from the tray menu or with Ctrl+Q."
 msgstr ""
 "Spotifast se réduit dans la zone de notification. Quittez depuis son menu ou "
 "avec Ctrl+Q."
 
-#: src/ui/settings.rs:807
+#: src/ui/settings.rs:811
 msgid ""
 "Spotifast hides to the menu bar. Quit from its menu-bar icon or with Cmd+Q."
 msgstr ""
 "Spotifast se réduit dans la barre des menus. Quittez depuis son icône dans "
 "la barre des menus ou avec Cmd+Q."
 
-#: src/ui/settings.rs:813
+#: src/ui/settings.rs:817
 msgid "Output buffer"
 msgstr "Tampon de sortie"
 
-#: src/ui/settings.rs:816
+#: src/ui/settings.rs:820
 msgid ""
 "More buffering can prevent clicks on busy computers. Less buffering makes "
 "controls respond sooner."
@@ -1620,28 +1620,28 @@ msgstr ""
 "Un tampon plus grand peut éviter les clics sur un ordinateur chargé. Un "
 "tampon plus petit rend les commandes plus réactives."
 
-#: src/ui/settings.rs:822
+#: src/ui/settings.rs:826
 msgid "Save downloaded audio for later playback."
 msgstr "Enregistre l’audio téléchargé pour une lecture ultérieure."
 
-#: src/ui/settings.rs:825
+#: src/ui/settings.rs:829
 msgid "Playback settings applied"
 msgstr "Paramètres de lecture appliqués"
 
-#: src/ui/settings.rs:827 src/ui/settings.rs:1074
+#: src/ui/settings.rs:831 src/ui/settings.rs:1078
 msgid "MacBook notch widget"
 msgstr "Widget d’encoche MacBook"
 
-#: src/ui/settings.rs:830
+#: src/ui/settings.rs:834
 msgid "Show interactive Now Playing widget when hovering over the notch."
 msgstr ""
 "Afficher le widget interactif En cours de lecture au survol de l’encoche."
 
-#: src/ui/settings.rs:834
+#: src/ui/settings.rs:838
 msgid "Local files"
 msgstr "Fichiers locaux"
 
-#: src/ui/settings.rs:839
+#: src/ui/settings.rs:843
 msgid ""
 "When off, Spotifast lives in the menu bar and leaves Cmd+Tab. Open it from "
 "its menu-bar icon."
@@ -1649,171 +1649,171 @@ msgstr ""
 "Désactivé, Spotifast reste dans la barre des menus et n’apparaît plus dans "
 "Cmd+Tab. Ouvrez-le depuis son icône dans la barre des menus."
 
-#: src/ui/settings.rs:845
+#: src/ui/settings.rs:849
 msgid "Tray icon"
 msgstr "Icône de la zone de notification"
 
-#: src/ui/settings.rs:846
+#: src/ui/settings.rs:850
 msgid "White or black can match your panel or taskbar."
 msgstr ""
 "Le blanc ou le noir peut s’accorder à votre panneau ou à votre barre des "
 "tâches."
 
-#: src/ui/settings.rs:867
+#: src/ui/settings.rs:871
 msgid "Reconnect"
 msgstr "Reconnecter"
 
-#: src/ui/settings.rs:899
+#: src/ui/settings.rs:903
 msgid "Normal · 96 kbps"
 msgstr "Normale · 96 kbps"
 
-#: src/ui/settings.rs:900
+#: src/ui/settings.rs:904
 msgid "High · 160 kbps"
 msgstr "Élevée · 160 kbps"
 
-#: src/ui/settings.rs:901
+#: src/ui/settings.rs:905
 msgid "Very high · 320 kbps"
 msgstr "Très élevée · 320 kbps"
 
-#: src/ui/settings.rs:1006
+#: src/ui/settings.rs:1010
 msgctxt "tray icon"
 msgid "Colour"
 msgstr "En couleur"
 
-#: src/ui/settings.rs:1007
+#: src/ui/settings.rs:1011
 msgctxt "tray icon"
 msgid "White"
 msgstr "Blanche"
 
-#: src/ui/settings.rs:1008
+#: src/ui/settings.rs:1012
 msgctxt "tray icon"
 msgid "Black"
 msgstr "Noire"
 
-#: src/ui/settings.rs:1099
+#: src/ui/settings.rs:1103
 msgid "Choose folder"
 msgstr "Choisir un dossier"
 
-#: src/ui/settings.rs:1100 src/ui/dialogs.rs:100
+#: src/ui/settings.rs:1104 src/ui/dialogs.rs:100
 msgid "Remove"
 msgstr "Retirer"
 
-#: src/ui/settings.rs:1190
+#: src/ui/settings.rs:1194
 msgid "Playback settings applied."
 msgstr "Paramètres de lecture appliqués."
 
-#: src/ui/settings.rs:1197
+#: src/ui/settings.rs:1201
 msgid "Appearance"
 msgstr "Apparence"
 
-#: src/ui/settings.rs:1198
+#: src/ui/settings.rs:1202
 msgid "Theme"
 msgstr "Thème"
 
-#: src/ui/settings.rs:1199
+#: src/ui/settings.rs:1203
 msgid "How to make a theme"
 msgstr "Créer un thème"
 
-#: src/ui/settings.rs:1200
+#: src/ui/settings.rs:1204
 msgid "Open themes folder"
 msgstr "Ouvrir le dossier des thèmes"
 
-#: src/ui/settings.rs:1201
+#: src/ui/settings.rs:1205
 msgid "Colour from album art"
 msgstr "Couleur de la pochette"
 
-#: src/ui/settings.rs:1202
+#: src/ui/settings.rs:1206
 msgid "Compact library sidebar"
 msgstr "Barre latérale compacte"
 
-#: src/ui/settings.rs:1203
+#: src/ui/settings.rs:1207
 msgid "Compact track list"
 msgstr "Liste de titres compacte"
 
-#: src/ui/settings.rs:1204
+#: src/ui/settings.rs:1208
 msgid "Middle-click autoscroll"
 msgstr "Défilement automatique au clic du milieu"
 
-#: src/ui/settings.rs:1205
+#: src/ui/settings.rs:1209
 msgid "Custom title bar"
 msgstr "Barre de titre personnalisée"
 
-#: src/ui/settings.rs:1207
+#: src/ui/settings.rs:1211
 msgid "Player bar visualizer"
 msgstr "Visualiseur dans la barre de lecture"
 
-#: src/ui/settings.rs:1208
+#: src/ui/settings.rs:1212
 msgid "Click player bar to change visualizer"
 msgstr "Cliquer sur la barre de lecture pour changer de visualiseur"
 
-#: src/ui/settings.rs:1217
+#: src/ui/settings.rs:1221
 msgid "Light mode theme"
 msgstr "Thème du mode clair"
 
-#: src/ui/settings.rs:1220
+#: src/ui/settings.rs:1224
 msgid ""
 "Used while your computer is in light mode. Only light themes are listed."
 msgstr ""
 "Utilisé lorsque votre ordinateur est en mode clair. Seuls les thèmes clairs "
 "sont proposés."
 
-#: src/ui/settings.rs:1224
+#: src/ui/settings.rs:1228
 msgid "Dark mode theme"
 msgstr "Thème du mode sombre"
 
-#: src/ui/settings.rs:1227
+#: src/ui/settings.rs:1231
 msgid "Used while your computer is in dark mode. Only dark themes are listed."
 msgstr ""
 "Utilisé lorsque votre ordinateur est en mode sombre. Seuls les thèmes "
 "sombres sont proposés."
 
-#: src/ui/settings.rs:1244
+#: src/ui/settings.rs:1248
 msgid "Follow system uses your Omarchy colours."
 msgstr "Suivre le système utilise vos couleurs Omarchy."
 
-#: src/ui/settings.rs:1248
+#: src/ui/settings.rs:1252
 msgid "Follow system uses your desktop's light or dark appearance."
 msgstr ""
 "Suivre le système utilise l’apparence claire ou sombre de votre bureau."
 
-#: src/ui/settings.rs:1253 src/ui/settings.rs:2792
+#: src/ui/settings.rs:1257 src/ui/settings.rs:2802
 msgid "Language"
 msgstr "Langue"
 
-#: src/ui/settings.rs:1256
+#: src/ui/settings.rs:1260
 msgid ""
 "System follows your computer's language. Untranslated text stays in English."
 msgstr ""
 "Système suit la langue de votre ordinateur. Le texte non traduit reste en "
 "anglais."
 
-#: src/ui/settings.rs:1263
+#: src/ui/settings.rs:1267
 msgid "Use the current cover's colour on pages and the player bar."
 msgstr ""
 "Utilise la couleur de la pochette en cours sur les pages et la barre de "
 "lecture."
 
-#: src/ui/settings.rs:1268
+#: src/ui/settings.rs:1272
 msgid "Show names without covers in the sidebar."
 msgstr "Affiche les noms sans pochette dans la barre latérale."
 
-#: src/ui/settings.rs:1272
+#: src/ui/settings.rs:1276
 msgid "Show each track on one line without a cover."
 msgstr "Affiche chaque titre sur une ligne, sans pochette."
 
-#: src/ui/settings.rs:1275
+#: src/ui/settings.rs:1279
 msgid "Interface zoom"
 msgstr "Zoom de l’interface"
 
-#: src/ui/settings.rs:1279
+#: src/ui/settings.rs:1283
 msgid "Ctrl+Plus and Ctrl+Minus work anywhere; Ctrl+0 resets."
 msgstr "Ctrl+Plus et Ctrl+Moins fonctionnent partout ; Ctrl+0 réinitialise."
 
-#: src/ui/settings.rs:1283
+#: src/ui/settings.rs:1287
 msgid "Cmd+Plus and Cmd+Minus work anywhere; Cmd+0 resets."
 msgstr "Cmd+Plus et Cmd+Moins fonctionnent partout ; Cmd+0 réinitialise."
 
-#: src/ui/settings.rs:1292
+#: src/ui/settings.rs:1296
 msgid ""
 "Middle-click a list, then move the pointer to scroll it. Off by default, "
 "because a middle click usually pastes on Linux."
@@ -1822,31 +1822,31 @@ msgstr ""
 "pour la faire défiler. Désactivé par défaut, car le clic du milieu colle "
 "généralement sous Linux."
 
-#: src/ui/settings.rs:1300
+#: src/ui/settings.rs:1304
 msgid ""
 "Draw Spotifast's own title bar and window buttons instead of the desktop's."
 msgstr ""
 "Dessine la barre de titre et les boutons de fenêtre de Spotifast au lieu de "
 "ceux du bureau."
 
-#: src/ui/settings.rs:1308
+#: src/ui/settings.rs:1312
 msgid ""
 "Show the song moving behind the player bar's controls while it plays here."
 msgstr ""
 "Montre le titre en mouvement derrière les commandes de la barre de lecture "
 "pendant qu’il est lu ici."
 
-#: src/ui/settings.rs:1313
+#: src/ui/settings.rs:1317
 msgid "Allow clicks on empty player bar space to cycle the visualizer."
 msgstr ""
 "Autoriser les clics sur les espaces vides de la barre de lecture à changer "
 "de visualiseur."
 
-#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
+#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
 msgid "Frame rate"
 msgstr "Images par seconde"
 
-#: src/ui/settings.rs:1319
+#: src/ui/settings.rs:1323
 msgid ""
 "How often the player bar and mini player visualizers draw. Lower rates use "
 "fewer resources. MilkDrop has its own."
@@ -1855,32 +1855,32 @@ msgstr ""
 "lecteur dessinent. Des valeurs plus basses consomment moins de ressources. "
 "MilkDrop a la sienne."
 
-#: src/ui/settings.rs:1468
+#: src/ui/settings.rs:1472
 msgid "Spectrum"
 msgstr "Spectre"
 
-#: src/ui/settings.rs:1469
+#: src/ui/settings.rs:1473
 msgid "Waveform"
 msgstr "Forme d’onde"
 
-#: src/ui/settings.rs:1664
+#: src/ui/settings.rs:1668
 msgid "Proxy"
 msgstr "Proxy"
 
-#: src/ui/settings.rs:1666
+#: src/ui/settings.rs:1670
 msgid "Mode, host, port, username and password"
 msgstr "Mode, hôte, port, nom d’utilisateur et mot de passe"
 
-#: src/ui/settings.rs:1669
+#: src/ui/settings.rs:1673
 msgid "Off, System, HTTP or SOCKS5 proxy for network requests."
 msgstr "Proxy désactivé, système, HTTP ou SOCKS5 pour les requêtes réseau."
 
-#: src/ui/settings.rs:1679
+#: src/ui/settings.rs:1683
 msgctxt "proxy"
 msgid "Mode"
 msgstr "Mode"
 
-#: src/ui/settings.rs:1682
+#: src/ui/settings.rs:1686
 msgid ""
 "Off ignores environment variables. System uses them, and the OS proxy on "
 "macOS and Windows."
@@ -1888,47 +1888,47 @@ msgstr ""
 "Désactivé ignore les variables d’environnement. Système les utilise, ainsi "
 "que le proxy du système sur macOS et Windows."
 
-#: src/ui/settings.rs:1734 src/ui/login.rs:609
+#: src/ui/settings.rs:1738 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "Appliquer les paramètres"
 
-#: src/ui/settings.rs:1746
+#: src/ui/settings.rs:1750
 msgid "Not using a proxy."
 msgstr "Aucun proxy utilisé."
 
-#: src/ui/settings.rs:1747
+#: src/ui/settings.rs:1751
 msgid "Using the system proxy."
 msgstr "Proxy du système utilisé."
 
-#: src/ui/settings.rs:1759 src/ui/keys.rs:386
+#: src/ui/settings.rs:1763 src/ui/keys.rs:386
 msgid "Mini player"
 msgstr "Mini-lecteur"
 
-#: src/ui/settings.rs:1760 src/ui/winamp/mod.rs:874 src/ui/winamp/mod.rs:1022
+#: src/ui/settings.rs:1764 src/ui/winamp/mod.rs:874 src/ui/winamp/mod.rs:1022
 msgid "Always on top"
 msgstr "Toujours au premier plan"
 
-#: src/ui/settings.rs:1761
+#: src/ui/settings.rs:1765
 msgid "Show the mini player in taskbar"
 msgstr "Afficher le mini-lecteur dans la barre des tâches"
 
-#: src/ui/settings.rs:1762
+#: src/ui/settings.rs:1766
 msgid "Random skin"
 msgstr "Skin aléatoire"
 
-#: src/ui/settings.rs:1763
+#: src/ui/settings.rs:1767
 msgid "Winamp"
 msgstr "Winamp"
 
-#: src/ui/settings.rs:1764
+#: src/ui/settings.rs:1768
 msgid "Windows Media Player"
 msgstr "Windows Media Player"
 
-#: src/ui/settings.rs:1776
+#: src/ui/settings.rs:1780
 msgid "Show the mini player"
 msgstr "Afficher le mini-lecteur"
 
-#: src/ui/settings.rs:1780
+#: src/ui/settings.rs:1784
 msgid ""
 "Use a Winamp or Windows Media Player skin. Press Ctrl+M to return. Drop a "
 "skin on either window to add it."
@@ -1936,7 +1936,7 @@ msgstr ""
 "Utilisez un skin Winamp ou Windows Media Player. Appuyez sur Ctrl+M pour "
 "revenir. Déposez un skin sur l'une des fenêtres pour l'ajouter."
 
-#: src/ui/settings.rs:1784
+#: src/ui/settings.rs:1788
 msgid ""
 "Use a Winamp or Windows Media Player skin. Press Cmd+Shift+M to return. Drop "
 "a skin on either window to add it."
@@ -1944,12 +1944,12 @@ msgstr ""
 "Utilisez un skin Winamp ou Windows Media Player. Appuyez sur Cmd+Maj+M pour "
 "revenir. Déposez un skin sur l'une des fenêtres pour l'ajouter."
 
-#: src/ui/settings.rs:1795 src/ui/settings.rs:1882
+#: src/ui/settings.rs:1799 src/ui/settings.rs:1886
 msgid "Classic .wsz skins. Find more at the Winamp Skin Museum."
 msgstr ""
 "Skins classiques .wsz. Vous en trouverez d'autres au Winamp Skin Museum."
 
-#: src/ui/settings.rs:1806 src/ui/settings.rs:1935
+#: src/ui/settings.rs:1810 src/ui/settings.rs:1939
 msgid ""
 "Windows Media Player .wmz skins. Find more in the Internet Archive's "
 "collection."
@@ -1957,28 +1957,28 @@ msgstr ""
 "Skins .wmz de Windows Media Player. Trouvez-en d’autres dans la collection "
 "d’Internet Archive."
 
-#: src/ui/settings.rs:1813
+#: src/ui/settings.rs:1817
 msgid "Pick another skin each time the mini player opens."
 msgstr "Choisit un autre skin à chaque ouverture du mini-lecteur."
 
-#: src/ui/settings.rs:1816 src/ui/winamp/mod.rs:861
+#: src/ui/settings.rs:1820 src/ui/winamp/mod.rs:861
 msgid "Size"
 msgstr "Taille"
 
-#: src/ui/settings.rs:1817
+#: src/ui/settings.rs:1821
 msgid "Whole-number scaling keeps skin pixels sharp."
 msgstr ""
 "Une mise à l’échelle par nombre entier garde les pixels de la skin nets."
 
-#: src/ui/settings.rs:1822
+#: src/ui/settings.rs:1826
 msgid "Keep the mini player above everything else."
 msgstr "Garde le mini-lecteur au-dessus de tout le reste."
 
-#: src/ui/settings.rs:1828 src/ui/winamp/mod.rs:884
+#: src/ui/settings.rs:1832 src/ui/winamp/mod.rs:884
 msgid "Show in taskbar"
 msgstr "Afficher dans la barre des tâches"
 
-#: src/ui/settings.rs:1831
+#: src/ui/settings.rs:1835
 msgid ""
 "Keep a taskbar button for the mini player. The tray icon stays available "
 "when hidden."
@@ -1986,38 +1986,38 @@ msgstr ""
 "Garde un bouton du mini-lecteur dans la barre des tâches. L’icône de la zone "
 "de notification reste disponible quand il est masqué."
 
-#: src/ui/settings.rs:1836
+#: src/ui/settings.rs:1840
 msgid "Skins folder"
 msgstr "Dossier des skins"
 
-#: src/ui/settings.rs:1839
+#: src/ui/settings.rs:1843
 msgid "Winamp and Windows Media Player skins are both kept here."
 msgstr "Les skins Winamp et Windows Media Player sont tous rangés ici."
 
-#: src/ui/settings.rs:1847
+#: src/ui/settings.rs:1851
 msgid "Switch to it"
 msgstr "Y passer"
 
-#: src/ui/settings.rs:1891
+#: src/ui/settings.rs:1895
 msgid "Skin Museum"
 msgstr "Skin Museum"
 
-#: src/ui/settings.rs:1943
+#: src/ui/settings.rs:1947
 msgid "Windows Media Player Skins Collection"
 msgstr "Collection de skins Windows Media Player"
 
-#: src/ui/settings.rs:1966
+#: src/ui/settings.rs:1970
 #, rust-format
 msgid "Installed skins are in {folder}. None of this kind yet."
 msgstr ""
 "Les skins installés se trouvent dans {folder}. Aucun de ce type pour "
 "l'instant."
 
-#: src/ui/settings.rs:2055
+#: src/ui/settings.rs:2059
 msgid "MilkDrop window"
 msgstr "Fenêtre MilkDrop"
 
-#: src/ui/settings.rs:2063
+#: src/ui/settings.rs:2067
 msgid ""
 "A projectM visualiser for local playback. Open it here, from the top bar, "
 "with Ctrl+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
@@ -2027,7 +2027,7 @@ msgstr ""
 "barre du haut, avec Ctrl+Shift+K ou depuis le menu V du mini-lecteur. "
 "Appuyez sur ? ou F1 pour voir ses raccourcis."
 
-#: src/ui/settings.rs:2067
+#: src/ui/settings.rs:2071
 msgid ""
 "A projectM visualiser for local playback. Open it here, from the top bar, "
 "with Cmd+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
@@ -2037,12 +2037,12 @@ msgstr ""
 "barre du haut, avec Cmd+Shift+K ou depuis le menu V du mini-lecteur. Appuyez "
 "sur ? ou F1 pour voir ses raccourcis."
 
-#: src/ui/settings.rs:2073 src/ui/settings.rs:2252
+#: src/ui/settings.rs:2077 src/ui/settings.rs:2256
 msgid "Presets"
 msgstr "Presets"
 
 #. Translators: {folder} is the path of the MilkDrop presets folder.
-#: src/ui/settings.rs:2078
+#: src/ui/settings.rs:2082
 #, rust-format
 msgid ""
 "None yet in {folder}. Add .milk files here. Spotifast downloads presets when "
@@ -2053,7 +2053,7 @@ msgstr ""
 "vide."
 
 #. Translators: {folder} is the path of the MilkDrop presets folder.
-#: src/ui/settings.rs:2084
+#: src/ui/settings.rs:2088
 #, rust-format
 msgid ""
 "One preset in {folder}. Add .milk files here. Spotifast downloads presets "
@@ -2063,7 +2063,7 @@ msgstr ""
 "des presets la première fois que MilkDrop s’ouvre avec un dossier vide."
 
 #. Translators: {count} is the number of presets, {folder} the path of the MilkDrop presets folder.
-#: src/ui/settings.rs:2090
+#: src/ui/settings.rs:2094
 #, rust-format
 msgid ""
 "{count} preset in {folder}. Add .milk files here. Spotifast downloads "
@@ -2080,22 +2080,22 @@ msgstr[1] ""
 "télécharge des presets la première fois que MilkDrop s’ouvre avec un dossier "
 "vide."
 
-#: src/ui/settings.rs:2099
+#: src/ui/settings.rs:2103
 msgid "Time per preset"
 msgstr "Durée par preset"
 
-#: src/ui/settings.rs:2102
+#: src/ui/settings.rs:2106
 msgid "How long each preset plays before the next fades in."
 msgstr "Durée de chaque preset avant le fondu vers le suivant."
 
-#: src/ui/settings.rs:2110
+#: src/ui/settings.rs:2114
 msgid "Lower rates use fewer resources. Uncapped draws as fast as possible."
 msgstr ""
 "Des valeurs plus basses consomment moins de ressources. Illimité dessine "
 "aussi vite que possible."
 
 #. Translators: {hz} is the screen's refresh rate in hertz.
-#: src/ui/settings.rs:2115
+#: src/ui/settings.rs:2119
 #, rust-format
 msgid ""
 "Your screen refreshes at {hz} Hz. Higher rates do not add visible frames. "
@@ -2104,51 +2104,51 @@ msgstr ""
 "Votre écran se rafraîchit à {hz} Hz. Des valeurs plus élevées n’ajoutent pas "
 "d’images visibles. Illimité dessine aussi vite que possible."
 
-#: src/ui/settings.rs:2122
+#: src/ui/settings.rs:2126
 msgid "Resolution"
 msgstr "Résolution"
 
-#: src/ui/settings.rs:2125
+#: src/ui/settings.rs:2129
 msgid "Half and Quarter use fewer resources and scale the image back up."
 msgstr ""
 "Moitié et Quart consomment moins de ressources et remettent l’image à "
 "l’échelle."
 
 #. Translators: search keywords for the MilkDrop preset download buttons.
-#: src/ui/settings.rs:2132
+#: src/ui/settings.rs:2136
 msgid "Get presets"
 msgstr "Obtenir des presets"
 
-#: src/ui/settings.rs:2170
+#: src/ui/settings.rs:2174
 msgid "Fetching..."
 msgstr "Récupération..."
 
 #. Translators: {pack} is the name of a MilkDrop preset pack.
-#: src/ui/settings.rs:2173
+#: src/ui/settings.rs:2177
 #, rust-format
 msgid "Get {pack}"
 msgstr "Obtenir {pack}"
 
-#: src/ui/settings.rs:2224
+#: src/ui/settings.rs:2228
 msgctxt "resolution"
 msgid "Full"
 msgstr "Complète"
 
-#: src/ui/settings.rs:2225
+#: src/ui/settings.rs:2229
 msgctxt "resolution"
 msgid "Half"
 msgstr "Moitié"
 
-#: src/ui/settings.rs:2226
+#: src/ui/settings.rs:2230
 msgctxt "resolution"
 msgid "Quarter"
 msgstr "Quart"
 
-#: src/ui/settings.rs:2240
+#: src/ui/settings.rs:2244
 msgid "Equalizer"
 msgstr "Égaliseur"
 
-#: src/ui/settings.rs:2246
+#: src/ui/settings.rs:2250
 msgid ""
 "A ten-band equalizer for playback on this computer. It does not affect other "
 "devices."
@@ -2157,99 +2157,99 @@ msgstr ""
 "pas les autres appareils."
 
 #. Translators: a search keyword for the equalizer's preamplifier slider.
-#: src/ui/settings.rs:2254
+#: src/ui/settings.rs:2258
 msgid "Preamp"
 msgstr "Préampli"
 
 #. Translators: a search keyword for the equalizer's frequency band sliders.
-#: src/ui/settings.rs:2256
+#: src/ui/settings.rs:2260
 msgid "Bands"
 msgstr "Bandes"
 
 #. Translators: short label under the equalizer's preamplifier slider.
-#: src/ui/settings.rs:2338
+#: src/ui/settings.rs:2342
 msgctxt "equalizer"
 msgid "Pre"
 msgstr "Pré"
 
-#: src/ui/settings.rs:2355
+#: src/ui/settings.rs:2359
 msgid "Storage"
 msgstr "Stockage"
 
-#: src/ui/settings.rs:2358
+#: src/ui/settings.rs:2362
 msgid "Artwork cache"
 msgstr "Cache des pochettes"
 
 #. Translators: {folder} is the path of a cache folder.
-#: src/ui/settings.rs:2360 src/ui/settings.rs:2366
+#: src/ui/settings.rs:2364 src/ui/settings.rs:2370
 #, rust-format
 msgid "Stored in {folder}"
 msgstr "Stocké dans {folder}"
 
-#: src/ui/settings.rs:2373
+#: src/ui/settings.rs:2377
 msgid "Play history"
 msgstr "Historique d’écoute"
 
 #. Translators: {file} is the path of the play history file.
-#: src/ui/settings.rs:2377
+#: src/ui/settings.rs:2381
 #, rust-format
 msgid "Tracks played here are stored in {file}. This file is never uploaded."
 msgstr ""
 "Les titres écoutés ici sont stockés dans {file}. Ce fichier n’est jamais "
 "envoyé."
 
-#: src/ui/settings.rs:2382
+#: src/ui/settings.rs:2386
 msgid "Sign-in"
 msgstr "Connexion"
 
-#: src/ui/settings.rs:2385
+#: src/ui/settings.rs:2389
 msgid "Sign-ins are saved in the system credential store when available."
 msgstr ""
 "Les connexions sont enregistrées dans le gestionnaire d’identifiants du "
 "système lorsqu’il est disponible."
 
-#: src/ui/settings.rs:2394 src/ui/settings.rs:2502
+#: src/ui/settings.rs:2398 src/ui/settings.rs:2506
 msgid "Checking…"
 msgstr "Vérification…"
 
-#: src/ui/settings.rs:2396 src/ui/collection.rs:1253 src/ui/collection.rs:1285
+#: src/ui/settings.rs:2400 src/ui/collection.rs:1253 src/ui/collection.rs:1285
 msgid "Unavailable"
 msgstr "Indisponible"
 
-#: src/ui/settings.rs:2406
+#: src/ui/settings.rs:2410
 msgid "Clear artwork"
 msgstr "Effacer les pochettes"
 
-#: src/ui/settings.rs:2416
+#: src/ui/settings.rs:2420
 msgid "Clearing…"
 msgstr "Effacement…"
 
-#: src/ui/settings.rs:2418
+#: src/ui/settings.rs:2422
 msgid "Clear audio"
 msgstr "Effacer l’audio"
 
-#: src/ui/settings.rs:2435
+#: src/ui/settings.rs:2439
 msgid "Clear history"
 msgstr "Effacer l’historique"
 
-#: src/ui/settings.rs:2447
+#: src/ui/settings.rs:2451
 msgid "Updates"
 msgstr "Mises à jour"
 
-#: src/ui/settings.rs:2448
+#: src/ui/settings.rs:2452
 msgid "Automatic update checks"
 msgstr "Recherche automatique des mises à jour"
 
-#: src/ui/settings.rs:2449
+#: src/ui/settings.rs:2453
 msgid "Update automatically"
 msgstr "Mettre à jour automatiquement"
 
-#: src/ui/settings.rs:2455
+#: src/ui/settings.rs:2459
 msgid "Checks GitHub once a day. No personal data is sent."
 msgstr ""
 "Consulte GitHub une fois par jour. Aucune donnée personnelle n’est envoyée."
 
-#: src/ui/settings.rs:2462
+#: src/ui/settings.rs:2466
 msgid ""
 "Downloads new releases in the background and installs them the next time "
 "Spotifast starts."
@@ -2257,64 +2257,65 @@ msgstr ""
 "Télécharge les nouvelles versions en arrière-plan et les installe au "
 "prochain démarrage de Spotifast."
 
-#: src/ui/settings.rs:2496 src/ui/show.rs:42
+#: src/ui/settings.rs:2500 src/ui/show.rs:42
 msgid "About"
 msgstr "À propos"
 
-#: src/ui/settings.rs:2499
-msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
-msgstr "Conçu avec Rust, egui et librespot. Non affilié à Spotify."
+#: src/ui/settings.rs:2503
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr "Conçu avec Rust, egui, fastframe et librespot. Non affilié à Spotify."
 
-#: src/ui/settings.rs:2501
+#: src/ui/settings.rs:2505
 msgid "Check for updates"
 msgstr "Rechercher des mises à jour"
 
-#: src/ui/settings.rs:2503 src/ui/dialogs.rs:157 src/ui/keys.rs:418
+#: src/ui/settings.rs:2507 src/ui/dialogs.rs:157 src/ui/keys.rs:418
 #: src/ui/topbar.rs:517
 msgid "Keyboard shortcuts"
 msgstr "Raccourcis clavier"
 
-#: src/ui/settings.rs:2504 src/ui/update.rs:67
+#: src/ui/settings.rs:2508 src/ui/update.rs:67
 msgid "Release notes"
 msgstr "Notes de version"
 
-#: src/ui/settings.rs:2505
+#: src/ui/settings.rs:2509
 msgid "Source code"
 msgstr "Code source"
 
 #. Translators: {query} is the text typed into the settings search field.
-#: src/ui/settings.rs:2589
+#: src/ui/settings.rs:2599
 #, rust-format
 msgid "No settings for “{query}”"
 msgstr "Aucun paramètre pour « {query} »"
 
-#: src/ui/settings.rs:2590
+#: src/ui/settings.rs:2600
 msgid "Try fewer words, or check the spelling."
 msgstr "Essayez avec moins de mots ou vérifiez l’orthographe."
 
-#: src/ui/settings.rs:2611
+#: src/ui/settings.rs:2621
 msgctxt "start with your computer"
 msgid "Off"
 msgstr "Désactivé"
 
-#: src/ui/settings.rs:2612
+#: src/ui/settings.rs:2622
 msgid "With the window"
 msgstr "Avec la fenêtre"
 
-#: src/ui/settings.rs:2616
+#: src/ui/settings.rs:2626
 msgid "In the menu bar"
 msgstr "Dans la barre des menus"
 
-#: src/ui/settings.rs:2618
+#: src/ui/settings.rs:2628
 msgid "In the tray"
 msgstr "Dans la zone de notification"
 
-#: src/ui/settings.rs:2637
+#: src/ui/settings.rs:2647
 msgid "Allow Spotifast in System Settings, General, Login Items."
 msgstr ""
 "Autorisez Spotifast dans Réglages Système, Général, Éléments de connexion."
 
-#: src/ui/settings.rs:2643
+#: src/ui/settings.rs:2653
 msgid ""
 "Starting in the menu bar needs Keep music playing when the window closes. "
 "Until then, the window opens."
@@ -2322,7 +2323,7 @@ msgstr ""
 "Démarrer dans la barre des menus nécessite « Continuer la lecture à la "
 "fermeture de la fenêtre ». D’ici là, la fenêtre s’ouvre."
 
-#: src/ui/settings.rs:2648
+#: src/ui/settings.rs:2658
 msgid ""
 "Starting in the tray needs Keep music playing when the window closes. Until "
 "then, the window opens."
@@ -2330,19 +2331,19 @@ msgstr ""
 "Démarrer dans la zone de notification nécessite « Continuer la lecture à la "
 "fermeture de la fenêtre ». D’ici là, la fenêtre s’ouvre."
 
-#: src/ui/settings.rs:2654
+#: src/ui/settings.rs:2664
 msgid "Open Spotifast when you log in, with its window or in the menu bar."
 msgstr ""
 "Ouvre Spotifast à l’ouverture de session, avec sa fenêtre ou dans la barre "
 "des menus."
 
-#: src/ui/settings.rs:2659
+#: src/ui/settings.rs:2669
 msgid "Open Spotifast when you log in, with its window or in the tray."
 msgstr ""
 "Ouvre Spotifast à l’ouverture de session, avec sa fenêtre ou dans la zone de "
 "notification."
 
-#: src/ui/settings.rs:2765
+#: src/ui/settings.rs:2775
 msgctxt "language"
 msgid "System"
 msgstr "Système"
