@@ -3,7 +3,7 @@
 //! no per-app quota, so a playlist someone else owns opens without waiting on
 //! the shared app's rate limit.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use base64::Engine as _;
 use librespot_core::{FileId, Session, SpotifyUri, error::ErrorKind, spotify_id::SpotifyId};
@@ -24,8 +24,8 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, Episode, Image, Owner, Page, PlayableItem, Playlist, PlaylistItem,
-    Show, Track, TrackCount, UserRef,
+    Album, Artist, ArtistRef, BlendMember, Episode, Image, Owner, Page, PlayableItem, Playlist,
+    PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
@@ -1544,8 +1544,37 @@ fn header(id: &str, list: &SessionPlaylist) -> Playlist {
         collaborative: attributes.is_collaborative,
         snapshot_id: Some(snapshot(&list.revision)),
         items_count: Some(TrackCount { total: total(list) }),
+        blend_members: blend_members(attributes),
         ..Default::default()
     }
+}
+
+/// The members a Blend's header names, keyed `blend.userinfo-<id>` with a
+/// `.name` and `.profileimage` beside each id. The list carries them, so
+/// the table need not look anyone up.
+fn blend_members(attributes: &PlaylistAttributes) -> Vec<BlendMember> {
+    let mut members: BTreeMap<&str, BlendMember> = BTreeMap::new();
+    for (key, value) in attributes.format_attributes.iter() {
+        let Some((id, field)) = key
+            .strip_prefix("blend.userinfo-")
+            .and_then(|member| member.rsplit_once('.'))
+        else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let member = members.entry(id).or_insert_with(|| BlendMember {
+            id: id.to_string(),
+            ..Default::default()
+        });
+        match field {
+            "name" => member.name = non_empty(value),
+            "profileimage" => member.image = image_url(value),
+            _ => {}
+        }
+    }
+    members.into_values().collect()
 }
 
 /// The Web API's snapshot id is the playlist revision in base64, so a
@@ -1586,15 +1615,17 @@ fn playlist_images(attributes: &PlaylistAttributes) -> Vec<Image> {
     }]
 }
 
-/// A picture reference as the list gives it: a web address, or an image
-/// URI naming a file on Spotify's image host.
+/// A picture reference as the list gives it: a web address, an image URI,
+/// or a bare image id, naming a file on Spotify's image host.
 fn image_url(reference: &str) -> Option<String> {
     if reference.starts_with("https://") || reference.starts_with("http://") {
         return Some(reference.to_string());
     }
-    reference
-        .strip_prefix("spotify:image:")
-        .map(|hex| format!("{IMAGE_HOST}{hex}"))
+    if let Some(hex) = reference.strip_prefix("spotify:image:") {
+        return Some(format!("{IMAGE_HOST}{hex}"));
+    }
+    let bare = !reference.is_empty() && reference.bytes().all(|byte| byte.is_ascii_hexdigit());
+    bare.then(|| format!("{IMAGE_HOST}{reference}"))
 }
 
 /// The rows at `offset`, at most `limit` of them, within rows that start at
@@ -2515,6 +2546,11 @@ mod tests {
             image_url("https://mosaic.scdn.co/300/x").as_deref(),
             Some("https://mosaic.scdn.co/300/x")
         );
+        assert_eq!(
+            image_url("ab12").as_deref(),
+            Some("https://i.scdn.co/image/ab12"),
+            "a bare image id is a file on the image host"
+        );
         assert_eq!(image_url("spotify:mosaic:x"), None);
     }
 
@@ -2530,6 +2566,8 @@ mod tests {
 
     #[test]
     fn the_header_reads_as_a_web_api_playlist() {
+        use librespot_protocol::playlist4_external::FormatListAttribute;
+
         let mut message = SelectedListContent::new();
         message.set_revision(vec![0, 0, 0, 7]);
         message.set_length(3);
@@ -2538,6 +2576,21 @@ mod tests {
         attributes.set_name("Road trip".into());
         attributes.set_collaborative(true);
         attributes.set_picture(vec![0xab, 0xcd]);
+        for (key, value) in [
+            ("blend.userinfo-alice.name", "Alice"),
+            ("blend.userinfo-alice.profileimage", "ab12"),
+            ("blend.userinfo-bob.name", "Bob"),
+            (
+                "blend.userinfo-bob.profileimage",
+                "https://i.scdn.co/image/cd34",
+            ),
+            ("something.else", "ignored"),
+        ] {
+            let mut attribute = FormatListAttribute::new();
+            attribute.set_key(key.into());
+            attribute.set_value(value.into());
+            attributes.format_attributes.push(attribute);
+        }
         let list = SessionPlaylist::parse(&message, &playlist_uri()).unwrap();
 
         let playlist = header("pl1", &list);
@@ -2559,6 +2612,21 @@ mod tests {
         assert_eq!(playlist.track_total(), 3);
         assert_eq!(playlist.snapshot_id.as_deref(), Some("AAAABw"));
         assert!(playlist.images[0].url.starts_with(IMAGE_HOST));
+        assert_eq!(
+            playlist.blend_members,
+            vec![
+                BlendMember {
+                    id: "alice".into(),
+                    name: Some("Alice".into()),
+                    image: Some(format!("{IMAGE_HOST}ab12")),
+                },
+                BlendMember {
+                    id: "bob".into(),
+                    name: Some("Bob".into()),
+                    image: Some("https://i.scdn.co/image/cd34".into()),
+                },
+            ]
+        );
     }
 
     #[test]
