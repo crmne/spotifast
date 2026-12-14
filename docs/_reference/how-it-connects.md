@@ -732,7 +732,8 @@ during a wait.
 
 When playback moves away from the selected device to another device
 that is playing, the controls follow it. A Connect push or a playback
-poll can report the move. During a play or transfer started in Spotifast,
+poll can report the move, even when the new device first reports paused,
+as it often does while another app starts the move. During a play or transfer started in Spotifast,
 the controls wait for a fresh poll to confirm the switch once the request
 settles. A transfer has a six-second hold.
 

@@ -634,6 +634,9 @@ pub struct App {
     /// A switch reported while our own play or transfer was settling.
     deferred_takeover: Option<(String, String)>,
     transfer_started: Option<Instant>,
+    /// The device polls last reported playing. A takeover counts from it
+    /// even when the new device first reports paused.
+    takeover_origin: Option<String>,
     pub queue: Loadable<Queue>,
     queue_fetched_at: Option<Instant>,
     /// Latest queue request sequence. Older responses are discarded.
@@ -1434,6 +1437,7 @@ impl App {
             selected_device: None,
             deferred_takeover: None,
             transfer_started: None,
+            takeover_origin: None,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
                     // The queue as it was at close, shown until something
@@ -3998,6 +4002,7 @@ impl App {
     fn reset_data(&mut self) {
         self.deferred_takeover = None;
         self.transfer_started = None;
+        self.takeover_origin = None;
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.pending_remote_volume = None;
@@ -12259,18 +12264,28 @@ impl App {
 
     /// Polls also catch a switch when there is no Connect session. A
     /// deferred switch needs a fresh report of playback on that device.
+    /// A paused report, common while another app starts a transfer, says
+    /// nothing about where playback went: it keeps the origin and the
+    /// deferred switch for the report that the new device plays.
     fn check_takeover(&mut self, state: Option<&PlaybackState>) {
-        let deferred = self.deferred_takeover.take();
+        if self.takeover_origin.is_none() {
+            self.takeover_origin = self
+                .remote_fresh()
+                .and_then(|remote| remote.state.device.as_ref()?.id.clone());
+        }
         let Some(device) = state
             .filter(|state| state.is_playing)
             .and_then(|state| state.device.as_ref()?.id.as_deref())
         else {
             return;
         };
-        let from = deferred
+        let from = self
+            .deferred_takeover
+            .take()
             .filter(|(_, pending)| pending == device)
             .map(|(from, _)| from)
-            .or_else(|| self.remote_fresh()?.state.device.as_ref()?.id.clone());
+            .or_else(|| self.takeover_origin.clone());
+        self.takeover_origin = Some(device.to_owned());
         if let Some(from) = from {
             self.follow_takeover(&from, device);
         }
@@ -21750,6 +21765,47 @@ mod tests {
             is_playing: true,
             ..Default::default()
         }));
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
+    /// Another app moving playback to the speaker often reports the speaker
+    /// paused first. The controls still follow once it plays, and a switch
+    /// held during a transfer outlives the paused report.
+    #[test]
+    fn a_paused_report_between_keeps_the_takeover() {
+        let state = |device: &str, playing| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: playing,
+            ..Default::default()
+        };
+        let poll = |app: &mut App, device: &str, playing: bool| {
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state(device, playing))),
+            });
+        };
+
+        let mut app = headless_app();
+        app.selected_device = Some("phone".into());
+        poll(&mut app, "phone", true);
+        poll(&mut app, "speaker", false);
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        poll(&mut app, "speaker", true);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+
+        let mut app = headless_app();
+        app.selected_device = Some("phone".into());
+        app.transfer_started = Some(Instant::now());
+        app.follow_takeover("phone", "speaker");
+        poll(&mut app, "speaker", false);
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        app.transfer_started = None;
+        poll(&mut app, "speaker", true);
         assert_eq!(app.selected_device.as_deref(), Some("speaker"));
         app.backend.shutdown();
     }

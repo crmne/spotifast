@@ -461,6 +461,10 @@ async fn watch_cluster(
 ) {
     use futures_util::StreamExt as _;
     let mut shown = ClusterView::default();
+    // Where a takeover counts from: the device last pushed as playing, or
+    // the first one pushed. Another app often moves playback with the new
+    // device paused first, so the push before is not enough.
+    let mut origin = String::new();
     // Nothing to measure a seek from until a push has said where the song is.
     let mut position: Option<ClusterPosition> = None;
     while let Some(update) = updates.next().await {
@@ -479,18 +483,21 @@ async fn watch_cluster(
                     volume,
                 },
                 _ if view.playing
-                    && !shown.active_device.is_empty()
+                    && !origin.is_empty()
                     && !view.active_device.is_empty()
-                    && shown.active_device != view.active_device
+                    && origin != view.active_device
                     && view.active_device != own_device =>
                 {
                     EngineEvent::RemoteTakeover {
-                        from: shown.active_device.clone(),
+                        from: origin.clone(),
                         device: view.active_device.clone(),
                     }
                 }
                 _ => EngineEvent::RemoteChanged,
             });
+        }
+        if view.playing || origin.is_empty() {
+            origin.clone_from(&view.active_device);
         }
         shown = view;
         position = Some(now);
@@ -3169,6 +3176,42 @@ mod tests {
         assert_eq!(told.first(), Some(&"changed"), "the first push is news");
         assert!(told.len() <= 2, "one push tells one thing: {told:?}");
         told.get(1).copied()
+    }
+
+    /// Another app moving playback to the speaker often shows the speaker
+    /// paused first. Once it plays, that is a takeover from the phone.
+    #[test]
+    fn a_takeover_counts_from_the_device_that_played_before_a_paused_push() {
+        use futures_util::FutureExt as _;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let notify: Notify = {
+            let told = told.clone();
+            Arc::new(move |event| {
+                if let EngineEvent::RemoteTakeover { from, device } = event {
+                    told.lock().unwrap().push((from, device));
+                }
+            })
+        };
+        let updates = [
+            cluster("phone", "spotify:track:a", true, 30_000),
+            cluster("sonos", "spotify:track:a", false, 30_000),
+            cluster("sonos", "spotify:track:a", true, 30_000),
+        ]
+        .into_iter()
+        .map(|cluster| {
+            let mut update = ClusterUpdate::new();
+            update.cluster = Some(cluster).into();
+            Ok::<_, librespot_core::Error>(update)
+        });
+        watch_cluster(
+            Box::pin(futures_util::stream::iter(updates)),
+            "this".into(),
+            notify,
+        )
+        .now_or_never()
+        .expect("every push is there to read");
+        let takeover = ("phone".to_owned(), "sonos".to_owned());
+        assert_eq!(*told.lock().unwrap(), vec![takeover]);
     }
 
     /// #1288: a seek on the phone is news. The song playing on, a stall
