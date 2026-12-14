@@ -11792,6 +11792,18 @@ impl App {
         history.previous.get(index.checked_sub(1)?).cloned()
     }
 
+    /// Whether the song shown is one an earlier Previous on this computer
+    /// stepped back to, from the engine's history, ahead of the engine.
+    fn previewing_local_previous(&self) -> bool {
+        if self.target() != Target::Local {
+            return false;
+        }
+        let (Some(track), Some(shown)) = (&self.local.track, self.current_track_uri()) else {
+            return false;
+        };
+        track.uri != shown && self.local_history.previous.contains(&shown)
+    }
+
     fn toggle_play(&mut self) {
         let playing = self.now_playing().map(|now| now.playing);
         match self.target() {
@@ -13546,7 +13558,11 @@ impl App {
                 self.resume_load = None;
                 let previous = self.local_previous();
                 // A quick Next then Previous must also discard Next's marker.
-                self.intent_track = None;
+                // A press past the start of the history keeps the song an
+                // earlier press already shows.
+                if !self.previewing_local_previous() {
+                    self.intent_track = None;
+                }
                 self.queue_start_pending = Some(self.target());
                 match self.target() {
                     Target::Local => {
@@ -21773,6 +21789,14 @@ mod tests {
             app.now_playing().unwrap().uri,
             "spotify:track:a",
             "a second quick Previous steps back from the song shown"
+        );
+
+        app.apply(Action::Previous, &ctx);
+        app.refresh_frame_now();
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:a",
+            "a press past the start of the history keeps the song shown"
         );
 
         app.intent_track = None;
