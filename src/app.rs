@@ -38358,6 +38358,7 @@ mod tests {
             app.selected_device = Some("departed-phone".into());
             app.resume_context = None;
             app.resume_track = Some("spotify:track:saved".into());
+            app.resume_position_ms = 12_000;
             app.toasts.clear();
             assert_eq!(app.target(), Target::Remote(Some("departed-phone".into())));
             if resume {
@@ -38413,10 +38414,12 @@ mod tests {
                 assert_eq!(app.selected_device, None);
                 assert!(app.toasts.is_empty(), "{:?}", app.toasts[0].message);
                 assert_eq!(loads.len(), 1, "the play starts on this computer");
+                // The built-in player loads a lone song as its own context.
+                let context = loads[0].context_uri.as_deref();
                 if resume {
-                    assert_eq!(loads[0].uris, ["spotify:track:saved"]);
+                    assert_eq!(context, Some("spotify:track:saved"));
+                    assert_eq!(loads[0].position_ms, 12_000);
                 } else {
-                    let context = loads[0].context_uri.as_deref();
                     assert_eq!(context, Some("spotify:playlist:pl0"));
                 }
                 assert!(app.backend.take_remote_play_requests().is_empty());
