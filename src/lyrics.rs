@@ -703,7 +703,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
 }
 
 /// A timestamp at the head of `text`: its milliseconds and its length.
-fn leading_stamp(text: &str) -> Option<(u32, usize)> {
+pub(crate) fn leading_stamp(text: &str) -> Option<(u32, usize)> {
     let inner = text.strip_prefix('[')?;
     let close = inner.find(']')?;
     let stamp = &inner[..close];
