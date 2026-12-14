@@ -20844,7 +20844,8 @@ mod tests {
         };
         let planned = |app: &App| app.playlist_pages["fresh"].cover_read_at.is_some();
         // As the frame that sends the planned read does.
-        let send = |app: &mut App| app.playlist_pages.get_mut("fresh").unwrap().cover_read_at = None;
+        let send =
+            |app: &mut App| app.playlist_pages.get_mut("fresh").unwrap().cover_read_at = None;
 
         // Someone else's playlist, or an empty one of one's own, has no
         // mosaic to wait for.

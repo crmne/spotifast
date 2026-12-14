@@ -2064,7 +2064,8 @@ mod tests {
         };
         assert!(read(r#"{"images":null}"#).is_empty());
         assert!(read("{}").is_empty());
-        let images = read(r#"{"images":[{"url":"https://mosaic.scdn.co/640/x","width":640,"height":640}]}"#);
+        let images =
+            read(r#"{"images":[{"url":"https://mosaic.scdn.co/640/x","width":640,"height":640}]}"#);
         assert_eq!(images[0].url, "https://mosaic.scdn.co/640/x");
     }
 
