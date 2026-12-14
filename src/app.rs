@@ -10962,9 +10962,11 @@ impl App {
         if matches!(
             action,
             RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-        ) && self.intent_track.as_ref().is_some_and(|intent| {
-            matches!(intent.confirmation, TrackConfirmation::Remote { .. })
-        }) {
+        ) && self
+            .intent_track
+            .as_ref()
+            .is_some_and(|intent| matches!(intent.confirmation, TrackConfirmation::Remote { .. }))
+        {
             self.intent_track = None;
         }
         let hint = remote_error_hint(
