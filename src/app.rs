@@ -631,6 +631,9 @@ pub struct App {
     /// which a manual refresh clears before the new read arrives.
     devices_failed_at: Option<Instant>,
     pub selected_device: Option<String>,
+    /// A switch reported while our own play or transfer was settling.
+    deferred_takeover: Option<(String, String)>,
+    transfer_started: Option<Instant>,
     pub queue: Loadable<Queue>,
     queue_fetched_at: Option<Instant>,
     /// Latest queue request sequence. Older responses are discarded.
@@ -1429,6 +1432,8 @@ impl App {
             devices_failure: None,
             devices_failed_at: None,
             selected_device: None,
+            deferred_takeover: None,
+            transfer_started: None,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
                     // The queue as it was at close, shown until something
@@ -3175,6 +3180,10 @@ impl App {
                     }
                 }
                 Event::Local(state) => self.handle_local(*state),
+                Event::RemoteTakeover { from, device } => {
+                    self.follow_takeover(&from, &device);
+                    self.remote_pushed_at.get_or_insert_with(Instant::now);
+                }
                 Event::RemoteChanged => {
                     self.remote_pushed_at.get_or_insert_with(Instant::now);
                 }
@@ -3987,6 +3996,8 @@ impl App {
 
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
+        self.deferred_takeover = None;
+        self.transfer_started = None;
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.pending_remote_volume = None;
@@ -8870,6 +8881,7 @@ impl App {
                             .remote
                             .as_ref()
                             .map(|remote| remote.state.shuffle_state);
+                        self.check_takeover(state.as_ref());
                         self.remote = state.map(|state| RemoteSnapshot {
                             state,
                             received_at: Instant::now(),
@@ -12176,6 +12188,8 @@ impl App {
     }
 
     fn transfer(&mut self, device_id: String) {
+        self.deferred_takeover = None;
+        self.transfer_started = Some(Instant::now());
         if self
             .pending_remote_volume
             .as_ref()
@@ -12215,7 +12229,56 @@ impl App {
         self.transfer_remote(device_id, play);
     }
 
+    /// Only follow a change away from the selected device. A running
+    /// speaker elsewhere is not enough to undo an explicit choice.
+    fn follow_takeover(&mut self, from: &str, device: &str) {
+        if self.selected_device.as_deref() != Some(from)
+            || from == device
+            || device.is_empty()
+            || self.local_device_id.as_deref() == Some(device)
+        {
+            return;
+        }
+        if (self.local_ready && self.local.is_active())
+            || self.local_transfer_sequence.is_some()
+            || self.queued_play.is_some()
+            || self.activating_receiver.is_some()
+            || self.pending_transfer_to.is_some()
+            || self.any_play_pending()
+            || self
+                .transfer_started
+                .is_some_and(|at| at.elapsed() < PLAYBACK_HOLD)
+        {
+            self.deferred_takeover = Some((from.to_owned(), device.to_owned()));
+            return;
+        }
+        self.deferred_takeover = None;
+        self.selected_device = Some(device.to_owned());
+        self.queue_recheck_at = Some(Instant::now());
+    }
+
+    /// Polls also catch a switch when there is no Connect session. A
+    /// deferred switch needs a fresh report of playback on that device.
+    fn check_takeover(&mut self, state: Option<&PlaybackState>) {
+        let deferred = self.deferred_takeover.take();
+        let Some(device) = state
+            .filter(|state| state.is_playing)
+            .and_then(|state| state.device.as_ref()?.id.as_deref())
+        else {
+            return;
+        };
+        let from = deferred
+            .filter(|(_, pending)| pending == device)
+            .map(|(from, _)| from)
+            .or_else(|| self.remote_fresh()?.state.device.as_ref()?.id.clone());
+        if let Some(from) = from {
+            self.follow_takeover(&from, device);
+        }
+    }
+
     fn transfer_remote(&mut self, device_id: String, play: bool) {
+        self.deferred_takeover = None;
+        self.transfer_started = Some(Instant::now());
         self.selected_device = Some(device_id.clone());
         self.backend.api(ApiRequest::Transfer { device_id, play });
     }
@@ -21644,6 +21707,51 @@ mod tests {
             app.current_track_uri().as_deref(),
             Some("spotify:track:honey")
         );
+    }
+
+    #[test]
+    fn controls_follow_the_device_that_took_over_playback() {
+        let mut app = headless_app();
+        let state = |device: &str, playing| PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: playing,
+            ..Default::default()
+        };
+        app.selected_device = Some("phone".into());
+        app.remote = Some(RemoteSnapshot {
+            state: state("phone", true),
+            received_at: Instant::now(),
+        });
+        app.check_takeover(Some(&state("speaker", false)));
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        app.check_takeover(Some(&state("speaker", true)));
+        assert_eq!(app.target(), Target::Remote(Some("speaker".into())));
+        app.follow_takeover("phone", "other");
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_switch_during_a_transfer_waits_for_confirmation() {
+        let mut app = headless_app();
+        app.selected_device = Some("phone".into());
+        app.transfer_started = Some(Instant::now());
+        app.follow_takeover("phone", "speaker");
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        app.transfer_started = None;
+        app.check_takeover(Some(&PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some("speaker".into()),
+                ..Default::default()
+            }),
+            is_playing: true,
+            ..Default::default()
+        }));
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        app.backend.shutdown();
     }
 
     /// Remote state is polled rather than pushed. Ignore a poll already in

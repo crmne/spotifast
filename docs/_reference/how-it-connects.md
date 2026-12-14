@@ -730,6 +730,12 @@ wait. The song being loaded asks again after each wait, up to three times,
 before Spotifast reports the refusal; the next song's key is not prefetched
 during a wait.
 
+When playback moves away from the selected device to another device
+that is playing, the controls follow it. A Connect push or a playback
+poll can report the move. During a play or transfer started in Spotifast,
+the controls wait for a fresh poll to confirm the switch once the request
+settles. A transfer has a six-second hold.
+
 Spotify also pushes the Connect cluster to the session over its existing
 Dealer connection whenever playback changes anywhere. Spotifast reads the
 active device, collection, song and its position, play or pause, shuffle,

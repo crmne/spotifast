@@ -336,6 +336,10 @@ pub enum EngineEvent {
     /// Spotify pushed a change to playback on another device: a switch,
     /// play or pause, a seek, another song or collection, shuffle or repeat.
     RemoteChanged,
+    RemoteTakeover {
+        from: String,
+        device: String,
+    },
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
     RemoteVolume {
@@ -474,6 +478,17 @@ async fn watch_cluster(
                     device_id: view.active_device.clone(),
                     volume,
                 },
+                _ if view.playing
+                    && !shown.active_device.is_empty()
+                    && !view.active_device.is_empty()
+                    && shown.active_device != view.active_device
+                    && view.active_device != own_device =>
+                {
+                    EngineEvent::RemoteTakeover {
+                        from: shown.active_device.clone(),
+                        device: view.active_device.clone(),
+                    }
+                }
                 _ => EngineEvent::RemoteChanged,
             });
         }
@@ -3132,7 +3147,7 @@ mod tests {
             let told = told.clone();
             Arc::new(move |event| {
                 told.lock().unwrap().push(match event {
-                    EngineEvent::RemoteChanged => "changed",
+                    EngineEvent::RemoteChanged | EngineEvent::RemoteTakeover { .. } => "changed",
                     EngineEvent::RemoteVolume { .. } => "volume",
                     _ => "something else",
                 });
