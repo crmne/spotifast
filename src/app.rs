@@ -221,6 +221,8 @@ struct TrackIntent {
     position_ms: u32,
     at: Instant,
     confirmation: TrackConfirmation,
+    /// The song a slow speaker may still report while a new play starts.
+    previous_remote: Option<String>,
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -2366,6 +2368,7 @@ impl App {
             position_ms,
             at: Instant::now(),
             confirmation,
+            previous_remote: None,
         });
     }
 
@@ -2409,11 +2412,20 @@ impl App {
             } = &mut intent.confirmation
             && poll > *after_poll
         {
-            if reported == Some(intent.uri.as_str()) || *mismatches > 0 {
+            // While a speaker switches songs, repeated reports of its old
+            // song (or no song at all) are still the same stale answer.
+            let stale = intent.at.elapsed() < PLAYBACK_HOLD
+                && intent
+                    .previous_remote
+                    .as_deref()
+                    .is_some_and(|old| reported.is_none() || reported == Some(old));
+            if reported == Some(intent.uri.as_str()) || (!stale && *mismatches > 0) {
                 settled = true;
             } else {
                 *after_poll = poll;
-                *mismatches += 1;
+                if !stale {
+                    *mismatches += 1;
+                }
                 recheck = true;
             }
         }
@@ -11318,6 +11330,19 @@ impl App {
                 self.cache_track_from_context(context, &uri);
             }
             self.expect_track(uri, request.position_ms);
+            if let Some(remote) = self.remote_fresh()
+                && remote
+                    .state
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.is_restricted || device.id.is_none())
+                && let Some(previous) = remote.state.item.as_ref().map(|item| item.uri().to_owned())
+                && let Some(intent) = &mut self.intent_track
+                && matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+                && previous != intent.uri
+            {
+                intent.previous_remote = Some(previous);
+            }
         } else {
             self.intent_track = None;
         }
@@ -21644,6 +21669,74 @@ mod tests {
             app.current_track_uri().as_deref(),
             Some("spotify:track:honey")
         );
+    }
+
+    /// What Spotify reports while a Sonos plays `uri`. The Web API names a
+    /// Sonos without a device id.
+    fn sonos_playing(uri: &str) -> PlaybackState {
+        PlaybackState {
+            device: Some(crate::api::models::Device {
+                is_restricted: true,
+                ..Default::default()
+            }),
+            item: Some(queued_song(uri)),
+            is_playing: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn playlist_play_on_sonos_keeps_the_clicked_song_over_repeated_old_polls() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.selected_device = Some("sonos".into());
+        let previous = "spotify:track:previous";
+        let selected = "spotify:track:selected";
+        app.remote = Some(RemoteSnapshot {
+            state: sonos_playing(previous),
+            received_at: Instant::now(),
+        });
+        app.apply(
+            Action::PlayFromRow {
+                context: pl1_row(),
+                uri: selected.into(),
+                index: 0,
+            },
+            &egui::Context::default(),
+        );
+
+        for reported in [
+            Some(previous),
+            None,
+            Some(previous),
+            Some(previous),
+            Some(selected),
+        ] {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(reported.map(sonos_playing)),
+            });
+            assert_eq!(app.current_track_uri().as_deref(), Some(selected));
+            assert!(app.row_is_current(&pl1_row(), 0, selected));
+            assert_eq!(app.intent_track.is_some(), reported != Some(selected));
+        }
+    }
+
+    #[test]
+    fn a_speaker_still_reporting_the_old_song_after_the_hold_wins() {
+        let mut app = headless_app();
+        app.selected_device = Some("sonos".into());
+        app.expect_track("spotify:track:selected".into(), 0);
+        let intent = app.intent_track.as_mut().unwrap();
+        intent.previous_remote = Some("spotify:track:old".into());
+        intent.at -= PLAYBACK_HOLD;
+        for _ in 0..2 {
+            app.remote_poll_seq += 1;
+            app.reconcile_remote_track_intent(app.remote_poll_seq, Some("spotify:track:old"));
+        }
+        assert!(app.intent_track.is_none());
+        app.backend.shutdown();
     }
 
     /// Remote state is polled rather than pushed. Ignore a poll already in
