@@ -11997,10 +11997,13 @@ impl App {
                 // The level shows and holds at once, and goes out when
                 // Spotify answers the write before it, unless that write
                 // already carries it. A drag past its writes waits for the
-                // release.
+                // release. The release waits even at the level on its way,
+                // so it still goes out if Spotify refuses that write.
                 if (settle || self.connect_volume_drag_writes())
                     && let Some(pending) = &mut self.pending_remote_volume
-                    && (self.queued_remote_volume.is_some() || pending.percent != percent)
+                    && (settle
+                        || self.queued_remote_volume.is_some()
+                        || pending.percent != percent)
                 {
                     pending.percent = percent;
                     self.queued_remote_volume = Some((percent, device_id, settle));
@@ -35760,6 +35763,24 @@ mod tests {
         answer_remote_volume(&mut app, preview, Err(crate::api::ApiError::RateLimited));
         assert_eq!(app.remote_volume_request, preview + 1);
         assert_eq!(app.pending_remote_volume.as_ref().unwrap().percent, 55);
+        assert!(app.queued_remote_volume.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A release at the very level of the preview still on its way waits
+    /// behind it too, so a refusal of that preview still sends the level
+    /// the slider ended on.
+    #[test]
+    fn a_refused_preview_still_sends_a_release_at_the_same_level() {
+        let mut app = connect_volume_app();
+        app.set_volume(41, false);
+        let preview = app.remote_volume_request;
+        app.set_volume(41, true);
+        assert_eq!(app.remote_volume_request, preview);
+        answer_remote_volume(&mut app, preview, Err(crate::api::ApiError::RateLimited));
+        assert_eq!(app.remote_volume_request, preview + 1);
+        let pending = app.pending_remote_volume.as_ref().unwrap();
+        assert_eq!((pending.percent, pending.written_at), (41, None));
         assert!(app.queued_remote_volume.is_none());
         app.backend.shutdown();
     }
