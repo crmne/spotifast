@@ -8633,10 +8633,18 @@ impl App {
         let page = self.playlist_pages.get(id);
         let header = page.and_then(|page| page.playlist.get());
         let listed = self.library_entry(id);
+        // Save as playlist can finish while the Library still loads: its
+        // pending addition tells whose the playlist is.
+        let adding = self
+            .library
+            .playlists_edits
+            .iter()
+            .filter_map(|edit| edit.added.as_ref())
+            .find(|p| p.id == id);
         let Some(me) = self.user_id() else {
             return;
         };
-        let mut sources = header.into_iter().chain(listed);
+        let mut sources = header.into_iter().chain(listed).chain(adding);
         if !sources.clone().any(|p| p.owned_by(me))
             || sources.clone().any(|p| !p.images.is_empty())
             || self.cover_uploads.contains_key(id)
@@ -9519,8 +9527,13 @@ impl App {
                     // A new playlist's cover is Spotify's mosaic of its first
                     // songs, made once they are in. The library list, which
                     // had none to show at its creation, takes it too, also in
-                    // a refresh still coming in.
-                    if !playlist.images.is_empty() {
+                    // a refresh still coming in. A cover being uploaded waits
+                    // for its confirmation: until then the header can show the
+                    // upload's temporary copy.
+                    if !playlist.images.is_empty()
+                        && !self.cover_uploads.contains_key(id.as_str())
+                        && !self.uploaded_covers.contains_key(id.as_str())
+                    {
                         self.fill_blank_library_cover(&id, &playlist.images);
                     }
                     // The session's header never carries that mosaic, and
@@ -21010,6 +21023,77 @@ mod tests {
         });
         assert_eq!(app.library.playlists_incoming, None);
         assert_eq!(app.library_entry("fresh").unwrap().images[0].url, mosaic);
+        app.backend.shutdown();
+    }
+
+    /// While a cover upload is on its way or unconfirmed, the cover a header
+    /// shows can be the upload's temporary copy: the row coming in keeps
+    /// waiting for the confirmed one.
+    #[test]
+    fn a_header_during_a_cover_upload_leaves_the_incoming_row_alone() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let blank = Playlist {
+            id: "fresh".into(),
+            uri: "spotify:playlist:fresh".into(),
+            name: "Fresh".into(),
+            ..Playlist::default()
+        };
+        app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
+        app.library.playlists_incoming = Some(vec![blank]);
+        app.playlist_pages.insert(
+            "fresh".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        app.cover_uploads.insert("fresh".into(), 1);
+        app.handle_api(ApiResponse::Playlist {
+            id: "fresh".into(),
+            generation: 1,
+            result: Ok(Playlist {
+                id: "fresh".into(),
+                name: "Fresh".into(),
+                images: vec![Image {
+                    url: "bytes://playlist-cover-fresh".into(),
+                    width: Some(640),
+                    height: Some(640),
+                }],
+                ..Playlist::default()
+            }),
+        });
+        let incoming = app.library.playlists_incoming.as_ref().unwrap();
+        assert!(incoming[0].images.is_empty());
+        app.backend.shutdown();
+    }
+
+    /// Save as playlist can finish adding songs while the Library still
+    /// loads. The pending Library addition shows the playlist is one's own,
+    /// so the confirmed add still looks for the mosaic.
+    #[test]
+    fn a_new_playlist_still_coming_into_the_library_looks_for_its_mosaic() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        app.library.playlists_edits.push(crate::model::PlaylistEdit {
+            uri: "spotify:playlist:road".into(),
+            added: Some(Playlist {
+                id: "road".into(),
+                uri: "spotify:playlist:road".into(),
+                owner: crate::api::models::Owner {
+                    id: Some("alice".into()),
+                    ..Default::default()
+                },
+                ..Playlist::default()
+            }),
+            settled_by: None,
+        });
+        app.cover_after_write("road", true);
+        assert!(app.playlist_pages["road"].cover_read_at.is_some());
         app.backend.shutdown();
     }
 
