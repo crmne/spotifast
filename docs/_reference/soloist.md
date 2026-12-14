@@ -242,6 +242,13 @@ Soloist takes the volume of each audio stream it opens as its own, usually
 full, so a level it reports in the first two seconds of a song is answered
 with the level you left it at rather than kept.
 
+With this route active, the Soloist stream has the internal PipeWire class
+`Stream/Output/Audio/Internal`. PulseAudio-compatible mixers and capture
+tools that list ordinary playback streams see only Spotifast's processed
+output. Native PipeWire clients can still see the internal node and target it
+explicitly. Automatic capture by native clients depends on how they select
+streams.
+
 The route holds about 60 ms of audio, or two graph cycles if those are longer,
 so a late wake-up in Soloist doesn't become a dropout. When that margin runs
 low it is rebuilt by playing up to 0.5% slow, too little to hear, and repeated
