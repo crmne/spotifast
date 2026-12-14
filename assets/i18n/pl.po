@@ -4366,3 +4366,7 @@ msgstr ""
 "komputer lub ta maszyna wirtualna go nie zapewnia. Zainstaluj sterownik "
 "graficzny albo włącz akcelerację GPU maszyny wirtualnej. Otworzyć {url}, aby "
 "dowiedzieć się więcej?"
+
+#: src/ui/collection.rs:2328
+msgid "Private Playlist"
+msgstr "Playlista prywatna"
