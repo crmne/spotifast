@@ -4371,3 +4371,7 @@ msgstr ""
 "PC oder diese virtuelle Maschine bietet keinen. Installiere den "
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
+
+#: src/ui/collection.rs:2328
+msgid "Private Playlist"
+msgstr "Private Playlist"
