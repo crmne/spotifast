@@ -2400,8 +2400,8 @@ impl App {
 
     /// A poll issued before the command cannot settle its intent. Spotify's
     /// first later answer may still describe the old track, so a mismatch is
-    /// held and checked once more. Agreement, or two later mismatches, settles
-    /// on the reported state.
+    /// held and checked once more. On a slow speaker, the previous song may
+    /// persist for the full hold before it counts as a mismatch.
     fn reconcile_remote_track_intent(&mut self, poll: u64, reported: Option<&str>) {
         let mut settled = false;
         let mut recheck = false;
@@ -21718,9 +21718,10 @@ mod tests {
                 result: Ok(reported.map(sonos_playing)),
             });
             assert_eq!(app.current_track_uri().as_deref(), Some(selected));
-            assert!(app.row_is_current(&pl1_row(), 0, selected));
+            assert!(app.row_is_played_copy(&pl1_row(), 0, selected));
             assert_eq!(app.intent_track.is_some(), reported != Some(selected));
         }
+        app.backend.shutdown();
     }
 
     #[test]
