@@ -4319,3 +4319,70 @@ msgstr ""
 "この PC または仮想マシンにはありません。グラフィックドライバーをインストール"
 "するか、仮想マシンの GPU アクセラレーションを有効にしてください。詳しくは "
 "{url} を開きますか？"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "公開プレイリスト{count}件"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "フォロー中{count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "フォローされています"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "プロフィール"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Spotifyでプロフィールを編集"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "公開プレイリスト"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "フォロワー"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "フォロー中"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "このプロフィールを見るにはSpotifyに接続してください。"
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "あなただけに表示されます"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "今月のトップアーティスト"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "今月のトップソング"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotifyはこのリストを表示できませんでした。"
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "表示できる公開リストはありません。"
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "プロフィール"

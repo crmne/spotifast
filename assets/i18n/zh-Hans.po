@@ -4175,3 +4175,70 @@ msgstr ""
 "Spotifast 需要支持 OpenGL 2.0 或更高版本的显卡驱动程序，而这台电脑或虚拟机没"
 "有提供。请安装显卡驱动程序，或为虚拟机开启 GPU 加速。要打开 {url} 了解更多"
 "吗？"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} 个公开歌单"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "正在关注 {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "关注了你"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "个人资料"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "在 Spotify 中编辑个人资料"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "公开歌单"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "关注者"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "正在关注"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "连接 Spotify 以查看此个人资料。"
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "仅你可见"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "本月热门艺人"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "本月热门歌曲"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify 无法显示此列表。"
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "没有可显示的公开列表。"
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "个人资料"

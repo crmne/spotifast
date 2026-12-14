@@ -4365,3 +4365,74 @@ msgstr ""
 "или эта виртуальная машина его не предоставляет. Установите графический "
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} открытый плейлист"
+msgstr[1] "{count} открытых плейлиста"
+msgstr[2] "{count} открытых плейлистов"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} подписка"
+msgstr[1] "{count} подписки"
+msgstr[2] "{count} подписок"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Подписан(а) на вас"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Профиль"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Изменить профиль в Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Открытые плейлисты"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Подписчики"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Подписки"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Подключите Spotify, чтобы видеть этот профиль."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Видно только вам"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Топ-исполнители этого месяца"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Топ-треки этого месяца"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify не удалось показать этот список."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Нет открытого списка для показа."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Профили"
