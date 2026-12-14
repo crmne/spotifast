@@ -183,6 +183,40 @@ impl Locale {
         })
     }
 
+    /// Sort keys that order text as a reader of this language expects.
+    /// Accented letters sort with their base letter, or as their own letter
+    /// where the language has one (in Spanish, ñ comes after n). Case,
+    /// punctuation and invisible formatting are ignored, and each run of
+    /// digits sorts by its value, so `Track 2` comes before `Track 10`. Text
+    /// that differs only in what is ignored gets equal keys, so a stable sort
+    /// keeps its order. Without a collator, the keys are the lowercased text.
+    pub fn sort_key(self) -> impl Fn(&str) -> Vec<u8> {
+        use icu_collator::options::{AlternateHandling, CollatorOptions, MaxVariable, Strength};
+        use icu_collator::preferences::CollationNumericOrdering;
+        use icu_collator::{Collator, CollatorPreferences};
+
+        let mut preferences = self
+            .tag()
+            .parse::<icu_locale_core::Locale>()
+            .map(CollatorPreferences::from)
+            .unwrap_or_default();
+        preferences.numeric_ordering = Some(CollationNumericOrdering::True);
+
+        let mut options = CollatorOptions::default();
+        options.strength = Some(Strength::Secondary);
+        options.alternate_handling = Some(AlternateHandling::Shifted);
+        options.max_variable = Some(MaxVariable::Punctuation);
+        let collator = Collator::try_new(preferences, options).ok();
+        move |text: &str| -> Vec<u8> {
+            let Some(collator) = &collator else {
+                return text.to_lowercase().into_bytes();
+            };
+            let mut key = Vec::new();
+            let Ok(()) = collator.write_sort_key_to(text, &mut key);
+            key
+        }
+    }
+
     pub fn liked_song_count(self, count: u32) -> String {
         ngettext(
             self,

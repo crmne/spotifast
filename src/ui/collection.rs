@@ -578,6 +578,7 @@ pub struct TablePagination<'a> {
 #[derive(Clone)]
 pub struct TableCache {
     pub sort: Option<TableSort>,
+    text_locale: Option<Locale>,
     pub needle: String,
     pub items_revision: u64,
     pub user_names_revision: u64,
@@ -685,7 +686,7 @@ fn local_files_scan(app: &App) -> usize {
 
 /// The page's rows as `view` shows them, cached per page and rebuilt only
 /// when the sort, filter, items, user names, local files, or the play
-/// counts a plays sort depends on change.
+/// counts a plays sort depends on change, or the locale changes for a text sort.
 pub fn prepare_table_view(
     ui: &mut egui::Ui,
     app: &App,
@@ -702,9 +703,18 @@ pub fn prepare_table_view(
     let cache_id = egui::Id::unique("table-view-cache").with(page);
     let cached = ui.data(|d| d.get_temp::<Arc<TableCache>>(cache_id));
     let order = plays_order(app, items, sort);
+    let text_locale = sort
+        .filter(|sort| {
+            matches!(
+                sort.column,
+                SortColumn::Title | SortColumn::Album | SortColumn::AddedBy
+            )
+        })
+        .map(|_| app.locale);
 
     let is_valid = cached.as_ref().is_some_and(|c| {
         c.sort == sort
+            && c.text_locale == text_locale
             && c.plays_shown_rows == plays_shown_rows
             && c.needle == needle
             && c.items_revision == items_revision
@@ -716,7 +726,7 @@ pub fn prepare_table_view(
     if let Some(entry) = cached.filter(|_| is_valid) {
         entry
     } else {
-        let visible = view_indices(items, &app.play_counts, needle, sort);
+        let visible = view_indices(items, &app.play_counts, needle, sort, app.locale);
         let mut view_positions = Vec::new();
         let view_uris = (sort.is_some() || !needle.is_empty() || plays_shown_rows).then(|| {
             let mut uris = Vec::new();
@@ -733,6 +743,7 @@ pub fn prepare_table_view(
         });
         let entry = Arc::new(TableCache {
             sort,
+            text_locale,
             needle: needle.to_string(),
             items_revision,
             user_names_revision: app.user_names_revision,
@@ -1676,13 +1687,15 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     });
     // Selection uses display indices. Clear it when the view or items change,
     // including a refresh that replaces songs without changing the row count.
-    // Arriving play counts reorder a plays sort, so they count too.
+    // Arriving play counts reorder a plays sort, so they count too, and a
+    // new interface language reorders a text sort.
     let view = format!(
-        "{sort:?}|{needle}|{}|{}|{}|{}",
+        "{sort:?}|{needle}|{}|{}|{}|{}|{:?}",
         entry.visible.len(),
         table.row_offset,
         table.items_revision,
-        entry.plays_order
+        entry.plays_order,
+        entry.text_locale
     );
     let item_index = |row: usize| -> Option<usize> {
         if let Some(page) = finite {
@@ -2374,7 +2387,7 @@ fn absolute_row_index(row_offset: u32, local_index: usize) -> usize {
     (row_offset as usize).saturating_add(local_index)
 }
 
-fn sort_by_text_key(visible: &mut [usize], ascending: bool, key: impl Fn(usize) -> String) {
+fn sort_by_text_key<K: Ord>(visible: &mut [usize], ascending: bool, key: impl Fn(usize) -> K) {
     if ascending {
         visible.sort_by_cached_key(|&index| key(index));
     } else {
@@ -2382,11 +2395,12 @@ fn sort_by_text_key(visible: &mut [usize], ascending: bool, key: impl Fn(usize) 
     }
 }
 
-/// Orders rows by album name and keeps each album's songs together in disc
-/// and track order (#699). Albums that share a name stay in the order they
-/// first appear, and a descending sort reverses the albums, not the songs
-/// inside each one.
-fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
+/// Orders rows by album name, compared as titles are, and keeps each album's
+/// songs together in disc and track order (#699). Albums that share a name
+/// stay in the order they first appear, and a descending sort reverses the
+/// albums, not the songs inside each one.
+fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem], locale: Locale) {
+    let sort_key = locale.sort_key();
     let mut first_seen = std::collections::HashMap::new();
     let mut keyed: Vec<_> = visible
         .iter()
@@ -2403,7 +2417,7 @@ fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
                             } else {
                                 album.id.as_str()
                             };
-                            (album.name.to_lowercase(), id)
+                            (sort_key(&album.name), id)
                         })
                         .unwrap_or_default();
                     (
@@ -2413,7 +2427,7 @@ fn sort_by_album(visible: &mut [usize], ascending: bool, items: &[TableItem]) {
                         track.track_number.unwrap_or(0),
                     )
                 }
-                PlayableItem::Episode(_) => (String::new(), "", 0, 0),
+                PlayableItem::Episode(_) => (Vec::new(), "", 0, 0),
             };
             let album = *first_seen.entry((name.clone(), id)).or_insert(position);
             (name, album, disc, number, index)
@@ -2481,6 +2495,7 @@ fn view_indices(
     play_counts: &HashMap<String, u64>,
     needle: &str,
     sort: Option<TableSort>,
+    locale: Locale,
 ) -> Vec<usize> {
     let mut visible: Vec<usize> = items
         .iter()
@@ -2511,13 +2526,19 @@ fn view_indices(
         .collect();
     if let Some(sort) = sort {
         match sort.column {
-            SortColumn::Title => sort_by_text_key(&mut visible, sort.ascending, |index| {
-                items[index].0.name().to_lowercase()
-            }),
-            SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items),
-            SortColumn::AddedBy => sort_by_text_key(&mut visible, sort.ascending, |index| {
-                items[index].2.as_deref().unwrap_or_default().to_lowercase()
-            }),
+            SortColumn::Title => {
+                let sort_key = locale.sort_key();
+                sort_by_text_key(&mut visible, sort.ascending, |index| {
+                    sort_key(items[index].0.name())
+                });
+            }
+            SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items, locale),
+            SortColumn::AddedBy => {
+                let sort_key = locale.sort_key();
+                sort_by_text_key(&mut visible, sort.ascending, |index| {
+                    sort_key(items[index].2.as_deref().unwrap_or_default())
+                });
+            }
             SortColumn::Plays => visible.sort_by_key(|&index| {
                 let count = play_counts.get(items[index].0.uri()).copied();
                 let count_key = count.unwrap_or_default();
@@ -4368,7 +4389,8 @@ mod tests {
                 Some(TableSort {
                     column: SortColumn::Title,
                     ascending: true
-                })
+                }),
+                Locale::English,
             ),
             vec![1]
         );
@@ -4659,19 +4681,19 @@ mod tests {
         let items = make_test_tracks();
 
         // 1. Unfiltered and unsorted: natural order
-        let visible = view_indices(&items, &HashMap::new(), "", None);
+        let visible = view_indices(&items, &HashMap::new(), "", None, Locale::English);
         assert_eq!(visible, vec![0, 1, 2, 3]);
 
         // 2. Filter by track name
-        let visible = view_indices(&items, &HashMap::new(), "bohemian", None);
+        let visible = view_indices(&items, &HashMap::new(), "bohemian", None, Locale::English);
         assert_eq!(visible, vec![0]);
 
         // 3. Filter by artist name
-        let visible = view_indices(&items, &HashMap::new(), "soda", None);
+        let visible = view_indices(&items, &HashMap::new(), "soda", None, Locale::English);
         assert_eq!(visible, vec![1]);
 
         // 4. Filter by album name
-        let visible = view_indices(&items, &HashMap::new(), "mutter", None);
+        let visible = view_indices(&items, &HashMap::new(), "mutter", None, Locale::English);
         assert_eq!(visible, vec![3]);
 
         // 5. Sort descending by title
@@ -4679,7 +4701,7 @@ mod tests {
             column: SortColumn::Title,
             ascending: false,
         });
-        let visible = view_indices(&items, &HashMap::new(), "", sort);
+        let visible = view_indices(&items, &HashMap::new(), "", sort, Locale::English);
         assert_eq!(visible, vec![3, 2, 1, 0]);
     }
 
@@ -4727,6 +4749,7 @@ mod tests {
                     column: SortColumn::Plays,
                     ascending,
                 }),
+                Locale::English,
             )
         };
         assert_eq!(sorted(false), vec![1, 3, 0, 2]);
@@ -4755,6 +4778,7 @@ mod tests {
                         column,
                         ascending: true,
                     }),
+                    Locale::English,
                 ),
                 vec![1, 2, 0, 3],
                 "{column:?} ascending"
@@ -4768,6 +4792,7 @@ mod tests {
                         column,
                         ascending: false,
                     }),
+                    Locale::English,
                 ),
                 vec![3, 0, 1, 2],
                 "{column:?} descending must keep tied rows in playlist order"
@@ -4808,6 +4833,7 @@ mod tests {
                     column: SortColumn::Album,
                     ascending,
                 }),
+                Locale::English,
             )
         };
 
@@ -4854,12 +4880,76 @@ mod tests {
                             column: SortColumn::Album,
                             ascending,
                         }),
+                        Locale::English,
                     ),
                     vec![2, 0, 3, 1],
                     "the album added first comes first, ascending {ascending}, \
                      without IDs {without_ids}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn text_sorts_respect_locale_numerals_and_ignorable_characters() {
+        let labels = [
+            "Я",
+            "\u{2060}LUCES DE COLORES",
+            "Track 10",
+            "(Live Forever)",
+            "Track 2",
+            "Zebra",
+            "Élan",
+            "E\u{301}lan",
+            "2 Lights",
+            "Nube",
+            "Ñandú",
+            "Omega",
+        ];
+        let items: Vec<TableItem> = labels
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                // Rows without a URI never reach the table.
+                let track = crate::api::models::Track {
+                    name: name.into(),
+                    uri: format!("spotify:track:{index}"),
+                    album: Some(Album {
+                        id: format!("album{index}"),
+                        name: name.into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                (PlayableItem::Track(track), None, Some(name.into()))
+            })
+            .collect();
+
+        for column in [SortColumn::Title, SortColumn::Album, SortColumn::AddedBy] {
+            let sorted = |locale, ascending| {
+                view_indices(
+                    &items,
+                    &HashMap::new(),
+                    "",
+                    Some(TableSort { column, ascending }),
+                    locale,
+                )
+            };
+            assert_eq!(
+                sorted(Locale::Spanish, true),
+                [8, 6, 7, 3, 1, 9, 10, 11, 4, 2, 5, 0],
+                "{column:?} ascending in Spanish"
+            );
+            assert_eq!(
+                sorted(Locale::Spanish, false),
+                [0, 5, 2, 4, 11, 10, 9, 1, 3, 6, 7, 8],
+                "{column:?} descending in Spanish"
+            );
+            assert_eq!(
+                sorted(Locale::English, true),
+                [8, 6, 7, 3, 1, 10, 9, 11, 4, 2, 5, 0],
+                "{column:?} ascending in English"
+            );
         }
     }
 
@@ -4886,6 +4976,7 @@ mod tests {
         });
         let cache = TableCache {
             sort,
+            text_locale: Some(Locale::English),
             needle: "desp".to_string(),
             items_revision: 5,
             user_names_revision: 2,
@@ -5959,6 +6050,75 @@ mod tests {
                 .is_none()
         );
         assert!(table.app.actions.is_empty());
+    }
+
+    /// A text sort follows the interface language, so a language change
+    /// reorders the rows and the songs played from them, and drops a
+    /// selection made by position so Delete cannot reach a moved song.
+    #[test]
+    fn a_language_change_reorders_a_text_sort_and_drops_its_selection() {
+        for column in [SortColumn::Title, SortColumn::Album, SortColumn::AddedBy] {
+            // #given an editable playlist sorted by text in English, a song picked
+            let mut table = KeyboardTable::new();
+            table.editable = true;
+            table.items = ["Nube", "Ñandú", "Omega"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let track = crate::api::models::Track {
+                        name: name.into(),
+                        uri: format!("spotify:track:{index}"),
+                        album: Some(Album {
+                            id: format!("album{index}"),
+                            name: name.into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    };
+                    (PlayableItem::Track(track), None, Some(name.into()))
+                })
+                .collect();
+            let page = Page::Playlist("test".into());
+            table.app.table_sorts.insert(
+                page.clone(),
+                TableSort {
+                    column,
+                    ascending: true,
+                },
+            );
+            let view = |table: &KeyboardTable| {
+                let id = egui::Id::unique("table-view-cache").with(&page);
+                let entry = table
+                    .ctx
+                    .data(|d| d.get_temp::<std::sync::Arc<TableCache>>(id))
+                    .expect("table view");
+                let uris = entry.view_uris.as_deref().map(<[String]>::to_vec);
+                (entry.visible.to_vec(), uris)
+            };
+            let uris =
+                |order: [usize; 3]| Some(order.map(|i| format!("spotify:track:{i}")).to_vec());
+            table.focus_song("Ñandú");
+            table.key(egui::Key::ArrowDown);
+            assert!(table.app.picked_rows(&page).is_some(), "{column:?}");
+            assert_eq!(
+                view(&table),
+                (vec![1, 0, 2], uris([1, 0, 2])),
+                "{column:?} in English"
+            );
+
+            // #when the interface switches to Spanish and Delete is pressed
+            table.app.locale = Locale::Spanish;
+            table.key(egui::Key::Delete);
+
+            // #then Ñ sorts after N, for playback too, and nothing is removed
+            assert_eq!(
+                view(&table),
+                (vec![0, 1, 2], uris([0, 1, 2])),
+                "{column:?} in Spanish"
+            );
+            assert!(table.app.picked_rows(&page).is_none(), "{column:?}");
+            assert!(table.app.actions.is_empty(), "{column:?}");
+        }
     }
 
     #[test]
