@@ -21079,19 +21079,21 @@ mod tests {
             id: "alice".into(),
             ..Default::default()
         });
-        app.library.playlists_edits.push(crate::model::PlaylistEdit {
-            uri: "spotify:playlist:road".into(),
-            added: Some(Playlist {
-                id: "road".into(),
+        app.library
+            .playlists_edits
+            .push(crate::model::PlaylistEdit {
                 uri: "spotify:playlist:road".into(),
-                owner: crate::api::models::Owner {
-                    id: Some("alice".into()),
-                    ..Default::default()
-                },
-                ..Playlist::default()
-            }),
-            settled_by: None,
-        });
+                added: Some(Playlist {
+                    id: "road".into(),
+                    uri: "spotify:playlist:road".into(),
+                    owner: crate::api::models::Owner {
+                        id: Some("alice".into()),
+                        ..Default::default()
+                    },
+                    ..Playlist::default()
+                }),
+                settled_by: None,
+            });
         app.cover_after_write("road", true);
         assert!(app.playlist_pages["road"].cover_read_at.is_some());
         app.backend.shutdown();
