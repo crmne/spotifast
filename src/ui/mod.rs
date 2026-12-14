@@ -50,6 +50,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !signed_in {
         player_bar::end_tint_session(ctx);
         login::show(app, ui, connecting);
+        keep_room_for_panels(app, ctx);
         update::show(app, ctx);
         toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
@@ -64,6 +65,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         } else {
             soloist::onboarding(app, ui);
         }
+        keep_room_for_panels(app, ctx);
         toasts(app, ctx, 20.0);
         caption_buttons(ui, &app.palette, app.locale);
         fastframe_titlebar::resize(ui);
@@ -120,16 +122,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     fastframe_titlebar::resize(ui);
 }
 
-/// The main window's narrowest width with these panels open: their least
-/// widths and the page's.
-fn main_min_width(page: f32, sidebar: bool, right_panel: bool) -> f32 {
+/// Prefer room for the panels and page without demanding a window wider
+/// than its monitor. Keep the base minimum on very small screens.
+fn main_min_width(page: f32, sidebar: bool, right_panel: bool, monitor: Option<f32>) -> f32 {
     let sidebar = if sidebar { SIDEBAR_MIN_WIDTH } else { 0.0 };
     let right = if right_panel {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
         0.0
     };
-    (sidebar + right + page).max(crate::window::MAIN_MIN_SIZE[0])
+    let desired = sidebar + right + page;
+    // Keep room for the native window frame on a portrait display, even
+    // when open panels would prefer more width than the screen can hold.
+    let available = monitor
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .map_or(f32::INFINITY, |width| (width - 16.0).floor());
+    desired.min(available).max(crate::window::MAIN_MIN_SIZE[0])
 }
 
 /// The sidebar's narrowest width.
@@ -139,6 +147,7 @@ pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 /// so even at its narrowest the page beside the panels keeps the room its
 /// top bar needs (#624), and lower it again once they close. Window managers
 /// that tile ignore the minimum; the panels still give way there.
+/// The monitor's width caps this request so portrait displays can hold it.
 ///
 /// Full-screen lyrics draw no sidebar or side panel (an open queue becomes a
 /// column inside them), so they ask for no room for them. A screen narrower
@@ -148,19 +157,23 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
     if crate::window::fixed_size() {
         return;
     }
-    let panels = app.lyrics_fullscreen.is_none();
+    let panels = app.lyrics_fullscreen.is_none()
+        && app.is_connected()
+        && app.user.is_some()
+        && app.soloist_view() == crate::app::SoloistView::App;
     let width = main_min_width(
         topbar::least_width(ctx),
         panels && app.settings.sidebar_visible,
         panels && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
+        ctx.input(|input| input.viewport().monitor_size.map(|size| size.x)),
     )
     .round();
     let id = Id::unique("main-min-width");
-    let sent = ctx.data(|data| data.get_temp::<f32>(id));
-    // The window starts at MAIN_MIN_SIZE, so there is nothing to send until
-    // the panels need more.
-    if sent.unwrap_or(crate::window::MAIN_MIN_SIZE[0]) != width {
-        ctx.data_mut(|data| data.insert_temp(id, width));
+    let target = (width, ctx.pixels_per_point());
+    // The backend stores a physical minimum. Apply it on startup and again
+    // after a DPI or zoom change, even when the logical width stays the same.
+    if ctx.data(|data| data.get_temp::<(f32, f32)>(id)) != Some(target) {
+        ctx.data_mut(|data| data.insert_temp(id, target));
         ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(
             width,
             crate::window::MAIN_MIN_SIZE[1],
@@ -841,6 +854,23 @@ mod window_chrome_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_minimum_fits_a_portrait_monitor() {
+        let desired = main_min_width(600.0, true, true, None);
+        assert!(desired > 1080.0);
+        for monitor in [1080.0, 864.0] {
+            let width = main_min_width(600.0, true, true, Some(monitor));
+            assert_eq!(width, desired.min(monitor - 16.0));
+            assert!(width < monitor);
+        }
+        assert_eq!(main_min_width(600.0, true, true, Some(2560.0)), desired);
+        for monitor in [0.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(main_min_width(600.0, true, true, Some(monitor)), desired);
+        }
+        assert_eq!(main_min_width(0.0, false, false, None), 760.0);
+        assert_eq!(main_min_width(600.0, true, true, Some(720.0)), 760.0);
+    }
 
     /// A page fades from its cover's colour while art tints the interface,
     /// otherwise from the palette's own wash, and from nothing when the

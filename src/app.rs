@@ -17026,6 +17026,122 @@ mod tests {
     }
 
     #[test]
+    fn panel_minimum_is_reapplied_after_dpi_change() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("panel-minimum-dpi");
+        app.attach(&ctx);
+        crate::demo::populate(&mut app);
+        app.settings.sidebar_visible = false;
+        let mut draw = |scale: f32, monitor: f32| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1064.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            viewport.native_pixels_per_point = Some(scale);
+            viewport.monitor_size = Some(egui::vec2(monitor, 1920.0));
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            output
+                .viewport_output
+                .values()
+                .flat_map(|viewport| &viewport.commands)
+                .filter_map(|command| match command {
+                    egui::ViewportCommand::MinInnerSize(size) => Some(*size),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            draw(1.5, 1706.0),
+            [egui::vec2(760.0, 520.0)],
+            "apply the base minimum even when no panel raises it"
+        );
+        assert!(draw(1.5, 1706.0).is_empty());
+        assert_eq!(
+            draw(1.0, 1080.0),
+            [egui::vec2(760.0, 520.0)],
+            "a physical minimum set at 150% must be reset on the 100% monitor"
+        );
+        assert!(draw(1.0, 1080.0).is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn portrait_panel_sizing_fits_monitor() {
+        for sidebar in [false, true] {
+            for (width, right) in [
+                (760.0, ""),
+                (1064.0, "queue"),
+                (1064.0, "lyrics"),
+                (1078.0, "queue"),
+                (1078.0, "lyrics"),
+            ] {
+                let ctx = egui::Context::default();
+                let mut app = test_app("portrait-panel-sizing");
+                app.attach(&ctx);
+                crate::demo::populate(&mut app);
+                app.settings.sidebar_visible = sidebar;
+                app.settings.sidebar_width = 400.0;
+                app.settings.queue_width = 500.0;
+                app.settings.lyrics_width = 500.0;
+                app.show_queue_panel = right == "queue";
+                app.show_lyrics_panel = right == "lyrics";
+                for _ in 0..3 {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 800.0),
+                        )),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .monitor_size = Some(egui::vec2(1080.0, 1920.0));
+                    let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                    output.textures_delta.clear();
+                    for viewport in output.viewport_output.values() {
+                        for command in &viewport.commands {
+                            if let egui::ViewportCommand::MinInnerSize(size) = command {
+                                assert!(
+                                    size.x >= 760.0 && size.x + 16.0 <= 1080.0,
+                                    "minimum {size:?} does not fit the portrait monitor"
+                                );
+                            }
+                        }
+                    }
+                }
+                let panel_width = |id: &str| {
+                    egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id(id))
+                        .expect("an open panel must be drawn")
+                        .size()
+                        .x
+                };
+                let panels = if sidebar { panel_width("sidebar") } else { 0.0 }
+                    + match right {
+                        "queue" => panel_width("queue-panel"),
+                        "lyrics" => panel_width("lyrics-panel"),
+                        _ => 0.0,
+                    };
+                let page = crate::ui::topbar::least_width(&ctx);
+                assert!(
+                    panels + page <= width + 0.5,
+                    "panels {panels} crowd page {page} at {width}, sidebar={sidebar}, right={right}"
+                );
+                assert_eq!(app.settings.sidebar_width, 400.0);
+                assert_eq!(app.settings.queue_width, 500.0);
+                assert_eq!(app.settings.lyrics_width, 500.0);
+                app.backend.shutdown();
+            }
+        }
+    }
+
+    #[test]
     fn side_panels_give_the_top_bar_its_room_and_keep_their_widths() {
         fn draw(ctx: &egui::Context, app: &mut App, width: f32) -> Vec<egui::ViewportCommand> {
             let mut output = ctx.run_ui(
