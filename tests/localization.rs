@@ -6,7 +6,7 @@
 /// placeholders of whatever it does translate.
 const COMPLETE: &[&str] = &[
     "de-DE", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt-BR", "pt-PT", "ru", "sv", "tr", "uk",
-    "zh-Hans", "zh-Hant",
+    "vi", "zh-Hans", "zh-Hant",
 ];
 
 #[test]

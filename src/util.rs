@@ -637,6 +637,28 @@ mod tests {
         ] {
             assert_eq!(format_relative_date(Locale::Korean, added, now), expected);
         }
+        assert_eq!(
+            format_date(Locale::Vietnamese, "2024-01-05"),
+            "5 Thg 1 2024"
+        );
+        assert_eq!(format_date(Locale::Vietnamese, "2024-09"), "Thg 9 2024");
+        assert_eq!(
+            format_total_ms(Locale::Vietnamese, 7_980_000),
+            "2 giờ 13 phút"
+        );
+        assert_eq!(format_episode_ms(Locale::Vietnamese, 2_280_000), "38 phút");
+        for (added, expected) in [
+            ("2026-08-31T11:59:59Z", "1 giây trước"),
+            ("2026-08-31T11:58:00Z", "2 phút trước"),
+            ("2026-08-31T07:00:00Z", "5 giờ trước"),
+            ("2026-08-30T12:00:00Z", "1 ngày trước"),
+            ("2026-08-17T12:00:00Z", "2 tuần trước"),
+        ] {
+            assert_eq!(
+                format_relative_date(Locale::Vietnamese, added, now),
+                expected
+            );
+        }
     }
 
     #[test]
