@@ -4265,3 +4265,7 @@ msgstr ""
 "데, 이 PC 또는 가상 머신에서는 제공되지 않습니다. 그래픽 드라이버를 설치하거"
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "커버 선택"
