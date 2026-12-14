@@ -1179,6 +1179,7 @@ impl<'t> SongRowsView<'t, '_> {
             picked_songs: self.picked_songs,
             picked_positions: self.picked_positions,
             position: playlist_position(self.table, drawn.index),
+            show_saved_heart: false,
         }
     }
 }
