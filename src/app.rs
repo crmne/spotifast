@@ -3981,7 +3981,7 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
-            Page::Settings => {}
+            Page::Settings | Page::Chat => {}
         }
     }
 
@@ -6992,6 +6992,7 @@ impl App {
                 }
             }
             Page::Settings => self.refresh_autostart(),
+            Page::Chat => {}
         }
     }
 
@@ -28556,6 +28557,11 @@ mod tests {
             Some(Page::Radio("spotify:playlist:pl9".into()))
         );
         assert_eq!(Page::decode("radio:spotify:show:abc"), None);
+    }
+
+    #[test]
+    fn the_chat_page_survives_its_encoding() {
+        assert_eq!(Page::decode(&Page::Chat.encode()), Some(Page::Chat));
     }
 
     /// Spotify mixes a station afresh each time it is asked, so the page's
