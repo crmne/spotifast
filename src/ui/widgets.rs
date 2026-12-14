@@ -1716,6 +1716,8 @@ fn cell_child(ui: &mut Ui, rect: Rect, id: Option<egui::Id>) -> Ui {
     })
 }
 
+/// Draws a song row's contents. Returns the row's response and the selection a
+/// click on it asks for.
 fn track_row_contents(
     ui: &mut Ui,
     app: &mut App,
@@ -1886,7 +1888,8 @@ pub(crate) fn row_look(
     // sit in the queue while it plays (a repeat wrapping around, a song
     // queued twice), and only the Now playing row is the playing one.
     // A song started from one of its copies in this list marks that copy
-    // alone: the others are other places in the list.
+    // alone: the others are other places in the list. A discography play
+    // waiting for its songs takes no queue row, so it spins none.
     let played_copy = app.row_is_played_copy(row.context, row.index, row.item.uri());
     let is_current = !matches!(row.context, RowContext::Queue)
         && played_copy
@@ -1896,7 +1899,7 @@ pub(crate) fn row_look(
     RowLook {
         unavailable: !app.row_playable(row.item),
         is_current,
-        pending: played_copy && app.play_pending(row.item.uri()),
+        pending: played_copy && app.row_play_pending(row.context, row.item.uri()),
         playing: is_current && app.believed_playing(),
         hovered: ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus()),
     }
