@@ -318,4 +318,44 @@ mod tests {
         audio.process(&mut invalid, 1, 100);
         assert!(invalid.iter().all(|v| *v == 0.0));
     }
+    #[test]
+    fn reopened_route_resets_dsp_across_bluetooth_a2dp_and_hfp_rates() {
+        let tap = crate::vis::AudioTap::new();
+        let mut audio = Audio::new(crate::eq::shared(), tap.clone(), true);
+
+        let mut a2dp = vec![0.25; 4410];
+        audio.process(&mut a2dp, 44_100, 80);
+        assert!(a2dp.iter().all(|v| v.is_finite()));
+        assert!(tap.window(64, 0).iter().any(|v| *v > 0.1));
+
+        // Simulate route reopen reset (event 2) followed by 16 kHz HFP audio.
+        audio.reset(audio.rate);
+        assert!(tap.window(64, 0).iter().all(|v| *v == 0.0));
+        let mut hfp = vec![0.25; 1600];
+        audio.process(&mut hfp, 16_000, 80);
+        assert_eq!(audio.rate, 16_000);
+        assert!(hfp.iter().all(|v| v.is_finite()));
+        assert!(hfp.iter().any(|v| *v > 0.05));
+
+        // Return to 44.1 kHz A2DP after mic release.
+        audio.reset(audio.rate);
+        let mut back = vec![0.25; 4410];
+        audio.process(&mut back, 44_100, 80);
+        assert_eq!(audio.rate, 44_100);
+        assert!(back.iter().all(|v| v.is_finite()));
+        assert!(back.iter().any(|v| *v > 0.05));
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_route_loop_reopens_without_audio_lost_and_bounds_failures() {
+        unsafe extern "C" {
+            fn spotifast_soloist_macos_test_route_loop() -> i32;
+        }
+        // SAFETY: the self-test uses only local in-memory mock routes with no OS audio calls.
+        let code = unsafe { spotifast_soloist_macos_test_route_loop() };
+        assert_eq!(
+            code, 0,
+            "macos route-reopen self-test failed at assertion {code}"
+        );
+    }
 }
