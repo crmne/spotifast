@@ -146,7 +146,23 @@ pub fn run(args: Args) -> i32 {
     if args.frames.is_some() {
         return super::offscreen::run(args, ring);
     }
-    let event_loop = match EventLoop::<Control>::with_user_event().build() {
+    let event_loop = {
+        let mut builder = EventLoop::<Control>::with_user_event();
+        // Keep the MilkDrop child out of the Dock: it runs this same bundle
+        // binary, so registering as a regular app would add duplicate Spotifast
+        // entries to the Dock and its recent-apps section. Set the policy
+        // before winit starts AppKit (for a packaged .app, which otherwise
+        // checks in as regular during finishLaunching) and tell winit to keep
+        // it (for an unbundled Cargo run).
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+            fastframe_dock::set_dock_icon_visible(false);
+            builder.with_activation_policy(ActivationPolicy::Accessory);
+        }
+        builder.build()
+    };
+    let event_loop = match event_loop {
         Ok(event_loop) => event_loop,
         Err(error) => {
             eprintln!("MilkDrop: no event loop: {error}");
