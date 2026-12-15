@@ -791,6 +791,11 @@ after the radio with the songs on the page.
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
 
+With Autoplay on, a single (an album of one song) played on Soloist is
+followed by its song's radio, so the queue shows the radio under **Next up**
+from the start rather than only once the song ends. The queue still says it
+is playing from the single.
+
 ## Play counts
 
 Album pages have a **Plays** column, and an artist's popular songs show

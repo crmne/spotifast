@@ -225,13 +225,21 @@ impl App {
 
     /// The song `request` plays on its own, when its radio may follow it:
     /// Autoplay is on, Repeat is off, and the session can find the radio.
+    /// On Soloist a single's one song counts too.
     fn lone_song(&self, request: &PlayRequest) -> Option<String> {
         // A song can also be its own context, as a search match is; the
         // song its offset names, when it names one, is the one that plays.
         let uri = match (request.context_uri.as_deref(), request.uris.as_slice()) {
-            (None, [uri]) => uri.as_str(),
-            (Some(context), []) if util::uri_kind(context) == Some("track") => {
-                request.offset_uri.as_deref().unwrap_or(context)
+            (None, [uri]) => uri.clone(),
+            (Some(context), []) if util::uri_kind(context) == Some("track") => request
+                .offset_uri
+                .clone()
+                .unwrap_or_else(|| context.to_owned()),
+            // Soloist asks Autoplay for songs only once a single's one song
+            // has ended, so its queue shows nothing coming until then, where
+            // Spotify's apps and a Sonos show them from the start.
+            (Some(context), []) if self.targets_own_soloist() => {
+                self.single_song(context, request)?
             }
             _ => return None,
         };
@@ -239,9 +247,30 @@ impl App {
         (self.settings.autoplay
             && self.local_ready
             && repeat == RepeatMode::Off
-            && util::uri_kind(uri) == Some("track")
-            && util::station_uri(uri).is_some())
-        .then(|| uri.to_owned())
+            && util::uri_kind(&uri) == Some("track")
+            && util::station_uri(&uri).is_some())
+        .then_some(uri)
+    }
+
+    /// The song of `context` when it is a single, an album of one song.
+    /// It is sent as a list with its radio, so the single still shows as
+    /// playing while the queue shows the radio as Next up.
+    fn single_song(&self, context: &str, request: &PlayRequest) -> Option<String> {
+        let id = context.strip_prefix("spotify:album:")?;
+        let page = self.album_pages.get(id);
+        let total = page
+            .and_then(|page| page.album.get())
+            .or_else(|| self.known_album(id))
+            .and_then(|album| album.total_tracks)
+            .or_else(|| page?.tracks.total)?;
+        if total != 1 {
+            return None;
+        }
+        request
+            .offset_uri
+            .clone()
+            .or_else(|| Some(page?.tracks.items.first()?.uri.clone()))
+            .filter(|uri| !uri.is_empty())
     }
 
     /// The song followed by its radio, once the radio has come.

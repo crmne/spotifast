@@ -34895,6 +34895,102 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Soloist asks Autoplay for songs only once a single has ended, so a
+    /// single goes there as its song and its radio, which the queue shows
+    /// from the start as Next up. The single still shows as playing. An
+    /// album of more songs plays as it is.
+    #[test]
+    fn a_single_on_soloist_is_followed_by_its_radio_as_next_up() {
+        let mut app = radio_speaker_app();
+        app.soloist_device_id = Some("speaker".into());
+        let album = |id: &str, songs: &[&str]| AlbumPage {
+            album: Loadable::Loaded(crate::api::models::Album {
+                id: id.into(),
+                uri: format!("spotify:album:{id}"),
+                name: "Single".into(),
+                total_tracks: Some(songs.len() as u32),
+                ..Default::default()
+            }),
+            tracks: PagedList {
+                items: songs
+                    .iter()
+                    .map(|uri| crate::api::models::Track {
+                        uri: (*uri).into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                total: Some(songs.len() as u32),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let song = "spotify:track:one";
+        app.album_pages
+            .insert("single".into(), album("single", &[song]));
+        app.album_pages.insert(
+            "album".into(),
+            album("album", &[song, "spotify:track:other"]),
+        );
+        // #given an album of two songs, which plays as it is
+        app.play_request(PlayRequest::context("spotify:album:album"), false);
+        let plays = remote_plays(&app);
+        assert_eq!(plays.len(), 1);
+        assert_eq!(plays[0].context_uri.as_deref(), Some("spotify:album:album"));
+        // #when a single is played and its radio comes
+        app.play_request(PlayRequest::context("spotify:album:single"), false);
+        assert!(
+            remote_plays(&app).is_empty(),
+            "the song waits for its radio"
+        );
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("one", "Radio"), radio_song("two", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
+        // #then the song plays first, with the radio after it as Next up
+        let plays = remote_plays(&app);
+        let [play] = plays.as_slice() else {
+            panic!("one play, not {plays:?}");
+        };
+        assert_eq!(play.context_uri, None);
+        assert_eq!(play.uris, [song, "spotify:track:two"]);
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:album:single"),
+            "the single still shows as playing"
+        );
+        assert_eq!(
+            app.playing_from().map(|from| from.page),
+            Some(Some(Page::Album("single".into())))
+        );
+        app.backend.shutdown();
+    }
+
+    /// A single played on another device than Soloist goes as it is: a
+    /// Sonos or Spotify's apps follow an album with Autoplay themselves.
+    #[test]
+    fn a_single_on_a_speaker_plays_as_its_album() {
+        let mut app = radio_speaker_app();
+        assert!(!app.targets_own_soloist());
+        app.album_pages.insert(
+            "single".into(),
+            AlbumPage {
+                album: Loadable::Loaded(crate::api::models::Album {
+                    id: "single".into(),
+                    total_tracks: Some(1),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        app.play_request(PlayRequest::context("spotify:album:single"), false);
+        let plays = remote_plays(&app);
+        let [play] = plays.as_slice() else {
+            panic!("one play, not {plays:?}");
+        };
+        assert_eq!(play.context_uri.as_deref(), Some("spotify:album:single"));
+        assert!(app.song_radio.is_none());
+        app.backend.shutdown();
+    }
+
     /// A song still waiting for its radio at sign-out never plays for the
     /// account that left.
     #[test]

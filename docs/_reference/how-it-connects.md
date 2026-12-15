@@ -75,7 +75,9 @@ Spotifast uses separate credentials for Web API access and local playback:
    first with the station's songs after it; a station that fails or is late
    leaves the song to play alone. Soloist gets the station too: Spotify's
    Autoplay there picks songs only once the lone song ends, so the queue
-   would show nothing coming until then.
+   would show nothing coming until then. For the same reason a single, an
+   album of one song, played on Soloist goes as its song with the station
+   after it, while the queue still names the single as playing.
    Play counts on album pages and an artist's popular songs come from the
    same Pathfinder queries Spotify's own album and artist pages make, with the
    session's token and an already verified Web API grant. Albums are read once
