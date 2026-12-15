@@ -584,6 +584,46 @@ API device, one refusal is the exception: "Restriction violated" means what
 plays now forbids shuffle, as autoplay does, so the start goes first and
 shuffle follows. If shuffle is refused again, the start keeps playing in order.
 
+Playing a row of Next up is one `skip_next` command that names the row, as
+Spotify's own apps send it: the song's URI, and the row's uid when the latest
+Connect cluster push listed that device's next tracks, which tells copies of a
+song apart. The device goes to that row itself. The song alone names its first
+copy, so a later copy without a uid gets one plain `skip_next` per row down to
+it instead. A second click's command, and a Next or Previous pressed
+meanwhile, waits for the first one's answer. A click right after a Next counts
+its rows from where that Next lands, before the next cluster push shows it,
+and a command that fails leaves the count where the device got to: where it
+was, or for a Next per row stopped partway, past the rows it passed. A row
+without a uid is told apart by the copies of its song after it. A device the
+Web API controls has no such command and gets one Next per row down to the
+song, the song's own row included (one for the top row), each sent after the
+one before it is answered.
+
+Reordering, removing and clearing the songs queued on another device go over
+the Connect route to any device, restricted or not, as one `set_queue` command:
+the device's queued rows from the latest cluster push, uids kept, in the new
+order, then its other next tracks and its previous tracks unchanged, with the
+push's `queue_revision`. The app offers these edits only while that push's
+restrictions allow `set_queue` and the reorder or removal, and the push's
+`queue` provider rows decide which songs show under Next in queue.
+
+Positional queue drags and removal of an individual upcoming song use the
+rows published by the built-in player or the active Connect device. The Web
+API supplies track details. A failed metadata refresh keeps the loaded rows;
+a matching player snapshot can also supply the list without that response.
+If its queue response covers fewer songs than
+the player's list, Spotifast looks up the missing details in batches over
+the same-account playback session. It reuses known details, limits the
+lookup to one batch at a time, and waits before retrying a failed lookup.
+Each edit appears immediately. Spotifast sends a
+`set_queue` command and waits for the player to publish the new queue before
+sending the next edit with its revision. On a receiver that restricts these
+edits, Remove from queue and Clear queue are hidden, Play next stays in the
+song menus but is disabled, and a drag onto the queue is refused with a
+message. The managed Soloist takes them over this Connect route
+once its separate Spotify access is connected; its documented loopback API
+has no command for them.
+
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their
 places, and a failed write stops the remaining songs. Signing out cancels
@@ -889,9 +929,11 @@ Spotifast asks for that list once a second, then every twelve seconds. Basic
 commands and state use the local API; collection starts keep their offset
 through the existing playback request.
 Library and metadata connections remain available through the existing Web
-API and librespot session. Signing out stops the child and deletes its saved
-key and pairing data. Soloist's own streaming traffic is not routed by
-Spotifast's proxy settings.
+API and librespot session. Positional queue edits use the same-account
+librespot session's Spotify Connect queue commands when the active Soloist
+device publishes a queue that accepts the edit. Signing out stops the child
+and deletes its saved key and pairing data. Soloist's own streaming traffic
+is not routed by Spotifast's proxy settings.
 
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`. A PipeWire with no sink or sound
