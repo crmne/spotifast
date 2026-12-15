@@ -1999,6 +1999,7 @@ mod pipewire {
         let output_format_bytes = bytes;
         let done = mainloop.clone();
         let was_playing = Cell::new(false);
+        let output_connected = Cell::new(false);
         let active_input = input.clone();
         let active_output = output.clone();
         let timer_audio = audio.clone();
@@ -2076,33 +2077,69 @@ mod pipewire {
                 strangers.borrow_mut().due(&[], Instant::now());
             }
             let playing = state.playing.load(Ordering::Acquire);
-            if was_playing.get() != playing {
+            if was_playing.get() != playing || output_connected.get() != playing {
                 if !playing {
                     timer_audio.clear();
                 }
                 let input_ok = active_input.set_active(playing).is_ok();
                 let output_ok = if playing {
-                    if active_output.state() != pw::stream::StreamState::Unconnected {
+                    if output_connected.get()
+                        && matches!(
+                            active_output.state(),
+                            pw::stream::StreamState::Connecting
+                                | pw::stream::StreamState::Paused
+                                | pw::stream::StreamState::Streaming
+                        )
+                    {
                         true
-                    } else {
-                        spa::pod::Pod::from_bytes(&output_format_bytes)
-                            .map(|pod| {
+                    } else if active_output.state() == pw::stream::StreamState::Unconnected {
+                        match spa::pod::Pod::from_bytes(&output_format_bytes) {
+                            Some(pod) => {
                                 let mut params = [pod];
-                                active_output
-                                    .connect(
-                                        spa::utils::Direction::Output,
-                                        None,
-                                        output_flags,
-                                        &mut params,
-                                    )
-                                    .is_ok()
-                            })
-                            .unwrap_or(false)
+                                match active_output.connect(
+                                    spa::utils::Direction::Output,
+                                    None,
+                                    output_flags,
+                                    &mut params,
+                                ) {
+                                    Ok(()) => {
+                                        output_connected.set(true);
+                                        true
+                                    }
+                                    Err(error) => {
+                                        state.fail(format!(
+                                            "output stream connect failed: {error}"
+                                        ));
+                                        done.quit();
+                                        return;
+                                    }
+                                }
+                            }
+                            None => {
+                                state.fail("invalid output audio format");
+                                done.quit();
+                                return;
+                            }
+                        }
+                    } else {
+                        state.fail(format!(
+                            "unexpected output stream state while starting playback: {:?}",
+                            active_output.state()
+                        ));
+                        done.quit();
+                        return;
                     }
                 } else if active_output.state() == pw::stream::StreamState::Unconnected {
+                    output_connected.set(false);
                     true
                 } else {
-                    active_output.disconnect().is_ok()
+                    match active_output.disconnect() {
+                        Ok(()) => {
+                            output_connected.set(false);
+                            true
+                        }
+                        Err(_) => false,
+                    }
                 };
                 if input_ok && output_ok {
                     was_playing.set(playing);
