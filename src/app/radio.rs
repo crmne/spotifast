@@ -209,6 +209,7 @@ impl App {
             self.send_remote_play(device_id, request, shuffle);
             return;
         };
+        self.show_chosen_song(&seed, &request);
         if let Some(followed) = self.with_radio(&seed, &request) {
             self.send_remote_play(device_id, followed, shuffle);
             return;
@@ -278,6 +279,71 @@ impl App {
             .clone()
             .or_else(|| listed.map(|track| track.uri.clone()))
             .filter(|uri| !uri.is_empty())
+    }
+
+    /// Shows the song `request` starts in the player bar from the press,
+    /// while its radio is fetched. A single names only its album, and a
+    /// Recent or Search row may name a song never cached, so the bar kept
+    /// the song before it until the play went out.
+    fn show_chosen_song(&mut self, seed: &str, request: &PlayRequest) {
+        if let Some(context) = &request.context_uri {
+            self.cache_track_from_context(context, seed);
+        }
+        if let Some(id) = util::uri_id(seed)
+            && !self.track_cache.contains_key(id)
+            && let Some(track) = self.listed_song(seed, request)
+        {
+            self.remember_track_recording(&track);
+            self.track_cache.insert(id.to_owned(), track);
+            self.track_used.insert(id.to_owned(), Instant::now());
+        }
+        if self
+            .intent_track
+            .as_ref()
+            .is_none_or(|intent| intent.uri != seed)
+        {
+            self.expect_track(seed.to_owned(), request.position_ms);
+        }
+    }
+
+    /// A song's details from a list that holds it: the single's album read
+    /// with its songs, Recent, or the search results.
+    fn listed_song(&self, uri: &str, request: &PlayRequest) -> Option<Track> {
+        let album = request
+            .context_uri
+            .as_deref()
+            .and_then(|context| context.strip_prefix("spotify:album:"))
+            .and_then(|id| self.known_album(id));
+        if let Some(album) = album
+            && let Some(track) = album
+                .tracks
+                .as_ref()
+                .and_then(|tracks| tracks.items.iter().find(|track| track.uri == uri))
+        {
+            // An album's song list leaves out each song's album.
+            let mut track = track.clone();
+            if track.album.is_none() {
+                track.album = Some(Album {
+                    tracks: None,
+                    ..album.clone()
+                });
+            }
+            return Some(track);
+        }
+        let recent = self
+            .recents
+            .items
+            .iter()
+            .chain(self.home.recently_played.get().into_iter().flatten())
+            .map(|played| &played.track);
+        let found = self
+            .search
+            .results
+            .get()
+            .and_then(|results| results.tracks.as_ref())
+            .into_iter()
+            .flat_map(|tracks| &tracks.items);
+        recent.chain(found).find(|track| track.uri == uri).cloned()
     }
 
     /// The song followed by its radio, once the radio has come.

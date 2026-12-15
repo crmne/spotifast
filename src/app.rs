@@ -35035,6 +35035,55 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The song a single or a Recent row starts shows in the player bar
+    /// from the press, not only once its radio has come, even when it was
+    /// never cached: a single names only its album.
+    #[test]
+    fn a_song_waiting_for_its_radio_shows_in_the_player_bar_at_once() {
+        let mut app = radio_speaker_app();
+        app.soloist_device_id = Some("speaker".into());
+        // #given a loaded single whose song was never cached
+        let song = "spotify:track:fresh";
+        assert!(!app.track_cache.contains_key("fresh"));
+        app.album_pages.insert(
+            "fresh-single".into(),
+            AlbumPage {
+                album: Loadable::Loaded(crate::api::models::Album {
+                    id: "fresh-single".into(),
+                    uri: "spotify:album:fresh-single".into(),
+                    total_tracks: Some(1),
+                    ..Default::default()
+                }),
+                tracks: PagedList {
+                    items: vec![radio_song("fresh", "Artist")],
+                    total: Some(1),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        // #when it is played
+        app.play_request(PlayRequest::context("spotify:album:fresh-single"), false);
+        // #then its song is on show while the radio is fetched
+        assert!(app.song_radio.is_some(), "the song waits for its radio");
+        let now = app.now_playing().expect("the single's song is on show");
+        assert_eq!(now.uri, song);
+        assert_eq!(now.title, "Song fresh");
+        // #and so is a Recent song never cached
+        let recent = "spotify:track:recent-only";
+        assert!(!app.track_cache.contains_key("recent-only"));
+        app.recents.items.push(crate::api::models::PlayHistory {
+            track: radio_song("recent-only", "Artist"),
+            ..Default::default()
+        });
+        app.play_request(one_song(recent), false);
+        assert!(app.song_radio.is_some(), "the song waits for its radio");
+        let now = app.now_playing().expect("the Recent song is on show");
+        assert_eq!(now.uri, recent);
+        assert_eq!(now.title, "Song recent-only");
+        app.backend.shutdown();
+    }
+
     /// A song still waiting for its radio at sign-out never plays for the
     /// account that left.
     #[test]
