@@ -377,8 +377,10 @@ spotifast play-search <words> spotifast play-search --kind artist <name>
 set it directly. `like` adds or removes the playing track from your library.
 
 `play-search` searches Spotify and plays the best match: a song, or with
-`--kind album`, `artist`, or `playlist`, one of those from the start. It shows
-a message instead when nothing matches.
+`--kind album`, `artist`, or `playlist`, one of those from the start. It waits up
+to eight seconds, then prints what plays; it exits with an error when nothing
+new starts, for example when nothing matches. Spotifast also shows a message
+then.
 
 `queue-search <words>` searches Spotify for a song and adds the best match to
 the queue, without interrupting what plays.

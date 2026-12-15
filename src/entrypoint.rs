@@ -216,6 +216,7 @@ fn run_control(control: Control) -> i32 {
         control,
         Control::NowPlaying { raw: true } | Control::Devices { raw: true }
     );
+    let control_kind = matches!(control, Control::PlaySearch { .. }).then_some(Waits::Play);
     let verb = match control {
         Control::PlayPause => "playpause".to_owned(),
         Control::Play => "play".to_owned(),
@@ -263,7 +264,10 @@ fn run_control(control: Control) -> i32 {
         Control::Show => "show".to_owned(),
         Control::ReloadThemes => "reload-themes".to_owned(),
     };
+    let waits = matches!(control_kind, Some(Waits::Play));
+    let before = if waits { now_playing_snapshot() } else { None };
     let printed = match single_instance::send(&verb) {
+        Ok(single_instance::Reply::Ok) if waits => return wait_for_playback(before.as_deref()),
         Ok(single_instance::Reply::Ok) => return 0,
         Ok(single_instance::Reply::NowPlaying(snapshot)) => {
             if raw {
@@ -285,6 +289,59 @@ fn run_control(control: Control) -> i32 {
         }
     };
     write_reply(&mut std::io::stdout().lock(), &printed)
+}
+
+/// A control verb whose command only answers once its effect shows.
+enum Waits {
+    Play,
+}
+
+/// How long `play-search` waits for the match to start playing.
+const PLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+fn now_playing_snapshot() -> Option<String> {
+    match single_instance::send("nowplaying") {
+        Ok(single_instance::Reply::NowPlaying(snapshot)) => Some(snapshot),
+        _ => None,
+    }
+}
+
+/// What identifies the track in a `nowplaying` snapshot: state, title, artists.
+fn playing_key(snapshot: &str) -> (&str, Vec<&str>) {
+    let mut fields = snapshot.split('\t');
+    let state = fields.next().unwrap_or_default();
+    (state, fields.take(2).collect())
+}
+
+/// Whether `snapshot` shows playback that `before` did not: a track playing
+/// where nothing, a pause or another track was.
+fn started(before: Option<&str>, snapshot: &str) -> bool {
+    let now = playing_key(snapshot);
+    now.0 == "playing"
+        && before
+            .map(playing_key)
+            .is_none_or(|(state, track)| state != "playing" || track != now.1)
+}
+
+/// Waits until the search's match plays, so the caller learns the outcome
+/// instead of having to poll `now-playing`. Prints what plays, or fails.
+fn wait_for_playback(before: Option<&str>) -> i32 {
+    let deadline = std::time::Instant::now() + PLAY_WAIT;
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if let Some(snapshot) = now_playing_snapshot()
+            && started(before, &snapshot)
+        {
+            return write_reply(
+                &mut std::io::stdout().lock(),
+                &format!("{}\n", format_now_playing(&snapshot)),
+            );
+        }
+    }
+    eprintln!(
+        "Nothing new started playing: the search may have found nothing, or it matched what already plays"
+    );
+    1
 }
 
 /// Writes a command's reply to standard output. A reader that stops early,
@@ -1610,6 +1667,21 @@ fn app_icon() -> egui::IconData {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_search_counts_once_a_different_track_plays() {
+        let song = |state: &str, title: &str| format!("{state}\t{title}\tBand\tAlbum\t0\t1000");
+        let before = song("playing", "Old");
+        assert!(!started(Some(&before), &before));
+        assert!(started(Some(&before), &song("playing", "New")));
+        assert!(!started(Some(&before), &song("paused", "New")));
+        assert!(started(
+            Some(&song("paused", "Old")),
+            &song("playing", "Old")
+        ));
+        assert!(started(None, &song("playing", "New")));
+        assert!(!started(None, "stopped\t\t\t\t0\t0"));
+    }
+
     use super::*;
 
     /// An update installed at start relaunches with this launch's link and
