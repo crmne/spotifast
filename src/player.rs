@@ -342,6 +342,9 @@ pub enum EngineEvent {
         device: String,
         track: String,
         previous: Vec<String>,
+        /// The push lists nothing at all before the song, not even an
+        /// episode, where `previous` stops.
+        first: bool,
     },
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
@@ -363,6 +366,8 @@ struct ClusterView {
     track: String,
     /// Up to [`PREVIOUS_KEPT`] songs before it, oldest first.
     previous: Vec<String>,
+    /// Nothing before it at all, a delimiter aside.
+    first: bool,
     playing: bool,
     shuffle: bool,
     repeat_context: bool,
@@ -406,6 +411,10 @@ impl ClusterView {
             context: state.context_uri.clone(),
             track: state.track.uri.clone(),
             previous: previous_tracks(state),
+            first: state
+                .prev_tracks
+                .iter()
+                .all(|track| track.uri == "spotify:delimiter"),
             playing: state.is_playing && !state.is_paused,
             shuffle: state.options.shuffling_context,
             repeat_context: state.options.repeating_context,
@@ -516,6 +525,7 @@ async fn watch_cluster(
                     device: view.active_device.clone(),
                     track: view.track.clone(),
                     previous: view.previous.clone(),
+                    first: view.first,
                 },
             });
         }
@@ -3084,6 +3094,7 @@ mod tests {
             ClusterView::of(&pushed).previous.is_empty(),
             "the first song"
         );
+        assert!(ClusterView::of(&pushed).first);
         let state = pushed.player_state.mut_or_insert_default();
         for uri in ["spotify:track:a", "spotify:track:b", "spotify:delimiter"] {
             let mut track = librespot_protocol::player::ProvidedTrack::new();
@@ -3096,6 +3107,15 @@ mod tests {
             ClusterView::of(&cluster("sonos", "spotify:track:c", true, 30_000))
                 .changed_elsewhere(&view, "this")
         );
+        assert!(!view.first);
+        // An episode before the song stops the list, but is not nothing.
+        let state = pushed.player_state.mut_or_insert_default();
+        state.prev_tracks.clear();
+        let mut episode = librespot_protocol::player::ProvidedTrack::new();
+        episode.uri = "spotify:episode:e".into();
+        state.prev_tracks.push(episode);
+        let view = ClusterView::of(&pushed);
+        assert!(view.previous.is_empty() && !view.first);
     }
 
     /// A knob turned on the speaker that plays is news; the position

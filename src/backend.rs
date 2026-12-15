@@ -1098,6 +1098,8 @@ pub enum Event {
         device: String,
         track: String,
         previous: Vec<String>,
+        /// Nothing at all before the song, not even an episode.
+        first: bool,
     },
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
@@ -3718,11 +3720,13 @@ impl Worker {
                     device,
                     track,
                     previous,
+                    first,
                 } => {
                     let _ = events.send(Event::RemoteChanged {
                         device,
                         track,
                         previous,
+                        first,
                     });
                     waker.wake();
                 }

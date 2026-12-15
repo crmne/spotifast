@@ -225,6 +225,9 @@ struct RemotePrevious {
     /// Where in `previous` the song a quick Previous showed stands, so a
     /// song listed twice steps back from the right copy.
     stepped: Option<usize>,
+    /// The push listed nothing before its song, and no song has been
+    /// chosen since: Soloist's Previous there starts the song again.
+    first: bool,
 }
 
 /// A Previous sent to another device without a known song before, until a
@@ -3215,7 +3218,13 @@ impl App {
                     device,
                     track,
                     previous,
-                } => self.note_remote_push(device, track, previous),
+                    first,
+                } => {
+                    self.note_remote_push(device, track, previous);
+                    if let Some(push) = &mut self.remote_previous {
+                        push.first = first;
+                    }
+                }
                 Event::RemoteVolume { device_id, volume } => {
                     self.handle_remote_volume(&device_id, volume);
                 }
@@ -12157,17 +12166,18 @@ impl App {
     }
 
     /// Whether `device` is Soloist on the first song of what it plays: its
-    /// latest push names the song shown and nothing before it. Previous
-    /// there starts the song again, unless Repeat goes round to the last
-    /// song. Spotify's own player always publishes the songs before; a
-    /// speaker may publish none, so an empty list says nothing there.
+    /// latest push names the song shown and nothing before it, not even an
+    /// episode, and no song has been chosen since. Previous there starts the
+    /// song again, unless Repeat goes round to the last song. Spotify's own
+    /// player always publishes the songs before; a speaker may publish
+    /// none, so an empty list says nothing there.
     fn soloist_at_first_song(&self, device: &str) -> bool {
         let Some(push) = &self.remote_previous else {
             return false;
         };
         self.soloist_device_id.as_deref() == Some(device)
             && push.device == device
-            && push.previous.is_empty()
+            && push.first
             && self.current_track_uri().as_deref() == Some(push.track.as_str())
             && self.playback_repeat(self.now_playing().as_ref()) != RepeatMode::Context
     }
@@ -12195,6 +12205,7 @@ impl App {
             track,
             previous,
             stepped,
+            first: false,
         });
     }
 
@@ -13505,6 +13516,9 @@ impl App {
             || (changes_song && !matches!(action, Action::Previous));
         if leaves_previous && let Some(push) = &mut self.remote_previous {
             push.stepped = None;
+            // Nor can a push from before it say the song shown is the first:
+            // a Next, or a later copy of the same song, is on its way.
+            push.first = false;
         }
         // Pausing or skipping while a play-search is in flight is a newer
         // choice; seeking and volume leave the search to play its match.
@@ -22037,6 +22051,7 @@ mod tests {
             track: "spotify:track:c".into(),
             previous: vec!["spotify:track:a".into(), "spotify:track:b".into()],
             stepped: None,
+            first: false,
         });
 
         app.remote = Some(playing(1_000));
@@ -22222,6 +22237,7 @@ mod tests {
                 .map(|id| format!("spotify:track:{id}"))
                 .collect(),
             stepped: None,
+            first: false,
         });
         app
     }
@@ -40238,6 +40254,7 @@ mod tests {
                 track: first.into(),
                 previous: Vec::new(),
                 stepped: None,
+                first: true,
             });
             app.selected_device = Some(device.into());
             app.intent_track = None;
@@ -40262,6 +40279,32 @@ mod tests {
 
         // #and another device that names no songs before waits for its answer
         playing_on(&mut app, "phone");
+        app.apply(Action::Previous, &ctx);
+        assert!(app.pending_remote_previous.is_some());
+
+        // #and so does Soloist after a Next its push does not know of yet
+        playing_on(&mut app, "soloist");
+        app.apply(Action::Next, &ctx);
+        app.apply(Action::Previous, &ctx);
+        assert!(app.pending_remote_previous.is_some(), "Previous goes out");
+
+        // #and after a Next up click on a later copy of the same song
+        playing_on(&mut app, "soloist");
+        app.queue = loaded_queue(first, &["spotify:track:b", first]);
+        app.apply(
+            Action::PlayFromRow {
+                context: RowContext::Queue,
+                uri: first.into(),
+                index: 1,
+            },
+            &ctx,
+        );
+        app.apply(Action::Previous, &ctx);
+        assert!(app.pending_remote_previous.is_some(), "not a restart");
+
+        // #and when its history stops at an episode
+        playing_on(&mut app, "soloist");
+        app.remote_previous.as_mut().unwrap().first = false;
         app.apply(Action::Previous, &ctx);
         assert!(app.pending_remote_previous.is_some());
         app.backend.shutdown();
