@@ -617,8 +617,10 @@ the same-account playback session. It reuses known details, limits the
 lookup to one batch at a time, and waits before retrying a failed lookup.
 Each edit appears immediately. Spotifast sends a
 `set_queue` command and waits for the player to publish the new queue before
-sending the next edit with its revision. Receivers that restrict these edits
-omit those controls. The managed Soloist takes them over this Connect route
+sending the next edit with its revision. On a receiver that restricts these
+edits, Remove from queue and Clear queue are hidden, Play next stays in the
+song menus but is disabled, and a drag onto the queue is refused with a
+message. The managed Soloist takes them over this Connect route
 once its separate Spotify access is connected; its documented loopback API
 has no command for them.
 
