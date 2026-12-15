@@ -3585,6 +3585,13 @@ impl App {
             self.selected_device = None;
         }
         if self
+            .remote_queue
+            .as_ref()
+            .is_some_and(|view| view.device == id)
+        {
+            self.remote_queue = None;
+        }
+        if self
             .remote
             .as_ref()
             .and_then(|remote| remote.state.device.as_ref())
@@ -3634,7 +3641,10 @@ impl App {
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
                     self.poll_remote_soon();
-                    if queue { self.queue_fetched_at = None; }
+                    if queue && self.targets_own_soloist() {
+                        self.queue_fetched_at = None;
+                        self.recheck_visible_queue();
+                    }
                 }
             }
             Update::UpdateReady(version) => self.soloist_update = Some(version),
@@ -8328,6 +8338,13 @@ impl App {
         self.queue_edit_allowed(true)
     }
 
+    pub fn can_play_next(&self) -> bool {
+        self.queue_locally_reorderable()
+            || (self.targets_own_soloist()
+                && self.queue.get().is_some()
+                && self.can_insert_in_play_order())
+    }
+
     /// Whether the playing device can move rows of its queue at all, even
     /// while an edit is still being sent. A Next up row dropped on the Queue
     /// button then moves, or waits for that edit, rather than being added
@@ -8555,7 +8572,10 @@ impl App {
         let Target::Remote(device) = self.target() else {
             return None;
         };
-        if self.targets_own_soloist() {
+        // A managed Soloist is a Connect receiver for queue edits. Its
+        // loopback API reads the queue, but only the separate playback
+        // session can send and confirm a rewrite.
+        if self.targets_own_soloist() && !self.local_ready {
             return None;
         }
         let view = self.remote_queue.as_ref()?;
@@ -8875,7 +8895,9 @@ impl App {
 
     pub fn can_remove_from_queue(&self, index: usize) -> bool {
         self.can_remove_play_order_row(index)
-            || (self.queue_removable() && index < self.queued_rows_len())
+            || (self.queue_locally_reorderable()
+                && self.queue_removable()
+                && index < self.queued_rows_len())
     }
 
     fn can_remove_play_order_row(&self, index: usize) -> bool {
@@ -15098,6 +15120,19 @@ impl App {
                 // to appending if the playback target has changed.
                 if self.queue_locally_reorderable() {
                     self.apply(Action::InsertInQueue { items, position: 0 }, ctx);
+                } else if self.can_play_next() {
+                    self.drop_in_playback_queue(
+                        DragTrack {
+                            title: String::new(),
+                            image: None,
+                            items,
+                            from: None,
+                            source_playlist: None,
+                            queue_origin: None,
+                        },
+                        0,
+                        true,
+                    );
                 }
             }
             Action::DropInPlaybackQueue {
@@ -29064,6 +29099,116 @@ mod tests {
         app.bind_soloist_device();
         assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
         (ctx, app)
+    }
+
+    #[test]
+    fn managed_soloist_edits_the_active_connect_queue_and_rolls_back_a_refusal() {
+        let (ctx, mut app) = listening_on_soloist("soloist-queue-edits");
+        let (now, a, b, context) = (
+            "spotify:track:now",
+            "spotify:track:a",
+            "spotify:track:b",
+            "spotify:track:context",
+        );
+        let device = app.devices[0].clone();
+        app.selected_device = device.id.clone();
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(device),
+                item: Some(queued_song(now)),
+                is_playing: false,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.queue = loaded_queue(now, &[a, b, a, context]);
+        let view = |device: &str, manual: &[&str]| crate::player::RemoteQueueView {
+            device: device.into(),
+            track: now.into(),
+            queued: manual.iter().map(|uri| (*uri).into()).collect(),
+            rows: manual
+                .iter()
+                .copied()
+                .chain([context])
+                .map(|uri| (uri.into(), String::new()))
+                .collect(),
+            can_reorder: true,
+            can_remove: true,
+            can_insert: true,
+            ..Default::default()
+        };
+        app.note_remote_queue(view("own", &[a, b, a]));
+        assert!(app.targets_own_soloist());
+        assert!(!app.can_remove_from_queue(2), "Spotify access is required");
+        assert!(!app.can_play_next());
+
+        app.local_ready = true;
+        app.note_remote_queue(view("another-device", &[a, b, a]));
+        assert!(
+            !app.can_remove_from_queue(2),
+            "the queue belongs to another device"
+        );
+        app.note_remote_queue(view("own", &[a, b, a]));
+        assert!(app.can_remove_from_queue(2));
+        assert!(app.can_edit_play_order());
+        assert!(app.can_play_next());
+
+        app.remove_from_queue(vec![(2, a.into())]);
+        assert_eq!(queue_uris(&app).1, [a, b, context]);
+        assert_eq!(app.queue_edits[0].device, "own");
+        assert!(matches!(
+            &app.queue_edits[0].edit.operation,
+            crate::player::QueueEditOperation::Remove { indexes } if indexes == &[2]
+        ));
+        app.handle_api(ApiResponse::QueueEdited {
+            request: app.queue_edits[0].request,
+            result: Ok(view("own", &[a, b])),
+        });
+
+        app.move_in_remote_queue(1, 0);
+        assert_eq!(queue_uris(&app).1, [b, a, context]);
+        app.handle_api(ApiResponse::QueueEdited {
+            request: app.queue_edits[0].request,
+            result: Err(crate::api::ApiError::Network(
+                "The player refused the edit".into(),
+            )),
+        });
+        assert_eq!(queue_uris(&app).1, [a, b, context]);
+
+        app.apply(
+            Action::PlayNext {
+                items: vec![queued_song(b), queued_song(b)],
+            },
+            &ctx,
+        );
+        assert_eq!(queue_uris(&app).1, [b, b, a, b, context]);
+        assert!(matches!(
+            &app.queue_edits[0].edit.operation,
+            crate::player::QueueEditOperation::Insert { to: 0, into_manual: true, added }
+                if added == &[b.to_string(), b.to_string()]
+        ));
+        assert!(!app.can_clear_queue(), "the clear waits for the insert");
+        app.handle_api(ApiResponse::QueueEdited {
+            request: app.queue_edits[0].request,
+            result: Ok(view("own", &[b, b, a, b])),
+        });
+        assert!(app.can_clear_queue());
+        app.clear_queue();
+        assert_eq!(queue_uris(&app).1, [context]);
+        assert!(matches!(
+            &app.queue_edits[0].edit.operation,
+            crate::player::QueueEditOperation::Remove { .. }
+        ));
+        app.handle_api(ApiResponse::QueueEdited {
+            request: app.queue_edits[0].request,
+            result: Ok(view("own", &[])),
+        });
+        assert_eq!(
+            queue_uris(&app),
+            (Some(now.to_string()), vec![context.to_string()])
+        );
+        assert!(app.queue_edits.is_empty());
+        app.backend.shutdown();
     }
 
     fn soloist_is_due(app: &mut App, ctx: &egui::Context) {

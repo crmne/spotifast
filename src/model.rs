@@ -1264,7 +1264,8 @@ pub enum Action {
     QueueMany {
         songs: Vec<(String, String)>,
     },
-    /// Put songs first in the manual queue, in order, only on this computer.
+    /// Put songs first in the manual queue, in order, on this computer or the
+    /// managed Soloist with Spotify access.
     PlayNext {
         items: Vec<PlayableItem>,
     },

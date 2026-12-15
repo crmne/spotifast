@@ -617,8 +617,10 @@ the same-account playback session. It reuses known details, limits the
 lookup to one batch at a time, and waits before retrying a failed lookup.
 Each edit appears immediately. Spotifast sends a
 `set_queue` command and waits for the player to publish the new queue before
-sending the next edit with its revision. Receivers that restrict these edits,
-including Soloist through its documented API, omit those controls.
+sending the next edit with its revision. Receivers that restrict these edits
+omit those controls. The managed Soloist takes them over this Connect route
+once its separate Spotify access is connected; its documented loopback API
+has no command for them.
 
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their
@@ -925,9 +927,11 @@ Spotifast asks for that list once a second, then every twelve seconds. Basic
 commands and state use the local API; collection starts keep their offset
 through the existing playback request.
 Library and metadata connections remain available through the existing Web
-API and librespot session. Signing out stops the child and deletes its saved
-key and pairing data. Soloist's own streaming traffic is not routed by
-Spotifast's proxy settings.
+API and librespot session. Positional queue edits use the same-account
+librespot session's Spotify Connect queue commands when the active Soloist
+device publishes a queue that accepts the edit. Signing out stops the child
+and deletes its saved key and pairing data. Soloist's own streaming traffic
+is not routed by Spotifast's proxy settings.
 
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`. A PipeWire with no sink or sound

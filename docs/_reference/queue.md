@@ -102,9 +102,9 @@ not consume a queue row or restore an older queue saved on this computer.
    at the front of **Next in queue**, before the songs already queued. It
    leaves the current song playing and keeps repeated songs as separate
    entries. Right-click a song or selection to find it beside **Add to queue**.
-   It is enabled only while this computer is the active player, including
-   when paused. Spotify does not let Spotifast insert at the front of another
-   device's queue.
+   It is enabled while this computer's built-in player is active, including
+   when paused, and on the managed Soloist with Spotify access when its
+   current Connect queue allows insertion.
 
    A local file from a playlist queues like any other song, but only while
    this computer is the active player and the local files folder holds it:
@@ -169,7 +169,8 @@ not consume a queue row or restore an older queue saved on this computer.
    beside the *Next in queue* heading and empties that section; the
    playlist's rows below stay. It shows while this computer is the player,
    and on another device whose Connect state lets the app rewrite its
-   queued songs, once every drag or removal sent before is confirmed.
+   queued songs, once every drag or removal sent before is confirmed. On
+   the managed Soloist, that needs its separate Spotify access connected.
 
 8. **Changes appear immediately.** Spotifast updates the queue before Spotify
    confirms the change. For local playback, it updates its own player directly.
@@ -215,7 +216,8 @@ counts once, and the notification reports only the rows actually added.
     session. Drop a song from either queue section onto an editable
     playlist to save it there. Changes to the play order affect the
     listening session only. Positional drops require queue editing support
-    from the active player. On append-only devices, a playlist drag can
+    from the active player; on the managed Soloist, connect its separate
+    Spotify access first. On append-only devices, a playlist drag can
     still add songs to the end of Next in queue.
 
 12. **Remove an upcoming song from the play order.** Right-click anywhere
@@ -223,4 +225,5 @@ counts once, and the notification reports only the rows actually added.
     **…** menu, and choose **Remove from queue**. Only the selected occurrence
     leaves the current play order. Saved playlists and albums stay intact.
     The option is available on this computer's built-in player and on
-    compatible Connect devices that allow removal.
+    compatible Connect devices that allow removal, including the managed
+    Soloist when its separate Spotify access is connected.

@@ -637,7 +637,7 @@ pub fn picked_menu(
         &palette,
         Some(Icon::SkipForward),
         &gettext(locale, "Play next"),
-        app.queue_locally_reorderable() && queueable,
+        app.can_play_next() && queueable,
     ) {
         app.actions.push(Action::PlayNext {
             items: songs.to_vec(),
@@ -1123,7 +1123,7 @@ fn item_menu_at(
         &palette,
         Some(Icon::SkipForward),
         &gettext(locale, "Play next"),
-        app.queue_locally_reorderable() && queueable,
+        app.can_play_next() && queueable,
     ) {
         app.actions.push(Action::PlayNext {
             items: vec![item.clone()],

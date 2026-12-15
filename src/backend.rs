@@ -5271,7 +5271,19 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
-                    if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
+                    let soloist_response = if let Some(soloist) = soloist {
+                        // Queue skips must take their turn after an in-flight
+                        // Connect edit, even when sent through Soloist itself.
+                        let _turn = match &request {
+                            ApiRequest::SkipTo { .. } => Some(connect.queue_skip_turn().await),
+                            ApiRequest::Remote { action, .. } => connect.command_turn(*action).await,
+                            _ => None,
+                        };
+                        soloist.dispatch(&request).await
+                    } else {
+                        None
+                    };
+                    if let Some(response) = soloist_response {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
                         // signed in to the same account.
@@ -6446,6 +6458,7 @@ fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
         | ApiRequest::AddToQueue { device_id, .. }
         | ApiRequest::AddManyToQueue { device_id, .. } => Some(device_id.as_deref()),
         ApiRequest::Transfer { device_id, .. } => Some(Some(device_id)),
+        ApiRequest::EditQueue { device, .. } => Some(Some(device)),
         _ => None,
     }
 }
@@ -10652,6 +10665,76 @@ mod tests {
             3,
             "a late push cannot validate old positions"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn removing_the_last_queue_row_requires_confirmation() {
+        use crate::player::{QueueEdit, QueueEditOperation};
+        use librespot_protocol::player::{PlayerState, ProvidedTrack};
+        use std::cell::Cell;
+
+        let old = PlayerState {
+            track: protobuf::MessageField::some(ProvidedTrack {
+                uri: "now".into(),
+                ..Default::default()
+            }),
+            next_tracks: vec![ProvidedTrack {
+                uri: "last".into(),
+                uid: "last-uid".into(),
+                provider: "queue".into(),
+                ..Default::default()
+            }],
+            queue_revision: "before".into(),
+            ..Default::default()
+        };
+        let edit = QueueEdit {
+            playing: "now".into(),
+            before: vec!["last".into()],
+            manual: 1,
+            operation: QueueEditOperation::Remove { indexes: vec![0] },
+        };
+        let sent = Cell::new(0);
+        let mut send = |_| {
+            sent.set(sent.get() + 1);
+            std::future::ready(Ok(()))
+        };
+        let result = edit_published_queue(
+            "soloist",
+            &edit,
+            &[],
+            0,
+            || Some((old.clone(), Instant::now())),
+            &mut send,
+        )
+        .await;
+        assert!(matches!(result, Err(ApiError::Status { status: 504, .. })));
+        assert_eq!(sent.get(), 1);
+
+        sent.set(0);
+        let mut removed = old.clone();
+        removed.next_tracks.clear();
+        removed.queue_revision = "after".into();
+        let confirmed = edit_published_queue(
+            "soloist",
+            &edit,
+            &[],
+            0,
+            || {
+                Some((
+                    if sent.get() == 0 {
+                        old.clone()
+                    } else {
+                        removed.clone()
+                    },
+                    Instant::now(),
+                ))
+            },
+            send,
+        )
+        .await
+        .expect("an empty published queue confirms the removal");
+        assert!(confirmed.rows.is_empty());
+        assert_eq!(sent.get(), 1);
     }
 
     /// Avoids shared playlist search after a successful session read.
