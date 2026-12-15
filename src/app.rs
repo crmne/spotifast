@@ -620,6 +620,7 @@ pub struct App {
     /// This computer's audio outputs, listed when the device picker asks.
     pub output_devices: Loadable<Vec<fastframe_audio::DeviceInfo>>,
     pub chat: crate::chat::State,
+    pub fork: crate::fork::State,
     devices_fetched_at: Option<Instant>,
     /// The last device list read failed. A Soloist that just signed in is
     /// then looked for at the usual pace, not once a second, so a failing
@@ -1426,6 +1427,7 @@ impl App {
             devices_loading: false,
             output_devices: Loadable::NotLoaded,
             chat: Default::default(),
+            fork: Default::default(),
             devices_fetched_at: None,
             devices_failed: false,
             devices_failure: None,
@@ -3147,6 +3149,11 @@ impl App {
                 Event::Autostart { request, result } => self.on_autostart(request, result),
                 Event::AudioDeviceFound { name, id } => self.on_audio_device_found(&name, id),
                 Event::Chat { id, event } => self.chat.apply(id, event),
+                Event::Fork(event) => match self.fork.apply(event) {
+                    Some(Err(message)) => self.toast_error(message),
+                    Some(Ok(())) => self.toast("Fork updated"),
+                    None => {}
+                },
                 Event::OutputDevices(result) => {
                     self.output_devices = match result {
                         Ok(devices) => Loadable::Loaded(devices),
@@ -4892,6 +4899,10 @@ impl App {
                 .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
         {
             self.check_for_updates(false);
+        }
+        if self.settings.check_for_updates && !self.offline && self.fork.check_due() {
+            self.fork.start_check();
+            self.backend.send(Command::ForkCheck);
         }
         // The step stays held while automatic updates are off, so turning
         // them back on picks it up.
@@ -6682,7 +6693,9 @@ impl App {
         let long =
             |since: Option<Instant>| since.is_some_and(|at| at.elapsed() >= BACKGROUND_QUIET);
         let [library, updates] = self.background_work_since();
-        if long(library) {
+        if self.fork.updating {
+            Some(BackgroundActivity::Fork)
+        } else if long(library) {
             Some(BackgroundActivity::Library)
         } else if long(updates) {
             Some(BackgroundActivity::Updates)
@@ -14410,6 +14423,15 @@ impl App {
                     });
                 }
             }
+            Action::UpdateFork => {
+                if self.fork.updating {
+                } else if self.fork.newer.is_some() {
+                    self.fork.updating = true;
+                    self.backend.send(Command::ForkUpdate);
+                } else {
+                    self.toast("Fork is up to date");
+                }
+            }
             Action::ChatCancel => {
                 self.chat.cancel();
                 self.backend.send(Command::ChatCancel);
@@ -15610,6 +15632,9 @@ impl App {
                 self.last_update_check
                     .map_or(now, |at| at + crate::updates::CHECK_INTERVAL),
             );
+        }
+        if self.settings.check_for_updates && !self.offline {
+            deadlines.extend(self.fork.check_due_at());
         }
         if self.is_connected() && !self.offline {
             deadlines.extend(self.remote_recheck_at);
@@ -28583,6 +28608,20 @@ mod tests {
     }
 
     #[test]
+    fn the_fork_button_only_informs_while_the_fork_is_current() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.apply(Action::UpdateFork, &ctx);
+        assert!(!app.fork.updating);
+        assert_eq!(app.background_activity(), None);
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("up to date"))
+        );
+    }
+
+    #[test]
     fn the_chat_page_survives_its_encoding() {
         assert_eq!(Page::decode(&Page::Chat.encode()), Some(Page::Chat));
     }
@@ -30069,6 +30108,8 @@ mod tests {
             },
         );
         app.local_ready = true;
+        // No script runs in tests, so no fork check is ever due.
+        app.fork.start_check();
         app
     }
 

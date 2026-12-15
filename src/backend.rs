@@ -776,6 +776,8 @@ pub enum Command {
     },
     /// Kill the running chat process.
     ChatCancel,
+    ForkCheck,
+    ForkUpdate,
     ProxyRestored {
         lease: CredentialLease,
         result: Result<crate::credentials::Loaded, crate::credentials::Error>,
@@ -1096,6 +1098,7 @@ pub enum Event {
         id: u64,
         event: crate::chat::Event,
     },
+    Fork(crate::fork::Event),
     /// Local playback opened on the device an older build saved by `name`,
     /// whose `id` the setting holds from now on.
     AudioDeviceFound {
@@ -2403,6 +2406,20 @@ impl Worker {
                     ));
                 }
                 Command::ChatCancel => self.chat_cancel = None,
+                Command::ForkCheck | Command::ForkUpdate => {
+                    let update = matches!(command, Command::ForkUpdate);
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::spawn(async move {
+                        let event = if update {
+                            crate::fork::update().await
+                        } else {
+                            crate::fork::check().await
+                        };
+                        let _ = events.send(Event::Fork(event));
+                        waker.wake();
+                    });
+                }
                 Command::ListOutputDevices => {
                     let events = self.events.clone();
                     let waker = self.waker.clone();

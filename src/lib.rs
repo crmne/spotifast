@@ -17,6 +17,7 @@ pub mod demo;
 pub mod device_history;
 pub mod emoji;
 pub mod eq;
+pub mod fork;
 pub mod history;
 pub mod http;
 #[cfg(target_os = "linux")]

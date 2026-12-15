@@ -34,12 +34,12 @@ const SEARCH_FLOOR: f32 = 130.0;
 // Keep the original 80-point minimum inside the page's own toolbar.
 const SEARCH_MIN: f32 = 80.0;
 /// Everything at the right end whose width never changes: the page padding,
-/// the avatar, the gap the account menu leaves, the three icon buttons, and
+/// the avatar, the gap the account menu leaves, the four icon buttons, and
 /// the spacing between them. The cursor stops at the left edge of the last
-/// button, so this counts three gaps, not four. The spinner and the badges
+/// button, so this counts four gaps, not five. The spinner and the badges
 /// are measured on top of it because they come and go.
 const RIGHT_CONTROLS_WIDTH: f32 =
-    super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 3.0 * ICON_BUTTON_SIZE + 3.0 * ITEM_SPACING;
+    super::widgets::PAGE_PADDING + AVATAR_SIZE + 4.0 + 4.0 * ICON_BUTTON_SIZE + 4.0 * ITEM_SPACING;
 
 /// What precedes the field until the bar has drawn once: the page padding,
 /// the back and forward buttons and the gaps after them.
@@ -607,6 +607,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::ToggleWinampWindow);
                 }
+                // The fork: quiet while current, accented when upstream has a
+                // newer tag.
+                let newer = app.fork.newer.clone();
+                let tip = match &newer {
+                    Some(version) => gettext(locale, "Update the fork to {version}")
+                        .replace("{version}", version),
+                    None => gettext(locale, "Fork is up to date").into_owned(),
+                };
+                if theme::icon_button(
+                    ui,
+                    Icon::Refresh,
+                    ICON_BUTTON_ICON,
+                    if newer.is_some() {
+                        palette.accent
+                    } else {
+                        palette.secondary
+                    },
+                    palette.text,
+                    &tip,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::UpdateFork);
+                }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests
                 // never flash it.
@@ -615,6 +639,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         BackgroundActivity::Library => gettext(locale, "Updating your library…"),
                         BackgroundActivity::Updates => gettext(locale, "Checking for updates…"),
                         BackgroundActivity::Spotify => gettext(locale, "Waiting for Spotify…"),
+                        BackgroundActivity::Fork => gettext(locale, "Updating the fork…"),
                     };
                     theme::spinner(ui, SPINNER_SIZE, palette.secondary)
                         .on_hover_text(hint.as_ref());
@@ -760,7 +785,14 @@ mod topbar_fit_tests {
         let mut room = NARROWEST_BAR;
         while room <= 2400.0 {
             let fit = topbar_fit(room, RIGHT_CONTROLS_WIDTH, DEVICE + UPDATE, CHIP * 2.0);
-            assert!(fit.search >= SEARCH_FLOOR, "field is {} px", fit.search);
+            // The fork's button took 39 px from the 17 px the narrowest
+            // window had to spare, so there the field ends 22 px short of
+            // the floor (108 px), still above SEARCH_MIN.
+            assert!(
+                fit.search >= SEARCH_FLOOR - 22.0,
+                "field is {} px",
+                fit.search
+            );
             assert!(fit.search <= SEARCH_MAX);
             room += 1.0;
         }

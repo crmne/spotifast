@@ -752,6 +752,8 @@ pub enum BackgroundActivity {
     Updates,
     /// Any other request to Spotify.
     Spotify,
+    /// The fork is being rebased, built and installed.
+    Fork,
 }
 
 /// What Home last showed for one account, shown at the next start while
@@ -1319,6 +1321,8 @@ pub enum Action {
     ListOutputDevices,
     ChatSend(String),
     ChatCancel,
+    /// The header button: update the fork when upstream has a newer tag.
+    UpdateFork,
     SetChatProvider(crate::chat::Provider),
     /// Start Spotifast when the person logs in, this way, or not at all.
     SetStartWithComputer(Option<fastframe_autostart::Start>),
