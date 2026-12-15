@@ -3324,7 +3324,13 @@ impl Worker {
                             waker.wake();
                         }
                         log::warn!("Spotify sign-in verification will retry: {error}");
-                        tokio::time::sleep(wait).await;
+                        // A block lifts the moment the VPN is up, so look often.
+                        let pause = if blocked_in_transit(&error) {
+                            Duration::from_secs(3)
+                        } else {
+                            wait
+                        };
+                        tokio::time::sleep(pause).await;
                         wait = (wait * 2).min(Duration::from_secs(60));
                         if !matches!(gateway.state(source), SessionState::Authorizing) {
                             let _ = events.send(Event::QuotaExhausted(false));
