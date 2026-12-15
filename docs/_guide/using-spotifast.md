@@ -385,6 +385,9 @@ then.
 `queue-search <words>` searches Spotify for a song and adds the best match to
 the queue, without interrupting what plays.
 
+`spotifast mcp` serves `play`, `queue`, `play_uri`, `now_playing` and `devices`
+as an MCP server on stdio, for AI agents: `claude mcp add spotifast -- spotifast mcp`.
+
 `now-playing` prints one readable line. `--raw` prints tab-separated fields:
 state, title, artists, album, position_ms, duration_ms, volume, shuffle,
 repeat, art_url, saved, and device. `saved` is `yes`, `no`, or `unknown` while

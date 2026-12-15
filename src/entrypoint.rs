@@ -179,6 +179,8 @@ enum Control {
         #[arg(long)]
         raw: bool,
     },
+    /// Serve the remote-control verbs as an MCP server on stdio, for AI agents
+    Mcp,
     /// Bring the window of the running instance forward
     Show,
     /// Reload local palette files without starting the app or interrupting playback
@@ -261,6 +263,7 @@ fn run_control(control: Control) -> i32 {
         Control::Devices { .. } => "devices".to_owned(),
         Control::Transfer { device_id } => format!("transfer {device_id}"),
         Control::NowPlaying { .. } => "nowplaying".to_owned(),
+        Control::Mcp => return spotifast::mcp::serve(),
         Control::Show => "show".to_owned(),
         Control::ReloadThemes => "reload-themes".to_owned(),
     };

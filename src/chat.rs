@@ -29,6 +29,18 @@ impl Provider {
         }
     }
 
+    /// The arguments to run: the MCP tools when `SPOTIFAST_CHAT_MCP` is set,
+    /// otherwise the restricted shell.
+    // shortcut: the env switch stays until the MCP path passes real use.
+    fn run_args(self) -> Option<Vec<String>> {
+        if std::env::var_os("SPOTIFAST_CHAT_MCP").is_some()
+            && let Provider::Claude = self
+        {
+            return Some(mcp_args());
+        }
+        Some(self.args()?.into_iter().map(str::to_owned).collect())
+    }
+
     /// Arguments for a one-shot run that reads the message from stdin, so
     /// the text is never taken for a flag and never shows in `ps`. The run
     /// may use the shell only for the four `spotifast` commands, nothing
@@ -85,6 +97,48 @@ play music and run no command. Write every reply terse, like a smart caveman: \
 answer first, drop articles, filler and pleasantries, use short fragments, \
 and keep names, titles and errors exact.";
 
+const MCP_PROMPT: &str = "You control Spotifast, a Spotify player, for the user, \
+with the spotifast tools only. `play` waits until the music starts and returns \
+what plays, or an error. For \"similar to X\" or \"in the style of X\", never use X \
+itself: pick five songs by different artists similar to X from your own \
+knowledge, `play` the first and `queue` each of the others (artist and title). \
+To only add songs, use `queue`. Then tell the user in one short sentence what \
+plays, in their language. If a tool returns an error, report it and play nothing \
+else. If the request is not about playing music, say you can only play music and \
+use no tool. Write every reply terse, like a smart caveman: answer first, drop \
+articles, filler and pleasantries, use short fragments, and keep names, titles \
+and errors exact.";
+
+/// Claude with no shell at all: only the tools of `spotifast mcp`.
+fn mcp_args() -> Vec<String> {
+    let exe = std::env::current_exe()
+        .map_or_else(|_| "spotifast".into(), |p| p.to_string_lossy().into_owned());
+    let config =
+        serde_json::json!({"mcpServers": {"spotifast": {"command": exe, "args": ["mcp"]}}});
+    [
+        "-p",
+        "--model",
+        "haiku",
+        "--no-session-persistence",
+        "--tools",
+        "",
+        "--mcp-config",
+        &config.to_string(),
+        "--strict-mcp-config",
+        "--allowedTools",
+        "mcp__spotifast",
+        "--permission-mode",
+        "dontAsk",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+        "--system-prompt",
+        MCP_PROMPT,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     Output(String),
@@ -101,7 +155,7 @@ pub async fn run(
     emit: impl Fn(Event),
 ) {
     let program = provider.program();
-    let Some(args) = provider.args() else {
+    let Some(args) = provider.run_args() else {
         emit(Event::Failed(format!(
             "`{program}` is not supported yet: its permissions cannot be limited to music commands"
         )));
@@ -290,6 +344,18 @@ mod tests {
     async fn a_provider_that_cannot_be_limited_does_not_run() {
         let events = collect(Provider::Codex).await;
         assert!(matches!(&events[..], [Event::Failed(error)] if error.contains("not supported")));
+    }
+
+    #[test]
+    fn the_mcp_run_has_no_shell_and_only_the_spotifast_tools() {
+        let args = mcp_args();
+        assert!(args.windows(2).any(|pair| pair == ["--tools", ""]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--allowedTools", "mcp__spotifast"])
+        );
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(!args.iter().any(|a| a.starts_with("Bash")));
     }
 
     #[test]
