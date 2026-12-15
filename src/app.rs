@@ -1584,7 +1584,8 @@ impl App {
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
-            show_lyrics_panel: false,
+            show_lyrics_panel: session.lyrics_open.unwrap_or(false)
+                && !session.queue_open.unwrap_or(false),
             show_friends_panel: false,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
@@ -16278,6 +16279,7 @@ impl App {
                 window_pos: self.window_geometry.position,
                 window_maximized: self.window_geometry.maximized,
                 queue_open: Some(self.show_queue_panel),
+                lyrics_open: Some(self.show_lyrics_panel),
                 queue_tab: Some(self.queue_tab.encode().to_string()),
                 winamp_pos: self.winamp.geometry.position,
                 milkdrop_pos: self.milkdrop_pos,
