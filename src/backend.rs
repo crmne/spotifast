@@ -3383,9 +3383,9 @@ impl Worker {
             }
             // Development Mode lets in only the accounts the app's owner
             // allows, and none while the owner has no Premium.
-            (ApiSource::Personal, error) if error.status() == Some(403) => {
-                Some(SignInProblem::AccountNotAllowed)
-            }
+            // TEMPORARY: show Spotify's own words for a 403, to see what the
+            // block says when the VPN is off.
+            (ApiSource::Personal, error) if error.status() == Some(403) => None,
             (ApiSource::Personal, ApiError::SignInExpired { .. }) => Some(SignInProblem::Expired),
             _ => None,
         };
