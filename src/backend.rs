@@ -3287,6 +3287,8 @@ impl Worker {
         let events = self.events.clone();
         let waker = self.waker.clone();
         let attempt = self.authorization_attempt;
+        let http = self.http.clone();
+        let proxy = self.engine_config.proxy.clone();
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(2);
             let error = loop {
@@ -3326,6 +3328,11 @@ impl Worker {
                         log::warn!("Spotify sign-in verification will retry: {error}");
                         // A block lifts the moment the VPN is up, so look often.
                         let pause = if blocked_in_transit(&error) {
+                            // Connections opened before the VPN still leave by
+                            // the old route; a new client opens them afresh.
+                            if let Ok(fresh) = crate::http::build_client(&proxy) {
+                                http.replace(fresh);
+                            }
                             Duration::from_secs(3)
                         } else {
                             wait
