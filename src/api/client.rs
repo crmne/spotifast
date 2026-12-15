@@ -20,6 +20,13 @@ use super::models::*;
 use crate::http::Http;
 
 const BASE_URL: &str = "https://api.spotify.com/v1";
+
+/// A playlist read for its cover only; Spotify gives `null` for none.
+#[derive(serde::Deserialize)]
+struct PlaylistImages {
+    #[serde(default)]
+    images: Option<Vec<Image>>,
+}
 const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
@@ -916,6 +923,14 @@ impl ApiClient {
 
     pub async fn playlist(&self, id: &str) -> Result<Playlist> {
         self.get(&format!("/playlists/{id}"), &[]).await
+    }
+
+    /// A playlist's cover alone. The Web API composes the mosaic of a
+    /// playlist without a cover of its own, which the session does not.
+    pub async fn playlist_images(&self, id: &str) -> Result<Vec<Image>> {
+        self.get::<PlaylistImages>(&format!("/playlists/{id}"), &[("fields", "images".into())])
+            .await
+            .map(|read| read.images.unwrap_or_default())
     }
 
     pub async fn playlist_items(
@@ -2037,6 +2052,21 @@ mod tests {
             assert!(received.to_lowercase().contains("content-type: image/jpeg"));
             assert_eq!(received.split("\r\n\r\n").nth(1), Some("/9j/test"));
         }
+    }
+
+    #[test]
+    fn a_playlist_cover_read_takes_a_missing_cover_as_none() {
+        let read = |json: &str| {
+            serde_json::from_str::<PlaylistImages>(json)
+                .unwrap()
+                .images
+                .unwrap_or_default()
+        };
+        assert!(read(r#"{"images":null}"#).is_empty());
+        assert!(read("{}").is_empty());
+        let images =
+            read(r#"{"images":[{"url":"https://mosaic.scdn.co/640/x","width":640,"height":640}]}"#);
+        assert_eq!(images[0].url, "https://mosaic.scdn.co/640/x");
     }
 
     #[tokio::test]
