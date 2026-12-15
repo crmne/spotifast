@@ -5200,7 +5200,24 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
-                    if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
+                    let soloist_response = match soloist {
+                        Some(soloist) => {
+                            let account = api.account();
+                            let soloist_id = soloist.device_id();
+                            let named = soloist_named_skip(
+                                &request,
+                                soloist_id.as_deref(),
+                                engine.as_deref(),
+                                account.as_ref(),
+                            );
+                            match named.await {
+                                Some(response) => Some(response),
+                                None => soloist.dispatch(&request).await,
+                            }
+                        }
+                        None => None,
+                    };
+                    if let Some(response) = soloist_response {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
                         // signed in to the same account.
@@ -6509,6 +6526,64 @@ where
 /// view of a playlist is not this one's.
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
+}
+
+/// A Next up click on Soloist, sent over Spotify Connect as one skip that
+/// names its row, as Spotify's own apps send it: a row far down is then as
+/// quick as the next one, where Soloist's own commands have only a plain
+/// skip, one per row. Only for a song whose row uid Soloist's latest
+/// cluster push gave, seen by a playback session signed in to the same
+/// account. A DJ line is left to the plain skips: Soloist stopped on a
+/// named skip to one. `None` sends the plain skips instead, also after
+/// Spotify clearly refused the command. A failure that leaves it unknown
+/// whether Soloist moved is the answer: the plain skips could then pass
+/// the row.
+async fn soloist_named_skip(
+    request: &ApiRequest,
+    soloist: Option<&str>,
+    engine: Option<&Engine>,
+    account: Option<&AccountId>,
+) -> Option<ApiResponse> {
+    let (device, uri, occurrence) = soloist_skip_row(request, soloist)?;
+    let engine = engine.filter(|engine| same_account(&engine.session().username(), account))?;
+    let uid = engine.remote_row(device, uri, occurrence)?;
+    log::info!("queue skip to {uri} on Soloist over Connect, naming its row");
+    let body = crate::sonos::skip_to_body(uri, Some(&uid));
+    let result = match crate::sonos::named_skip(engine.session(), device, &body).await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            log::warn!("Soloist refused the queue skip over Connect; one skip per row");
+            return None;
+        }
+        Err(error) => {
+            engine.remote_step_failed();
+            Err(error)
+        }
+    };
+    Some(ApiResponse::Remote {
+        action: RemoteAction::Next,
+        result,
+    })
+}
+
+/// The device, song and copy of a Next up click that [`soloist_named_skip`]
+/// may send over Connect: one meant for Soloist, `soloist`, to a song or an
+/// episode.
+fn soloist_skip_row<'a>(
+    request: &'a ApiRequest,
+    soloist: Option<&str>,
+) -> Option<(&'a str, &'a str, usize)> {
+    let ApiRequest::SkipTo {
+        device_id: Some(device),
+        uri,
+        occurrence,
+        ..
+    } = request
+    else {
+        return None;
+    };
+    let playable = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+    (soloist == Some(device.as_str()) && playable).then_some((device, uri, *occurrence))
 }
 
 /// How long a session read may take before the Web API is asked instead:
@@ -10238,6 +10313,34 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Next up click on Soloist goes over Connect as one skip naming its
+    /// row, however far down the row is; a DJ line, a click for another
+    /// device, and one naming no device keep Soloist's own skips.
+    #[test]
+    fn a_next_up_click_on_soloist_names_its_row_over_connect() {
+        let skip = |device: Option<&str>, uri: &str| ApiRequest::SkipTo {
+            device_id: device.map(str::to_owned),
+            uri: uri.to_owned(),
+            occurrence: 1,
+            skips: 70,
+        };
+        let soloist = Some("soloist");
+        let deep = skip(Some("soloist"), "spotify:track:a");
+        assert_eq!(
+            soloist_skip_row(&deep, soloist),
+            Some(("soloist", "spotify:track:a", 1))
+        );
+        let episode = skip(Some("soloist"), "spotify:episode:e");
+        assert!(soloist_skip_row(&episode, soloist).is_some());
+        let line = skip(Some("soloist"), "spotify:media:line");
+        assert_eq!(soloist_skip_row(&line, soloist), None);
+        let phone = skip(Some("phone"), "spotify:track:a");
+        assert_eq!(soloist_skip_row(&phone, soloist), None);
+        let unnamed = skip(None, "spotify:track:a");
+        assert_eq!(soloist_skip_row(&unnamed, soloist), None);
+        assert_eq!(soloist_skip_row(&deep, None), None);
+    }
 
     #[tokio::test]
     async fn soloist_without_a_playback_login_can_still_use_old_spotify_lyrics() {

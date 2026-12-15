@@ -118,6 +118,12 @@ impl Client {
     pub fn clear(&self) {
         *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
     }
+    /// Soloist's Spotify Connect device id, while it is bound and listening.
+    pub fn device_id(&self) -> Option<String> {
+        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        state.port?;
+        state.device.as_ref()?.id.clone()
+    }
 
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
         let (port, device, active) = {
@@ -215,8 +221,9 @@ impl Client {
                     result,
                 })
             }
-            // A Next up click: Soloist has no skip that names its song, so
-            // one skip per row, in turn.
+            // A Next up click whose row Spotify Connect could not name
+            // (`backend::soloist_named_skip`): Soloist's own commands have
+            // no skip that names its song, so one skip per row, in turn.
             ApiRequest::SkipTo {
                 device_id, skips, ..
             } if device_id.is_some() && device_id == &device.id => {
