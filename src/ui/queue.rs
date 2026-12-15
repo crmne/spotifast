@@ -443,7 +443,12 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     if queue_is_empty(app) {
         // Nothing queued at all yet: the only slot a drop could land on is
         // the first one.
-        if reorderable && let Some(track) = queue_drop(ui, ui.clip_rect()) {
+        if reorderable
+            && let Some(track) = queue_drop(ui, ui.clip_rect())
+            // A queue row still held once the queue has emptied is the
+            // song that just started, not a song to queue again.
+            && !track.from_queue
+        {
             app.actions.push(Action::InsertInQueue {
                 items: track.items.clone(),
                 position: 0,

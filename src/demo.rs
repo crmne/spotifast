@@ -12280,6 +12280,86 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The queue can empty while its last row is held: the song starts
+    /// playing, its row leaves, and the panel shows "Nothing queued". That
+    /// empty panel takes a song from elsewhere as the first queued song,
+    /// but releasing the held row there must not queue the song that just
+    /// started. Both a "Playing next" row and a "Next up" row are tried.
+    #[test]
+    fn dropping_the_last_queue_row_after_the_queue_empties_adds_no_copy() {
+        for queued_by_hand in [true, false] {
+            let (ctx, mut app) = accessible_app(&format!("queue-last-row-drag-{queued_by_hand}"));
+            app.show_queue_panel = true;
+            seed_queued_songs(&mut app);
+            // Leave one row in the whole queue: "Queued 0" under Playing
+            // next, or "Otomo", the demo queue's first row, under Next up.
+            let name = if queued_by_hand { "Queued 0" } else { "Otomo" };
+            app.manual_queue.truncate(usize::from(queued_by_hand));
+            if let Loadable::Loaded(queue) = &mut app.queue {
+                if !queued_by_hand {
+                    queue.queue.drain(..3);
+                }
+                queue.queue.truncate(1);
+            }
+            assert!(app.queue_locally_reorderable());
+            for _ in 0..3 {
+                frame_events(&ctx, &mut app, vec![]);
+            }
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let row = queue_panel_row(&tree, name);
+            let start = egui::pos2(row.left() + 80.0, row.center().y);
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(start),
+                    egui::Event::PointerButton {
+                        pos: start,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
+            );
+            let payload = egui::DragAndDrop::payload::<DragTrack>(&ctx).expect("a queue row drags");
+            assert!(payload.from_queue, "{name} is a row of the queue");
+
+            // The held song starts mid-drag, so its row leaves the queue.
+            app.manual_queue.clear();
+            if let Loadable::Loaded(queue) = &mut app.queue {
+                queue.queue.clear();
+            }
+
+            // A point well inside the queue side panel's body.
+            let end = egui::pos2(1100.0, 300.0);
+            frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+            frame_events(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos: end,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            frame_events(&ctx, &mut app, vec![]);
+
+            assert!(
+                app.manual_queue.is_empty(),
+                "{name} is not queued again: {:?}",
+                app.manual_queue
+            );
+            assert!(queue_row_uris(&app).is_empty(), "{name}");
+            app.backend.shutdown();
+        }
+    }
+
     /// Pins are pins: dropping a pinned row at the top of the block
     /// reorders the pins themselves, and the rest of the shelf stays in
     /// its automatic order.
