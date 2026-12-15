@@ -195,8 +195,10 @@ impl App {
     }
 
     /// Plays `request` on a remote device. A lone song would stop there,
-    /// as a Sonos does, so with Autoplay on its radio follows it, as it does
-    /// in Spotify's apps; the song waits a moment for the radio.
+    /// as a Sonos does, or, on Soloist, show nothing coming until Spotify's
+    /// Autoplay picks songs at its end. So with Autoplay on its radio
+    /// follows it, as it does in Spotify's apps, and is in the queue from
+    /// the start; the song waits a moment for the radio.
     pub(super) fn play_remote(
         &mut self,
         device_id: Option<String>,
@@ -223,8 +225,6 @@ impl App {
 
     /// The song `request` plays on its own, when its radio may follow it:
     /// Autoplay is on, Repeat is off, and the session can find the radio.
-    /// Soloist is left out: its own play command can start a lone song as
-    /// a context of its own, which Spotify's Autoplay follows.
     fn lone_song(&self, request: &PlayRequest) -> Option<String> {
         // A song can also be its own context, as a search match is; the
         // song its offset names, when it names one, is the one that plays.
@@ -238,7 +238,6 @@ impl App {
         let repeat = self.now_playing().map(|now| now.repeat).unwrap_or_default();
         (self.settings.autoplay
             && self.local_ready
-            && !self.targets_own_soloist()
             && repeat == RepeatMode::Off
             && util::uri_kind(uri) == Some("track")
             && util::station_uri(uri).is_some())
