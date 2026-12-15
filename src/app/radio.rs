@@ -254,22 +254,29 @@ impl App {
 
     /// The song of `context` when it is a single, an album of one song.
     /// It is sent as a list with its radio, so the single still shows as
-    /// playing while the queue shows the radio as Next up.
+    /// playing while the queue shows the radio as Next up. A card in Search
+    /// or Home names no song, so before the single's page has loaded only
+    /// an album that came with its songs names it; otherwise the single
+    /// plays as its album.
     fn single_song(&self, context: &str, request: &PlayRequest) -> Option<String> {
         let id = context.strip_prefix("spotify:album:")?;
         let page = self.album_pages.get(id);
-        let total = page
+        let album = page
             .and_then(|page| page.album.get())
-            .or_else(|| self.known_album(id))
+            .or_else(|| self.known_album(id));
+        let total = album
             .and_then(|album| album.total_tracks)
             .or_else(|| page?.tracks.total)?;
         if total != 1 {
             return None;
         }
+        let listed = page
+            .and_then(|page| page.tracks.items.first())
+            .or_else(|| album?.tracks.as_ref()?.items.first());
         request
             .offset_uri
             .clone()
-            .or_else(|| Some(page?.tracks.items.first()?.uri.clone()))
+            .or_else(|| listed.map(|track| track.uri.clone()))
             .filter(|uri| !uri.is_empty())
     }
 

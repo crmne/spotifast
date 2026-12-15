@@ -34991,6 +34991,50 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A card in Search or Home names only the single's album. Before its
+    /// page has loaded, an album read with its songs, as the Library's are,
+    /// still names the song, so the single goes with its radio all the same.
+    #[test]
+    fn a_saved_single_on_soloist_names_its_song_before_its_page_loads() {
+        let mut app = radio_speaker_app();
+        app.soloist_device_id = Some("speaker".into());
+        let song = "spotify:track:saved";
+        app.library
+            .albums
+            .items
+            .push(crate::api::models::SavedAlbum {
+                album: crate::api::models::Album {
+                    id: "saved-single".into(),
+                    uri: "spotify:album:saved-single".into(),
+                    total_tracks: Some(1),
+                    tracks: Some(crate::api::models::Page {
+                        items: vec![radio_song("saved", "Artist")],
+                        total: 1,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        assert!(!app.album_pages.contains_key("saved-single"));
+        // #when the single is played from its card and its radio comes
+        app.play_request(PlayRequest::context("spotify:album:saved-single"), false);
+        assert!(
+            remote_plays(&app).is_empty(),
+            "the song waits for its radio"
+        );
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("saved", "Radio"), radio_song("two", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
+        // #then the song plays first, with the radio after it
+        let plays = remote_plays(&app);
+        let [play] = plays.as_slice() else {
+            panic!("one play, not {plays:?}");
+        };
+        assert_eq!(play.uris, [song, "spotify:track:two"]);
+        app.backend.shutdown();
+    }
+
     /// A song still waiting for its radio at sign-out never plays for the
     /// account that left.
     #[test]
