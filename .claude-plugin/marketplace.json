@@ -1,0 +1,12 @@
+{
+  "name": "spotifast",
+  "owner": { "name": "JoseToitio", "url": "https://github.com/JoseToitio" },
+  "plugins": [
+    {
+      "name": "spotifast",
+      "source": "./agent-plugin",
+      "description": "Let an MCP-capable coding agent play and queue music in Spotifast.",
+      "version": "0.1.0"
+    }
+  ]
+}

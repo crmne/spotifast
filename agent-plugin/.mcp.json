@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "spotifast": { "type": "stdio", "command": "spotifast", "args": ["mcp"] }
+  }
+}

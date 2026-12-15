@@ -1,0 +1,7 @@
+{
+  "name": "spotifast",
+  "version": "0.1.0",
+  "description": "Let an MCP-capable coding agent play and queue music in Spotifast.",
+  "repository": "https://github.com/JoseToitio/spotifast",
+  "keywords": ["spotify", "music", "dj", "mcp"]
+}
