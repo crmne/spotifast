@@ -271,11 +271,14 @@ refused, and again when all of them are raised.
 Anything that goes wrong on the route is counted and goes to
 `spotifast.log` at most every 10 seconds.
 
-The route uses native PipeWire streams and the system's default output. It
-needs no extra command-line tools, virtual audio driver, or persistent audio
-configuration. The private input is not a default device or a system-wide
-filter. No microphone or system mix is captured, and samples are never saved
-to disk. Pausing clears buffered samples; closing Soloist removes the route.
+The route uses native PipeWire streams and the system's default output. Both
+of its nodes suggest 44.1 kHz as the rate of the graphs they join, which
+PipeWire follows while the route plays, to the nearest rate its own settings
+allow. It needs no extra command-line tools, virtual audio driver, or
+persistent audio configuration. The private input is not a default device
+or a system-wide filter. No microphone or system mix is captured, and
+samples are never saved to disk. Pausing clears buffered samples; closing
+Soloist removes the route.
 If PipeWire is unavailable at startup, or runs without any sound card or
 output of its own (beside PulseAudio, for screen sharing and cameras), Soloist
 uses its ordinary output and EQ and visualizer controls stay hidden. In the
