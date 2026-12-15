@@ -1818,9 +1818,11 @@ mod pipewire {
                 "node.hidden" => "true",
                 // Spotify's stream is 44.1 kHz, and so is the bridge's
                 // audio. PipeWire reads a node's suggested graph rate from
-                // this property, and wants it as a fraction, 1/44100: while
-                // the route asks for it and nothing holds another rate, the
-                // graph runs at the nearest rate its settings allow.
+                // this property, and wants it as a fraction, 1/44100. The
+                // suggestion holds only where the rate is among those the
+                // daemon allows and switching to it would not interrupt a
+                // device: a graph already running at 48 kHz may stay at
+                // 48 kHz.
                 "node.rate" => format!("1/{RATE}"),
                 "audio.position" => "[ FL FR ]",
             },
