@@ -38,6 +38,9 @@ impl Provider {
         match self {
             Provider::Claude => Some(vec![
                 "-p",
+                // The cheapest model: choosing a song needs no more.
+                "--model",
+                "haiku",
                 "--no-session-persistence",
                 "--tools",
                 "Bash",
@@ -286,5 +289,6 @@ mod tests {
         assert_eq!(allowed.len(), 4);
         assert!(allowed.iter().all(|a| a.starts_with("Bash(spotifast ")));
         assert!(args.contains(&"dontAsk"));
+        assert!(args.windows(2).any(|pair| pair == ["--model", "haiku"]));
     }
 }
