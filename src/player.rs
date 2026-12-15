@@ -706,12 +706,24 @@ impl QueueEdit {
     }
 
     /// Confirm the complete rewrite, including duplicate identities and the tail.
+    #[cfg(test)]
     pub(crate) fn confirmed_state(&self, before: &PlayerState, current: &PlayerState) -> bool {
+        self.confirmation(before, current) == QueueConfirmation::Exact
+    }
+
+    /// How `current` confirms the rewrite of `before`: every row, duplicate
+    /// identities and the tail included, or, under a new revision, the rows
+    /// on show with more or fewer rows after them than were sent.
+    pub(crate) fn confirmation(
+        &self,
+        before: &PlayerState,
+        current: &PlayerState,
+    ) -> QueueConfirmation {
         if current.queue_revision.is_empty() {
-            return false;
+            return QueueConfirmation::No;
         }
         let Some(wanted) = self.tracks(before) else {
-            return false;
+            return QueueConfirmation::No;
         };
         if current.queue_revision == before.queue_revision {
             // librespot hashes the URIs alone, so a move between sections
@@ -720,12 +732,55 @@ impl QueueEdit {
             // every Next in queue row it is sent anew, so there the rows'
             // sections prove it, where they tell it from the old rows.
             let proves = |uids| {
-                !rows_match(&wanted, before, before, uids)
-                    && rows_match(&wanted, before, current, uids)
+                !rows_match(&wanted, before, before, uids, None)
+                    && rows_match(&wanted, before, current, uids, None)
             };
-            return proves(Uids::Sent) || proves(Uids::SentOutsideQueue);
+            return if proves(Uids::Sent) || proves(Uids::SentOutsideQueue) {
+                QueueConfirmation::Exact
+            } else {
+                QueueConfirmation::No
+            };
         }
-        rows_match(&wanted, before, current, Uids::New)
+        let shown = self.shown_rows(&wanted);
+        // With no row left on show, as after clearing Next in queue, only
+        // the removed rows' absence proves the edit, and a device that
+        // goes on to the rows it did not list before publishes no rows to
+        // compare. That proof needs every removed row to carry a UID.
+        let removed: Vec<_> = before
+            .next_tracks
+            .iter()
+            .filter(|row| {
+                !wanted
+                    .iter()
+                    .any(|kept| kept.uid == row.uid && kept.uri == row.uri)
+            })
+            .collect();
+        let provable =
+            shown > 0 || (!removed.is_empty() && removed.iter().all(|row| !row.uid.is_empty()));
+        if rows_match(&wanted, before, current, Uids::New, None) {
+            QueueConfirmation::Exact
+        } else if provable && rows_match(&wanted, before, current, Uids::New, Some(shown)) {
+            QueueConfirmation::ShownRows
+        } else {
+            QueueConfirmation::No
+        }
+    }
+
+    /// How many of `wanted`'s rows hold the songs on show after the edit,
+    /// counting the hidden rows among them.
+    fn shown_rows(&self, wanted: &[ProvidedTrack]) -> usize {
+        let shown = match &self.operation {
+            QueueEditOperation::Move { .. } => self.before.len(),
+            QueueEditOperation::Insert { added, .. } => self.before.len() + added.len(),
+            QueueEditOperation::Remove { indexes } => {
+                let removed: std::collections::HashSet<_> = indexes.iter().collect();
+                self.before.len().saturating_sub(removed.len())
+            }
+        };
+        visible_queue(wanted)
+            .get(shown)
+            .copied()
+            .unwrap_or(wanted.len())
     }
 
     pub fn confirmed(&self, view: &RemoteQueueView, expected: &[String], manual: usize) -> bool {
@@ -747,6 +802,19 @@ impl QueueEdit {
     }
 }
 
+/// How a published queue confirms a rewrite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueueConfirmation {
+    No,
+    /// Every row as sent.
+    Exact,
+    /// Under a new revision, the rows on show as sent, with more or fewer
+    /// rows after them: a device lists so many next tracks at most
+    /// (Spotify's own players 80), so a full list drops or brings in later
+    /// songs of the context as rows are added or removed.
+    ShownRows,
+}
+
 /// The UIDs a published row must carry to be the row sent.
 #[derive(Clone, Copy)]
 enum Uids {
@@ -759,11 +827,14 @@ enum Uids {
 }
 
 /// Whether `current`'s rows are `wanted`, carrying the UIDs `uids` asks.
+/// With `shown`, only that many of `wanted`'s rows, and Next in queue, are
+/// compared, and the device may hold more or fewer rows after them.
 fn rows_match(
     wanted: &[ProvidedTrack],
     before: &PlayerState,
     current: &PlayerState,
     uids: Uids,
+    shown: Option<usize>,
 ) -> bool {
     let mut actual = current.next_tracks.clone();
     actual.sort_by_key(|row| row.provider != QUEUE_PROVIDER);
@@ -775,7 +846,12 @@ fn rows_match(
         .iter()
         .take_while(|row| row.provider == QUEUE_PROVIDER)
         .count();
-    if actual_manual < manual || actual.len() - actual_manual != wanted.len() - manual {
+    let tail = actual.len() - actual_manual;
+    let fits = match shown {
+        None => tail == wanted.len() - manual,
+        Some(shown) => tail >= shown.max(manual) - manual,
+    };
+    if actual_manual < manual || !fits {
         return false;
     }
     let original_uids: std::collections::HashSet<_> = before
@@ -785,9 +861,16 @@ fn rows_match(
         .map(|row| row.uid.as_str())
         .collect();
     // Manual rows past the wanted ones were queued since. One that was
-    // already queued is a row the edit should have moved or removed.
+    // already queued is a row the edit should have moved or removed. Where
+    // only the rows on show are compared, a row that the edit removed must
+    // be gone even if the device republished it beyond them.
     let kept: std::collections::HashSet<_> = wanted.iter().map(|row| row.uid.as_str()).collect();
-    if actual[manual..actual_manual].iter().any(|row| {
+    let checked = if shown.is_some() {
+        &actual[..]
+    } else {
+        &actual[manual..actual_manual]
+    };
+    if checked.iter().any(|row| {
         !row.uid.is_empty()
             && original_uids.contains(row.uid.as_str())
             && !kept.contains(row.uid.as_str())
@@ -797,6 +880,7 @@ fn rows_match(
     wanted
         .iter()
         .zip(actual[..manual].iter().chain(&actual[actual_manual..]))
+        .take(shown.unwrap_or(wanted.len()).max(manual))
         .all(|(wanted, actual)| {
             wanted.uri == actual.uri
                 && wanted.provider == actual.provider
@@ -3240,6 +3324,109 @@ mod tests {
         edit.playing = "now".into();
         edit.before[1] = "changed".into();
         assert!(edit.command(&state).is_none());
+    }
+
+    /// Ten songs queued by hand and seventy playlist rows: every row a
+    /// device such as Soloist lists.
+    fn full_push() -> PlayerState {
+        let mut rows = Vec::new();
+        for i in 0..10 {
+            rows.push(provided(&format!("q{i}"), &format!("uq{i}"), "queue"));
+        }
+        for i in 0..70 {
+            rows.push(provided(&format!("c{i}"), &format!("uc{i}"), "context"));
+        }
+        let mut state = player_state(provided("now", "n", "context"), rows);
+        state.queue_revision = "r0".into();
+        state
+    }
+
+    /// A device that lists 80 rows at most drops the last playlist row when
+    /// Play next adds an eleventh song queued by hand, so the rows sent
+    /// never all come back. The rows on show confirm the insert.
+    #[test]
+    fn play_next_in_a_full_list_confirms_by_the_rows_on_show() {
+        // #given a full list and Play next for one song, as the app sends it
+        let state = full_push();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: vec!["q0".into()],
+            manual: 10,
+            operation: super::QueueEditOperation::Insert {
+                to: 0,
+                into_manual: true,
+                added: vec!["new".into()],
+            },
+        };
+        // #when the device lists the new song first and drops the last row
+        let mut published = state.clone();
+        published.queue_revision = "r1".into();
+        published.next_tracks.pop();
+        published
+            .next_tracks
+            .insert(0, provided("new", "fresh", "queue"));
+        assert_eq!(published.next_tracks.len(), 80);
+        // #then the edit is confirmed
+        assert_eq!(
+            edit.confirmation(&state, &published),
+            super::QueueConfirmation::ShownRows
+        );
+        let view = super::RemoteQueueView::from_state("soloist".into(), &published);
+        assert!(edit.confirmed(&view, &["new".into(), "q0".into()], 11));
+        // The new song out of place, or the same rows under the old
+        // revision, still do not confirm it.
+        let mut misplaced = published.clone();
+        misplaced.next_tracks.swap(0, 1);
+        assert_eq!(
+            edit.confirmation(&state, &misplaced),
+            super::QueueConfirmation::No
+        );
+        let mut same_revision = published;
+        same_revision.queue_revision = "r0".into();
+        assert_eq!(
+            edit.confirmation(&state, &same_revision),
+            super::QueueConfirmation::No
+        );
+    }
+
+    /// Removing a song from a full list lets the device list one more
+    /// playlist row. The rows on show confirm the removal while the removed
+    /// row is gone from every row the device lists.
+    #[test]
+    fn a_removal_in_a_full_list_confirms_by_the_rows_on_show() {
+        // #given a full list and the fourth queued song removed, as the app
+        // sends it
+        let state = full_push();
+        let edit = super::QueueEdit {
+            playing: "now".into(),
+            before: (0..5).map(|i| format!("q{i}")).collect(),
+            manual: 10,
+            operation: super::QueueEditOperation::Remove { indexes: vec![3] },
+        };
+        // #when the device lists the rest and one more playlist row
+        let mut published = state.clone();
+        published.queue_revision = "r1".into();
+        published.next_tracks.remove(3);
+        published
+            .next_tracks
+            .push(provided("c70", "uc70", "context"));
+        assert_eq!(published.next_tracks.len(), 80);
+        // #then the edit is confirmed
+        assert_eq!(
+            edit.confirmation(&state, &published),
+            super::QueueConfirmation::ShownRows
+        );
+        let view = super::RemoteQueueView::from_state("soloist".into(), &published);
+        let expected: Vec<String> = ["q0", "q1", "q2", "q4"].map(String::from).into();
+        assert!(edit.confirmed(&view, &expected, 9));
+        // The removed row listed again further down does not.
+        let mut kept = published;
+        kept.next_tracks.pop();
+        kept.next_tracks.push(provided("q3", "uq3", "queue"));
+        assert_eq!(
+            edit.confirmation(&state, &kept),
+            super::QueueConfirmation::No
+        );
     }
 
     #[test]

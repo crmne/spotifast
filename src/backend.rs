@@ -6695,7 +6695,10 @@ where
                 }
                 let mut view =
                     crate::player::RemoteQueueView::from_state(device.to_owned(), &current);
-                let confirmed = edit.confirmed_state(&state, &current)
+                // Exact rows, or the rows on show where a full list drops
+                // or brings in later rows as songs are added or removed.
+                let confirmation = edit.confirmation(&state, &current);
+                let confirmed = confirmation != crate::player::QueueConfirmation::No
                     && edit.confirmed(&view, expected, manual);
                 if confirmed {
                     view.published_at = Some(published_at);

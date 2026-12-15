@@ -207,7 +207,11 @@ counts once, and the notification reports only the rows actually added.
     latest confirmed queue revision. **Clear queue** is hidden until they
     are confirmed.
     Confirmation requires a new revision with the edited occurrences in
-    place; an addition appended meanwhile can stay. If playback advances or another app
+    place; an addition appended meanwhile can stay. A device that lists
+    only so many upcoming rows, such as Soloist with 80, drops or brings in
+    playlist rows after the edited ones when a full list changes length.
+    There the rows on show confirm the edit, as long as every removed song
+    is gone from the whole list. If playback advances or another app
     changes the affected rows, pick up the song again from the updated list.
     On the built-in player, the queue refreshes when a song starts, so you
     can reorder while it plays or while it is paused.
