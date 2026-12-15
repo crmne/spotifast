@@ -92,14 +92,22 @@ async fn connect_engine_with_deadline<F: std::future::Future>(
     tokio::time::timeout(ENGINE_CONNECT_TIMEOUT, connect).await
 }
 
-/// Whether a 403 is a block on the way, not Spotify's own answer. Spotify
-/// answers with a JSON message; a block, such as the regional one when the
-/// VPN is off, comes back bare, and the message is only the status text.
+/// Whether a 403 is about where the computer is, not about the account:
+/// Spotify's "unavailable in this country" while the VPN is off, or a bare
+/// block on the way. It passes once the network changes, so it is retried.
 fn blocked_in_transit(error: &ApiError) -> bool {
-    matches!(
-        error,
-        ApiError::Status { status: 403, message } if message == "Forbidden"
-    )
+    match error {
+        ApiError::Status {
+            status: 403,
+            message,
+        } => {
+            message == "Forbidden"
+                || message
+                    .to_ascii_lowercase()
+                    .contains("unavailable in this country")
+        }
+        _ => false,
+    }
 }
 
 /// True when the session has already dropped this many times in the window,
@@ -3302,9 +3310,8 @@ impl Worker {
                         return;
                     }
                     Err(error @ ApiError::SignInExpired { .. }) => break error,
-                    // A refusal that is not Spotify's own answer, such as a bare
-                    // 403 from a regional block while the VPN is off, is not
-                    // about the account: wait for the network like a 5xx.
+                    // A regional block, as when the VPN is off, is not about the
+                    // account: wait for the network like a 5xx.
                     Err(error)
                         if error.status().is_some_and(|status| status < 500)
                             && !blocked_in_transit(&error) =>
@@ -3383,9 +3390,9 @@ impl Worker {
             }
             // Development Mode lets in only the accounts the app's owner
             // allows, and none while the owner has no Premium.
-            // TEMPORARY: show Spotify's own words for a 403, to see what the
-            // block says when the VPN is off.
-            (ApiSource::Personal, error) if error.status() == Some(403) => None,
+            (ApiSource::Personal, error) if error.status() == Some(403) => {
+                Some(SignInProblem::AccountNotAllowed)
+            }
             (ApiSource::Personal, ApiError::SignInExpired { .. }) => Some(SignInProblem::Expired),
             _ => None,
         };
@@ -8739,6 +8746,9 @@ mod authorization_tests {
             message: message.into(),
         };
         assert!(blocked_in_transit(&status("Forbidden")));
+        assert!(blocked_in_transit(&status(
+            "Spotify is unavailable in this country"
+        )));
         assert!(!blocked_in_transit(&status(
             "Check settings on developer.spotify.com/dashboard"
         )));
