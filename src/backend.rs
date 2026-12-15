@@ -5212,7 +5212,21 @@ impl Worker {
                             );
                             match named.await {
                                 Some(response) => Some(response),
-                                None => soloist.dispatch(&request).await,
+                                None => {
+                                    // Soloist's own skips, one per row. A
+                                    // refusal partway through a click whose
+                                    // rows were counted for a named skip
+                                    // leaves a later click counting from
+                                    // where Soloist got to.
+                                    let counted = engine.as_deref().filter(|engine| {
+                                        soloist_skip_row(&request, soloist_id.as_deref()).is_some()
+                                            && same_account(
+                                                &engine.session().username(),
+                                                account.as_ref(),
+                                            )
+                                    });
+                                    soloist.dispatch_tracked(&request, counted).await
+                                }
                             }
                         }
                         None => None,

@@ -125,7 +125,19 @@ impl Client {
         state.device.as_ref()?.id.clone()
     }
 
+    #[cfg(test)]
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
+        self.dispatch_tracked(request, None).await
+    }
+
+    /// Sends `request` to Soloist when it is for Soloist. `counted` is the
+    /// playback session that counted a Next up click's rows: a click whose
+    /// skips Soloist refuses partway tells it how many went through.
+    pub async fn dispatch_tracked(
+        &self,
+        request: &ApiRequest,
+        counted: Option<&crate::player::Engine>,
+    ) -> Option<ApiResponse> {
         let (port, device, active) = {
             let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
             (state.port?, state.device.clone()?, state.active)
@@ -229,9 +241,17 @@ impl Client {
             } if device_id.is_some() && device_id == &device.id => {
                 let result = async {
                     let _guard = self.serial.lock().await;
-                    for _ in 0..(*skips).max(1) {
+                    for sent in 0..(*skips).max(1) {
                         let skip = json!({"command":"skip_next"});
-                        self.rpc_unlocked(port, skip, None).await?;
+                        if let Err(error) = self.rpc_unlocked(port, skip, None).await {
+                            // A later click counts from where Soloist got
+                            // to, past the rows the skips before this one
+                            // passed.
+                            if let (Some(engine), Some(id)) = (counted, device_id.as_deref()) {
+                                engine.remote_skip_stopped(id, sent);
+                            }
+                            return Err(error);
+                        }
                     }
                     Ok(())
                 }
