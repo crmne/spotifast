@@ -1027,16 +1027,18 @@ impl From<fastframe_audio::OpenError> for OpenError {
     }
 }
 
-/// The stream's name in the system's volume mixer, under the app's.
-const MEDIA_NAME: &str = "Spotify playback";
+/// How the playback streams appear in system mixers.
+pub(crate) const MIXER_APP_NAME: &str = "Spotifast";
+pub(crate) const MIXER_ICON_NAME: &str = "spotifast";
+pub(crate) const MIXER_MEDIA_NAME: &str = "Spotify playback";
 
 /// Names Spotifast, with the desktop entry's icon, in the system's volume
 /// mixer (PipeWire and PulseAudio) for every output opened afterwards. Call
 /// once at startup, before any output is listed or opened.
 pub fn name_in_mixers() {
     let _ = fastframe_audio::set_app_info(fastframe_audio::AppInfo {
-        name: "Spotifast".to_owned(),
-        icon: Some("spotifast".to_owned()),
+        name: MIXER_APP_NAME.to_owned(),
+        icon: Some(MIXER_ICON_NAME.to_owned()),
     });
 }
 
@@ -1059,7 +1061,7 @@ fn output_options(device: fastframe_audio::Device, buffer_ms: u32) -> OutputOpti
         // Fixed while the stream is open, so not the song title. No role:
         // the sound server would share a role's remembered volume with
         // every other app playing music.
-        media_name: Some(MEDIA_NAME.to_owned()),
+        media_name: Some(MIXER_MEDIA_NAME.to_owned()),
         ..OutputOptions::default()
     }
 }

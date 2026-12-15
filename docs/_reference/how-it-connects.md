@@ -900,8 +900,11 @@ with `PIPEWIRE_REMOTE` naming a remote that doesn't exist, so it plays through
 PulseAudio. Native PipeWire streams apply the existing equalizer and
 feed the visualizers before volume, then play through the default output.
 Only that child's stream is held at unity gain; its documented volume events
-set the final processed gain. The route is temporary and local, and writes no
-audio to disk. The Mac native-audio route also reroutes the owned child.
+set the final processed gain. The child's internal PipeWire stream class
+keeps it out of the PulseAudio compatibility layer's playback-stream list.
+The processed stream uses the same mixer name and icon as the built-in
+player. The route is temporary and local, and writes no audio to disk.
+The Mac native-audio route also reroutes the owned child.
 Once its private tap mutes direct output, the loopback API sets source volume
 to 100% and confirms that level from playback state or a volume event.
 Subsequent volume-change events from Spotify update Spotifast's output fader,
