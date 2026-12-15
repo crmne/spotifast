@@ -5202,6 +5202,18 @@ impl Worker {
                 result = async {
                     let soloist_response = match soloist {
                         Some(soloist) => {
+                            // One click at a time, in the order asked: a
+                            // named skip sent while an earlier click's own
+                            // skips are still going would land first, and
+                            // those skips would then pass the chosen song.
+                            // A Next or Previous waits for them too.
+                            let _turn = match &request {
+                                ApiRequest::SkipTo { .. } => Some(connect.queue_skip_turn().await),
+                                ApiRequest::Remote { action, .. } => {
+                                    connect.command_turn(*action).await
+                                }
+                                _ => None,
+                            };
                             let account = api.account();
                             let soloist_id = soloist.device_id();
                             let named = soloist_named_skip(
