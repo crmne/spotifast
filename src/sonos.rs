@@ -335,7 +335,7 @@ fn skip_refused(error: &librespot_core::Error) -> bool {
 }
 
 /// Sends a skip that names its row. `Ok(false)` when the device clearly
-/// refused it (see [`skip_refused`]).
+/// refused it (see `skip_refused`).
 pub async fn named_skip(
     session: &Session,
     to: &str,
