@@ -1200,6 +1200,8 @@ pub enum Action {
         index: u32,
     },
     ShufflePlay(String),
+    SetSleepTimer(Option<u64>),
+    SleepAtTrackEnd,
     TogglePlay,
     Next,
     Previous,
