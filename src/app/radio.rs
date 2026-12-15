@@ -18,6 +18,13 @@ pub(super) struct SongRadio {
     pub(super) asked: Instant,
 }
 
+/// A single sent as its song and its radio. Its album is assumed as the
+/// context only while its own song plays.
+pub(super) struct SingleRadio {
+    album: String,
+    seed: String,
+}
+
 impl App {
     /// "`<Name>` Radio" for a seed whose name is known.
     pub fn radio_name(&self, seed: &str) -> Option<String> {
@@ -210,6 +217,14 @@ impl App {
             return;
         };
         self.show_chosen_song(&seed, &request);
+        self.single_radio = request
+            .context_uri
+            .clone()
+            .filter(|context| context.starts_with("spotify:album:"))
+            .map(|album| SingleRadio {
+                album,
+                seed: seed.clone(),
+            });
         if let Some(followed) = self.with_radio(&seed, &request) {
             self.send_remote_play(device_id, followed, shuffle);
             return;
@@ -279,6 +294,28 @@ impl App {
             .clone()
             .or_else(|| listed.map(|track| track.uri.clone()))
             .filter(|uri| !uri.is_empty())
+    }
+
+    /// Whether a song of the single's radio has taken over from the single
+    /// assumed as `context`, after Next or once the single ends. Soloist
+    /// reports no context for the list, so nothing else would end the
+    /// assumption. A poll still naming the song from before the single is
+    /// no radio song, so the single stays assumed while it starts.
+    pub(super) fn single_radio_took_over(&self, context: &str) -> bool {
+        let Some(single) = self
+            .single_radio
+            .as_ref()
+            .filter(|single| single.album == context)
+        else {
+            return false;
+        };
+        let Some(current) = self.current_track_uri().filter(|uri| *uri != single.seed) else {
+            return false;
+        };
+        self.radio_pages
+            .get(&single.seed)
+            .and_then(|page| page.songs.get())
+            .is_some_and(|songs| songs.iter().any(|song| song.uri == current))
     }
 
     /// Shows the song `request` starts in the player bar from the press,

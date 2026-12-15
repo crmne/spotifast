@@ -674,6 +674,9 @@ pub struct App {
     pub radio_pages: HashMap<String, RadioPage>,
     /// A lone song for a remote device, held a moment for its radio.
     song_radio: Option<radio::SongRadio>,
+    /// The single last sent with its radio, whose album stays assumed as
+    /// the context only until a radio song takes over.
+    single_radio: Option<radio::SingleRadio>,
     /// Songs the account hid in Spotify's playlists, by playlist URI, as
     /// Spotify's apps hide them with "Hide in this playlist" (#779).
     pub hidden_songs: HashMap<String, HashSet<String>>,
@@ -1466,6 +1469,7 @@ impl App {
             show_pages: HashMap::new(),
             radio_pages: HashMap::new(),
             song_radio: None,
+            single_radio: None,
             hidden_songs: HashMap::new(),
             hidden_songs_revision: 0,
             hidden_songs_generation: 0,
@@ -2200,7 +2204,11 @@ impl App {
                         crate::link::canonical_context_uri(&context.uri) != assumed.uri
                     })
             });
-            if held || self.remote_lags_local() || (!contradicted && self.believed_playing()) {
+            let kept =
+                held || self.remote_lags_local() || (!contradicted && self.believed_playing());
+            // A song of a single's radio that has taken over plays from no
+            // album, whatever the hold says.
+            if kept && !self.single_radio_took_over(&assumed.uri) {
                 return (!assumed.uri.is_empty()).then(|| assumed.uri.clone());
             }
         }
@@ -11088,6 +11096,7 @@ impl App {
         self.liked_play_wait = None;
         // A newer play outranks a song still waiting for its radio.
         self.song_radio = None;
+        self.single_radio = None;
         if self.soloist_waiting() && !self.soloist_recovering() {
             self.clear_play_pending();
             return;
@@ -35081,6 +35090,68 @@ mod tests {
         let now = app.now_playing().expect("the Recent song is on show");
         assert_eq!(now.uri, recent);
         assert_eq!(now.title, "Song recent-only");
+        app.backend.shutdown();
+    }
+
+    /// A single plays as its song and its radio. Its album shows as playing
+    /// while its song starts, even under a poll from before it, but a radio
+    /// song that takes over, as Next moves to at once, plays from no album:
+    /// the single's page must not show Pause for it.
+    #[test]
+    fn a_radio_song_after_a_single_no_longer_plays_from_the_single() {
+        let ctx = egui::Context::default();
+        let mut app = radio_speaker_app();
+        app.soloist_device_id = Some("speaker".into());
+        let song = "spotify:track:lone";
+        app.album_pages.insert(
+            "lone-single".into(),
+            AlbumPage {
+                album: Loadable::Loaded(crate::api::models::Album {
+                    id: "lone-single".into(),
+                    uri: "spotify:album:lone-single".into(),
+                    total_tracks: Some(1),
+                    ..Default::default()
+                }),
+                tracks: PagedList {
+                    items: vec![radio_song("lone", "Artist")],
+                    total: Some(1),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        // #given a single sent with its radio
+        app.play_request(PlayRequest::context("spotify:album:lone-single"), false);
+        let generation = app.radio_pages[song].generation;
+        let radio = vec![radio_song("lone", "Radio"), radio_song("next", "Radio")];
+        app.receive_radio(song, generation, Ok(radio));
+        assert_eq!(remote_plays(&app).len(), 1);
+        // #when a poll still names the song from before the single
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:before".into(),
+                    ..Default::default()
+                })),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        // #then the single still shows as playing while it starts
+        assert_eq!(
+            app.playing_context_uri().as_deref(),
+            Some("spotify:album:lone-single")
+        );
+        // #when Next moves to the radio's first song at once
+        app.queue = loaded_queue(song, &["spotify:track:next"]);
+        app.apply(Action::Next, &ctx);
+        assert_eq!(
+            app.current_track_uri().as_deref(),
+            Some("spotify:track:next")
+        );
+        // #then the single no longer shows as playing
+        assert_eq!(app.playing_context_uri(), None);
         app.backend.shutdown();
     }
 
