@@ -971,6 +971,9 @@ pub struct App {
     /// still names it: a newer search or anything the user started since
     /// takes precedence over a search that finishes late.
     play_search_serial: u64,
+    /// `queue-search` commands in flight, by serial. They share the search
+    /// request but never supersede, or are superseded by, a play.
+    queue_searches: HashMap<u64, String>,
     last_album_queue: Option<(String, Instant)>,
     /// The account's playlist tree from Spotify, folders and all; empty
     /// until the session answers.
@@ -1633,6 +1636,7 @@ impl App {
             pending_queue_batches: HashMap::new(),
             album_queue_serial: 0,
             play_search_serial: 0,
+            queue_searches: HashMap::new(),
             last_album_queue: None,
             rootlist: Vec::new(),
             rootlist_cache: session.rootlist.clone(),
@@ -6191,6 +6195,7 @@ impl App {
                 ControlCommand::PlaySearch { kind, query } => {
                     Some(Action::PlaySearch { kind, query })
                 }
+                ControlCommand::QueueSearch(query) => Some(Action::QueueSearch(query)),
                 ControlCommand::RefreshDevices => Some(Action::RefreshDevices),
             };
             if let Some(action) = action {
@@ -10053,6 +10058,21 @@ impl App {
                 serial,
                 result,
             } => {
+                if let Some(label) = self.queue_searches.remove(&serial) {
+                    match result {
+                        Ok(Some(uri)) => self.actions.push(Action::AddToQueue { uri, label }),
+                        Ok(None) => self.toast(
+                            gettext(
+                                self.locale,
+                                // Translators: {query} is the words someone searched for.
+                                "Nothing on Spotify matches \u{201c}{query}\u{201d}",
+                            )
+                            .replace("{query}", &query),
+                        ),
+                        Err(error) => self.toast_error(error.to_string()),
+                    }
+                    return;
+                }
                 if serial != self.play_search_serial {
                     // Superseded by a newer search or by something the
                     // user played meanwhile.
@@ -13399,6 +13419,19 @@ impl App {
                     kind,
                     query,
                     serial: self.play_search_serial,
+                });
+            }
+            Action::QueueSearch(query) => {
+                let serial = self
+                    .queue_searches
+                    .keys()
+                    .max()
+                    .map_or(1 << 63, |last| last + 1);
+                self.queue_searches.insert(serial, query.clone());
+                self.backend.api(ApiRequest::PlaySearch {
+                    kind: "track".into(),
+                    query,
+                    serial,
                 });
             }
             Action::PlaySearchMatch { uri, serial } => {
@@ -38021,6 +38054,44 @@ mod tests {
             app.actions
         );
         assert!(queue.lock().expect("the queue").is_empty());
+    }
+
+    /// Queue-searches sent back to back each add their song, whatever order
+    /// they answer in, and never touch the playing choice.
+    #[test]
+    fn queue_searches_each_add_their_song() {
+        // #given
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.apply(Action::QueueSearch("one".into()), &ctx);
+        app.apply(Action::QueueSearch("two".into()), &ctx);
+        let mut serials: Vec<u64> = app.queue_searches.keys().copied().collect();
+        serials.sort_unstable();
+        assert_eq!(serials.len(), 2);
+
+        // #when they answer in reverse order
+        for (serial, uri) in [
+            (serials[1], "spotify:track:two"),
+            (serials[0], "spotify:track:one"),
+        ] {
+            app.handle_api(ApiResponse::PlaySearch {
+                query: "words".into(),
+                serial,
+                result: Ok(Some(uri.into())),
+            });
+        }
+
+        // #then both are queued
+        let queued: Vec<&str> = app
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::AddToQueue { uri, .. } => Some(uri.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queued, ["spotify:track:two", "spotify:track:one"]);
+        assert!(app.queue_searches.is_empty());
     }
 
     /// A play-search that finishes late never replaces a newer search or

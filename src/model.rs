@@ -1183,6 +1183,9 @@ pub enum Action {
         kind: String,
         query: String,
     },
+    /// Search for a song and queue the best match, as
+    /// `spotifast queue-search` asks.
+    QueueSearch(String),
     /// The match a play-search found, played only if nothing has taken
     /// precedence since: a newer play queued in the same frame as the
     /// answer must still win.

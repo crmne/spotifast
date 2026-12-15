@@ -80,6 +80,8 @@ pub enum ControlCommand {
         kind: String,
         query: String,
     },
+    /// Search Spotify for a song and add the best match to the queue.
+    QueueSearch(String),
     /// Open the page for a Spotify link the desktop or another launch
     /// handed over, and bring the window forward.
     OpenLink(String),
@@ -342,6 +344,7 @@ fn parse(line: &str) -> Option<Request> {
                 query: search_text(query)?,
             }
         }
+        ("queue-search", Some(query)) => ControlCommand::QueueSearch(search_text(query)?),
         ("open-link", Some(link)) => ControlCommand::OpenLink(crate::link::parse(link)?),
         ("transfer", Some(id)) => ControlCommand::Transfer(device_id(id)?),
         ("nowplaying", None) => return Some(Request::NowPlaying),
@@ -462,6 +465,17 @@ mod tests {
         );
         assert!(matches!(parse("nowplaying"), Some(Request::NowPlaying)));
         assert!(matches!(parse("devices"), Some(Request::Devices)));
+    }
+
+    #[test]
+    fn queue_search_carries_its_words() {
+        assert_eq!(
+            command("queue-search Soda Stereo Persiana Americana"),
+            Some(ControlCommand::QueueSearch(
+                "Soda Stereo Persiana Americana".into()
+            ))
+        );
+        assert_eq!(command("queue-search"), None);
     }
 
     #[test]

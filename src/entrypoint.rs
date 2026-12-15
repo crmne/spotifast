@@ -157,6 +157,12 @@ enum Control {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
+    /// Search Spotify for a song and add the best match to the queue
+    QueueSearch {
+        /// The words to search for
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
     /// List the Spotify Connect devices
     Devices {
         /// Print the JSON the running instance sent instead.
@@ -250,6 +256,7 @@ fn run_control(control: Control) -> i32 {
             };
             format!("play-search {kind} {}", query.join(" "))
         }
+        Control::QueueSearch { query } => format!("queue-search {}", query.join(" ")),
         Control::Devices { .. } => "devices".to_owned(),
         Control::Transfer { device_id } => format!("transfer {device_id}"),
         Control::NowPlaying { .. } => "nowplaying".to_owned(),

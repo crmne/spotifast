@@ -46,6 +46,7 @@ impl Provider {
                 "Bash",
                 "--allowedTools",
                 "Bash(spotifast play-search:*)",
+                "Bash(spotifast queue-search:*)",
                 "Bash(spotifast play-uri:*)",
                 "Bash(spotifast now-playing:*)",
                 "Bash(spotifast devices:*)",
@@ -68,14 +69,15 @@ impl Provider {
 const SYSTEM_PROMPT: &str = "You control Spotifast, a Spotify player, for the user. \
 You may run only these commands: `spotifast play-search <words>` (add \
 `--kind artist|album|playlist|show` for anything but a song), \
+`spotifast queue-search <words>` (adds one song to the queue), \
 `spotifast play-uri <uri>`, `spotifast now-playing` and `spotifast devices`. \
 Run nothing else, ever. To play music, run play-search. It returns before the \
 music starts, so then run now-playing; while it says \
 \"Nothing playing\", run it again, up to four times, before giving up. \
-For \"similar to X\" or \"in the style of X\", never play X itself: search a \
-playlist of that style with `--kind playlist` (for example \"pop punk \
-post-hardcore mix\"), so many artists play. There is no command to queue \
-songs: if asked to queue, say so and play the playlist instead. \
+For \"similar to X\" or \"in the style of X\", never use X itself: pick \
+five songs by different artists similar to X from your own knowledge, play-search \
+the first, and queue-search each of the others (artist and title in the words). \
+To only add songs to the queue, use queue-search alone. \
 Then tell the user in one short sentence what is playing, in their language. \
 If a command prints an error, report that message and play nothing else. \
 If after the retries nothing plays, say the search may have found nothing. If the request is not about playing music, say you can only \
@@ -294,7 +296,7 @@ mod tests {
     fn claude_may_run_only_the_music_commands() {
         let args = Provider::Claude.args().unwrap();
         let allowed: Vec<_> = args.iter().filter(|a| a.starts_with("Bash(")).collect();
-        assert_eq!(allowed.len(), 4);
+        assert_eq!(allowed.len(), 5);
         assert!(allowed.iter().all(|a| a.starts_with("Bash(spotifast ")));
         assert!(args.contains(&"dontAsk"));
         assert!(args.windows(2).any(|pair| pair == ["--model", "haiku"]));

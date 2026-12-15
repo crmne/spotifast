@@ -380,6 +380,9 @@ set it directly. `like` adds or removes the playing track from your library.
 `--kind album`, `artist`, or `playlist`, one of those from the start. It shows
 a message instead when nothing matches.
 
+`queue-search <words>` searches Spotify for a song and adds the best match to
+the queue, without interrupting what plays.
+
 `now-playing` prints one readable line. `--raw` prints tab-separated fields:
 state, title, artists, album, position_ms, duration_ms, volume, shuffle,
 repeat, art_url, saved, and device. `saved` is `yes`, `no`, or `unknown` while
