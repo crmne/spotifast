@@ -1831,8 +1831,7 @@ mod pipewire {
             output_properties.insert("node.dont-fallback", "true");
         }
         let output = pw::stream::StreamRc::new(core, "Soloist output", output_properties)?;
-        let readiness = Rc::new((Cell::new(0u8), RefCell::new(Some(ready))));
-        let ready_input = readiness.clone();
+        let ready_input = RefCell::new(Some(ready));
         let input_state = state.clone();
         let in_audio = audio.clone();
         let in_format = audio.clone();
@@ -1846,13 +1845,9 @@ mod pipewire {
                 if matches!(
                     new,
                     pw::stream::StreamState::Paused | pw::stream::StreamState::Streaming
-                ) {
-                    ready_input.0.set(ready_input.0.get() | 1);
-                    if ready_input.0.get() == 3
-                        && let Some(ready) = ready_input.1.borrow_mut().take()
-                    {
-                        let _ = ready.send(());
-                    }
+                ) && let Some(ready) = ready_input.borrow_mut().take()
+                {
+                    let _ = ready.send(());
                 }
             })
             .param_changed(move |_, _, id, param| {
@@ -1897,7 +1892,6 @@ mod pipewire {
                 }
             }))
             .register()?;
-        let ready_output = readiness;
         let output_state = state.clone();
         let out_audio = audio.clone();
         let volume = state.clone();
@@ -1908,17 +1902,6 @@ mod pipewire {
             .state_changed(move |_, _, _, new| {
                 if let pw::stream::StreamState::Error(error) = &new {
                     output_state.fail(format!("output stream error: {error}"));
-                }
-                if matches!(
-                    new,
-                    pw::stream::StreamState::Paused | pw::stream::StreamState::Streaming
-                ) {
-                    ready_output.0.set(ready_output.0.get() | 2);
-                    if ready_output.0.get() == 3
-                        && let Some(ready) = ready_output.1.borrow_mut().take()
-                    {
-                        let _ = ready.send(());
-                    }
                 }
             })
             .param_changed(move |_, _, id, param| {
@@ -2002,18 +1985,21 @@ mod pipewire {
         // thread, in the graph's own time. No node.latency is set: it could
         // only slow the whole graph for everyone, the lowest request wins,
         // and it adds to the delay that lyrics and the clock must follow.
-        let flags = pw::stream::StreamFlags::MAP_BUFFERS
+        let input_flags = pw::stream::StreamFlags::MAP_BUFFERS
             | pw::stream::StreamFlags::INACTIVE
             | pw::stream::StreamFlags::RT_PROCESS;
-        input.connect(spa::utils::Direction::Input, None, flags, &mut params)?;
-        output.connect(
-            spa::utils::Direction::Output,
-            None,
-            flags | pw::stream::StreamFlags::AUTOCONNECT,
-            &mut params,
-        )?;
+        // Connect the output stream only while playing (and active, never
+        // INACTIVE). Leaving an inactive Stream/Output/Audio node connected
+        // makes pipewire-pulse expose a stalled PulseAudio sink input that
+        // hangs monitor captures such as Discord's soundshare until timeout.
+        let output_flags = pw::stream::StreamFlags::MAP_BUFFERS
+            | pw::stream::StreamFlags::RT_PROCESS
+            | pw::stream::StreamFlags::AUTOCONNECT;
+        input.connect(spa::utils::Direction::Input, None, input_flags, &mut params)?;
+        let output_format_bytes = bytes;
         let done = mainloop.clone();
         let was_playing = Cell::new(false);
+        let output_connected = Cell::new(false);
         let active_input = input.clone();
         let active_output = output.clone();
         let timer_audio = audio.clone();
@@ -2091,13 +2077,71 @@ mod pipewire {
                 strangers.borrow_mut().due(&[], Instant::now());
             }
             let playing = state.playing.load(Ordering::Acquire);
-            if was_playing.get() != playing {
+            if was_playing.get() != playing || output_connected.get() != playing {
                 if !playing {
                     timer_audio.clear();
                 }
-                if active_input.set_active(playing).is_ok()
-                    && active_output.set_active(playing).is_ok()
-                {
+                let input_ok = active_input.set_active(playing).is_ok();
+                let output_ok = if playing {
+                    if output_connected.get()
+                        && matches!(
+                            active_output.state(),
+                            pw::stream::StreamState::Connecting
+                                | pw::stream::StreamState::Paused
+                                | pw::stream::StreamState::Streaming
+                        )
+                    {
+                        true
+                    } else if active_output.state() == pw::stream::StreamState::Unconnected {
+                        match spa::pod::Pod::from_bytes(&output_format_bytes) {
+                            Some(pod) => {
+                                let mut params = [pod];
+                                match active_output.connect(
+                                    spa::utils::Direction::Output,
+                                    None,
+                                    output_flags,
+                                    &mut params,
+                                ) {
+                                    Ok(()) => {
+                                        output_connected.set(true);
+                                        true
+                                    }
+                                    Err(error) => {
+                                        state.fail(format!(
+                                            "output stream connect failed: {error}"
+                                        ));
+                                        done.quit();
+                                        return;
+                                    }
+                                }
+                            }
+                            None => {
+                                state.fail("invalid output audio format");
+                                done.quit();
+                                return;
+                            }
+                        }
+                    } else {
+                        state.fail(format!(
+                            "unexpected output stream state while starting playback: {:?}",
+                            active_output.state()
+                        ));
+                        done.quit();
+                        return;
+                    }
+                } else if active_output.state() == pw::stream::StreamState::Unconnected {
+                    output_connected.set(false);
+                    true
+                } else {
+                    match active_output.disconnect() {
+                        Ok(()) => {
+                            output_connected.set(false);
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                };
+                if input_ok && output_ok {
                     was_playing.set(playing);
                     refused.set(0);
                 } else if refused.replace(refused.get() + 1) >= ACTIVATE_TRIES {
@@ -3602,6 +3646,21 @@ mod pipewire {
                 .unwrap();
             let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
             let nodes = graph.as_array().unwrap();
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|node| node["info"]["props"]["node.name"]
+                        == format!("{}.output", other.name)),
+                "paused bridge must not expose an inactive output sink input"
+            );
+            other.update(&json!({"status":"playing", "volume":0, "is_active":true}));
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let graph = tokio::process::Command::new("pw-dump")
+                .output()
+                .await
+                .unwrap();
+            let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+            let nodes = graph.as_array().unwrap();
             let other_output = nodes
                 .iter()
                 .find(|node| node["info"]["props"]["node.name"] == format!("{}.output", other.name))
@@ -3625,6 +3684,22 @@ mod pipewire {
                     "automatic output selection must never choose a private route"
                 );
             }
+            other.update(&json!({"status":"paused"}));
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let graph = tokio::process::Command::new("pw-dump")
+                .output()
+                .await
+                .unwrap();
+            let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+            assert!(
+                !graph
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|node| node["info"]["props"]["node.name"]
+                        == format!("{}.output", other.name)),
+                "pausing must disconnect the output stream"
+            );
             bridge.update(&json!({"status":"playing", "volume":0, "is_active":true}));
             tokio::time::sleep(Duration::from_secs(1)).await;
             assert!(!bridge.failed());
