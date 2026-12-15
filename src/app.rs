@@ -12156,6 +12156,22 @@ impl App {
         Some((push.previous[at].clone(), Some(at)))
     }
 
+    /// Whether `device` is Soloist on the first song of what it plays: its
+    /// latest push names the song shown and nothing before it. Previous
+    /// there starts the song again, unless Repeat goes round to the last
+    /// song. Spotify's own player always publishes the songs before; a
+    /// speaker may publish none, so an empty list says nothing there.
+    fn soloist_at_first_song(&self, device: &str) -> bool {
+        let Some(push) = &self.remote_previous else {
+            return false;
+        };
+        self.soloist_device_id.as_deref() == Some(device)
+            && push.device == device
+            && push.previous.is_empty()
+            && self.current_track_uri().as_deref() == Some(push.track.as_str())
+            && self.playback_repeat(self.now_playing().as_ref()) != RepeatMode::Context
+    }
+
     /// Keeps what a Connect push named on another device, and shows the song
     /// a Previous went to once the push names it, before the next poll.
     fn note_remote_push(&mut self, device: String, track: String, previous: Vec<String>) {
@@ -13732,11 +13748,17 @@ impl App {
                     Target::Remote(_) if steps_back => self.remote_song_before(),
                     _ => None,
                 };
+                // Soloist on its first song, with nothing before it, starts
+                // that song again, as late in a song: so does the app, at
+                // once, rather than wait for Soloist to name a song.
+                let restarts = !steps_back
+                    || (before.is_none()
+                        && matches!(&target, Target::Remote(Some(id)) if self.soloist_at_first_song(id)));
                 // A song shown ahead of its player stays shown when Previous
                 // restarts it, or while another device has yet to name the
                 // song it went back to.
                 let keep_shown =
-                    !steps_back || (matches!(target, Target::Remote(_)) && before.is_none());
+                    restarts || (matches!(target, Target::Remote(_)) && before.is_none());
                 let held = self
                     .intent_track
                     .as_ref()
@@ -13754,7 +13776,7 @@ impl App {
                             *after_poll = poll;
                             *mismatches = 0;
                         }
-                        if !steps_back {
+                        if restarts {
                             intent.position_ms = 0;
                         }
                     }
@@ -13771,9 +13793,14 @@ impl App {
                     // for every player alike: a Connect device given a bare
                     // Previous applies a rule of its own, and a Sonos always
                     // steps back.
-                    _ if !steps_back => {
+                    _ if restarts => {
                         if matches!(target, Target::Remote(_)) {
-                            log::info!("Connect Previous at {position} ms: restart current track");
+                            let why = if steps_back {
+                                "first song, restart it"
+                            } else {
+                                "restart current track"
+                            };
+                            log::info!("Connect Previous at {position} ms: {why}");
                         }
                         self.seek(0);
                     }
@@ -40182,5 +40209,61 @@ mod tests {
         let server_err =
             widgets::sanitize_error_message("500 Internal Server Error", Locale::English);
         assert_eq!(server_err.as_ref(), "500 Internal Server Error");
+    }
+
+    /// Previous on Soloist's first song, with nothing before it, starts the
+    /// song again at once, as Soloist does: no wait for Soloist to name the
+    /// song, and so no spinner. A speaker that names no songs before still
+    /// waits for its answer.
+    #[test]
+    fn previous_on_soloists_first_song_restarts_it_at_once() {
+        let ctx = egui::Context::default();
+        let first = "spotify:track:first";
+        let playing_on = |app: &mut App, device: &str| {
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(crate::api::models::Device {
+                        id: Some(device.into()),
+                        ..Default::default()
+                    }),
+                    item: Some(queued_song(first)),
+                    progress_ms: Some(1_891),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.remote_previous = Some(RemotePrevious {
+                device: device.into(),
+                track: first.into(),
+                previous: Vec::new(),
+                stepped: None,
+            });
+            app.selected_device = Some(device.into());
+            app.intent_track = None;
+            app.pending_remote_previous = None;
+        };
+
+        // #given Soloist on its first song
+        let mut app = headless_app();
+        app.local_device_id = Some("this-computer".into());
+        app.soloist_device_id = Some("soloist".into());
+        playing_on(&mut app, "soloist");
+
+        // #when Previous is pressed early in it
+        app.apply(Action::Previous, &ctx);
+
+        // #then the song starts again at once, with nothing to wait for
+        assert!(app.pending_remote_previous.is_none());
+        assert!(!app.any_play_pending());
+        let now = app.now_playing().expect("the song is on show");
+        assert_eq!(now.uri, first);
+        assert!(!now.loading, "no spinner");
+
+        // #and another device that names no songs before waits for its answer
+        playing_on(&mut app, "phone");
+        app.apply(Action::Previous, &ctx);
+        assert!(app.pending_remote_previous.is_some());
+        app.backend.shutdown();
     }
 }
