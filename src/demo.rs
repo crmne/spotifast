@@ -1626,9 +1626,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
-            "update-aur" | "update-homebrew" | "update-copr" | "update-nixos" | "update-deb"
-            | "update-rpm" | "update-flatpak" | "update-appimage" => {
-                use crate::updates::{Manager, Notice, Route};
+            "update-aur" | "update-homebrew" | "update-apt" | "update-copr" | "update-nixos"
+            | "update-deb" | "update-flatpak" | "update-appimage" => {
+                use crate::updates::{Manager, Notice, Origin, Route};
                 let version = "0.18.0";
                 let file = |name: &str| {
                     format!(
@@ -1645,19 +1645,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         Manager::HomebrewCask,
                         Some("brew upgrade --cask spotifast"),
                     )),
-                    "update-copr" => Some(Route::Copr {
-                        command: Some("sudo dnf upgrade --refresh spotifast".into()),
-                    }),
+                    "update-apt" => Some(managed(
+                        Manager::Apt,
+                        Some("sudo apt update && sudo apt install --only-upgrade spotifast"),
+                    )),
+                    "update-copr" => Some(Route::Repository { from: Origin::Copr }),
                     "update-nixos" => Some(managed(Manager::Nix, None)),
-                    "update-deb" => Some(Route::Deb {
-                        download: file("spotifast_0.18.0_amd64.deb"),
-                        command: "sudo apt install ~/Downloads/spotifast_0.18.0_amd64.deb".into(),
-                    }),
-                    "update-rpm" => Some(Route::Rpm {
-                        command: format!(
-                            "sudo dnf install {}",
-                            file("spotifast-0.18.0-1.x86_64.rpm")
-                        ),
+                    "update-deb" => Some(Route::Repository {
+                        from: Origin::Download,
                     }),
                     "update-flatpak" => Some(Route::FlatpakBundle {
                         download: file("spotifast-v0.18.0-x86_64.flatpak"),

@@ -135,6 +135,10 @@ const RELEASE_NOTES_URL: &str = concat!(
     env!("CARGO_PKG_VERSION")
 );
 
+/// fastframe's site, opened by About's fastframe button. fastframe is the
+/// shared desktop layer Spotifast is built on, so it is named there by name.
+const FASTFRAME_URL: &str = "https://fastframe.dev";
+
 fn section_matches(needle: &str, title: &str, rows: &[RowText<'_>]) -> bool {
     let needle = needle.trim().to_lowercase();
     rows.iter().any(|row| row.matches(&needle, title))
@@ -2496,7 +2500,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let about = gettext(locale, "About");
     let built_with = gettext(
         locale,
-        "Built with Rust, egui, and librespot. Not affiliated with Spotify.",
+        "Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify.",
     );
     let check_for_updates = gettext(locale, "Check for updates");
     let checking = gettext(locale, "Checking…");
@@ -2510,7 +2514,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         RowText::new(
             format!("{check_for_updates} {checking} {release_notes}"),
-            format!("{keyboard_shortcuts} {source_code}"),
+            format!("{keyboard_shortcuts} {source_code} fastframe"),
         ),
     ];
     if section_matches(&needle, &about, &about_rows) {
@@ -2570,6 +2574,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab(env!("CARGO_PKG_REPOSITORY")));
+                }
+                // fastframe is a name, so the label stays untranslated.
+                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "fastframe", false)
+                    .clicked()
+                {
+                    app.actions.push(Action::OpenUrl(FASTFRAME_URL.to_owned()));
                 }
             });
             ui.add_space(14.0);
@@ -3056,6 +3066,86 @@ mod tests {
             app.actions
                 .iter()
                 .any(|action| matches!(action, Action::DeleteEqPreset(name) if name == "AirPods"))
+        );
+        app.backend.shutdown();
+    }
+
+    /// About names fastframe, and a search for it finds the button that
+    /// opens fastframe.dev.
+    #[test]
+    fn about_links_to_fastframe() {
+        use crate::model::Action;
+        use egui::accesskit::{Action as AccessibleAction, ActionRequest, TreeId};
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-about-fastframe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let mut app = crate::app::App::new(
+            &crate::backend::Waker::default(),
+            crate::paths::AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            crate::settings::Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::install(&ctx);
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(super::SETTINGS_FILTER_ID),
+                "fastframe".to_owned(),
+            );
+        });
+        let frame = |app: &mut crate::app::App, events| {
+            app.actions.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| super::show(app, ui),
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        frame(&mut app, vec![]);
+        let tree = frame(&mut app, vec![]);
+        let (id, _) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("fastframe"))
+            .expect("a fastframe button in About");
+        frame(
+            &mut app,
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                target_tree: TreeId::ROOT,
+                target_node: *id,
+                action: AccessibleAction::Click,
+                data: None,
+            })],
+        );
+        assert!(
+            app.actions.iter().any(
+                |action| matches!(action, Action::OpenUrl(url) if url == "https://fastframe.dev")
+            ),
+            "{:?}",
+            app.actions
         );
         app.backend.shutdown();
     }

@@ -159,6 +159,13 @@ install_dnf() {
   [ -n "$DRY_RUN" ] || sed -i.bak "s|^gpgkey *=.*|gpgkey=file://$key_file|" "$WORK/$REPO_NAME.repo"
   run $SUDO install -m 0644 "$WORK/$REPO_NAME.repo" /etc/yum.repos.d/$REPO_NAME.repo
   added
+  # The retired Fedora COPR gets no new versions; once this repository
+  # replaces it, dnf has no reason to keep reading it.
+  for copr in /etc/yum.repos.d/_copr*paolino*spotifast*.repo; do
+    if [ -e "$copr" ]; then
+      run $SUDO rm -f "$copr"
+    fi
+  done
   quiet $SUDO dnf install -y $PACKAGE
 }
 
