@@ -264,7 +264,10 @@ impl Client {
 /// its own, and Spotify's Autoplay carries on from it, as a song from a search
 /// does in the Spotify apps and in local playback (see `local_load`). Soloist
 /// has no Autoplay switch of its own, so with Autoplay off the song keeps the
-/// Web API route and stops where it ends.
+/// Web API route and stops where it ends. With Autoplay on, the app sends a
+/// lone song with its radio after it (`App::play_remote`), so a song comes
+/// here alone only when no radio can follow it (Repeat on, no playback
+/// session) or its radio failed or came late.
 fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
     let uri = match (play.uris.as_slice(), play.context_uri.as_deref()) {
         ([uri], None) => uri.as_str(),
