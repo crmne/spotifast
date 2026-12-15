@@ -15557,6 +15557,11 @@ impl App {
         self.stop_guess_snippet();
         self.keep_loading_liked();
         self.sync_recent_plays();
+        // A panel restored open at start has no track change to ask for its
+        // lyrics: the song shown in the bar is the one to fetch them for.
+        if self.show_lyrics_panel && matches!(self.lyrics, Loadable::NotLoaded) {
+            self.request_lyrics();
+        }
         // MilkDrop runs in a child process and can outlive the main window.
         // Poll it before applying actions because its keys produce actions.
         #[cfg(feature = "milkdrop")]
