@@ -174,11 +174,17 @@ counts once, and the notification reports only the rows actually added.
     them. So dropping a song, dragged from elsewhere, at a position in
     *Playing next* inserts it there, and dragging a row already in
     *Playing next* elsewhere in the same section moves it, only while this
-    computer is the active player. Otherwise every drop still just adds to
-    the end, exactly like **Add to queue**. *Next up* is never a drop
-    target: it plays from the current context, not from a list Spotifast
-    can rewrite. While *Playing next* is empty, drop the song on the player
-    bar's Queue button instead.
+    computer is the active player. Otherwise a song dropped from elsewhere
+    still just adds to the end, exactly like **Add to queue**. *Next up*
+    is never a drop target: it plays from the current context, not from a
+    list Spotifast can rewrite. While *Playing next* is empty, drop the
+    song on the player bar's Queue button instead.
+
+    Dropping a row of the queue back on the queue never queues its song a
+    second time. Where the row cannot move, because another device is
+    playing or because it is a *Next up* row, the drop does nothing. To
+    hear the song again, use **Add to queue**, or drop the row on the
+    player bar's Queue button.
 
 12. **A song you queued can be removed on its own, only on this
     computer.** Right-click a row under *Playing next*, or open its **…**

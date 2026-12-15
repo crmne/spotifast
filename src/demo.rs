@@ -3737,6 +3737,7 @@ mod tests {
                 items: vec![song],
                 from: None,
                 source_playlist: None,
+                from_queue: false,
             },
         );
         release(&mut app, pos);
@@ -3800,6 +3801,7 @@ mod tests {
                 })],
                 from: None,
                 source_playlist: None,
+                from_queue: false,
             },
         );
         let run = |app: &mut App, events| {
@@ -10639,6 +10641,7 @@ mod tests {
                     items: dragged.clone(),
                     from: None,
                     source_playlist: None,
+                    from_queue: false,
                 },
             );
             frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)]);
@@ -12086,6 +12089,197 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The on-screen rect of the queue side panel's row for `name`. Some
+    /// demo songs are also on the page behind the panel, so match on the
+    /// panel's own column: it opens flush against the right edge.
+    fn queue_panel_row(tree: &egui::accesskit::TreeUpdate, name: &str) -> egui::Rect {
+        let prefix = format!("Play {name},");
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button
+                    && node.label().is_some_and(|text| text.starts_with(&prefix))
+                    && node
+                        .bounds()
+                        .is_some_and(|bounds| bounds.x0 >= 900.0 && bounds.y1 <= 800.0)
+            })
+            .unwrap_or_else(|| panic!("missing on-screen queue row {name}"))
+            .1
+            .bounds()
+            .unwrap();
+        egui::Rect::from_min_max(
+            egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+            egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+        )
+    }
+
+    /// Picks up the row under `start`, drops it at `end`, and returns what
+    /// was carried in between.
+    fn drag_row(
+        ctx: &egui::Context,
+        app: &mut App,
+        start: egui::Pos2,
+        end: egui::Pos2,
+    ) -> std::sync::Arc<DragTrack> {
+        frame_events(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame_events(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(start + egui::vec2(15.0, -10.0))],
+        );
+        let payload = egui::DragAndDrop::payload::<DragTrack>(ctx).expect("a queue row drags");
+        frame_events(ctx, app, vec![egui::Event::PointerMoved(end)]);
+        frame_events(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame_events(ctx, app, vec![]);
+        payload
+    }
+
+    fn queue_row_uris(app: &App) -> Vec<String> {
+        app.queue
+            .get()
+            .unwrap()
+            .queue
+            .iter()
+            .map(|item| item.uri().to_string())
+            .collect()
+    }
+
+    /// Without local playback active the queue cannot be reordered, so a
+    /// row dragged within it has nowhere to move. Dropping it back on the
+    /// queue used to append it like a song from elsewhere, which queued a
+    /// second copy of a song already there. Neither section's rows do that.
+    #[test]
+    fn dragging_a_queue_row_without_local_playback_adds_no_copy() {
+        let (ctx, mut app) = accessible_app("queue-remote-row-drag");
+        app.show_queue_panel = true;
+        let uris = seed_queued_songs(&mut app);
+        app.local_ready = false;
+        assert!(!app.queue_locally_reorderable());
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let rows = queue_row_uris(&app);
+        // "Otomo" is the first row of "Next up", from the default demo
+        // queue past the three manually queued rows seeded above.
+        for (from, to) in [
+            ("Queued 0", "Queued 2"),
+            ("Queued 2", "Otomo"),
+            ("Otomo", "Queued 1"),
+        ] {
+            let from_row = queue_panel_row(&tree, from);
+            let to_row = queue_panel_row(&tree, to);
+            let payload = drag_row(
+                &ctx,
+                &mut app,
+                egui::pos2(from_row.left() + 80.0, from_row.center().y),
+                egui::pos2(to_row.left() + 130.0, to_row.bottom() - 1.0),
+            );
+            assert!(payload.from_queue, "{from} is a row of the queue");
+            assert_eq!(payload.from, None, "not reorderable, so no move source");
+            assert_eq!(
+                app.manual_queue, uris,
+                "{from} dropped on {to} queues no second copy"
+            );
+            assert_eq!(queue_row_uris(&app), rows, "{from} dropped on {to}");
+            assert!(
+                app.toasts
+                    .iter()
+                    .all(|toast| !toast.message.contains("added to queue")),
+                "{:?}",
+                app.toasts
+            );
+        }
+        app.backend.shutdown();
+    }
+
+    /// "Next up" plays from the current context, so its rows cannot move
+    /// into "Playing next". Dropping one there used to insert it like a
+    /// song from elsewhere, leaving the song in the queue twice. It now
+    /// does nothing; the player bar's Queue button still queues a copy,
+    /// the same as the row's "Add to queue" menu item.
+    #[test]
+    fn dragging_a_next_up_row_into_playing_next_adds_no_copy() {
+        let (ctx, mut app) = accessible_app("queue-next-up-row-drag");
+        app.show_queue_panel = true;
+        let uris = seed_queued_songs(&mut app);
+        assert!(app.queue_locally_reorderable());
+        for _ in 0..3 {
+            frame_events(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let rows = queue_row_uris(&app);
+        let next_up_row = queue_panel_row(&tree, "Otomo");
+        let start = egui::pos2(next_up_row.left() + 80.0, next_up_row.center().y);
+        let otomo = rows[uris.len()].clone();
+
+        // On top of "Queued 1", then past the last queued row: both are
+        // slots a song from elsewhere would be inserted at.
+        let target_row = queue_panel_row(&tree, "Queued 1");
+        let last_row = queue_panel_row(&tree, "Queued 2");
+        for end in [
+            egui::pos2(target_row.left() + 130.0, target_row.top() + 1.0),
+            egui::pos2(last_row.left() + 130.0, last_row.bottom() - 1.0),
+        ] {
+            let payload = drag_row(&ctx, &mut app, start, end);
+            assert_eq!(payload.items[0].uri(), otomo);
+            assert!(payload.from_queue, "a Next up row is a row of the queue");
+            assert_eq!(payload.from, None, "Next up rows have no move source");
+            assert_eq!(
+                app.manual_queue, uris,
+                "a Next up row is not queued again (dropped at {end:?})"
+            );
+            assert_eq!(queue_row_uris(&app), rows, "dropped at {end:?}");
+        }
+
+        // The player bar's Queue button, not the queue panel's Queue tab.
+        let button = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button
+                    && node.label() == Some("Queue")
+                    && node.bounds().is_some_and(|bounds| {
+                        bounds.y0 >= f64::from(800.0 - crate::theme::PLAYER_BAR_HEIGHT)
+                    })
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("the player bar's Queue button");
+        let button = egui::pos2(
+            (button.x0 + button.x1) as f32 / 2.0,
+            (button.y0 + button.y1) as f32 / 2.0,
+        );
+        drag_row(&ctx, &mut app, start, button);
+        assert_eq!(
+            app.manual_queue,
+            [uris.as_slice(), std::slice::from_ref(&otomo)].concat(),
+            "the Queue button still queues the dropped row's song"
+        );
+        app.backend.shutdown();
+    }
+
     /// Pins are pins: dropping a pinned row at the top of the block
     /// reorders the pins themselves, and the rest of the shelf stays in
     /// its automatic order.
@@ -12662,6 +12856,7 @@ mod tests {
                         "own-multiple" => Some("pl1".into()),
                         _ => None,
                     },
+                    from_queue: false,
                 },
             );
             draw(
@@ -13012,6 +13207,7 @@ mod tests {
             })],
             from: Some(("pl1".into(), from as u32)),
             source_playlist: Some("pl1".into()),
+            from_queue: false,
         };
 
         // Sweep the held row down the page; above the table nothing

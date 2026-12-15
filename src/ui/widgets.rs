@@ -2012,6 +2012,7 @@ pub(crate) fn set_row_drag(
             items,
             from,
             source_playlist,
+            from_queue: matches!(row.context, RowContext::Queue),
         },
     );
 }
@@ -4793,6 +4794,7 @@ mod tests {
             ],
             from: None,
             source_playlist: None,
+            from_queue: false,
         };
         assert_eq!(drag_label(Locale::English, &track), "Kora Panna + 1 more");
     }
