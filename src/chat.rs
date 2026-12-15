@@ -30,16 +30,47 @@ impl Provider {
     }
 
     /// Arguments for a one-shot run that reads the message from stdin, so
-    /// the text is never taken for a flag and never shows in `ps`.
-    fn args(self) -> &'static [&'static str] {
+    /// the text is never taken for a flag and never shows in `ps`. The run
+    /// may use the shell only for the four `spotifast` commands, nothing
+    /// else on the machine; `dontAsk` denies the rest instead of asking.
+    /// `None` when no way of restricting the provider has been verified.
+    fn args(self) -> Option<Vec<&'static str>> {
         match self {
-            Provider::Claude => &["-p", "--no-session-persistence"],
-            // shortcut: flags not tried (codex is not installed here), check
-            // them before relying on this provider.
-            Provider::Codex => &["exec", "-"],
+            Provider::Claude => Some(vec![
+                "-p",
+                "--no-session-persistence",
+                "--tools",
+                "Bash",
+                "--allowedTools",
+                "Bash(spotifast play-search:*)",
+                "Bash(spotifast play-uri:*)",
+                "Bash(spotifast now-playing:*)",
+                "Bash(spotifast devices:*)",
+                "--permission-mode",
+                "dontAsk",
+                "--strict-mcp-config",
+                "--setting-sources",
+                "",
+                "--disable-slash-commands",
+                "--system-prompt",
+                SYSTEM_PROMPT,
+            ]),
+            // shortcut: codex is not installed here, so its flags and its
+            // sandbox are unverified; it stays off until they are.
+            Provider::Codex => None,
         }
     }
 }
+
+const SYSTEM_PROMPT: &str = "You control Spotifast, a Spotify player, for the user. \
+You may run only these commands: `spotifast play-search <words>` (add \
+`--kind artist|album|playlist|show` for anything but a song), \
+`spotifast play-uri <uri>`, `spotifast now-playing` and `spotifast devices`. \
+Run nothing else, ever. To play music, run play-search, then now-playing, and \
+tell the user in one short sentence what is playing, in their language. If a \
+command prints an error or finds nothing, report that message and play \
+nothing else. If the request is not about playing music, say you can only \
+play music and run no command.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
@@ -57,8 +88,16 @@ pub async fn run(
     emit: impl Fn(Event),
 ) {
     let program = provider.program();
+    let Some(args) = provider.args() else {
+        emit(Event::Failed(format!(
+            "`{program}` is not supported yet: its permissions cannot be limited to music commands"
+        )));
+        return;
+    };
     let mut child = match tokio::process::Command::new(program)
-        .args(provider.args())
+        .args(args)
+        // Away from any project, so no project file reaches the AI.
+        .current_dir(std::env::temp_dir())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -124,12 +163,19 @@ pub async fn run(
 #[derive(Default)]
 pub struct State {
     pub input: String,
-    pub output: String,
+    /// The conversation on screen; never written anywhere. Each message is
+    /// answered on its own: the AI is not given the earlier ones.
+    pub messages: Vec<Message>,
     pub error: Option<String>,
     /// The request being answered. An answer carrying another id is from a
     /// request that was cancelled, and is dropped.
     running: Option<u64>,
     next: u64,
+}
+
+pub struct Message {
+    pub from_user: bool,
+    pub text: String,
 }
 
 impl State {
@@ -138,10 +184,17 @@ impl State {
     }
 
     /// The request is shown as running the moment it is sent.
-    pub fn start(&mut self) -> u64 {
+    pub fn start(&mut self, message: &str) -> u64 {
         self.next += 1;
         self.running = Some(self.next);
-        self.output.clear();
+        self.messages.push(Message {
+            from_user: true,
+            text: message.to_owned(),
+        });
+        self.messages.push(Message {
+            from_user: false,
+            text: String::new(),
+        });
         self.error = None;
         self.next
     }
@@ -155,7 +208,11 @@ impl State {
             return;
         }
         match event {
-            Event::Output(text) => self.output.push_str(&text),
+            Event::Output(text) => {
+                if let Some(answer) = self.messages.last_mut() {
+                    answer.text.push_str(&text);
+                }
+            }
             Event::Done => self.running = None,
             Event::Failed(error) => {
                 self.running = None;
@@ -172,24 +229,25 @@ mod tests {
     #[test]
     fn a_cancelled_request_is_not_heard_from_again() {
         let mut state = State::default();
-        let first = state.start();
+        let first = state.start("one");
         state.cancel();
-        let second = state.start();
+        let second = state.start("two");
         state.apply(first, Event::Output("late".into()));
         state.apply(second, Event::Output("hi".into()));
         state.apply(second, Event::Done);
-        assert_eq!(state.output, "hi");
+        let texts: Vec<_> = state.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["one", "", "two", "hi"]);
         assert!(!state.is_running());
     }
 
     #[test]
     fn a_failure_is_kept_and_ends_the_request() {
         let mut state = State::default();
-        let id = state.start();
+        let id = state.start("hi");
         state.apply(id, Event::Failed("`claude` was not found in PATH".into()));
         assert!(!state.is_running());
         assert!(state.error.as_deref().unwrap().contains("not found"));
-        state.start();
+        state.start("again");
         assert!(state.error.is_none());
     }
 
@@ -216,17 +274,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_provider_missing_from_path_fails_without_hanging() {
-        // Nothing in the test environment provides `codex`.
-        if which_exists("codex") {
-            return;
-        }
+    async fn a_provider_that_cannot_be_limited_does_not_run() {
         let events = collect(Provider::Codex).await;
-        assert!(matches!(&events[..], [Event::Failed(error)] if error.contains("not found")));
+        assert!(matches!(&events[..], [Event::Failed(error)] if error.contains("not supported")));
     }
 
-    fn which_exists(program: &str) -> bool {
-        std::env::var_os("PATH")
-            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    #[test]
+    fn claude_may_run_only_the_music_commands() {
+        let args = Provider::Claude.args().unwrap();
+        let allowed: Vec<_> = args.iter().filter(|a| a.starts_with("Bash(")).collect();
+        assert_eq!(allowed.len(), 4);
+        assert!(allowed.iter().all(|a| a.starts_with("Bash(spotifast ")));
+        assert!(args.contains(&"dontAsk"));
     }
 }

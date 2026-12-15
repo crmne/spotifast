@@ -51,12 +51,16 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     if let Some(error) = &app.chat.error {
         theme::text(ui, error.clone(), theme::regular(14.0), palette.danger);
     }
-    if !app.chat.output.is_empty() {
-        theme::text(
-            ui,
-            app.chat.output.clone(),
-            theme::regular(14.0),
-            palette.text,
-        );
+    for message in &app.chat.messages {
+        if message.text.is_empty() {
+            continue;
+        }
+        let color = if message.from_user {
+            palette.secondary
+        } else {
+            palette.text
+        };
+        theme::text(ui, message.text.clone(), theme::regular(14.0), color);
+        ui.add_space(8.0);
     }
 }

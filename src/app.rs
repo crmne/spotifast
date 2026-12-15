@@ -14402,7 +14402,7 @@ impl App {
             }
             Action::ChatSend(message) => {
                 if !self.chat.is_running() {
-                    let id = self.chat.start();
+                    let id = self.chat.start(&message);
                     self.backend.send(Command::Chat {
                         id,
                         provider: self.settings.chat_provider,
