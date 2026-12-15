@@ -49,7 +49,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(12.0);
     if let Some(error) = &app.chat.error {
-        theme::text(ui, error.clone(), theme::regular(14.0), palette.danger);
+        wrapped(ui, error, palette.danger);
     }
     for message in &app.chat.messages {
         if message.text.is_empty() {
@@ -60,7 +60,21 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         } else {
             palette.text
         };
-        theme::text(ui, message.text.clone(), theme::regular(14.0), color);
+        wrapped(ui, &message.text, color);
         ui.add_space(8.0);
     }
+}
+
+/// Text on as many rows as it takes, in reading order for either direction.
+fn wrapped(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    let galley = crate::bidi::layout(
+        ui.painter(),
+        text,
+        theme::regular(14.0),
+        color,
+        ui.available_width(),
+        usize::MAX,
+        None,
+    );
+    ui.add(egui::Label::new(galley));
 }

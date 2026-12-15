@@ -73,7 +73,9 @@ Run nothing else, ever. To play music, run play-search, then now-playing, and \
 tell the user in one short sentence what is playing, in their language. If a \
 command prints an error or finds nothing, report that message and play \
 nothing else. If the request is not about playing music, say you can only \
-play music and run no command.";
+play music and run no command. Write every reply terse, like a smart caveman: \
+answer first, drop articles, filler and pleasantries, use short fragments, \
+and keep names, titles and errors exact.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
