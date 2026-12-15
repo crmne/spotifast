@@ -92,6 +92,16 @@ async fn connect_engine_with_deadline<F: std::future::Future>(
     tokio::time::timeout(ENGINE_CONNECT_TIMEOUT, connect).await
 }
 
+/// Whether a 403 is a block on the way, not Spotify's own answer. Spotify
+/// answers with a JSON message; a block, such as the regional one when the
+/// VPN is off, comes back bare, and the message is only the status text.
+fn blocked_in_transit(error: &ApiError) -> bool {
+    matches!(
+        error,
+        ApiError::Status { status: 403, message } if message == "Forbidden"
+    )
+}
+
 /// True when the session has already dropped this many times in the window,
 /// so another reconnect would only flap. Callers that still reconnect must
 /// push `now` themselves.
@@ -3292,7 +3302,15 @@ impl Worker {
                         return;
                     }
                     Err(error @ ApiError::SignInExpired { .. }) => break error,
-                    Err(error) if error.status().is_some_and(|status| status < 500) => break error,
+                    // A refusal that is not Spotify's own answer, such as a bare
+                    // 403 from a regional block while the VPN is off, is not
+                    // about the account: wait for the network like a 5xx.
+                    Err(error)
+                        if error.status().is_some_and(|status| status < 500)
+                            && !blocked_in_transit(&error) =>
+                    {
+                        break error;
+                    }
                     Err(error) => {
                         if matches!(error, ApiError::QuotaExhausted) {
                             let _ = events.send(Event::QuotaExhausted(true));
@@ -8712,6 +8730,22 @@ mod authorization_tests {
             event,
             Event::Auth(AuthStatus::Refused(SignInProblem::AccountNotAllowed))
         )));
+    }
+
+    #[test]
+    fn a_bare_403_is_a_block_on_the_way_not_a_refused_account() {
+        let status = |message: &str| ApiError::Status {
+            status: 403,
+            message: message.into(),
+        };
+        assert!(blocked_in_transit(&status("Forbidden")));
+        assert!(!blocked_in_transit(&status(
+            "Check settings on developer.spotify.com/dashboard"
+        )));
+        assert!(!blocked_in_transit(&ApiError::Status {
+            status: 401,
+            message: "Forbidden".into(),
+        }));
     }
 
     #[test]
