@@ -3229,6 +3229,7 @@ impl App {
                     result,
                 } => self.handle_proxy_applied(request, config, result),
                 Event::Error(message) => self.toast_error(message),
+                Event::FolderNotOpened { folder, error } => self.folder_not_opened(&folder, &error),
                 Event::Rootlist { result } => match result {
                     Ok(rootlist) => {
                         let account_id = self.user_id().map(str::to_owned).or_else(|| {
@@ -5418,16 +5419,20 @@ impl App {
     }
 
     /// Creates a config folder if needed and opens it in the file manager.
+    /// The backend does it off the UI thread, because on Linux the launcher
+    /// can wait until the file manager quits (#1552).
     fn open_folder(&mut self, folder: std::path::PathBuf) {
-        let opened = std::fs::create_dir_all(&folder).and_then(|()| crate::opener::open(&folder));
-        if let Err(error) = opened {
-            self.toast_error(
-                // Translators: {folder} is a folder path and {error} is an error message.
-                gettext(self.locale, "Couldn't open {folder}: {error}")
-                    .replace("{folder}", &folder.display().to_string())
-                    .replace("{error}", &error.to_string()),
-            );
-        }
+        self.backend.send(Command::OpenFolder(folder));
+    }
+
+    /// Tells that a folder from `open_folder` could not be opened.
+    fn folder_not_opened(&mut self, folder: &std::path::Path, error: &str) {
+        self.toast_error(
+            // Translators: {folder} is a folder path and {error} is an error message.
+            gettext(self.locale, "Couldn't open {folder}: {error}")
+                .replace("{folder}", &folder.display().to_string())
+                .replace("{error}", error),
+        );
     }
 
     /// Muting here is remembering the volume and setting it to zero.
@@ -25899,6 +25904,22 @@ mod tests {
         );
         app.reveal_theme_changes = false;
         app
+    }
+
+    /// #1552: the backend opens folders, so the UI thread never waits for a
+    /// file manager. A folder it couldn't open still names the folder.
+    #[test]
+    fn a_folder_the_backend_could_not_open_shows_a_toast() {
+        let mut app = test_app("folder-not-opened");
+        let toasts = app.toasts.len();
+        app.handle_backend_events(vec![Event::FolderNotOpened {
+            folder: "/nowhere/skins".into(),
+            error: "no launcher".into(),
+        }]);
+        assert_eq!(app.toasts.len(), toasts + 1);
+        let message = &app.toasts.last().unwrap().message;
+        assert!(message.contains("/nowhere/skins"), "{message}");
+        assert!(message.contains("no launcher"), "{message}");
     }
 
     /// #1233: pages are made sure of on every frame. A playlist whose songs
