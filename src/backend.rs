@@ -1447,20 +1447,25 @@ impl Backend {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(cache.clone());
         }
-        if self.offline
-            && !matches!(
-                command,
-                Command::Accent { .. }
-                    | Command::ClearAudioCache
-                    | Command::Shutdown
-                    | Command::CheckForUpdates { .. }
-                    | Command::DownloadUpdate { .. }
-                    | Command::InstallUpdate { .. }
-            )
-        {
+        if self.offline && !Self::runs_offline(&command) {
             return;
         }
         let _ = self.commands.send(command);
+    }
+
+    /// Whether a command still runs while Spotify requests are off: artwork,
+    /// local work like opening a folder, updates and shutdown.
+    fn runs_offline(command: &Command) -> bool {
+        matches!(
+            command,
+            Command::Accent { .. }
+                | Command::ClearAudioCache
+                | Command::OpenFolder(_)
+                | Command::Shutdown
+                | Command::CheckForUpdates { .. }
+                | Command::DownloadUpdate { .. }
+                | Command::InstallUpdate { .. }
+        )
     }
 
     /// Construct the native dialog on the UI thread, then await and read it
@@ -8743,6 +8748,16 @@ mod authorization_tests {
                 ..
             }
         )));
+    }
+
+    /// #1552: folders open on the backend, so demo mode, which keeps
+    /// Spotify requests off, must still let them through.
+    #[test]
+    fn offline_backend_still_opens_folders_but_not_spotify_requests() {
+        assert!(Backend::runs_offline(&Command::OpenFolder(
+            "/tmp/skins".into()
+        )));
+        assert!(!Backend::runs_offline(&Command::SoloistDevice(None)));
     }
 
     #[test]
