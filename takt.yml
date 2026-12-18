@@ -1,0 +1,26 @@
+# What Spotifast's Windows jobs need. takt.toml says the rest; Takt reads
+# both, and this file wins where they overlap. Takt builds a Windows image
+# from this setup once (keyed by its text) and starts every Windows job from
+# a fresh copy, so results never depend on what a machine has installed.
+# MilkDrop builds libprojectM from source, so Windows needs the MSVC Build
+# Tools, CMake, libclang and vcpkg's static GLEW, as in CI (CONTRIBUTING.md).
+windows:
+  setup: |
+    # Rust, CMake, LLVM and GLEW for MilkDrop (libprojectM), as in CI.
+    winget install --id Microsoft.VisualStudio.2022.BuildTools -e --silent --accept-package-agreements --accept-source-agreements --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    winget install --id Kitware.CMake -e --silent --accept-package-agreements --accept-source-agreements
+    winget install --id LLVM.LLVM -e --silent --accept-package-agreements --accept-source-agreements
+    Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile $env:TEMP\rustup-init.exe
+    & $env:TEMP\rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain 1.98.0 -c clippy -c rustfmt
+    [Environment]::SetEnvironmentVariable('PATH', [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';C:\cargo\bin', 'Machine')
+    git clone --depth 1 https://github.com/microsoft/vcpkg C:\vcpkg
+    C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+    C:\vcpkg\vcpkg install glew:x64-windows-static
+  # MSBuild's file tracker can't write past Windows' 260-character path limit,
+  # and the job's own folder is already deep, so cargo builds at C:\t.
+  env:
+    CARGO_TARGET_DIR: C:\t
+    RUSTUP_HOME: C:\rustup
+    CARGO_HOME: C:\cargo
+    VCPKG_INSTALLATION_ROOT: C:\vcpkg
+    LIBCLANG_PATH: C:\Program Files\LLVM\bin

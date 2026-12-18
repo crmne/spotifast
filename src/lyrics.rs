@@ -831,7 +831,7 @@ mod tests {
         );
         let (api, server) =
             lrclib(vec![UNAVAILABLE.to_owned(), UNAVAILABLE.to_owned(), found]).await;
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let lyrics = lookup(&http, &api, &outage_query()).await.unwrap().unwrap();
         assert!(lyrics.synced);
         assert_eq!(lyrics.lines[0].text, "A test line");
@@ -842,7 +842,7 @@ mod tests {
     async fn a_short_503_is_retried_before_search() {
         let found = answer(r#"{"plainLyrics":"A test line"}"#);
         let (api, server) = lrclib(vec![UNAVAILABLE.to_owned(), found]).await;
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         assert!(
             lookup(&http, &api, &outage_query())
                 .await
@@ -863,7 +863,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("spotifast-lyrics-miss-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         assert!(
             fetch_from(&http, &api, &root, &outage_query())
                 .await
@@ -879,7 +879,7 @@ mod tests {
 
     #[tokio::test]
     async fn outages_keep_old_lyrics_without_renewing_their_cache_or_reusing_old_misses() {
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let root =
             std::env::temp_dir().join(format!("spotifast-lyrics-stale-{}", std::process::id()));
         let path = root.join(format!("{}.json", cache_key(&outage_query())));
@@ -919,7 +919,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_retry_after_is_not_shortened_or_bypassed_by_search() {
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         for wait in ["60", "Thu, 29 Oct 2099 12:00:00 GMT"] {
             let response = format!(
                 "HTTP/1.1 503 Service Unavailable\r\nRetry-After: {wait}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -938,7 +938,7 @@ mod tests {
     async fn a_busy_lrclib_is_asked_again_when_it_says() {
         let found = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]";
         let (api, server) = lrclib(vec![LIMITED, LIMITED, found]).await;
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let answer = get_from::<Vec<Record>>(&http, &api, "/search", &[]).await;
         assert!(matches!(answer, Ok(Some(records)) if records.is_empty()));
         server.await.unwrap();
@@ -948,7 +948,7 @@ mod tests {
     async fn a_lrclib_that_stays_busy_is_an_error() {
         let answers = vec![LIMITED; RATE_LIMIT_RETRIES as usize + 1];
         let (api, server) = lrclib(answers).await;
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let answer = get_from::<Vec<Record>>(&http, &api, "/search", &[]).await;
         let error = answer.expect_err("still limited");
         assert!(error.to_string().contains("429"), "{error}");

@@ -9,14 +9,27 @@ use std::time::{Duration, Instant};
 const RESTORE_RETRY: Duration = Duration::from_secs(2);
 /// How many times a player taking commands may ignore it before its level stands.
 const RESTORE_TRIES: u32 = 5;
+/// How long after a song starts a new level is Soloist's new audio stream,
+/// not a listener. It reports one about 100 ms after `playing`.
+const FRESH_STREAM: Duration = Duration::from_secs(2);
 
 /// Spotify's player starts at a level of its own every launch, so the level
 /// it was left at is kept here and given back once it can take a command.
+///
+/// Soloist also takes the volume of each audio stream it opens as its own,
+/// even over `--initial-volume`: full on a new PipeWire stream, or whatever
+/// the session manager restored (spotify/soloist#23). It opens one as a song
+/// starts, so a level reported then is given the kept one back, not kept
+/// (#1418).
 #[derive(Default)]
 pub(super) struct ListeningVolume {
     restored: bool,
     asked: Option<Instant>,
     tries: u32,
+    status: String,
+    /// Until when a new level is the new stream's, and whether it has been
+    /// answered.
+    fresh: Option<(Instant, bool)>,
 }
 impl ListeningVolume {
     /// Returns the level to send, and whether the level to keep changed.
@@ -27,10 +40,20 @@ impl ListeningVolume {
         output: &OutputVolume,
         now: Instant,
     ) -> (Option<u8>, bool) {
-        if !matches!(
-            message["type"].as_str(),
-            Some("playback_state" | "volume_changed")
-        ) {
+        let kind = message["type"].as_str();
+        if let Some(status) = message["status"].as_str()
+            && matches!(kind, Some("playback_state" | "playback_changed"))
+        {
+            // The stream may open while buffering, the level come after `playing`.
+            if matches!(status, "playing" | "buffering") && self.status != status {
+                self.fresh = Some((now + FRESH_STREAM, false));
+            }
+            status.clone_into(&mut self.status);
+        }
+        if kind == Some("track_changed") {
+            self.fresh = Some((now + FRESH_STREAM, false));
+        }
+        if !matches!(kind, Some("playback_state" | "volume_changed")) {
             return (None, false);
         }
         let Some(percent) = message["volume"].as_u64().map(|v| v.min(100) as u8) else {
@@ -38,6 +61,16 @@ impl ListeningVolume {
         };
         if !ready {
             return (None, false);
+        }
+        if self.restored
+            && let Some((until, answered)) = self.fresh
+            && now < until
+            && let Some(wanted) = output.remembered().filter(|wanted| *wanted != percent)
+        {
+            // Heard at the kept level meanwhile; asked for it once.
+            output.lead(wanted);
+            self.fresh = Some((until, true));
+            return (if answered { None } else { Some(wanted) }, false);
         }
         if !self.restored {
             match output.remembered().filter(|wanted| *wanted != percent) {
@@ -276,6 +309,54 @@ mod tests {
         }
         assert_eq!(sent, RESTORE_TRIES as usize);
         assert_eq!(output.remembered(), Some(33));
+    }
+
+    /// Soloist takes its new stream's full volume as a song starts (#1418).
+    #[test]
+    fn a_new_song_s_stream_does_not_turn_the_kept_level_up() {
+        let mut restore = ListeningVolume::default();
+        let output = OutputVolume::default();
+        output.remember(40);
+        let now = Instant::now();
+        let paused =
+            json!({"type":"playback_state", "status":"paused", "volume":40, "is_active":true});
+        assert_eq!(restore.observe(&paused, true, &output, now), (None, false));
+        let playing = json!({"type":"playback_changed", "status":"playing", "is_active":true});
+        restore.observe(&playing, true, &output, now);
+        let soon = now + Duration::from_millis(100);
+        assert_eq!(
+            restore.observe(&event(100), true, &output, soon),
+            (Some(40), false)
+        );
+        assert_eq!(output.remembered(), Some(40));
+        assert_eq!(output.route_percent(), Some(40), "never heard at full");
+        // A snapshot from before the command is held, not asked again.
+        assert_eq!(
+            restore.observe(&listening(100), true, &output, soon),
+            (None, false)
+        );
+        assert_eq!(output.remembered(), Some(40));
+        assert_eq!(
+            restore.observe(&event(40), true, &output, soon),
+            (None, false)
+        );
+
+        // The next song opens another stream.
+        let next = now + Duration::from_secs(200);
+        restore.observe(&json!({"type":"track_changed"}), true, &output, next);
+        assert_eq!(
+            restore.observe(&event(100), true, &output, next),
+            (Some(40), false)
+        );
+        assert_eq!(output.remembered(), Some(40));
+
+        // Later, a change made on a phone is the listener's and is kept.
+        let later = next + FRESH_STREAM;
+        assert_eq!(
+            restore.observe(&event(70), true, &output, later),
+            (None, true)
+        );
+        assert_eq!(output.remembered(), Some(70));
     }
 
     #[test]

@@ -37,7 +37,7 @@ fn fit_view(ctx: &egui::Context, wanted: egui::Vec2) {
     if (current - wanted).abs().max_elem() < 1.0 {
         return;
     }
-    let id = Id::new("wmp-fit");
+    let id = Id::unique("wmp-fit");
     let last: Option<Fit> = ctx.data(|data| data.get_temp(id));
     let now = ctx.input(|input| input.time);
     if last.is_some_and(|last| last.wanted == wanted && now - last.at < 1.0) {
@@ -68,7 +68,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     #[cfg(target_os = "linux")]
     {
         // A window the skin just opened has a border like any other.
-        let id = Id::new("wmp-window-count");
+        let id = Id::unique("wmp-window-count");
         if ctx.data(|data| data.get_temp::<usize>(id)) != Some(others.len()) {
             ctx.data_mut(|data| data.insert_temp(id, others.len()));
             crate::hyprland::bare_skin_windows();
@@ -133,7 +133,7 @@ fn draw_view(app: &mut App, runtime: &mut Runtime, ui: &mut Ui, key: u32, primar
 
     // Right-click for the menu; everything else is the skin's.
     let window = Rect::from_min_size(origin, wanted);
-    let background = ui.interact(window, Id::new(("wmp-window", key)), Sense::click());
+    let background = ui.interact(window, Id::unique(("wmp-window", key)), Sense::click());
     let menu_scale = unit.max(2.0);
     let skin = app.winamp.skin.clone();
     menu(
@@ -214,12 +214,12 @@ fn draw_view(app: &mut App, runtime: &mut Runtime, ui: &mut Ui, key: u32, primar
 /// Where a pane's full screen button was last frame, in this window.
 #[cfg(feature = "milkdrop")]
 fn pane_button_id(ctx: &egui::Context) -> Id {
-    Id::new(("wmp-pane-button", ctx.viewport_id()))
+    Id::unique(("wmp-pane-button", ctx.viewport_id()))
 }
 
 #[cfg(not(feature = "milkdrop"))]
 fn pane_button_id(ctx: &egui::Context) -> Id {
-    Id::new(ctx.viewport_id())
+    Id::unique(ctx.viewport_id())
 }
 
 // The id is asked for outside the locks: using the context again from inside
@@ -287,7 +287,7 @@ fn pane_full_screen(
     );
     keep_pane_button(&ctx, button);
     let response = ui
-        .interact(button, Id::new("wmp-pane-full-screen"), Sense::click())
+        .interact(button, Id::unique("wmp-pane-full-screen"), Sense::click())
         .on_hover_text(gettext(app.locale, "Full screen with lyrics").as_ref());
     ui.painter()
         .with_clip_rect(rect)
@@ -637,11 +637,11 @@ fn wave_shapes(
     alpha: u8,
     unit: f32,
 ) -> (Vec<Shape>, bool) {
-    let sounding = app
-        .now_playing()
-        .is_some_and(|now| (now.playing || now.loading) && now.local);
+    let sounding = app.visualizer_sounding(app.now_playing().as_ref());
     let samples = if sounding {
-        app.winamp.tap.window(vis::SCOPE_SAMPLES, vis::LAG)
+        app.winamp
+            .tap
+            .window(vis::SCOPE_SAMPLES, app.visualizer_lag())
     } else {
         Vec::new()
     };
@@ -676,9 +676,7 @@ pub(super) fn effect_shapes(
     now: Instant,
 ) -> (Vec<Shape>, bool) {
     let now_playing = app.now_playing();
-    let sounding = now_playing
-        .as_ref()
-        .is_some_and(|now| (now.playing || now.loading) && now.local);
+    let sounding = app.visualizer_sounding(now_playing.as_ref());
     let palette = app.winamp.skin.vis_colors;
     let color = |index: usize| {
         let [r, g, b] = palette[index.min(palette.len() - 1)];
@@ -689,7 +687,9 @@ pub(super) fn effect_shapes(
         VisMode::Off => false,
         VisMode::Bars => {
             let samples = if sounding {
-                app.winamp.tap.window(vis::FFT_SAMPLES, vis::LAG)
+                app.winamp
+                    .tap
+                    .window(vis::FFT_SAMPLES, app.visualizer_lag())
             } else {
                 vec![0.0; vis::FFT_SAMPLES]
             };
@@ -718,7 +718,9 @@ pub(super) fn effect_shapes(
         }
         VisMode::Scope => {
             let samples = if sounding {
-                app.winamp.tap.window(vis::SCOPE_SAMPLES, vis::LAG)
+                app.winamp
+                    .tap
+                    .window(vis::SCOPE_SAMPLES, app.visualizer_lag())
             } else {
                 vec![0.0; vis::SCOPE_SAMPLES]
             };

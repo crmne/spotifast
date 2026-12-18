@@ -1,0 +1,269 @@
+#!/bin/sh
+# Install Spotifast from Plenty's signed package repository.
+#
+#   curl -fsSL https://spotifast.rocks/install | sh
+#   curl -fsSL https://spotifast.rocks/install | sh -s -- --dry-run   # print the commands, run none
+#
+# Linux: adds the "plenty" repository at pkgs.plenty.is to apt (Debian,
+# Ubuntu and their derivatives), dnf (Fedora, RHEL and its rebuilds),
+# zypper (openSUSE) or pacman (Arch, Manjaro, Omarchy), checks its signing
+# key, and installs the spotifast package. Updates then come with the
+# system's. Other distributions are pointed at the download page.
+#
+# macOS: brew install --cask crmne/tap/spotifast where Homebrew is, else
+# the address of the disk image.
+#
+# Everything runs from main, called on the last line, so a download cut
+# short runs nothing, and a step that fails stops the installer.
+set -eu
+
+PKGS_URL="${SPOTIFAST_PKGS_URL:-https://pkgs.plenty.is}"
+REPO_NAME=plenty
+KEY_FINGERPRINT=B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+PACKAGE=spotifast
+DOWNLOADS=https://spotifast.rocks/download/
+ISSUES=https://github.com/crmne/spotifast/issues
+
+DRY_RUN=""
+SUDO=""
+WORK=""
+COLOR=""
+[ -t 1 ] && COLOR=1
+
+paint() { if [ -n "$COLOR" ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf %s "$2"; fi; }
+say() { printf '%s\n' "$*"; }
+ok() { say "$(paint 32 ✓) $*"; }
+show() { say "$(paint 2 "+ $*")"; }
+die() {
+  say "$(paint 31 "spotifast install: $1")" >&2
+  shift
+  for line in "$@"; do say "$line" >&2; done
+  exit 1
+}
+
+run() {
+  show "$*"
+  [ -n "$DRY_RUN" ] || "$@"
+}
+
+quiet() {
+  show "$*"
+  [ -z "$DRY_RUN" ] || return 0
+  if ! "$@" >"$WORK/log" 2>&1; then
+    cat "$WORK/log" >&2
+    die "this step failed: $*" "Its output is above. Nothing after it ran; run the installer again once it's fixed."
+  fi
+}
+
+put_file() {
+  if [ -n "$DRY_RUN" ]; then
+    show "write $1:"
+    sed 's/^/    /'
+    return 0
+  fi
+  cat >"$WORK/file"
+  run $SUDO install -m 0644 "$WORK/file" "$1"
+}
+
+fetch() { curl -fsSL "$1" -o "$2"; }
+
+check_key() {
+  [ -n "$DRY_RUN" ] && { show "check that the key's fingerprint is $KEY_FINGERPRINT"; return 0; }
+  command -v gpg >/dev/null 2>&1 || die "gpg is needed to check the repository's signing key, and isn't installed."
+  mkdir -m 700 "$WORK/gnupg"
+  fprs=$(gpg --homedir "$WORK/gnupg" --batch --show-keys --with-colons "$1" 2>/dev/null |
+    sed -n '/^pub:/{n;s/^fpr:\{9\}\([0-9A-F]*\):.*/\1/p;}')
+  [ "$fprs" = "$KEY_FINGERPRINT" ] ||
+    die "the signing key at $2 isn't the one Spotifast expects." \
+      "Expected $KEY_FINGERPRINT, got ${fprs:-no key}. Nothing was trusted or installed." \
+      "Report it at $ISSUES."
+}
+
+get_key() {
+  show "curl -fsSL $1 -o $WORK/key"
+  if [ -z "$DRY_RUN" ] && ! fetch "$1" "$WORK/key"; then
+    die "couldn't download the signing key from $1." "Nothing was installed. Try again in a moment."
+  fi
+  check_key "$WORK/key" "$1"
+}
+
+added() { [ -n "$DRY_RUN" ] || ok "Added $PKGS_URL, its signing key checked"; }
+
+need_root() {
+  [ "$(id -u)" -eq 0 ] && return 0
+  command -v sudo >/dev/null 2>&1 || die "installing needs root, and sudo isn't here. Run this as root."
+  SUDO=sudo
+}
+
+os_release() {
+  file=/etc/os-release
+  [ -f "$file" ] || file=/usr/lib/os-release
+  ID="" ID_LIKE="" PRETTY_NAME=""
+  [ -f "$file" ] || return 0
+  ID=$(sed -n 's/^ID=//p' "$file" | tr -d '"' | head -n 1)
+  ID_LIKE=$(sed -n 's/^ID_LIKE=//p' "$file" | tr -d '"' | head -n 1)
+  PRETTY_NAME=$(sed -n 's/^PRETTY_NAME=//p' "$file" | tr -d '"' | head -n 1)
+}
+
+package_manager() {
+  ids=" $ID $ID_LIKE "
+  case "$ids" in
+    *" steamos "*) return 0 ;;
+    *" debian "* | *" ubuntu "*) echo apt ;;
+    *" fedora "* | *" rhel "* | *" centos "* | *" rocky "* | *" almalinux "*) echo dnf ;;
+    *" arch "*) echo pacman ;;
+    *" suse "* | *" opensuse "* | *" opensuse-"*) echo zypper ;;
+  esac
+  return 0
+}
+
+other_linux() {
+  die "there's no Spotifast package for ${PRETTY_NAME:-${ID:-this Linux}} in the repository, so nothing was installed." \
+    "Packages are for Debian, Ubuntu, Fedora, openSUSE and Arch Linux, and the distributions built on them." \
+    "The Flatpak, the AppImage and the archive work everywhere: $DOWNLOADS"
+}
+
+install_apt() {
+  if ! command -v gpg >/dev/null 2>&1; then
+    quiet $SUDO apt-get update
+    quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y gpg
+  fi
+  keyring=/etc/apt/keyrings/$REPO_NAME.gpg
+  get_key "$PKGS_URL/apt/$REPO_NAME.gpg"
+  run $SUDO install -d -m 0755 /etc/apt/keyrings
+  run $SUDO install -m 0644 "$WORK/key" "$keyring"
+  put_file /etc/apt/sources.list.d/$REPO_NAME.sources <<EOF
+Types: deb
+URIs: $PKGS_URL/apt
+Suites: stable
+Components: main
+Signed-By: $keyring
+EOF
+  added
+  quiet $SUDO apt-get update
+  quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y $PACKAGE
+}
+
+install_dnf() {
+  repo_url="$PKGS_URL/rpm/$REPO_NAME.repo"
+  key_file=/etc/pki/rpm-gpg/RPM-GPG-KEY-$REPO_NAME
+  show "curl -fsSL $repo_url -o $WORK/$REPO_NAME.repo"
+  if [ -z "$DRY_RUN" ]; then
+    fetch "$repo_url" "$WORK/$REPO_NAME.repo" || die "couldn't download $repo_url." "Nothing was installed. Try again in a moment."
+    grep -q '^repo_gpgcheck *= *1' "$WORK/$REPO_NAME.repo" ||
+      die "$repo_url doesn't check the repository's signature, so it wasn't added. Nothing was installed." "Report it at $ISSUES."
+  fi
+  get_key "$PKGS_URL/rpm/$REPO_NAME.asc"
+  run $SUDO install -d -m 0755 /etc/pki/rpm-gpg
+  run $SUDO install -m 0644 "$WORK/key" "$key_file"
+  [ -n "$DRY_RUN" ] || sed -i.bak "s|^gpgkey *=.*|gpgkey=file://$key_file|" "$WORK/$REPO_NAME.repo"
+  run $SUDO install -m 0644 "$WORK/$REPO_NAME.repo" /etc/yum.repos.d/$REPO_NAME.repo
+  added
+  quiet $SUDO dnf install -y $PACKAGE
+}
+
+install_zypper() {
+  get_key "$PKGS_URL/rpm/$REPO_NAME.asc"
+  run $SUDO rpm --import "$WORK/key"
+  if [ -n "$DRY_RUN" ] || ! zypper --non-interactive repos "$REPO_NAME" >/dev/null 2>&1; then
+    quiet $SUDO zypper --non-interactive addrepo --refresh "$PKGS_URL/rpm" "$REPO_NAME"
+  fi
+  added
+  quiet $SUDO zypper --non-interactive install $PACKAGE
+}
+
+on_omarchy() {
+  [ -e /usr/bin/omarchy-update-pacman-guard ] && return 0
+  pacman -Qq omarchy omarchy-dev 2>/dev/null | grep -q .
+}
+
+install_pacman() {
+  get_key "$PKGS_URL/arch/$REPO_NAME.asc"
+  quiet $SUDO pacman-key --init
+  quiet $SUDO pacman-key --add "$WORK/key"
+  quiet $SUDO pacman-key --lsign-key "$KEY_FINGERPRINT"
+  # $arch is pacman's own variable, kept literal.
+  # shellcheck disable=SC2016
+  section=$(printf '\n[%s]\nSigLevel = Required\nServer = %s/arch/$arch\n' "$REPO_NAME" "$PKGS_URL")
+  if ! grep -qxF "[$REPO_NAME]" /etc/pacman.conf 2>/dev/null; then
+    show "append [$REPO_NAME] to /etc/pacman.conf"
+    [ -n "$DRY_RUN" ] || printf '%s\n' "$section" | $SUDO tee -a /etc/pacman.conf >/dev/null
+  fi
+  added
+  if on_omarchy; then
+    # Omarchy pins its mirrors; sync only the new repository, never a partial upgrade.
+    only="$WORK/pacman-$REPO_NAME.conf"
+    [ -n "$DRY_RUN" ] || {
+      pacman-conf | awk '/^\[/ { keep = ($0 == "[options]") } keep' >"$only"
+      printf '%s\n' "$section" >>"$only"
+    }
+    quiet $SUDO pacman -Sy --config "$only"
+    quiet $SUDO pacman -S --needed --noconfirm $PACKAGE
+  else
+    quiet $SUDO pacman -Syu --needed --noconfirm $PACKAGE
+  fi
+}
+
+# Spotifast's Linux build needs glibc 2.39 or newer (Debian 13, Ubuntu
+# 24.04, Fedora 40, openSUSE Tumbleweed and Arch have it); the packages
+# say so too, but this gives a clear message first.
+check_glibc() {
+  have=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')
+  [ -n "$have" ] || return 0
+  major=${have%%.*}
+  minor=${have#*.}
+  minor=${minor%%.*}
+  if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 39 ]; }; then
+    die "Spotifast needs glibc 2.39 or newer, and ${PRETTY_NAME:-this system} has $have, so nothing was installed." \
+      "Newer releases, such as Debian 13 or Ubuntu 24.04, have it. The Flatpak brings its own: $DOWNLOADS"
+  fi
+}
+
+install_linux() {
+  os_release
+  check_glibc
+  [ -e /run/ostree-booted ] &&
+    die "${PRETTY_NAME:-This system} is image-based, so no package can be installed. Nothing was installed." \
+      "Install the Flatpak instead: $DOWNLOADS"
+  PM=$(package_manager)
+  [ -n "$PM" ] || other_linux
+  tool=$PM
+  [ "$PM" = apt ] && tool=apt-get
+  command -v "$tool" >/dev/null 2>&1 || other_linux
+  need_root
+  say "Installing Spotifast on ${PRETTY_NAME:-$ID}, with $PM"
+  case "$PM" in
+    apt) install_apt ;;
+    dnf) install_dnf ;;
+    pacman) install_pacman ;;
+    zypper) install_zypper ;;
+  esac
+  [ -n "$DRY_RUN" ] || ok "Spotifast installed. It's in your app launcher, and updates with the rest of your system."
+}
+
+install_macos() {
+  if command -v brew >/dev/null 2>&1; then
+    run brew install --cask crmne/tap/spotifast
+    [ -n "$DRY_RUN" ] || ok "Spotifast installed in Applications. Homebrew updates it."
+  else
+    say "Download Spotifast for Mac, one disk image for Apple Silicon and Intel: $DOWNLOADS#macos"
+  fi
+}
+
+main() {
+  for arg in "$@"; do
+    case "$arg" in
+      --dry-run) DRY_RUN=1 ;;
+      *) die "unknown option $arg" "The only option is --dry-run." ;;
+    esac
+  done
+  WORK=$(mktemp -d)
+  trap 'rm -rf "$WORK"' EXIT
+  case "$(uname -s)" in
+    Linux) install_linux ;;
+    Darwin) install_macos ;;
+    *) die "this installer is for Linux and macOS." "On Windows, download the installer: $DOWNLOADS#windows" ;;
+  esac
+}
+
+main "$@"

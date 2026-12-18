@@ -31,7 +31,7 @@ Spotifast follows each platform's conventions. On Linux:
 | Account-scoped playlist page cache | `~/.cache/spotifast/playlists/<account-id>/` | Always |
 | Account-scoped playlist list | `~/.cache/spotifast/library/` | Always |
 | Account-scoped Home shelves | `~/.cache/spotifast/home/` | Always |
-| Last run's log | `~/.local/state/spotifast/spotifast.log` | Always |
+| Last run's log | `~/.local/state/spotifast/spotifast.log`, at most 10 MiB, with the lines before them in `spotifast.1.log` | Always |
 | Crash log | `~/.local/state/spotifast/panic.log` | Always |
 
 Starting with your computer (Settings > Playback on this computer) is kept
@@ -91,10 +91,18 @@ not protect a usable session from arbitrary code running as the same user;
 Linux protection also depends on the desktop keyring's configuration.
 
 On Linux, enable and unlock a Secret Service provider such as GNOME Keyring or
-KWallet to remember a new sign-in. Flatpak is allowed to talk to
-`org.freedesktop.secrets` for this purpose. An unavailable or locked store
+KWallet to remember a new sign-in. The Flatpak cannot reach that shared
+keyring. It asks the Secret portal for a key kept for Spotifast alone, and
+seals each grant with it in `credential-storage` in the state folder. That
+needs a Secret portal backend for the keyring, such as oo7-portal or the one
+GNOME Keyring installs; a running keyring alone is not enough. If the Flatpak forgets every
+sign-in on restart, check that `xdg-desktop-portal` has a Secret backend for
+your desktop. A Flatpak that remembered a sign-in in the keyring asks for it
+once more. An unavailable or locked store
 produces an error without blocking the interface. A new sign-in can still be
-used for this session, with no new plaintext fallback file.
+used for this session, with no new plaintext fallback file. So can a Soloist
+key: Spotifast says it could not save it, plays with it until it quits, and
+asks for it again after a restart.
 
 On Windows, grants are saved with Enterprise persistence, which survives a
 restart. Since 0.13.2, if Credential Manager refuses that, or keeps the grant
@@ -430,6 +438,8 @@ main fields are:
 | `mac_notch_widget` | `false` | Show interactive Now Playing widget when hovering over the MacBook notch (macOS only) |
 | `mac_show_in_dock` | `true` | macOS only: show Spotifast in the Dock and Cmd+Tab. `false` keeps it in the menu bar only; the menu-bar icon always stays |
 | `check_for_updates` | `true` | Ask GitHub once a day for a newer release |
+| `update_automatically` | `true` | Download a newer release on the same major version in the background and install it at the next start. Replaces `download_updates_automatically` (off by default, downloads only), which is no longer read |
+| `newest_run` | none | The newest version that ran on this computer, so a person who went back to an older one is not updated past it on its own. Kept by the app, not a preference |
 | `web_client_id` | none | The Client ID you got by registering Spotifast, which it signs in with |
 | `personal_app_nudge_at` | none | Legacy daily-reminder timestamp, retained for older releases |
 | `personal_app_intro_seen` | `false` | Whether the Premium personal-app introduction was dismissed or followed (available since 0.8.0) |
@@ -461,8 +471,11 @@ the page and brings its window forward; otherwise the app starts on it. The
 desktop's handler for `spotify:` links runs exactly this.
 
 Attach `spotifast.log` from the state directory to bug reports. It contains
-the last run's output, including extra lines from `spotifast -v`. After a
-crash, attach `panic.log` too.
+the last run's output, including extra lines from `spotifast -v`. It is kept
+under 10 MiB: past that, it becomes `spotifast.1.log` and a new one starts,
+so attach `spotifast.1.log` too when there is one from the same run. A log
+over 100 MiB that an older version left is deleted when Spotifast starts.
+After a crash, attach `panic.log` too.
 
 ## Demo mode
 
@@ -483,7 +496,11 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
-update badge for checking its layout. `personal-app` shows the introduction to
+update badge for checking its layout. `update-aur`, `update-homebrew`,
+`update-copr`, `update-nixos`, `update-deb`, `update-rpm`, `update-flatpak` and
+`update-appimage` open the update window of a copy that can't update itself,
+installed that way. `update-ready` opens it with a download ready to install,
+and `settings-updates` filters Settings down to **Update automatically**. `personal-app` shows the introduction to
 registering Spotifast for a listener on a shared grant, and `slow-banner` the
 banner suggesting it when Spotify slows the shared sign-in down. `audio-key-banner` shows the banner for a song
 whose audio key Spotify refused. `audio-outputs` opens the device picker with sample audio
@@ -676,8 +693,20 @@ Since 0.10.2, portable archives and Cargo builds follow Omarchy too: Spotifast
 reads the palette Omarchy rendered for it, or renders the template itself from
 the current theme's colours, and picks up theme changes without the hook.
 
-Setup never replaces an existing template, hook or palette, and never changes
-your selected theme. Other users are set up independently when they launch the
+The template takes the shades each Omarchy theme defines for itself rather
+than blending them all from its background and foreground: the sidebar and
+player bar take the theme's `dark_background`, selected rows its `selection`,
+dividers sit halfway between its `background` and `muted`, menus and dialogs
+take its `lighter_background`, and shadows its `darker_background`. Pages
+without album art fade in a faint wash of the theme's `accent` at the top.
+Hovers and secondary text keep their blends. When a native package installed
+the template and it was never edited, the first launch after updating the
+package replaces it with this one; an edited template is left alone. Portable
+archives and Cargo builds do not install or upgrade the template: one copied
+in by hand keeps its shades until it is copied again.
+
+Apart from that upgrade, setup never replaces an existing template, hook or
+palette, and it never changes your selected theme. Other users are set up independently when they launch the
 app. Demo mode, portable archives and Cargo builds do not install the template
 or hook. A package uninstall removes the shared integration assets; your user
 configuration remains, like the rest of your preferences.
@@ -724,7 +753,10 @@ existing user files are preserved. Selecting Dark or Light is sufficient to stop
 ## Spotify Soloist
 
 **Settings → Spotify Soloist** offers the optional Spotify player. The
-`soloist_enabled` preference defaults to false. Its personal key lives in the
+`soloist_enabled` preference defaults to false. `soloist_quality` is `null` for
+Spotify's default, or 2, 3, 4 or 5 for Normal, High, Very high or Lossless;
+`soloist_normalize` defaults to true. Both reach Soloist through its own
+preference files before each start. Its personal key lives in the
 system credential store, never in settings. Under the state directory,
 `soloist/builds/` holds downloaded executables, license notices and build
 records; `soloist/accounts/` holds private, account-scoped pairing state and a

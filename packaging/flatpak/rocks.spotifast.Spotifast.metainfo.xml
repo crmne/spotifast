@@ -50,6 +50,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.18.0" date="2026-12-07">
+      <url>https://github.com/crmne/spotifast/releases/tag/v0.18.0</url>
+    </release>
+    <release version="0.17.3" date="2026-11-29">
+      <url>https://github.com/crmne/spotifast/releases/tag/v0.17.3</url>
+    </release>
+    <release version="0.17.2" date="2026-11-17">
+      <url>https://github.com/crmne/spotifast/releases/tag/v0.17.2</url>
+    </release>
     <release version="0.17.1" date="2026-11-03">
       <url>https://github.com/crmne/spotifast/releases/tag/v0.17.1</url>
     </release>

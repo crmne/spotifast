@@ -263,6 +263,11 @@ impl SlowAppBanner {
 pub struct Settings {
     /// Run the optional, separately downloaded Spotify Soloist player.
     pub soloist_enabled: bool,
+    /// Soloist's audio quality: `None` leaves Spotify's default, or 2 to 5
+    /// for Normal, High, Very high or Lossless.
+    pub soloist_quality: Option<u8>,
+    /// Let Soloist normalize the volume of each song.
+    pub soloist_normalize: bool,
     /// The Spotify Connect name other devices see.
     pub device_name: String,
     /// 96, 160, or 320 kbps.
@@ -365,7 +370,16 @@ pub struct Settings {
     pub mac_show_in_dock: bool,
     /// Ask GitHub once a day whether a newer release exists.
     pub check_for_updates: bool,
-    pub download_updates_automatically: bool,
+    /// A newer release on the same major version downloads in the
+    /// background and installs at the next start (fastframe-update's
+    /// `policy`). Replaces `download_updates_automatically`, which only
+    /// downloaded and was off by default; that key is no longer read, so
+    /// every copy starts with this on.
+    pub update_automatically: bool,
+    /// The newest version that ran on this computer, so a person who went
+    /// back to an older one is not updated past it on its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newest_run: Option<String>,
     /// Context URIs and the local Liked Songs key, in pin order.
     pub pinned_contexts: Vec<String>,
     /// Older settings keep Liked Songs first until it is moved or unpinned.
@@ -490,6 +504,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             soloist_enabled: false,
+            soloist_quality: None,
+            soloist_normalize: true,
             device_name: "Spotifast".to_string(),
             bitrate: 320,
             normalisation: false,
@@ -533,7 +549,8 @@ impl Default for Settings {
             mac_notch_widget: false,
             mac_show_in_dock: true,
             check_for_updates: true,
-            download_updates_automatically: false,
+            update_automatically: true,
+            newest_run: None,
             pinned_contexts: Vec::new(),
             liked_songs_pinned: true,
             sidebar_order: Vec::new(),

@@ -1,6 +1,6 @@
 //! Modal dialogs: playlist details, confirmations, shortcuts.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke};
+use egui::{Align, CornerRadius, Frame, Layout, Margin};
 
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
@@ -17,25 +17,29 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let palette = app.palette;
     let locale = app.locale;
-    let frame = Frame::new()
-        .fill(palette.overlay)
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-        .inner_margin(Margin::same(24))
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 10],
-            blur: 40,
-            spread: 0,
-            color: palette.shadow,
+    // fastframe-ui's dialog: the look's surface, scrim, Escape and
+    // click-outside closing, and focus kept inside.
+    let mut open = true;
+    let done = std::cell::Cell::new(false);
+    let mut builder = fastframe_ui::Dialog::new("dialog")
+        .width(420.0 + 48.0)
+        .padding(24.0)
+        .close_button(false)
+        .centered()
+        .entrance(fastframe_ui::DialogEntrance::Fade);
+    if matches!(dialog, Dialog::Shortcuts) {
+        // The shortcuts list is longer than a short window is tall. Done
+        // sits in the dialog's footer, which stays in view while the list
+        // scrolls above it.
+        builder = builder.footer(|ui| {
+            buttons(ui, |ui| {
+                if theme::pill_button(ui, &palette, &gettext(locale, "Done"), true).clicked() {
+                    done.set(true);
+                }
+            });
         });
-    let response = egui::Modal::new(egui::Id::new("dialog"))
-        .frame(frame)
-        .backdrop_color(egui::Color32::from_black_alpha(if palette.dark {
-            150
-        } else {
-            80
-        }))
-        .show(ctx, |ui| {
+    }
+    let response = builder.show(ctx, &mut open, |ui| {
             ui.set_width(420.0);
             match dialog {
                 // Drawn by cover_art above.
@@ -163,12 +167,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 .selectable(false),
                         );
                     };
-                    // The list is longer than a small screen is tall, so it
-                    // scrolls inside the dialog rather than running off the
-                    // bottom with the Done button beyond reach.
-                    let room = ui.ctx().content_rect().height() - 190.0;
+                    // The list scrolls in the room the dialog's body has
+                    // left, above the footer that holds Done.
+                    let room = ui.clip_rect().bottom() - ui.cursor().top() - 1.0;
                     crate::autoscroll::show(
                         ui,
+                        // egui's own salt for a scroll area that names none.
+                        "scroll_area",
                         egui::ScrollArea::vertical()
                         .max_height(room.max(120.0))
                         .auto_shrink([false, true]),
@@ -191,12 +196,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 });
                         },
                     );
-                    ui.add_space(16.0);
-                    buttons(ui, |ui| {
-                        if theme::pill_button(ui, &palette, &gettext(locale, "Done"), true).clicked() {
-                            app.actions.push(Action::CloseDialog);
-                        }
-                    });
                 }
                 Dialog::PremiumNeeded => {
                     theme::text(
@@ -226,8 +225,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
-    app.dialog_rect = Some(response.response.rect);
-    if response.should_close() {
+    if let Some(surface) = &response.response {
+        app.dialog_rect = Some(surface.rect);
+    }
+    if response.closed || !open || done.get() {
         app.actions.push(Action::CloseDialog);
     }
 }
@@ -328,7 +329,7 @@ fn text_field(
                 ui,
                 locale,
                 egui::TextEdit::singleline(text)
-                    .id(egui::Id::new(id))
+                    .id(egui::Id::unique(id))
                     .hint_text(egui::RichText::new(hint).color(palette.dim))
                     .font(theme::regular(14.0))
                     .frame(egui::Frame::NONE)
@@ -549,7 +550,7 @@ fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {
                         ui,
                         locale,
                         egui::TextEdit::multiline(description)
-                            .id(egui::Id::new("edit-description"))
+                            .id(egui::Id::unique("edit-description"))
                             .hint_text(
                                 egui::RichText::new(gettext(locale, "Optional description"))
                                     .color(palette.dim),
@@ -665,7 +666,7 @@ mod tests {
 fn cover_art(app: &mut App, ctx: &egui::Context, url: &str, shown: Option<&str>, title: &str) {
     let palette = app.palette;
     let side = cover_art_side(ctx.content_rect().size());
-    let response = egui::Modal::new(egui::Id::new("cover-art"))
+    let response = egui::Modal::new(egui::Id::unique("cover-art"))
         .frame(Frame::new().shadow(egui::epaint::Shadow {
             offset: [0, 10],
             blur: 40,
@@ -680,7 +681,7 @@ fn cover_art(app: &mut App, ctx: &egui::Context, url: &str, shown: Option<&str>,
         .show(ctx, |ui| {
             let (rect, cover) =
                 ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
-            cover.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, title));
+            cover.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, title));
             super::widgets::paint_cover_with_thumbnail(
                 ui,
                 &palette,
@@ -717,5 +718,80 @@ mod cover_art_tests {
         assert_eq!(cover_art_side(egui::vec2(1240.0, 800.0)), 640.0);
         assert_eq!(cover_art_side(egui::vec2(760.0, 620.0)), 524.0);
         assert_eq!(cover_art_side(egui::vec2(100.0, 100.0)), 120.0);
+    }
+}
+
+#[cfg(test)]
+mod shortcuts_tests {
+    use crate::app::{App, AppOptions};
+    use crate::backend::Waker;
+    use crate::model::Dialog;
+    use crate::paths::AppDirs;
+    use crate::settings::Settings;
+    use crate::theme;
+
+    /// The shortcuts list is taller than a laptop window, so it scrolls,
+    /// and Done stays inside the dialog where it can be clicked.
+    #[test]
+    fn the_shortcuts_dialog_keeps_done_in_view_in_a_short_window() {
+        for height in [800.0, 600.0, 480.0] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            theme::install(&ctx);
+            let root = std::env::temp_dir().join(format!(
+                "spotifast-shortcuts-done-{}-{height}",
+                std::process::id()
+            ));
+            let mut app = App::new(
+                &Waker::default(),
+                AppDirs {
+                    config: root.join("config"),
+                    state: root.join("state"),
+                    cache: root.join("cache"),
+                },
+                Settings::default(),
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            app.dialog = Some(Dialog::Shortcuts);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, height));
+            let mut tree = None;
+            // Let the dialog fade in and settle on its measured height.
+            for _ in 0..40 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ui| super::show(&mut app, ui.ctx()),
+                );
+                output.textures_delta.clear();
+                tree = output.platform_output.accesskit_update;
+            }
+            let tree = tree.expect("an accessibility tree");
+            let done = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some("Done") && node.role() == egui::accesskit::Role::Button
+                })
+                .expect("the Done button")
+                .1
+                .bounds()
+                .unwrap();
+            let surface = app.dialog_rect.expect("the dialog's surface");
+            assert!(
+                done.y0 >= f64::from(surface.top()) && done.y1 <= f64::from(surface.bottom()),
+                "Done at {done:?} lies outside the dialog {surface:?} in a window {height} tall"
+            );
+            assert!(
+                done.y1 <= f64::from(height),
+                "Done at {done:?} lies below a window {height} tall"
+            );
+        }
     }
 }

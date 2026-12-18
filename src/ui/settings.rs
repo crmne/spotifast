@@ -250,7 +250,7 @@ fn setting_slider<N: egui::emath::Numeric>(
 /// Forget the search text, so a flow that lands on a specific row (like
 /// the Personal App setup) always finds that row visible and focusable.
 pub(crate) fn clear_search(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.remove::<String>(egui::Id::new(SETTINGS_FILTER_ID)));
+    ctx.data_mut(|data| data.remove::<String>(egui::Id::unique(SETTINGS_FILTER_ID)));
 }
 const PROXY_DIRTY_ID: &str = "proxy-settings-dirty";
 
@@ -442,7 +442,7 @@ pub(super) fn spotify_access_control(app: &mut App, ui: &mut egui::Ui) {
     } else {
         ui.horizontal_wrapped(|ui| {
             if busy {
-                ui.add(egui::Spinner::new().size(14.0).color(palette.secondary));
+                theme::spinner(ui, 14.0, palette.secondary);
             }
             let galley = crate::bidi::layout(
                 ui.painter(),
@@ -471,28 +471,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     #[cfg(feature = "demo")]
     if let Some(filter) = app.winamp.demo_settings_filter.take() {
-        ui.data_mut(|data| data.insert_temp(egui::Id::new(SETTINGS_FILTER_ID), filter));
+        ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
     }
     let mut filter = ui
-        .data(|data| data.get_temp::<String>(egui::Id::new(SETTINGS_FILTER_ID)))
+        .data(|data| data.get_temp::<String>(egui::Id::unique(SETTINGS_FILTER_ID)))
         .unwrap_or_default();
     widgets::search_field(
         ui,
         &palette,
         app.locale,
-        egui::Id::new("settings-search-field"),
+        egui::Id::unique("settings-search-field"),
         &mut filter,
         &gettext(locale, "Search settings"),
         ui.available_width().min(400.0),
     );
     let needle = filter.trim().to_lowercase();
-    ui.data_mut(|data| data.insert_temp(egui::Id::new(SETTINGS_FILTER_ID), filter));
+    ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
     ui.add_space(4.0);
-    let dirty_id = egui::Id::new(PLAYBACK_DIRTY_ID);
+    let dirty_id = egui::Id::unique(PLAYBACK_DIRTY_ID);
     let mut playback_dirty = ui
         .data(|data| data.get_temp::<bool>(dirty_id))
         .unwrap_or(false);
-    let proxy_dirty_id = egui::Id::new(PROXY_DIRTY_ID);
+    let proxy_dirty_id = egui::Id::unique(PROXY_DIRTY_ID);
     let mut proxy_dirty = ui
         .data(|data| data.get_temp::<bool>(proxy_dirty_id))
         .unwrap_or(false);
@@ -635,7 +635,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             // What is typed stays a draft while it is empty: clearing the
             // field must not forget the app the session signs in with.
-            let draft_id = egui::Id::new("personal-web-client-id-draft");
+            let draft_id = egui::Id::unique("personal-web-client-id-draft");
             let mut client_id = ui
                 .data(|data| data.get_temp::<String>(draft_id))
                 .unwrap_or_else(|| app.settings.web_client_id.clone().unwrap_or_default());
@@ -649,7 +649,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui,
                             app.locale,
                             egui::TextEdit::singleline(&mut client_id)
-                                .id(egui::Id::new("personal-web-client-id"))
+                                .id(egui::Id::unique("personal-web-client-id"))
                                 .hint_text(
                                     egui::RichText::new(gettext(locale, "Client ID"))
                                         .color(palette.dim),
@@ -661,7 +661,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     })
                     .inner;
                 if ui
-                    .data_mut(|data| data.remove_temp::<bool>(egui::Id::new(PERSONAL_APP_FOCUS_ID)))
+                    .data_mut(|data| {
+                        data.remove_temp::<bool>(egui::Id::unique(PERSONAL_APP_FOCUS_ID))
+                    })
                     .unwrap_or(false)
                 {
                     response.scroll_to_me(Some(Align::Center));
@@ -751,11 +753,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let autoplay = gettext(locale, "Autoplay");
     let gapless = gettext(locale, "Gapless playback");
     let keep_playing = gettext(locale, "Keep music playing when the window closes");
-    let update_checks = gettext(locale, "Automatic update checks");
     let audio_cache = gettext(locale, "Audio cache");
     let apply_playback = gettext(locale, "Apply and restart playback");
     let apply_playback_note = gettext(locale, "Restart local playback to apply these settings.");
-    let download_updates = gettext(locale, "Download updates automatically");
     let show_in_dock = gettext(locale, "Show in Dock");
     let start_with_computer = gettext(locale, "Start with your computer");
     let start_choice = app.start_with_computer();
@@ -810,10 +810,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .to_owned(),
         ),
         RowText::new(
-            update_checks.clone(),
-            gettext(locale, "Checks GitHub once a day. No personal data is sent."),
-        ),
-        RowText::new(
             gettext(locale, "Output buffer"),
             gettext(
                 locale,
@@ -827,13 +823,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         RowText::new(apply_playback.clone(), apply_playback_note.clone()).when(playback_dirty),
         RowText::new(gettext(locale, "Playback settings applied"), "").when(!playback_dirty),
-        RowText::new(
-            download_updates.clone(),
-            gettext(
-                locale,
-                "Downloads in the background. You choose when to restart.",
-            ),
-        ),
         RowText::new(
             gettext(locale, "MacBook notch widget"),
             gettext(
@@ -859,7 +848,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .when(!cfg!(target_os = "macos")),
         RowText::new(start_with_computer.clone(), start_detail).when(start_available),
     ];
-    for index in [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 14] {
+    for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12] {
         playback_rows[index].available &= built_in;
     }
     if section_matches(&needle, &playback, &playback_rows) {
@@ -999,7 +988,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             // Applied by the app's next pass (App::sync_dock_icon).
             #[cfg(target_os = "macos")]
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[15], |ui| {
+            filtered_row(ui, &palette, &needle, &playback, &playback_rows[13], |ui| {
                 if widgets::switch(
                     ui,
                     &palette,
@@ -1029,7 +1018,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &playback,
-                    &playback_rows[16],
+                    &playback_rows[14],
                     choices_width,
                     |ui| {
                         let mut choose = |ui: &mut egui::Ui, icon: TrayIcon, label: &str| {
@@ -1073,12 +1062,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     &needle,
                     &playback,
-                    &playback_rows[17],
+                    &playback_rows[15],
                     start_choice,
                 );
             }
             #[cfg(target_os = "macos")]
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[13], |ui| {
+            filtered_row(ui, &palette, &needle, &playback, &playback_rows[11], |ui| {
                 if widgets::switch(
                     ui,
                     &palette,
@@ -1090,32 +1079,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     changed = true;
                 }
             });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[7], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &update_checks,
-                    &mut app.settings.check_for_updates,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[12], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &download_updates,
-                    &mut app.settings.download_updates_automatically,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
-            });
             #[cfg(windows)]
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[8], |ui| {
+            filtered_row(ui, &palette, &needle, &playback, &playback_rows[7], |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let current = app.settings.audio_buffer_ms;
@@ -1151,7 +1116,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &palette,
                 &needle,
                 &playback,
-                &playback_rows[14],
+                &playback_rows[12],
                 folder_controls_width,
                 |ui| {
                     // The control area lays out right-to-left: add the rightmost item first.
@@ -1177,7 +1142,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 },
             );
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[9], |ui| {
+            filtered_row(ui, &palette, &needle, &playback, &playback_rows[8], |ui| {
                 // The control area lays out right-to-left: add the rightmost item first.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -1211,8 +1176,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(4.0);
             if built_in
                 && (playback_dirty
-                    || playback_rows[10].matches(&needle, &playback)
-                    || playback_rows[11].matches(&needle, &playback))
+                    || playback_rows[9].matches(&needle, &playback)
+                    || playback_rows[10].matches(&needle, &playback))
             {
                 ui.horizontal(|ui| {
                     if playback_dirty {
@@ -1417,7 +1382,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             });
                         response.response.widget_info(|| {
                             let mut info = egui::WidgetInfo::labeled(
-                                egui::WidgetType::ComboBox,
+                                egui::Role::ComboBox,
                                 ui.is_enabled(),
                                 theme_title.as_ref(),
                             );
@@ -2070,7 +2035,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                     #[cfg(any(test, feature = "demo"))]
                     if app.demo_windows_controls {
-                        let id = egui::Id::new("demo-winamp-taskbar-focus");
+                        let id = egui::Id::unique("demo-winamp-taskbar-focus");
                         if !ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) {
                             response.scroll_to_me(Some(Align::Center));
                             ui.data_mut(|data| data.insert_temp(id, true));
@@ -2479,6 +2444,55 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    let updates = gettext(locale, "Updates");
+    let update_checks = gettext(locale, "Automatic update checks");
+    let update_automatically_label = gettext(locale, "Update automatically");
+    let update_rows = [
+        RowText::new(
+            update_checks.clone(),
+            gettext(
+                locale,
+                "Checks GitHub once a day. No personal data is sent.",
+            ),
+        ),
+        RowText::new(
+            update_automatically_label.clone(),
+            gettext(
+                locale,
+                "Downloads new releases in the background and installs them the next time Spotifast starts.",
+            ),
+        ),
+    ];
+    if section_matches(&needle, &updates, &update_rows) {
+        any_visible = true;
+        section(ui, &palette, &updates, |ui| {
+            filtered_row(ui, &palette, &needle, &updates, &update_rows[0], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &update_checks,
+                    &mut app.settings.check_for_updates,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+            filtered_row(ui, &palette, &needle, &updates, &update_rows[1], |ui| {
+                if widgets::switch(
+                    ui,
+                    &palette,
+                    &update_automatically_label,
+                    &mut app.settings.update_automatically,
+                )
+                .changed()
+                {
+                    changed = true;
+                }
+            });
+        });
+    }
+
     let about = gettext(locale, "About");
     let built_with = gettext(
         locale,
@@ -2740,7 +2754,7 @@ fn pair_picker(app: &mut App, ui: &mut egui::Ui, base: fastframe_theme::Base, na
             }
         });
     response.response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), name);
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name);
         info.current_text_value = Some(selected.to_string());
         info
     });
@@ -2778,7 +2792,7 @@ fn language_picker(app: &mut App, ui: &mut egui::Ui) {
     let name = gettext(locale, "Language");
     response.response.widget_info(|| {
         let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), name.as_ref());
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name.as_ref());
         info.current_text_value = Some(selected.to_string());
         info
     });

@@ -361,7 +361,7 @@ pub fn resolve_receivers(receivers: Vec<Receiver>) -> Result<Vec<Receiver>> {
     // Cast devices answer no HTTP probe: asking one about itself means
     // launching Spotify on it, which waits until the user picks it.
     let (cast, receivers): (Vec<_>, Vec<_>) = receivers.into_iter().partition(|r| r.cast);
-    let http = reqwest::blocking::Client::builder().no_proxy().build()?;
+    let http = crate::http::plain_blocking_builder().no_proxy().build()?;
     let pending = std::sync::Mutex::new(receivers.into_iter());
     let found = std::sync::Mutex::new(HashMap::new());
     let deadline = std::time::Instant::now() + Duration::from_secs(6);

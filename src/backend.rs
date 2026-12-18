@@ -23,7 +23,7 @@ use crate::credentials::{
     Store as CredentialStore,
 };
 use crate::http::Http;
-use crate::images::{ArtLoader, art_palette};
+use crate::images::ArtLoader;
 use crate::model::{PlaylistCache, TopPeriod};
 use crate::paths::AppDirs;
 use crate::player::{
@@ -62,6 +62,21 @@ const HOME_EPISODES_PER_SHOW: u32 = 5;
 pub const PLAYLIST_PAGE_SIZE: u32 = 50;
 const RECONNECT_WINDOW: Duration = Duration::from_secs(600);
 const RECONNECT_LIMIT: usize = 6;
+/// Stalled playback reconnects its session at most this often in
+/// `RECONNECT_WINDOW` (#999), counting only reconnects after which the song
+/// did not play again. After that the player is left to give up on the
+/// song as librespot does, rather than reconnecting for a network that is
+/// only slow.
+const STALL_RECOVERY_LIMIT: usize = 3;
+/// However many of them worked, stalled playback reconnects at most this
+/// often in `STALL_TOTAL_WINDOW`: a route that lets the session back but
+/// never the audio would otherwise reconnect forever.
+const STALL_TOTAL_LIMIT: usize = 6;
+const STALL_TOTAL_WINDOW: Duration = Duration::from_secs(30 * 60);
+/// How long a session ended for stalled playback has to notice it ended. A
+/// session stuck on a request through the dead connection may not notice
+/// at all; then the engine is replaced outright.
+const STALLED_SESSION_GRACE: Duration = Duration::from_secs(5);
 /// Each followed artist's newest albums and singles the New releases
 /// fallback asks for.
 const NEW_RELEASES_PER_ARTIST: u32 = 10;
@@ -83,6 +98,24 @@ async fn connect_engine_with_deadline<F: std::future::Future>(
 fn session_drops_exhausted(reconnects: &mut Vec<Instant>, now: Instant) -> bool {
     reconnects.retain(|attempt| now.duration_since(*attempt) < RECONNECT_WINDOW);
     reconnects.len() >= RECONNECT_LIMIT
+}
+
+/// Whether stalled playback may reconnect its session now, counting it
+/// when it may: in `failed`, from which a recovery that worked is taken
+/// back, and in `total`, from which nothing is.
+fn stall_recovery_allowed(
+    failed: &mut Vec<Instant>,
+    total: &mut Vec<Instant>,
+    now: Instant,
+) -> bool {
+    failed.retain(|at| now.duration_since(*at) < RECONNECT_WINDOW);
+    total.retain(|at| now.duration_since(*at) < STALL_TOTAL_WINDOW);
+    if failed.len() >= STALL_RECOVERY_LIMIT || total.len() >= STALL_TOTAL_LIMIT {
+        return false;
+    }
+    failed.push(now);
+    total.push(now);
+    true
 }
 
 /// Record a replacement requested while a connection attempt is still in
@@ -304,6 +337,14 @@ pub enum ApiRequest {
     },
     SearchPlaylists {
         query: String,
+        serial: u64,
+    },
+    /// The next page of one kind of result (`kind` as the search request's
+    /// `type` names it), for a search page filtered to that kind.
+    SearchMore {
+        query: String,
+        kind: String,
+        offset: u32,
         serial: u64,
     },
     /// Search for one kind of thing and report the best match, to play it:
@@ -568,6 +609,13 @@ pub enum ApiResponse {
         serial: u64,
         result: ApiResult<Page<Playlist>>,
     },
+    SearchMore {
+        query: String,
+        kind: String,
+        offset: u32,
+        serial: u64,
+        result: ApiResult<SearchResults>,
+    },
     /// The URI of the best match for a [`ApiRequest::PlaySearch`], or `None`
     /// when nothing matched.
     PlaySearch {
@@ -706,6 +754,7 @@ pub enum Command {
     Soloist {
         enabled: bool,
         key: Option<String>,
+        prefs: crate::soloist::quality::Prefs,
     },
     SoloistDevice(Option<crate::api::models::Device>),
     SoloistUpdate {
@@ -831,6 +880,13 @@ pub enum Command {
     NetworkStatus(bool),
     /// Internal: librespot's session ended on its own.
     Reconnect,
+    /// Internal: the local player went quiet while it played or loaded.
+    PlaybackStalled,
+    /// Internal: the session ended for stalled playback has had time to
+    /// notice; replace engine `attempt` if it is still here.
+    StalledSessionCheck {
+        attempt: u64,
+    },
     /// Internal: the backoff after a failed engine connection has passed.
     RetryEngine {
         generation: u64,
@@ -845,7 +901,6 @@ pub enum Command {
         manual: bool,
         source: crate::updates::Source,
     },
-    InspectUpdate,
     DownloadUpdate {
         release: crate::updates::Release,
         source: crate::updates::Source,
@@ -1003,7 +1058,9 @@ pub enum Event {
         config: ProxyConfig,
         result: Result<bool, String>,
     },
-    UpdateSupport(Result<crate::updates::Installation, String>),
+    /// Whether this copy can install the release just checked, or what the
+    /// update window says instead.
+    UpdateSupport(crate::updates::Support),
     UpdateProgress {
         received: u64,
         total: u64,
@@ -1055,11 +1112,12 @@ pub enum Event {
         volume: u16,
     },
     Api(Box<ApiResponse>),
+    /// The colours drawn from a cover, the accent first, for the
+    /// visualizer: none when it has none to give, so nothing asks again, or
+    /// why it could not be read for now.
     Accent {
         url: String,
-        color: [u8; 3],
-        /// The cover's colours, the accent first, for the visualizer.
-        palette: Vec<[u8; 3]>,
+        palette: Result<Vec<[u8; 3]>, String>,
     },
     Error(String),
     /// GitHub answered an update check, or the request failed.
@@ -1103,6 +1161,11 @@ pub enum Event {
         id: String,
         name: Option<String>,
         image: Option<String>,
+    },
+    /// The lookup of a user id got no answer, as when Spotify rate limits
+    /// it. Unlike a profile without a name, it is worth asking again.
+    UserNameFailed {
+        id: String,
     },
     /// Play counts by track URI for the album or artist `uri`, or why they
     /// could not be read.
@@ -1222,6 +1285,8 @@ pub struct Backend {
     #[cfg(test)]
     playlist_row_removals: std::sync::Mutex<Vec<(String, Vec<session_reads::RemovedRow>)>>,
     #[cfg(test)]
+    playlist_cache_loads: std::sync::Mutex<Vec<(String, u64)>>,
+    #[cfg(test)]
     home_cache_stores:
         std::sync::Mutex<Vec<crate::account_cache::Cache<crate::model::HomeSnapshot>>>,
     #[cfg(test)]
@@ -1325,6 +1390,8 @@ impl Backend {
             #[cfg(test)]
             playlist_row_removals: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
+            playlist_cache_loads: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
             home_cache_stores: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             top_tracks_requests: std::sync::Mutex::new(Vec::new()),
@@ -1359,6 +1426,13 @@ impl Backend {
                 .push((playlist_id.clone(), rows.clone()));
         }
         #[cfg(test)]
+        if let Command::LoadPlaylistCache { id, generation } = &command {
+            self.playlist_cache_loads
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((id.clone(), *generation));
+        }
+        #[cfg(test)]
         if let Command::StoreHomeCache(cache) = &command {
             self.home_cache_stores
                 .lock()
@@ -1372,7 +1446,6 @@ impl Backend {
                     | Command::ClearAudioCache
                     | Command::Shutdown
                     | Command::CheckForUpdates { .. }
-                    | Command::InspectUpdate
                     | Command::DownloadUpdate { .. }
                     | Command::InstallUpdate { .. }
             )
@@ -1521,6 +1594,16 @@ impl Backend {
         std::mem::take(
             &mut *self
                 .playlist_row_removals
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_playlist_cache_loads(&self) -> Vec<(String, u64)> {
+        std::mem::take(
+            &mut *self
+                .playlist_cache_loads
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
@@ -1850,6 +1933,9 @@ struct Worker {
     soloist_output_volume: crate::soloist::OutputVolume,
     soloist: Option<crate::soloist::Handle>,
     soloist_generation: u64,
+    /// The Soloist key entered this session, kept for later starts in case
+    /// the credential store could not save it (#1473). Signing out drops it.
+    soloist_session_key: Option<String>,
     dirs: AppDirs,
     credentials: CredentialStore,
     web_tokens: [Option<Arc<WebTokens>>; 2],
@@ -1926,6 +2012,14 @@ struct Worker {
     /// The player of an engine whose session dropped, still playing what it
     /// had fetched, for the next engine to carry on with (#268).
     kept_player: Option<KeptPlayer>,
+    /// When stalled playback last reconnected its session without the
+    /// song playing again afterwards (#999).
+    stall_recoveries: Vec<Instant>,
+    /// Every stall reconnect, worked or not, for the hard cap.
+    stall_total: Vec<Instant>,
+    /// The reconnect under way is a stall recovery, whose pickup decides
+    /// whether it counts.
+    stall_pickup: bool,
     network_reachable: bool,
     waiting_for_network: bool,
     engine_attempt: u64,
@@ -1980,6 +2074,7 @@ impl Worker {
             soloist_output_volume: crate::soloist::OutputVolume::default(),
             soloist: None,
             soloist_generation: 0,
+            soloist_session_key: None,
             #[cfg(not(test))]
             credentials: CredentialStore::new(dirs.clone()),
             #[cfg(test)]
@@ -2031,6 +2126,9 @@ impl Worker {
             resume: None,
             resume_verify: None,
             kept_player: None,
+            stall_recoveries: Vec::new(),
+            stall_total: Vec::new(),
+            stall_pickup: false,
             network_reachable: true,
             waiting_for_network: false,
             engine_attempt: 0,
@@ -2204,7 +2302,11 @@ impl Worker {
                 continue;
             }
             match command {
-                Command::Soloist { enabled, key } => {
+                Command::Soloist {
+                    enabled,
+                    key,
+                    prefs,
+                } => {
                     if enabled
                         && key.is_none()
                         && self.soloist.as_ref().is_some_and(|soloist| {
@@ -2231,6 +2333,9 @@ impl Worker {
                             crate::soloist::Status::Failed(crate::soloist::Failure::NotSignedIn),
                         )));
                     }
+                    if let Some(value) = &key {
+                        self.soloist_session_key = Some(value.trim().to_owned());
+                    }
                     if enabled && let Some(account) = self.api.account() {
                         let commands = self.commands.clone();
                         let generation = self.soloist_generation;
@@ -2242,11 +2347,13 @@ impl Worker {
                                 dirs: self.dirs.clone(),
                                 account: account.as_str().to_owned(),
                                 key,
+                                session_key: self.soloist_session_key.clone(),
                                 lease: self.credentials.lease(CredentialSlot::Soloist),
                                 http: self.http.clone(),
                                 notify,
                                 audio_config: self.engine_config.clone(),
                                 output_volume: self.soloist_output_volume.clone(),
+                                prefs,
                             }));
                     }
                 }
@@ -2480,7 +2587,15 @@ impl Worker {
                     }
                 }
                 Command::Api(ApiRequest::Search { query, serial }) => self.search(query, serial),
+                // A newer search cancels a page still loading for the old one.
+                Command::Api(request @ ApiRequest::SearchMore { .. }) => {
+                    let task = self.dispatch(request);
+                    self.search_tasks.push(task);
+                }
                 Command::Api(request) => {
+                    if let ApiRequest::PlaybackState { seq } = &request {
+                        self.connect.poll_sent(*seq, self.cluster_playing());
+                    }
                     self.dispatch(request);
                 }
                 Command::ApiFinished {
@@ -2561,8 +2676,13 @@ impl Worker {
                             self.connect.observe_playing(
                                 *seq,
                                 state.as_ref().and_then(|state| state.device.as_ref()),
+                                self.cluster_playing(),
                             );
                         }
+                        ApiResponse::PlaybackState {
+                            seq,
+                            result: Err(_),
+                        } => self.connect.poll_failed(*seq),
                         _ => {}
                     }
                     if let ApiResponse::MadeForYou {
@@ -2680,43 +2800,38 @@ impl Worker {
                     self.finish_playback_authorization(attempt)
                 }
                 Command::Reconnect => self.reconnect_engine(),
+                Command::PlaybackStalled => self.on_playback_stalled(),
+                Command::StalledSessionCheck { attempt } => self.check_stalled_session(attempt),
                 Command::RetryEngine { generation } => self.retry_engine(generation),
                 Command::DiscoverReceivers => self.discover_receivers(),
                 Command::ActivateReceiver(receiver) => self.activate_receiver(*receiver),
                 Command::CheckForUpdates { manual, source } => {
                     self.check_for_updates(manual, source)
                 }
-                Command::InspectUpdate => {
-                    let proxy = self.engine_config.proxy.clone();
-                    let events = self.events.clone();
-                    let waker = self.waker.clone();
-                    tokio::task::spawn_blocking(move || {
-                        let result = crate::updates::updater(&proxy)
-                            .map_err(|error| format!("{error:#}"))
-                            .and_then(|updater| {
-                                updater.installation().map_err(|error| error.to_string())
-                            });
-                        let _ = events.send(Event::UpdateSupport(result));
-                        waker.wake();
-                    });
-                }
                 Command::DownloadUpdate { release, source } => {
                     let proxy = self.engine_config.proxy.clone();
                     let events = self.events.clone();
                     let waker = self.waker.clone();
                     tokio::task::spawn_blocking(move || {
-                        let result = crate::updates::updater(&proxy)
-                            .and_then(|updater| {
-                                updater
-                                    .with_source(source)
-                                    .download(&release, |received, total| {
-                                        let _ =
-                                            events.send(Event::UpdateProgress { received, total });
-                                        waker.wake();
-                                    })
-                            })
-                            .map(Box::new)
-                            .map_err(|error| format!("{error:#}"));
+                        let result = crate::updates::updater(&proxy).and_then(|updater| {
+                            let updater = updater.with_source(source);
+                            let result = updater.download(&release, |received, total| {
+                                let _ = events.send(Event::UpdateProgress { received, total });
+                                waker.wake();
+                            });
+                            // A release that doesn't sign this copy's download
+                            // is out all the same: say how to get it instead.
+                            if let Err(error) = &result
+                                && let Some(reason) =
+                                    error.downcast_ref::<crate::updates::Unsupported>()
+                            {
+                                let notice =
+                                    crate::updates::notice(&updater, reason, &release.version);
+                                let _ = events.send(Event::UpdateSupport(Err(notice)));
+                            }
+                            result
+                        });
+                        let result = result.map(Box::new).map_err(|error| format!("{error:#}"));
                         let _ = events.send(Event::UpdateDownloaded(result));
                         waker.wake();
                     });
@@ -2755,10 +2870,7 @@ impl Worker {
                 } => {
                     if let Some(account) = self.api.account() {
                         let account_id = account.as_str().to_string();
-                        let path = self
-                            .dirs
-                            .account_playlist_cache_dir(&account_id)
-                            .join(format!("{id}.json"));
+                        let path = self.dirs.playlist_cache_file(&account_id, &id);
                         if let Err(error) =
                             cache_writes.try_send(PlaylistCacheJob::Write(PlaylistCacheWrite {
                                 path,
@@ -3542,6 +3654,7 @@ impl Worker {
         self.authorizing_source = None;
         self.pending_authorization = None;
         self.api.clear_all();
+        self.soloist_session_key = None;
         for slot in CredentialSlot::SPOTIFY
             .into_iter()
             .chain([CredentialSlot::Soloist])
@@ -3581,6 +3694,9 @@ impl Worker {
                 }
                 EngineEvent::SessionEnded => {
                     let _ = commands.send(Command::Reconnect);
+                }
+                EngineEvent::Stalled => {
+                    let _ = commands.send(Command::PlaybackStalled);
                 }
                 EngineEvent::AudioDevice { name, id } => {
                     let _ = events.send(Event::AudioDeviceFound { name, id });
@@ -3726,6 +3842,68 @@ impl Worker {
             "local playback session ended; reconnecting ({} of {RECONNECT_LIMIT} in ten minutes)",
             self.reconnects.len()
         );
+        self.take_engine_keeping_player();
+        self.resume_engine();
+    }
+
+    /// The player went quiet while it played or loaded: its audio stopped
+    /// arriving, typically through a connection the network change, sleep
+    /// or VPN left dead while the session still looks alive (#999). The
+    /// session is ended as if it had dropped, so the usual reconnect keeps
+    /// the queue and the player, and the pickup loads the song again where
+    /// it got to. A stall during a reconnect needs nothing here: that
+    /// reconnect's pickup loads it again.
+    fn on_playback_stalled(&mut self) {
+        if !self.signed_in || self.engine_busy {
+            return;
+        }
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        if !engine.stalled() {
+            return;
+        }
+        if std::mem::take(&mut self.stall_pickup) && engine.take_recovered() {
+            // Sound played after the last recovery: it worked, and does not
+            // count against this one.
+            self.stall_recoveries.pop();
+        }
+        if !stall_recovery_allowed(
+            &mut self.stall_recoveries,
+            &mut self.stall_total,
+            Instant::now(),
+        ) {
+            log::warn!("local playback stalled again; leaving the song to the player");
+            return;
+        }
+        log::info!(
+            "local playback stalled; reconnecting the session ({} of {STALL_RECOVERY_LIMIT} in ten minutes)",
+            self.stall_recoveries.len()
+        );
+        engine.end_stalled_session();
+        self.stall_pickup = true;
+        let attempt = self.engine_attempt;
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(STALLED_SESSION_GRACE).await;
+            let _ = commands.send(Command::StalledSessionCheck { attempt });
+        });
+    }
+
+    /// The session ended for stalled playback is still the engine's: its
+    /// Spirc is stuck on a request through the dead connection and never
+    /// noticed. The engine is replaced the way a dropped one is, keeping
+    /// its player, so the stalled song is still picked up.
+    fn check_stalled_session(&mut self, attempt: u64) {
+        if attempt != self.engine_attempt || !self.signed_in || self.engine_busy {
+            return;
+        }
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        log::warn!("the stalled session did not end; replacing it");
+        engine.close_session();
+        self.reconnects.push(Instant::now());
         self.take_engine_keeping_player();
         self.resume_engine();
     }
@@ -4266,7 +4444,7 @@ impl Worker {
                     return Err("Sign-in changed before receiver activation.".into());
                 }
                 let credentials = credentials.ok_or_else(|| "Enable playback on this computer first, so there is an account to hand over".to_string())?;
-                let http = reqwest::blocking::Client::builder()
+                let http = crate::http::plain_blocking_builder()
                     // Receiver endpoints are private LAN addresses. Keep
                     // them off environment and OS proxies even when System
                     // mode is active.
@@ -4285,6 +4463,16 @@ impl Worker {
             let _ = events.send(Event::ReceiverActivated { name, result });
             waker.wake();
         });
+    }
+
+    /// The device the playback session's Connect cluster names as playing,
+    /// if the session is this account's.
+    fn cluster_playing(&self) -> Option<String> {
+        let account = self.api.account();
+        self.engine
+            .as_deref()
+            .filter(|engine| same_account(&engine.session().username(), account.as_ref()))
+            .and_then(Engine::active_device)
     }
 
     /// Starts Spotify on a Google Cast device and signs it in with a token
@@ -4327,11 +4515,30 @@ impl Worker {
         let waker = self.waker.clone();
         tokio::task::spawn_blocking(move || {
             let result = usable.and_then(|()| {
-                crate::updates::updater(&proxy)
-                    .and_then(|updater| updater.with_source(source).check())
-                    .map_err(|error| format!("{error:#}"))
+                (|| {
+                    let updater = crate::updates::updater(&proxy)?.with_source(source);
+                    // Only a release whose signed checksums verify is
+                    // announced, whether or not this copy can install it.
+                    let Some(release) = updater.check()? else {
+                        return Ok(None);
+                    };
+                    let support = crate::updates::support(&updater, &release).map_err(|error| {
+                        anyhow::anyhow!("Couldn't verify version {}: {error:#}", release.version)
+                    })?;
+                    Ok(Some((release, support)))
+                })()
+                .map_err(|error: anyhow::Error| format!("{error:#}"))
             });
+            let (result, support) = match result {
+                Ok(Some((release, support))) => (Ok(Some(release)), Some(support)),
+                Ok(None) => (Ok(None), None),
+                Err(error) => (Err(error), None),
+            };
             let _ = events.send(Event::UpdateChecked { manual, result });
+            // After the release, so the window that opens on it knows.
+            if let Some(support) = support {
+                let _ = events.send(Event::UpdateSupport(support));
+            }
             waker.wake();
         });
     }
@@ -4345,13 +4552,16 @@ impl Worker {
         let Some(engine) = &self.engine else {
             return;
         };
-        if engine.interrupted().is_some() && !engine.carrying() {
+        if engine.interrupted().is_some() && !engine.carrying() && !engine.reloading() {
             // Playback resumed or another track started. A song the player
-            // carried through the reconnect still needs picking up.
+            // carried through the reconnect still needs picking up, and a
+            // stalled one loading again still needs to start.
             return;
         }
         if attempts >= 3 {
             log::warn!("gave up picking playback up again after {attempts} tries");
+            self.stall_pickup = false;
+            engine.abandon_reload();
             return;
         }
         log::info!(
@@ -4790,10 +5000,7 @@ impl Worker {
         };
         let events = self.events.clone();
         let waker = self.waker.clone();
-        let path = self
-            .dirs
-            .account_playlist_cache_dir(account.as_str())
-            .join(format!("{id}.json"));
+        let path = self.dirs.playlist_cache_file(account.as_str(), &id);
         let account_id = account.as_str().to_string();
         tokio::spawn(async move {
             let cache = read_playlist_cache(path)
@@ -4836,12 +5043,15 @@ impl Worker {
         let waker = self.waker.clone();
         tokio::spawn(async move {
             for id in ids {
-                let profile = session_reads::user_profile(engine.session(), &id).await;
-                let (name, image) = match profile {
-                    Some(profile) => (profile.name, profile.image_url),
-                    None => (None, None),
+                let event = match session_reads::user_profile(engine.session(), &id).await {
+                    Some(profile) => Event::UserName {
+                        id,
+                        name: profile.name,
+                        image: profile.image_url,
+                    },
+                    None => Event::UserNameFailed { id },
                 };
-                let _ = events.send(Event::UserName { id, name, image });
+                let _ = events.send(event);
                 waker.wake();
             }
         });
@@ -4969,7 +5179,11 @@ impl Worker {
                     .as_ref()
                     .is_some_and(|account| account.as_str() == handle.account)
             })
-            .map(|handle| handle.client.clone());
+            .map(|handle| {
+                // A lone song goes to Soloist natively only with Autoplay on.
+                handle.client.set_autoplay(self.engine_config.autoplay);
+                handle.client.clone()
+            });
         let api = Arc::clone(&self.api);
         let made_for_you = Arc::clone(&self.made_for_you);
         let new_releases = Arc::clone(&self.new_releases);
@@ -4991,6 +5205,22 @@ impl Worker {
                 _ = session.changed() => return,
                 result = async {
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
+                        // Soloist describes only the first songs of its
+                        // queue; the session looks up the rest, if it is
+                        // signed in to the same account.
+                        let session = engine.as_deref().filter(|engine| {
+                            same_account(&engine.session().username(), api.account().as_ref())
+                        });
+                        let response = match (response, session) {
+                            (ApiResponse::Queue { seq, result: Ok(mut queue) }, Some(engine)) => {
+                                let fill = session_reads::fill_details(engine.session(), &mut queue);
+                                if tokio::time::timeout(SESSION_READ_TIMEOUT, fill).await.is_err() {
+                                    log::debug!("queue details timed out");
+                                }
+                                ApiResponse::Queue { seq, result: Ok(queue) }
+                            }
+                            (response, _) => response,
+                        };
                         return (response, Vec::new());
                     }
                     handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await
@@ -5015,19 +5245,12 @@ impl Worker {
         let events = self.events.clone();
         let waker = self.waker.clone();
         tokio::spawn(async move {
-            if let Ok(bytes) = art.fetch(&url).await {
-                let palette = tokio::task::spawn_blocking(move || art_palette(&bytes))
-                    .await
-                    .unwrap_or_default();
-                if let Some(&color) = palette.first() {
-                    let _ = events.send(Event::Accent {
-                        url,
-                        color,
-                        palette,
-                    });
-                    waker.wake();
-                }
-            }
+            // A read that could not finish is a failure to retry, not a
+            // cover without a colour; bytes that do not decode are dropped
+            // first, so the retry downloads the cover again.
+            let palette = art.palette(&url).await;
+            let _ = events.send(Event::Accent { url, palette });
+            waker.wake();
         });
     }
 }
@@ -5108,8 +5331,12 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         }
         ApiRequest::SearchCatalogue { .. } => Operation::CatalogSearch,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
-        ApiRequest::PlaySearch { kind, .. } if kind == "playlist" => Operation::PlaylistSearch,
-        ApiRequest::PlaySearch { .. } => Operation::CatalogSearch,
+        ApiRequest::PlaySearch { kind, .. } | ApiRequest::SearchMore { kind, .. }
+            if kind == "playlist" =>
+        {
+            Operation::PlaylistSearch
+        }
+        ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
         ApiRequest::Playlist { id, .. } => Operation::PlaylistMetadata(api.playlist_access(id)),
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
@@ -5161,6 +5388,10 @@ fn observe_playlists(api: &ApiGateway, response: &ApiResponse) {
         }
         | ApiResponse::PlaylistCreated(Ok(playlist)) => api.observe_playlist(playlist),
         ApiResponse::Search {
+            result: Ok(results),
+            ..
+        }
+        | ApiResponse::SearchMore {
             result: Ok(results),
             ..
         } => {
@@ -5613,7 +5844,7 @@ async fn handle(
 
     // Spotify does not always flag a restricted device beforehand (a Sonos
     // another app is steering, say), and then refuses its player commands.
-    let retry = command_device(&request).map(|device| (device.to_string(), request.clone()));
+    let retry = command_device(&request).map(|_| request.clone());
     let response = match request {
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
@@ -5871,6 +6102,18 @@ async fn handle(
             query,
             serial,
         },
+        ApiRequest::SearchMore {
+            query,
+            kind,
+            offset,
+            serial,
+        } => ApiResponse::SearchMore {
+            result: routed!(search_page(&query, &[kind.as_str()], offset)),
+            query,
+            kind,
+            offset,
+            serial,
+        },
         ApiRequest::SearchPlaylists { query, serial } => ApiResponse::SearchPlaylists {
             result: routed!(search(&query, &["playlist"]))
                 .map(|results| results.playlists.unwrap_or_default()),
@@ -6013,17 +6256,10 @@ async fn handle(
             };
             ApiResponse::Remote { action, result }
         }
-        ApiRequest::ShufflePlay { device_id, play } => {
-            let device = device_id.as_deref();
-            let result = match routed!(set_shuffle(true, device)) {
-                Ok(()) => routed!(play(device, Some(&play))),
-                Err(error) => Err(error),
-            };
-            ApiResponse::Remote {
-                action: RemoteAction::Play,
-                result,
-            }
-        }
+        ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: routed!(shuffle_play(device_id.as_deref(), &play)),
+        },
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
             result: routed!(transfer(&device_id, play)),
             device_id,
@@ -6055,12 +6291,20 @@ async fn handle(
             }
         }
     };
-    if let Some((device, request)) = retry
+    if let Some(request) = retry
         && refused_as_restricted(&response)
         && let Some(engine) = engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
     {
-        connect.mark_restricted(&device);
+        // A command naming no device went to the one playing, which the Web
+        // API reports without an id when it is a Sonos.
+        let device = command_device(&request)
+            .flatten()
+            .map(str::to_owned)
+            .or_else(|| engine.active_device());
+        if let Some(device) = &device {
+            connect.mark_restricted(device);
+        }
         if let Some(response) = over_connect(engine, connect, &request).await {
             log::debug!("Spotify route operation={operation:?} source=connect after refusal");
             return (response, Vec::new());
@@ -6070,14 +6314,15 @@ async fn handle(
     (response, expired.get().into_iter().collect())
 }
 
-/// The device a player command names, for those [`over_connect`] can send.
-fn command_device(request: &ApiRequest) -> Option<&str> {
+/// The device a player command names, for those [`over_connect`] can send:
+/// `Some(None)` for one meant for whichever device plays.
+fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
     match request {
         ApiRequest::Remote { device_id, .. }
         | ApiRequest::ShufflePlay { device_id, .. }
         | ApiRequest::AddToQueue { device_id, .. }
-        | ApiRequest::AddManyToQueue { device_id, .. } => device_id.as_deref(),
-        ApiRequest::Transfer { device_id, .. } => Some(device_id),
+        | ApiRequest::AddManyToQueue { device_id, .. } => Some(device_id.as_deref()),
+        ApiRequest::Transfer { device_id, .. } => Some(Some(device_id)),
         _ => None,
     }
 }
@@ -6113,6 +6358,7 @@ async fn over_connect(
     request: &ApiRequest,
 ) -> Option<ApiResponse> {
     let session = engine.session();
+    let playing = engine.active_device();
     Some(match request {
         ApiRequest::Remote {
             action,
@@ -6123,7 +6369,7 @@ async fn over_connect(
             flag,
             repeat,
         } => {
-            let to = connect.restricted_target(device_id.as_deref())?;
+            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let result = match crate::sonos::command_body(
                 *action,
                 play.as_ref(),
@@ -6140,7 +6386,7 @@ async fn over_connect(
             }
         }
         ApiRequest::ShufflePlay { device_id, play } => {
-            let to = connect.restricted_target(device_id.as_deref())?;
+            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
             let result = shuffle_then_play(shuffle, start, |body| {
@@ -6165,7 +6411,7 @@ async fn over_connect(
             device_id,
             label,
         } => {
-            let to = connect.restricted_target(device_id.as_deref())?;
+            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let (_, result) = connect
                 .add_to_queue(session, &to, std::slice::from_ref(uri))
                 .await;
@@ -6179,7 +6425,7 @@ async fn over_connect(
             uris,
             device_id,
         } => {
-            let to = connect.restricted_target(device_id.as_deref())?;
+            let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let (added, result) = connect.add_to_queue(session, &to, uris).await;
             ApiResponse::QueueBatchAdded {
                 request: *request,
@@ -8029,8 +8275,8 @@ mod authorization_tests {
             flag: false,
             repeat: String::new(),
         };
-        assert_eq!(command_device(&pause(Some("move"))), Some("move"));
-        assert_eq!(command_device(&pause(None)), None);
+        assert_eq!(command_device(&pause(Some("move"))), Some(Some("move")));
+        assert_eq!(command_device(&pause(None)), Some(None));
         assert_eq!(command_device(&ApiRequest::Devices), None);
     }
 
@@ -8090,7 +8336,7 @@ mod authorization_tests {
             is_restricted: true,
             ..Default::default()
         };
-        previous.observe_playing(1, Some(&device));
+        previous.observe_playing(1, Some(&device), None);
         assert_eq!(
             worker.connect.restricted_target(None).as_deref(),
             Some("sonos")
@@ -8773,7 +9019,7 @@ mod authorization_tests {
             crate::vis::AudioTap::new(),
             crate::eq::shared(),
         );
-        let http = Http::new(reqwest::Client::new());
+        let http = Http::new(crate::http::plain_client());
         let art = ArtLoader::new(http.clone(), runtime.handle().clone(), dirs.art_cache_dir());
         let (sender, events) = std::sync::mpsc::channel();
         let (commands, _) = mpsc::unbounded_channel();
@@ -9622,7 +9868,10 @@ mod session_tests {
     /// Queued Shared and session work must not delay a Personal background read.
     #[tokio::test]
     async fn shared_and_session_saturation_do_not_block_personal_background_reads() {
-        let api = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
+        let api = ApiGateway::new(
+            crate::http::plain_client(),
+            Arc::new(NetActivity::default()),
+        );
         for source in [ApiSource::Shared, ApiSource::Personal] {
             api.set_state(
                 source,
@@ -9666,7 +9915,10 @@ mod session_tests {
     /// keeps the Web API fallback.
     #[test]
     fn related_artists_can_bypass_the_shared_web_api() {
-        let api = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
+        let api = ApiGateway::new(
+            crate::http::plain_client(),
+            Arc::new(NetActivity::default()),
+        );
         let request = ApiRequest::RelatedArtists {
             id: "artist1".into(),
         };
@@ -9700,7 +9952,10 @@ mod session_tests {
     /// Popular-track responses retain artist identity and the existing fallback/error policy.
     #[test]
     fn popular_tracks_keep_the_requested_artist_and_existing_failure_policy() {
-        let api = ApiGateway::new(reqwest::Client::new(), Arc::new(NetActivity::default()));
+        let api = ApiGateway::new(
+            crate::http::plain_client(),
+            Arc::new(NetActivity::default()),
+        );
         let request = ApiRequest::ArtistTopTracks {
             id: "artist1".into(),
             generation: 42,
@@ -9890,7 +10145,7 @@ mod cover_routing_tests {
     #[test]
     fn cover_upload_uses_the_existing_playlist_mutation_route() {
         let api = ApiGateway::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             std::sync::Arc::new(NetActivity::default()),
         );
         api.install(ApiSource::Shared, AccountId::new("me"))
@@ -10188,6 +10443,79 @@ mod tests {
         assert!(pending);
         assert!(!defer_engine_replace(false, &mut pending));
         assert!(pending, "finishing the attempt owns clearing the request");
+    }
+
+    /// #999: stalled playback reconnects its session three times in ten
+    /// minutes at most, so a network that is only slow is not reconnected
+    /// over and over; the window lets it try again later.
+    #[test]
+    fn stalled_playback_reconnects_three_times_in_ten_minutes() {
+        let start = Instant::now();
+        let (mut recoveries, mut total) = (Vec::new(), Vec::new());
+        for _ in 0..STALL_RECOVERY_LIMIT {
+            assert!(stall_recovery_allowed(&mut recoveries, &mut total, start));
+        }
+        assert!(!stall_recovery_allowed(&mut recoveries, &mut total, start));
+        assert_eq!(
+            recoveries.len(),
+            STALL_RECOVERY_LIMIT,
+            "a refusal is not counted"
+        );
+        assert!(stall_recovery_allowed(
+            &mut recoveries,
+            &mut total,
+            start + RECONNECT_WINDOW
+        ));
+    }
+
+    /// Recoveries that worked are taken back, but a route where each one
+    /// only seems to (the session comes back, the audio never does) still
+    /// stops after six in half an hour.
+    #[test]
+    fn stall_recoveries_that_worked_still_stop_at_six_in_half_an_hour() {
+        let start = Instant::now();
+        let (mut recoveries, mut total) = (Vec::new(), Vec::new());
+        let mut allowed = 0;
+        for stall in 0..20u64 {
+            let at = start + Duration::from_secs(12 * stall);
+            if stall_recovery_allowed(&mut recoveries, &mut total, at) {
+                allowed += 1;
+                recoveries.pop();
+            }
+        }
+        assert_eq!(allowed, STALL_TOTAL_LIMIT);
+        assert!(stall_recovery_allowed(
+            &mut recoveries,
+            &mut total,
+            start + STALL_TOTAL_WINDOW
+        ));
+    }
+
+    /// #999: a stall reported while the session is already reconnecting,
+    /// or with no engine, needs nothing: that reconnect's pickup loads the
+    /// song again. A late check for an engine already replaced does
+    /// nothing either.
+    #[test]
+    fn a_stall_during_a_reconnect_waits_for_its_pickup() {
+        let (runtime, mut worker, events) = super::authorization_tests::worker("stall-reconnect");
+        let _entered = runtime.enter();
+        super::authorization_tests::verify(&mut worker, ApiSource::Shared, "alice");
+        worker.resume = Some(PlaybackResume::Track(crate::player::LoadSpec::default()));
+
+        worker.on_playback_stalled();
+        worker.engine_busy = true;
+        worker.on_playback_stalled();
+        worker.engine_attempt = 3;
+        worker.check_stalled_session(2);
+
+        assert!(worker.stall_recoveries.is_empty());
+        assert!(worker.reconnects.is_empty());
+        assert!(worker.resume.is_some(), "the pickup still stands");
+        assert!(
+            events
+                .try_iter()
+                .all(|event| !matches!(event, Event::Playback(LocalPlayback::Failed(_))))
+        );
     }
 
     #[test]

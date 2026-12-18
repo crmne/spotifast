@@ -1,5 +1,5 @@
 # librespot-connect from crmne/librespot at
-# 3ba977f1f918582edce566cfc16617f8eccdfb1e, with one change in
+# 46053103d75932e3fa66250d794d4dd827e67c93, with one change in
 # src/spirc.rs (and a helper in src/state.rs): a Connect update naming
 # another device as active stops a local file here only when that device
 # plays. Spotify refuses the state of a device playing a local file, so the

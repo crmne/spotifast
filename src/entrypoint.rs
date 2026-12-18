@@ -299,7 +299,7 @@ fn write_reply(out: &mut impl std::io::Write, text: &str) -> i32 {
 /// sandbox's app id, which Flatpak always sets in `FLATPAK_ID`.
 #[cfg(target_os = "linux")]
 fn desktop_entry() -> String {
-    fastframe_now_playing::desktop_entry("spotifast")
+    fastframe_desktop::desktop_entry("spotifast")
 }
 
 /// The `nowplaying` snapshot as one human-readable line.
@@ -460,6 +460,11 @@ pub(crate) fn run() -> eframe::Result<()> {
     if let Err(error) = fastframe_log::Logging::new("spotifast", env!("CARGO_PKG_VERSION"))
         .filter(default_filter)
         .file(dirs.log_file())
+        // A repeated warning once grew the log to 155 GB (#1233). 10 MiB
+        // holds days of ordinary use and a verbose run's detail, and still
+        // attaches to a GitHub issue (25 MB per file). Past it the file
+        // becomes spotifast.1.log and a new one starts.
+        .max_file_size(10 * 1024 * 1024)
         .panic_log(dirs.panic_log())
         .panic_message(fastframe_log::PanicMessage::Redacted(
             fastframe_log::redact::links,
@@ -480,6 +485,26 @@ pub(crate) fn run() -> eframe::Result<()> {
         log::warn!("unable to set the Dock icon: {error}");
     }
     let mut settings = settings::Settings::load(&dirs.settings_file());
+    // An update an earlier run downloaded installs now, before anything
+    // opens, when it installs on its own. The helper relaunches the new
+    // version with this launch's link and options; it shows the window,
+    // as every restart after an update does, to confirm it started.
+    if guarded {
+        let newest_run = spotifast::updates::policy::newest_run(
+            spotifast::updates::VERSION,
+            settings.newest_run.as_deref(),
+        );
+        let relaunch =
+            relaunch_arguments(cli.link.as_deref(), cli.device_name.as_deref(), cli.verbose);
+        if spotifast::updates::install_kept(
+            settings.update_automatically,
+            Some(&newest_run),
+            relaunch,
+        ) {
+            drop(instance);
+            return Ok(());
+        }
+    }
     if let Some(name) = cli.device_name {
         settings.device_name = name;
     }
@@ -528,6 +553,7 @@ pub(crate) fn run() -> eframe::Result<()> {
     #[allow(unused_mut)]
     let mut app = app::App::new(&waker, dirs, settings, options);
     if guarded {
+        app.remember_newest_run();
         app.enable_desktop_themes();
     }
     #[cfg(feature = "demo")]
@@ -578,7 +604,7 @@ pub(crate) fn run() -> eframe::Result<()> {
     let shot = cli.demo_shot.clone().map(|path| Shot {
         path,
         due: std::time::Instant::now() + std::time::Duration::from_millis(cli.demo_shot_delay),
-        asked: false,
+        frame: None,
     });
     #[cfg(feature = "demo")]
     let demo_drag = cli
@@ -609,12 +635,13 @@ pub(crate) fn run() -> eframe::Result<()> {
     let start_hidden = start_hidden(cli.start_hidden, link_given, demo, receipt_shown);
     #[cfg(not(feature = "demo"))]
     let start_hidden = start_hidden(cli.start_hidden, link_given, false, receipt_shown);
+    // From here a polite SIGTERM quits like Quit, stopping Soloist and
+    // saving the state, rather than ending the process where it stands.
+    spotifast::terminate::listen(waker.clone());
+    // Between headless ticks the shell sleeps until the next pass the app
+    // asked for, a wake, or a menu item chosen; its sleep serves AppKit's
+    // loop on macOS, so the menu-bar item answers meanwhile.
     let shell = fastframe_shell::Shell::new(app, &waker).start_hidden(start_hidden);
-    // The menu-bar item answers only while AppKit's loop runs. Elsewhere
-    // nothing needs the main thread between headless ticks, so the shell
-    // sleeps until the waker wakes it.
-    #[cfg(target_os = "macos")]
-    let shell = shell.idle(fastframe_tray::idle);
     shell.run(|lease| {
         #[cfg(windows)]
         let creator_waker = waker.clone();
@@ -764,6 +791,25 @@ impl MiniWindow {
             storage_path: app.dirs.cache.join("winamp.ron"),
         })
     }
+}
+
+/// What the new version starts with after an update installed at start:
+/// the link this launch opens and the options that change the session.
+fn relaunch_arguments(link: Option<&str>, device_name: Option<&str>, verbose: bool) -> Vec<String> {
+    let mut arguments = Vec::new();
+    if let Some(name) = device_name {
+        arguments.extend(["--device-name".to_owned(), name.to_owned()]);
+    }
+    if verbose {
+        arguments.push("--verbose".to_owned());
+    }
+    // Never after `--`: the helper adds `--update-receipt` after these, and
+    // `fastframe_update::intercept` reads no flag past `--`. A link given
+    // here already parsed as a link, so it can't be taken for a flag.
+    if let Some(link) = link {
+        arguments.push(link.to_owned());
+    }
+    arguments
 }
 
 /// The main window's remembered geometry. A demo run opens at its default
@@ -1342,64 +1388,6 @@ impl Shell {
         }
         self.read_screen_hz(ctx, frame);
         let app = &mut *self.app;
-        #[cfg(target_os = "macos")]
-        for command in spotifast::mac_menu::drain_commands() {
-            use spotifast::mac_menu::MenuCommand;
-            use spotifast::model::{Action, Dialog, Page};
-            let action = match command {
-                MenuCommand::PlayPause => Action::TogglePlay,
-                MenuCommand::Next => Action::Next,
-                MenuCommand::Previous => Action::Previous,
-                MenuCommand::SeekForward => Action::SeekBy(10_000),
-                MenuCommand::SeekBackward => Action::SeekBy(-10_000),
-                MenuCommand::ToggleShuffle => Action::ToggleShuffle,
-                MenuCommand::CycleRepeat => Action::CycleRepeat,
-                MenuCommand::VolumeUp => Action::VolumeBy(5),
-                MenuCommand::VolumeDown => Action::VolumeBy(-5),
-                MenuCommand::ToggleMute => Action::ToggleMute,
-                MenuCommand::Home => Action::Open(Page::Home),
-                MenuCommand::Search => Action::FocusSearch,
-                MenuCommand::LikedSongs => Action::Open(Page::LikedSongs),
-                MenuCommand::Sidebar => Action::ToggleSidebar,
-                MenuCommand::Queue => Action::ToggleQueuePanel,
-                MenuCommand::Settings => Action::Open(Page::Settings),
-                MenuCommand::CheckForUpdates => Action::CheckForUpdates,
-                MenuCommand::Shortcuts => Action::ShowDialog(Dialog::Shortcuts),
-                MenuCommand::Back => Action::Back,
-                MenuCommand::Forward => Action::Forward,
-                MenuCommand::OpenRepo => {
-                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/crmne/spotifast"));
-                    continue;
-                }
-                // Editing goes through egui, which owns the text field
-                // and the clipboard.
-                MenuCommand::Cut => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestCut);
-                    continue;
-                }
-                MenuCommand::Copy => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestCopy);
-                    continue;
-                }
-                MenuCommand::Paste => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                    continue;
-                }
-                MenuCommand::SelectAll => {
-                    ctx.input_mut(|input| {
-                        input.events.push(egui::Event::Key {
-                            key: egui::Key::A,
-                            physical_key: None,
-                            pressed: true,
-                            repeat: false,
-                            modifiers: egui::Modifiers::COMMAND,
-                        });
-                    });
-                    continue;
-                }
-            };
-            app.actions.push(action);
-        }
         #[cfg(windows)]
         for command in self.thumbbar.drain_commands() {
             if let Some(action) = command.action(&app.thumb_state(false)) {
@@ -1489,7 +1477,8 @@ impl DemoDrag {
 struct Shot {
     path: std::path::PathBuf,
     due: std::time::Instant,
-    asked: bool,
+    /// Where egui hands over the frame once the shot has been asked for.
+    frame: Option<std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>>,
 }
 
 #[cfg(feature = "demo")]
@@ -1503,24 +1492,27 @@ impl Shell {
         // asked for: art still has to load and the request has to be issued.
         ctx.request_repaint();
 
-        if !shot.asked && std::time::Instant::now() >= shot.due {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-            shot.asked = true;
+        if shot.frame.is_none() && std::time::Instant::now() >= shot.due {
+            let frame: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>> =
+                std::sync::Arc::default();
+            let delivered = std::sync::Arc::clone(&frame);
+            ctx.request_screenshot(move |image| {
+                *delivered.lock().unwrap_or_else(|lock| lock.into_inner()) = Some(image);
+            });
+            shot.frame = Some(frame);
         }
 
-        let image = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        let Some(image) = image else {
+        let Some(image) = shot
+            .frame
+            .as_ref()
+            .and_then(|frame| frame.lock().unwrap_or_else(|lock| lock.into_inner()).take())
+        else {
             return;
         };
 
-        let [width, height] = [image.size[0] as u32, image.size[1] as u32];
+        let [width, height] = [image.width() as u32, image.height() as u32];
         let pixels: Vec<u8> = image
-            .pixels
+            .pixels()
             .iter()
             .flat_map(|pixel| pixel.to_srgba_unmultiplied())
             .collect();
@@ -1612,6 +1604,24 @@ fn app_icon() -> egui::IconData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An update installed at start relaunches with this launch's link and
+    /// options, and no `--` that would hide the receipt flag the helper adds.
+    #[test]
+    fn an_update_installed_at_start_relaunches_with_the_launchs_link() {
+        let link = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC";
+        let arguments = relaunch_arguments(Some(link), Some("Desk"), true);
+        // fastframe_update::intercept reads no flag past `--`, and the
+        // helper puts its receipt flag after these.
+        assert!(!arguments.iter().any(|argument| argument == "--"));
+        let mut relaunched = vec!["spotifast".to_owned()];
+        relaunched.extend(arguments);
+        let cli = Cli::try_parse_from(&relaunched).expect("it parses");
+        assert_eq!(cli.link.as_deref(), Some(link));
+        assert_eq!(cli.device_name.as_deref(), Some("Desk"));
+        assert!(cli.verbose);
+        assert!(relaunch_arguments(None, None, false).is_empty());
+    }
 
     /// The login entry's `--start-hidden` starts in the tray, unless the
     /// launch has something to show.

@@ -194,6 +194,20 @@ pub fn usable_size(size: Option<[f32; 2]>) -> Option<[f32; 2]> {
     size.filter(|size| size[0] >= MAIN_MIN_SIZE[0] && size[1] >= MAIN_MIN_SIZE[1])
 }
 
+/// The size, in egui points at egui's `zoom`, to give back a main window
+/// whose inner size `inner` the system left under the minimum, or `None`
+/// when it is not. Windows does this when the monitor the window was on goes
+/// away: it moves the window to another one at a size far under its minimum,
+/// which no drag could make, so it is too small to find or use (#704). Only
+/// the edges under the minimum grow; a size of zero is a window not shown.
+pub fn refit_size(inner: egui::Vec2, zoom: f32) -> Option<egui::Vec2> {
+    let size = inner * zoom;
+    let min = egui::Vec2::from(MAIN_MIN_SIZE);
+    // A point of slack for rounding between physical pixels and points.
+    let under = size.x < min.x - 1.0 || size.y < min.y - 1.0;
+    (under && size.x > 0.0 && size.y > 0.0).then(|| size.max(min) / zoom)
+}
+
 static FIXED_SIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether the main window keeps one size it was given, as demo shots ask,
@@ -362,6 +376,28 @@ mod tests {
         connection.destroy_window(window).unwrap();
         connection.flush().unwrap();
         assert_eq!(states, vec![above, skip]);
+    }
+
+    /// A main window left far under its minimum, as Windows leaves one after
+    /// its monitor goes away (#704), grows back to the minimum on the edges
+    /// that are short; one at or above it is left alone.
+    #[test]
+    fn a_window_left_under_the_minimum_grows_back_to_it() {
+        use egui::vec2;
+        let min = vec2(MAIN_MIN_SIZE[0], MAIN_MIN_SIZE[1]);
+        assert_eq!(refit_size(vec2(247.0, 261.0), 1.0), Some(min));
+        assert_eq!(
+            refit_size(vec2(1240.0, 261.0), 1.0),
+            Some(vec2(1240.0, MAIN_MIN_SIZE[1]))
+        );
+        // egui's zoom shrinks the points the window is measured in.
+        assert_eq!(refit_size(vec2(200.0, 200.0), 2.0), Some(min / 2.0));
+        assert_eq!(refit_size(min / 2.0, 2.0), None);
+        for size in [min, min - vec2(0.5, 0.5), vec2(1240.0, 800.0)] {
+            assert_eq!(refit_size(size, 1.0), None);
+        }
+        // Nothing to grow when the window reports no size at all.
+        assert_eq!(refit_size(egui::Vec2::ZERO, 1.0), None);
     }
 
     /// A remembered size under the minimum is not one anyone chose, since the

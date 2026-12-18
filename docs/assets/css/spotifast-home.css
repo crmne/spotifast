@@ -1,0 +1,142 @@
+/* Spotifast home page. Colours and type come from the theme's own
+   variables, so the page keeps the site's look. */
+
+.sf {
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 48px 24px 64px;
+  color: var(--vp-c-text-1);
+}
+.sf a { color: var(--vp-c-brand-1); text-decoration: none; }
+.sf a:hover { text-decoration: underline; }
+.sf h1, .sf h2 { letter-spacing: -0.02em; color: var(--vp-c-text-1); }
+
+/* Hero */
+.sf-hero { text-align: center; max-width: 860px; margin: 0 auto; }
+.sf-mark { display: block; margin: 0 auto 20px; width: 72px; height: 72px; }
+.sf-hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.08; font-weight: 700; margin: 0; }
+.sf-name { color: var(--vp-c-brand-1); }
+.sf-sub { font-size: clamp(17px, 2vw, 20px); line-height: 1.5; color: var(--vp-c-text-2); margin: 20px auto 28px; max-width: 720px; }
+.sf-star { margin: 18px 0 6px; display: flex; justify-content: center; }
+.sf-after { font-size: 14px; color: var(--vp-c-text-2); margin: 0; }
+.sf-hero-media { margin: 40px 0 0; }
+.sf-film { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #0b0e0c; border-radius: 12px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3); }
+
+/* Install box */
+.sf-install { max-width: 620px; margin: 0 auto; text-align: left; }
+.sf-cmd {
+  display: flex; align-items: center; gap: 12px; min-height: 52px;
+  padding: 8px 8px 8px 16px; border-radius: 10px;
+  background: var(--vp-c-bg-soft); border: 1px solid var(--vp-c-divider);
+}
+.sf-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 14px/1.5 var(--vp-font-family-mono); color: var(--vp-c-text-1); background: none; padding: 0; }
+.sf-cmd code::before { content: "$ "; color: var(--vp-c-text-3); }
+.sf-copy {
+  flex: none; font: 600 13px/1 var(--vp-font-family-base); padding: 10px 14px; border-radius: 8px;
+  border: 0; background: var(--vp-c-brand-3); color: var(--vp-c-white); cursor: pointer;
+}
+.sf-other { font-size: 13px; color: var(--vp-c-text-2); margin: 8px 0 0; text-align: center; }
+
+/* Sections */
+.sf-section {
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; align-items: center;
+  padding: 72px 0; border-top: 1px solid var(--vp-c-divider);
+}
+.sf-hero + .sf-section { margin-top: 72px; }
+.sf-section h2 { font-size: clamp(26px, 3vw, 34px); line-height: 1.15; font-weight: 700; margin: 0 0 16px; border: 0; padding: 0; }
+.sf-section p { font-size: 17px; line-height: 1.6; color: var(--vp-c-text-2); margin: 0 0 14px; }
+.sf-note { font-size: 15px !important; }
+.sf-section code { font-family: var(--vp-font-family-mono); font-size: 0.9em; background: var(--vp-c-bg-soft); padding: 2px 6px; border-radius: 4px; }
+.sf-shot { margin: 0; display: grid; gap: 16px; }
+.sf-shot img, .sf-shot video { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22); border: 1px solid var(--vp-c-divider); }
+.sf-pair { grid-template-columns: 1fr 1fr; }
+.sf-pending {
+  aspect-ratio: 16 / 10; place-items: center; text-align: center; padding: 24px;
+  border: 2px dashed var(--vp-c-divider); border-radius: 12px; color: var(--vp-c-text-3); font-size: 14px;
+}
+.sf-light { display: block; }
+.sf-dark { display: none !important; }
+.dark .sf-light { display: none !important; }
+.dark .sf-dark { display: block !important; }
+
+/* Facts: a number attached to what it measures */
+.sf-facts { list-style: none; padding: 0; margin: 20px 0; display: grid; gap: 12px; }
+.sf-facts li { display: flex; gap: 14px; align-items: baseline; }
+.sf-facts b { font-size: 28px; font-weight: 700; color: var(--vp-c-text-1); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sf-facts span { font-size: 15px; color: var(--vp-c-text-2); line-height: 1.4; }
+
+/* Proof */
+.sf-proof { display: block; text-align: center; }
+.sf-proof > p { max-width: 680px; margin: 0 auto 8px; }
+.sf-facts-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 32px 0; }
+.sf-facts-row li a { display: flex; flex-direction: column; gap: 6px; padding: 20px; border-radius: 12px; background: var(--vp-c-bg-soft); height: 100%; }
+.sf-facts-row li a:hover { text-decoration: none; background: var(--vp-c-default-soft); }
+.sf-facts-row b { font-size: 34px; }
+.sf-proof blockquote { margin: 8px auto 0; max-width: 680px; font-size: 18px; line-height: 1.5; color: var(--vp-c-text-1); border: 0; padding: 0; }
+.sf-proof cite { display: block; margin-top: 8px; font-style: normal; font-size: 14px; color: var(--vp-c-text-2); }
+
+/* Command sample */
+.sf-code {
+  margin: 0; padding: 24px; border-radius: 12px; overflow-x: auto;
+  background: #0b0e0c; color: #e6efe9; font: 15px/1.8 var(--vp-font-family-mono);
+}
+.sf .sf-code code { background: none; padding: 0; font-size: inherit; color: inherit; }
+.sf-code .ps { color: #6f8a78; user-select: none; }
+
+/* Lists of everything else */
+.sf-more { display: block; }
+.sf-grid { list-style: none; padding: 0; margin: 24px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.sf-grid li { display: flex; flex-direction: column; gap: 8px; padding: 20px; border-radius: 12px; border: 1px solid var(--vp-c-divider); }
+.sf-grid b { font-size: 16px; color: var(--vp-c-text-1); }
+.sf-grid span { font-size: 15px; line-height: 1.5; color: var(--vp-c-text-2); flex: 1; }
+.sf-grid a { font-size: 14px; font-weight: 500; }
+
+/* Close */
+.sf-close { text-align: center; padding: 72px 0 0; border-top: 1px solid var(--vp-c-divider); }
+.sf-close h2 { font-size: clamp(28px, 4vw, 40px); margin: 0 0 28px; border: 0; padding: 0; }
+.sf-sibling { margin: 32px 0 0; color: var(--vp-c-text-2); font-size: 15px; }
+
+@media (max-width: 959px) {
+  .sf-section { grid-template-columns: 1fr; gap: 28px; padding: 56px 0; }
+  .sf-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 639px) {
+  .sf { padding: 32px 16px 48px; }
+  .sf-grid, .sf-facts-row, .sf-pair { grid-template-columns: 1fr; }
+  .sf-cmd code { font-size: 13px; }
+}
+.sf-facts-row li { display: block; }
+.sf-close h2 { font-weight: 700; }
+
+/* Download: one button for the visitor's system, one command for Linux */
+.sf-install { text-align: center; }
+.sf .sf-download {
+  display: inline-flex; align-items: center; gap: 10px;
+  font: 600 17px/1 var(--vp-font-family-base); padding: 16px 28px; border-radius: 999px;
+  background: var(--vp-c-brand-3); color: var(--vp-c-white);
+}
+.sf .sf-download:hover { text-decoration: none; background: var(--vp-c-brand-2); }
+.sf-for { font-size: 14px; color: var(--vp-c-text-2); margin: 10px 0 0; }
+.sf-linux { margin: 28px auto 0; max-width: 520px; }
+.sf-linux-label { font-size: 14px; color: var(--vp-c-text-2); margin: 0 0 8px; }
+.sf-os-linux .sf-linux-label { color: var(--vp-c-text-1); font-weight: 500; }
+
+/* Download and Star side by side */
+.sf-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; }
+.sf .sf-star-button {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: 600 17px/1 var(--vp-font-family-base); padding: 15px 22px; border-radius: 999px;
+  border: 1px solid var(--vp-c-divider); background: var(--vp-c-bg-soft); color: var(--vp-c-text-1);
+}
+.sf .sf-star-button:hover { text-decoration: none; border-color: var(--vp-c-text-3); }
+.sf-star-count { font-variant-numeric: tabular-nums; color: var(--vp-c-text-2); font-weight: 500; padding-left: 8px; border-left: 1px solid var(--vp-c-divider); }
+
+/* The name in the hero, as the family's other home pages draw theirs: a
+   gradient through the logo's own greens, clipped to the text. */
+:root {
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: -webkit-linear-gradient(120deg, #0a6e2e 30%, #15b650);
+}
+.dark {
+  --vp-home-hero-name-background: -webkit-linear-gradient(120deg, #1ed760 30%, #7bf0aa);
+}

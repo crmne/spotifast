@@ -119,6 +119,17 @@ controls can feel slow, and signing in can take a while. The top bar shows a
 spinner; point at it to see what Spotifast is waiting for. Your playlists and
 Home keep what they showed last time until the update arrives.
 
+If a track change fails with "Device not found", the hint names Spotify only
+when the device list itself failed within the last 30 seconds with a rate
+limit or a server error. It then says Spotify is rate limiting requests or
+having an outage and to try again in a moment, instead of blaming the device
+you chose. Otherwise the hint still asks you to choose a device. A rate limit
+on the track change itself shows no device hint.
+
+Repeating the same failure shows one message only while the newest toast
+carries it and is under three seconds old; the same error more than three
+seconds apart can appear separately.
+
 ### On the shared sign-in
 
 The banner appears only if you are still on the shared sign-in, which

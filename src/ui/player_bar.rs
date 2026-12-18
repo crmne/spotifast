@@ -1,5 +1,6 @@
 //! The now-playing bar along the bottom of the window.
 
+use egui::emath::GuiRounding as _;
 use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, Vec2, pos2, vec2};
 
 use crate::app::{App, NowPlaying};
@@ -9,14 +10,14 @@ use crate::player::RepeatMode;
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::widgets::{SliderEvent, thin_slider};
+use super::widgets::{PlaylistChecks, SliderEvent, thin_slider, thin_slider_at};
 
 /// How much of the playing art's tint the bar's fill carries.
 const TINT_STRENGTH: f32 = 0.12;
 /// How long the bar takes to cross over to a new song's tint.
 const TINT_FADE_SECONDS: f32 = 0.45;
 const TINT_SESSION_ID: &str = "player-bar-tint-session";
-/// The Add to playlist menu a liked song's heart opens.
+/// The playlist checklist a liked song's heart opens.
 const LIKED_POPUP_ID: &str = "player-bar-liked-playlists";
 /// How strongly the visualizer shows through behind the controls: the
 /// spectrum's bars fade from their foot to their top, with a glow around
@@ -40,7 +41,7 @@ const SPECTRUM_GAP: f32 = 2.0;
 
 /// Forget this bar's animation session while the sign-in screen is shown.
 pub(crate) fn end_tint_session(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.remove::<u64>(egui::Id::new(TINT_SESSION_ID)));
+    ctx.data_mut(|data| data.remove::<u64>(egui::Id::unique(TINT_SESSION_ID)));
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -69,7 +70,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             if app.settings.player_bar_vis_click && app.visualizers_available() {
                 let empty = ui.interact(
                     behind,
-                    ui.id().with("player-bar-visualizer"),
+                    ui.scope_id().with("player-bar-visualizer"),
                     Sense::click(),
                 );
                 // An open tooltip stays while the pointer is inside its widget's
@@ -399,11 +400,11 @@ fn eased_fill(ctx: &egui::Context, panel: Color32, tint: Option<Color32>) -> Col
     // A new pass after sign-out gets new ids without clearing other animations.
     let pass = ctx.cumulative_pass_nr();
     let session = ctx.data_mut(|data| {
-        *data.get_temp_mut_or_insert_with(egui::Id::new(TINT_SESSION_ID), || pass)
+        *data.get_temp_mut_or_insert_with(egui::Id::unique(TINT_SESSION_ID), || pass)
     });
     let channel = |axis: &'static str, value: u8| {
         ctx.animate_value_with_time(
-            egui::Id::new(("player-bar-tint", session, axis)),
+            egui::Id::unique(("player-bar-tint", session, axis)),
             f32::from(value),
             crate::motion::seconds(ctx, TINT_FADE_SECONDS),
         )
@@ -466,7 +467,11 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
         Sense::click()
     };
     let cover_response = ui
-        .interact(cover_rect, egui::Id::new("now-playing-cover"), drag_sense)
+        .interact(
+            cover_rect,
+            egui::Id::unique("now-playing-cover"),
+            drag_sense,
+        )
         .on_hover_cursor(if song.is_some() {
             egui::CursorIcon::Grab
         } else {
@@ -491,7 +496,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     if offer_expand && (cover_response.hovered() || over_expand) {
         let expand = ui.interact(
             expand_rect,
-            egui::Id::new("now-playing-art-expand"),
+            egui::Id::unique("now-playing-art-expand"),
             Sense::click(),
         );
         ui.painter()
@@ -591,9 +596,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     if let Some(item) = &song {
         let context = app.editable_context_playlist();
         for response in &responses {
-            egui::Popup::context_menu(response)
-                .frame(super::widgets::menu_frame(&palette))
-                .show(|ui| super::widgets::item_menu(ui, app, item, context.as_ref(), None));
+            fastframe_ui::Menu::new().show_context(response, |ui| {
+                super::widgets::item_menu(ui, app, item, context.as_ref(), None)
+            });
         }
     }
 
@@ -625,54 +630,77 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         );
         let response = theme::icon_button(&mut heart_ui, icon, 17.0, color, hover, &tooltip);
-        let popup_id = egui::Id::new(LIKED_POPUP_ID);
-        // A liked song's heart opens Add to playlist, as Spotify's does,
-        // with Remove from Liked Songs below the playlists (#792). The first
-        // click on a song not yet liked still likes it at once.
+        let popup_id = egui::Id::unique(LIKED_POPUP_ID);
+        let query_id = popup_id.with("query");
+        let checks_id = popup_id.with("checks");
+        // What the menu holds while open, dropped once it closes.
+        let forget = |ui: &mut egui::Ui| {
+            ui.data_mut(|data| {
+                data.remove::<String>(query_id);
+                data.remove::<PlaylistChecks>(checks_id);
+            });
+        };
+        // A liked song's heart opens a checklist of Liked Songs and the
+        // playlists, as Spotify's phone app does: checks change nothing
+        // until Done, and a click outside drops them. The first click on a
+        // song not yet liked still likes it at once (#792).
         match song.as_ref().filter(|_| saved) {
             None => {
                 egui::Popup::close_id(ui.ctx(), popup_id);
+                forget(ui);
                 if response.clicked() {
                     app.actions.push(Action::ToggleSaved(now.uri.clone()));
                 }
             }
             Some(item) => {
-                let query_id = popup_id.with("query");
-                let shown = egui::Popup::menu(&response)
+                let shown = fastframe_ui::Menu::new()
                     .id(popup_id)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .frame(super::widgets::menu_frame(&palette))
-                    .show(|ui| {
+                    .close_on_click_outside(true)
+                    .show(&response, |menu| {
+                        let ui = menu.ui();
                         let stored = ui.data(|data| data.get_temp::<String>(query_id));
                         let fresh = stored.is_none();
                         let mut query = stored.unwrap_or_default();
+                        let mut checks = ui
+                            .data(|data| data.get_temp::<PlaylistChecks>(checks_id))
+                            .filter(|checks| checks.uri == item.uri())
+                            .unwrap_or_else(|| PlaylistChecks::new(app, item));
                         let before = app.actions.len();
                         let field = super::widgets::playlist_picker(
                             ui,
                             app,
                             std::slice::from_ref(item),
                             &mut query,
+                            Some(&mut checks),
                         );
                         if fresh {
                             field.request_focus();
                         }
-                        ui.data_mut(|data| data.insert_temp(query_id, query));
-                        super::widgets::menu_separator(ui, &palette);
-                        if super::widgets::menu_item(
-                            ui,
-                            &palette,
-                            Some(Icon::HeartFilled),
-                            &gettext(app.locale, "Remove from Liked Songs"),
-                        ) {
-                            app.actions.push(Action::ToggleSaved(now.uri.clone()));
+                        super::widgets::picker_separator(ui, &palette);
+                        let done = ui
+                            .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                theme::pill_button(ui, &palette, &gettext(app.locale, "Done"), true)
+                            })
+                            .inner
+                            .clicked();
+                        if done {
+                            if !checks.liked {
+                                app.actions.push(Action::ToggleSaved(now.uri.clone()));
+                            }
+                            let changes = checks.changes(app, item);
+                            app.actions.extend(changes);
                         }
-                        // A playlist, New playlist, or Remove closes it.
-                        if app.actions.len() > before {
-                            ui.close();
+                        ui.data_mut(|data| {
+                            data.insert_temp(query_id, query);
+                            data.insert_temp(checks_id, checks);
+                        });
+                        // Done or New playlist closes it.
+                        if done || app.actions.len() > before {
+                            menu.close();
                         }
                     });
                 if shown.is_none() {
-                    ui.data_mut(|data| data.remove::<String>(query_id));
+                    forget(ui);
                 }
             }
         }
@@ -687,6 +715,14 @@ const TRANSPORT_GAP: f32 = 10.0;
 /// The transport's buttons from Shuffle to Repeat, centred in the bar.
 fn transport_width() -> f32 {
     TRANSPORT_WIDTHS.iter().sum::<f32>() + TRANSPORT_GAP * 4.0
+}
+
+/// The id of the transport's `name` button, drawn in its cell without the
+/// child Ui it once had: the id the child took from `ui` stays taken, so
+/// the bar's later widgets keep theirs.
+fn transport_id(ui: &mut egui::Ui, name: &'static str) -> egui::Id {
+    ui.skip_ahead_auto_ids(1);
+    ui.scope_id().with(("transport", name))
 }
 
 fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
@@ -726,11 +762,14 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
                 .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
         )
     };
+    let hidden = ui.opacity() == 0.0;
 
     let shuffle_color = if shuffle { palette.accent } else { dim };
-    let mut cell = centered(ui, slot(widths[0]));
-    let shuffle_button = theme::icon_button(
-        &mut cell,
+    let id = transport_id(ui, "shuffle");
+    let shuffle_button = theme::icon_button_in_cell(
+        ui,
+        id,
+        slot(widths[0]),
         Icon::Shuffle,
         17.0,
         shuffle_color,
@@ -739,12 +778,13 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         } else {
             palette.text
         },
+        hidden,
         &gettext(app.locale, "Shuffle"),
     );
     shuffle_button.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Checkbox,
-            cell.is_enabled(),
+            egui::Role::CheckBox,
+            ui.is_enabled(),
             shuffle,
             gettext(app.locale, "Shuffle"),
         )
@@ -753,13 +793,16 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         app.actions.push(Action::ToggleShuffle);
     }
 
-    let mut cell = centered(ui, slot(widths[1]));
-    if theme::icon_button(
-        &mut cell,
+    let id = transport_id(ui, "previous");
+    if theme::icon_button_in_cell(
+        ui,
+        id,
+        slot(widths[1]),
         Icon::SkipBackFilled,
         18.0,
         dim,
         palette.text,
+        hidden,
         &gettext(app.locale, "Previous"),
     )
     .clicked()
@@ -783,14 +826,12 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         } else {
             Icon::PlayFilled
         };
-        let hover = if palette.dark {
-            egui::Color32::WHITE
-        } else {
-            palette.text
-        };
-        let mut cell = centered(ui, disc);
-        if theme::circle_button(
-            &mut cell,
+        let hover = palette.text_hover();
+        let id = transport_id(ui, "play");
+        if theme::circle_button_in_cell(
+            ui,
+            id,
+            disc,
             icon,
             36.0,
             palette.text,
@@ -808,13 +849,16 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         }
     }
 
-    let mut cell = centered(ui, slot(widths[3]));
-    if theme::icon_button(
-        &mut cell,
+    let id = transport_id(ui, "next");
+    if theme::icon_button_in_cell(
+        ui,
+        id,
+        slot(widths[3]),
         Icon::SkipForwardFilled,
         18.0,
         dim,
         palette.text,
+        hidden,
         &gettext(app.locale, "Next"),
     )
     .clicked()
@@ -835,9 +879,11 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             gettext(app.locale, "Repeat off"),
         ),
     };
-    let mut cell = centered(ui, slot(widths[4]));
-    if theme::icon_button(
-        &mut cell,
+    let id = transport_id(ui, "repeat");
+    if theme::icon_button_in_cell(
+        ui,
+        id,
+        slot(widths[4]),
         repeat_icon,
         17.0,
         repeat_color,
@@ -846,6 +892,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         } else {
             palette.accent_hover
         },
+        hidden,
         &tooltip,
     )
     .clicked()
@@ -879,23 +926,21 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     );
     let slider_rect =
         Rect::from_center_size(pos2(region.center().x, row_cy), vec2(slider_width, 16.0));
-    let mut slider_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(slider_rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
+    // The slider fills its rectangle, as it did in a child Ui of its own;
+    // the id that child took stays taken, so the bar's later ids keep.
+    ui.skip_ahead_auto_ids(1);
     let fraction = if duration > 0 {
         position as f32 / duration as f32
     } else {
         0.0
     };
-    match thin_slider(
-        &mut slider_ui,
+    match thin_slider_at(
+        ui,
         &palette,
-        egui::Id::new("seek-slider"),
+        egui::Id::unique("seek-slider"),
         &gettext(app.locale, "Playback position (%)"),
         fraction,
-        slider_width,
+        slider_rect.round_ui(),
         None,
     ) {
         SliderEvent::Dragging(value) => app.seek_preview = Some(value),
@@ -959,7 +1004,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         match thin_slider(
             ui,
             &palette,
-            egui::Id::new("volume-slider"),
+            egui::Id::unique("volume-slider"),
             &gettext(app.locale, "Volume (%)"),
             shown as f32 / 100.0,
             92.0,
@@ -1003,7 +1048,7 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     if !adjustable {
         ui.interact(
             controls.response.rect,
-            egui::Id::new("volume-fixed"),
+            egui::Id::unique("volume-fixed"),
             egui::Sense::hover(),
         )
         .on_hover_text(gettext(
@@ -1031,7 +1076,10 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         &gettext(app.locale, "Connect to a device"),
     );
     ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::new(super::devices::BUTTON_RECT_ID), devices.rect)
+        data.insert_temp(
+            egui::Id::unique(super::devices::BUTTON_RECT_ID),
+            devices.rect,
+        )
     });
     if devices.clicked() {
         app.actions.push(Action::ToggleDevicesPopup);
@@ -1099,6 +1147,100 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleFriendsPanel);
     }
+    stream_badge(app, ui, now, transport_right);
+}
+
+fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
+    let Some(stream) = now.and_then(|now| app.soloist_stream(&now.uri)) else {
+        return;
+    };
+    let palette = app.palette;
+    let colour = if stream.lossless() {
+        palette.accent
+    } else {
+        palette.secondary
+    };
+    let font = theme::semibold(12.0);
+    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
+    let padding = vec2(6.0, 2.0);
+    let size = galley.size() + padding * 2.0;
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
+    if left - transport_right < TRANSPORT_GAP {
+        return;
+    }
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, colour),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, colour);
+    response.on_hover_text(stream_detail(
+        app.locale,
+        stream,
+        app.settings.soloist_normalize,
+    ));
+}
+
+fn stream_detail(
+    locale: crate::i18n::Locale,
+    stream: &crate::soloist::quality::Stream,
+    normalize: bool,
+) -> String {
+    let mut lines = vec![format!(
+        "{}: {}",
+        gettext(locale, "Format"),
+        if stream.lossless() {
+            format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
+        } else {
+            stream.codec_name()
+        }
+    )];
+    if let Some(bits) = stream.bit_depth() {
+        lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
+    }
+    lines.push(format!(
+        "{}: {} kHz",
+        gettext(locale, "Sample rate"),
+        stream.khz()
+    ));
+    if stream.average_bitrate > 0 {
+        lines.push(format!(
+            "{}: {} kbps",
+            gettext(locale, "Bitrate"),
+            stream.kbps()
+        ));
+    }
+    if stream.bitrate > 0 {
+        lines.push(format!(
+            "{}: {} kbps",
+            gettext(locale, "Quality tier"),
+            stream.bitrate / 1000
+        ));
+    }
+    if !stream.sample_format.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            gettext(locale, "Decoded as"),
+            stream.sample_format
+        ));
+    }
+    if !stream.output.is_empty() {
+        lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
+    }
+    let normalization = match stream.gain_db {
+        _ if !normalize => gettext(locale, "Off").into_owned(),
+        Some(gain) => format!("{} ({gain:+.1} dB)", stream.normalization),
+        None if stream.normalization.is_empty() => gettext(locale, "On").into_owned(),
+        None => stream.normalization.clone(),
+    };
+    lines.push(format!(
+        "{}: {normalization}",
+        gettext(locale, "Normalization")
+    ));
+    lines.join("\n")
 }
 
 #[cfg(test)]

@@ -53,9 +53,129 @@ impl Build {
             && self.digest.len() == 64
             && self.digest.bytes().all(|b| b.is_ascii_hexdigit())
     }
-    pub fn due(&self, at: u64) -> bool {
-        at.saturating_sub(self.built) >= 60 * DAY && at.saturating_sub(self.checked) >= DAY
+    /// Whether to look for a new build: daily in the build's last 30 days,
+    /// or daily at any age while a newer build that kept crashing here
+    /// (`waiting`) holds it back.
+    pub fn due(&self, at: u64, waiting: bool) -> bool {
+        (waiting || at.saturating_sub(self.built) >= 60 * DAY)
+            && at.saturating_sub(self.checked) >= DAY
     }
+    /// A short name for logs: the version and the start of the digest.
+    pub fn label(&self) -> String {
+        format!(
+            "{} ({})",
+            self.version,
+            self.digest.get(..12).unwrap_or(&self.digest)
+        )
+    }
+}
+
+/// How long an unproven build has to play or keep running before it counts
+/// as working on this computer.
+pub const TRIAL: Duration = Duration::from_secs(5 * 60);
+/// Early crashes in a row that make an unproven build bad here.
+pub const CRASH_LIMIT: u32 = 2;
+/// Early crashes in a row that make a build bad here after it once worked:
+/// one more than for an unproven build, as it has earned some trust, but
+/// one that now crashes at every start is no better than a new one (#1412).
+pub const PROVEN_CRASH_LIMIT: u32 = 3;
+/// Bad builds remembered: Spotify serves one build at a time, so a few cover
+/// any build it could still be serving.
+const BAD_LIMIT: usize = 8;
+
+/// What Spotifast has learned about builds on this computer, in `trial.json`.
+/// A build is on trial until it plays or keeps running for `TRIAL`; one that
+/// crashes early `CRASH_LIMIT` times in a row is bad, and never used again.
+/// A proven build that later crashes early `PROVEN_CRASH_LIMIT` times in a
+/// row is bad too.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct Trial {
+    /// The last build that played, or ran for `TRIAL`, here.
+    #[serde(default)]
+    pub proven: Option<String>,
+    /// The build that crashed early, and how often in a row.
+    #[serde(default)]
+    pub crashed: Option<String>,
+    #[serde(default)]
+    pub crashes: u32,
+    #[serde(default)]
+    pub bad: Vec<Bad>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Bad {
+    pub digest: String,
+    pub version: String,
+    pub built: u64,
+}
+impl Trial {
+    pub fn on_trial(&self, digest: &str) -> bool {
+        self.proven.as_deref() != Some(digest)
+    }
+    pub fn is_bad(&self, digest: &str) -> bool {
+        self.bad.iter().any(|bad| bad.digest == digest)
+    }
+    /// Whether a build newer than `build` turned out bad here, so `build`
+    /// only stands in until Spotify publishes another.
+    pub fn waiting(&self, build: &Build) -> bool {
+        self.bad.iter().any(|bad| bad.built > build.built)
+    }
+    /// Records a run of `build` that played or kept running. Returns whether
+    /// that ended its trial.
+    pub fn proved(&mut self, build: &Build) -> bool {
+        if self.crashed.as_deref() == Some(build.digest.as_str()) {
+            self.crashed = None;
+            self.crashes = 0;
+        }
+        let ended = self.on_trial(&build.digest);
+        self.proven = Some(build.digest.clone());
+        ended
+    }
+    /// How many early crashes in a row make `digest` bad here.
+    pub fn limit(&self, digest: &str) -> u32 {
+        if self.on_trial(digest) {
+            CRASH_LIMIT
+        } else {
+            PROVEN_CRASH_LIMIT
+        }
+    }
+    /// Records an early crash of `build`. Returns whether that made it bad:
+    /// it crashed early `limit` times in a row, without a good run between.
+    pub fn crashed(&mut self, build: &Build) -> bool {
+        if self.crashed.as_deref() == Some(build.digest.as_str()) {
+            self.crashes += 1;
+        } else {
+            self.crashed = Some(build.digest.clone());
+            self.crashes = 1;
+        }
+        if self.crashes < self.limit(&build.digest) {
+            return false;
+        }
+        self.crashed = None;
+        self.crashes = 0;
+        if !self.is_bad(&build.digest) {
+            self.bad.push(Bad {
+                digest: build.digest.clone(),
+                version: build.version.clone(),
+                built: build.built,
+            });
+            let extra = self.bad.len().saturating_sub(BAD_LIMIT);
+            self.bad.drain(..extra);
+        }
+        true
+    }
+}
+pub async fn trial(root: &Path) -> Trial {
+    tokio::fs::read(root.join("trial.json"))
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+pub async fn record(root: &Path, trial: &Trial) -> Result<()> {
+    let path = root.join("trial.json");
+    let bytes = serde_json::to_vec(trial)?;
+    tokio::task::spawn_blocking(move || fastframe_file::write_private(&path, bytes)).await??;
+    Ok(())
 }
 fn executable() -> &'static str {
     if cfg!(windows) {
@@ -115,8 +235,53 @@ pub async fn remember(root: &Path, name: &str, build: &Build) -> Result<()> {
     Ok(())
 }
 
-/// Keep the current build, its pending replacement and any rollback build
-/// selected by the caller. Abandoned staging folders are collected next day.
+/// A pointer as written, without checking the build it names: enough to
+/// decide what to keep or replace.
+async fn pointer(root: &Path, name: &str) -> Option<Build> {
+    serde_json::from_slice(&tokio::fs::read(root.join(name)).await.ok()?).ok()
+}
+
+/// Makes `build` the current one, once it has started. The build it
+/// replaces becomes `previous.json`, to go back to if the new one keeps
+/// crashing, unless it is bad itself.
+pub async fn adopt(root: &Path, build: &Build) -> Result<()> {
+    if let Some(current) = pointer(root, "current.json").await
+        && current.digest != build.digest
+    {
+        if trial(root).await.is_bad(&current.digest) {
+            let _ = tokio::fs::remove_file(root.join("previous.json")).await;
+        } else {
+            log::info!(
+                "Soloist {} replaces {}, which stays installed to go back to",
+                build.label(),
+                current.label()
+            );
+            remember(root, "previous.json", &current).await?;
+        }
+    }
+    remember(root, "current.json", build).await?;
+    let _ = tokio::fs::remove_file(root.join("pending.json")).await;
+    Ok(())
+}
+
+/// The builds to keep on disk: the running one, and the current, pending and
+/// previous builds the pointers name, except any that turned out bad.
+pub async fn kept(root: &Path, running: &Build) -> Vec<String> {
+    let trial = trial(root).await;
+    let mut keep = vec![running.digest.clone()];
+    for name in ["current.json", "pending.json", "previous.json"] {
+        if let Some(build) = pointer(root, name).await
+            && !trial.is_bad(&build.digest)
+            && !keep.contains(&build.digest)
+        {
+            keep.push(build.digest);
+        }
+    }
+    keep
+}
+
+/// Keep the builds in `keep` (see `kept`) and remove every other one.
+/// Abandoned staging folders are collected next day.
 pub async fn collect(root: &Path, keep: &[String]) -> Result<()> {
     let mut entries = tokio::fs::read_dir(root).await?;
     while let Some(entry) = entries.next_entry().await? {
@@ -253,6 +418,11 @@ fn extract(bytes: &[u8], zipped: bool, destination: &Path, exe: &str) -> Result<
     Ok(())
 }
 
+/// Downloads Spotify's Soloist archive for this platform, extracts the player
+/// into a staging folder, checks that it runs and that its build has not
+/// expired, then moves it into `root` under its SHA-256 digest unless that
+/// build is already there. Recording the returned build as current or pending
+/// is left to the caller.
 pub async fn download(
     root: &Path,
     http: &crate::http::Http,
@@ -303,7 +473,7 @@ pub async fn download(
     })
     .await?;
     if let Err(error) = result {
-        let _ = tokio::fs::remove_dir_all(&stage).await;
+        let _ = patiently(|| tokio::fs::remove_dir_all(&stage)).await;
         return Err(error);
     }
     let result = async {
@@ -316,13 +486,53 @@ pub async fn download(
         let digest = format!("{:x}", Sha256::digest(tokio::fs::read(stage.join(executable())).await?));
         let build = Build { version, built, checked: now(), digest };
         let destination = root.join(&build.digest);
-        if !destination.exists() { tokio::fs::rename(&stage, &destination).await?; }
+        if !destination.exists() { patiently(|| tokio::fs::rename(&stage, &destination)).await?; }
         else if saved_build_matches(&build, root).await { /* The same official build is already present. */ }
         else { bail!("The installed Soloist build failed its integrity check. Remove it and try again."); }
         Ok(build)
     }.await;
-    let _ = tokio::fs::remove_dir_all(&stage).await;
+    let _ = patiently(|| tokio::fs::remove_dir_all(&stage)).await;
     result
+}
+
+/// How long to wait between attempts while another program holds a file in
+/// the staging folder: a little over five seconds in all.
+const BUSY_WAITS: [Duration; 8] = [
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_millis(1200),
+    Duration::from_millis(1200),
+    Duration::from_millis(1200),
+];
+
+/// Windows refuses to rename or delete a folder while another program still
+/// holds a file inside it open, and antivirus commonly opens a freshly
+/// written or freshly run executable for a moment. That refusal is brief, so
+/// try again for a few seconds before giving up with the original error.
+async fn patiently<T, F, Fut>(mut attempt: F) -> std::io::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
+    let mut waits = BUSY_WAITS.iter();
+    loop {
+        match attempt().await {
+            Err(error) if busy(&error) => match waits.next() {
+                Some(wait) => tokio::time::sleep(*wait).await,
+                _ => return Err(error),
+            },
+            result => return result,
+        }
+    }
+}
+
+/// Access denied, sharing violation and lock violation: what Windows answers
+/// while another handle is open on a file in the folder.
+fn busy(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 async fn saved_build_matches(build: &Build, root: &Path) -> bool {
     tokio::fs::read(build.path(root))
@@ -486,6 +696,156 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
         result.unwrap();
     }
+    fn build(name: &str, built: u64) -> Build {
+        Build {
+            version: name.into(),
+            built,
+            checked: built,
+            digest: format!("{:x}", Sha256::digest(name.as_bytes())),
+        }
+    }
+    /// The 1.3.10.42 report: a new build that crashes soon after every start
+    /// is bad after its second crash in a row, and never adopted again.
+    #[test]
+    fn an_unproven_build_that_crashes_twice_in_a_row_is_bad() {
+        let at = 1_800_000_000;
+        let old = build("1.3.10.31", at - 30 * DAY);
+        let new = build("1.3.10.42", at);
+        let mut trial = Trial::default();
+        assert!(trial.proved(&old), "the first good run ends the trial");
+        assert!(!trial.proved(&old), "and only the first");
+        assert!(trial.on_trial(&new.digest));
+        assert!(!trial.crashed(&new), "one crash is not a pattern");
+        assert!(trial.crashed(&new), "the second in a row is");
+        assert!(trial.is_bad(&new.digest));
+        assert!(!trial.is_bad(&old.digest));
+        assert_eq!(trial.crashes, 0);
+        // The working build now stands in, and looks for another daily.
+        assert!(trial.waiting(&old));
+        let mut old = old;
+        old.checked = at;
+        assert!(old.due(at + DAY, true));
+        assert!(!old.due(at + DAY, false), "31 days old: not otherwise due");
+        assert!(!old.due(at + DAY - 1, true), "still once a day");
+        // The next build Spotify publishes is a different digest, on trial.
+        let next = build("1.3.10.50", at + 2 * DAY);
+        assert!(!trial.is_bad(&next.digest) && trial.on_trial(&next.digest));
+        assert!(!trial.waiting(&next));
+        // Remembered across restarts.
+        let json = serde_json::to_vec(&trial).unwrap();
+        assert_eq!(serde_json::from_slice::<Trial>(&json).unwrap(), trial);
+        assert_eq!(
+            serde_json::from_slice::<Trial>(b"{}").unwrap(),
+            Trial::default()
+        );
+    }
+    #[test]
+    fn crashes_count_in_a_row_and_a_proven_build_gets_one_more() {
+        let (first, second) = (build("first", 1), build("second", 2));
+        let mut trial = Trial::default();
+        assert!(!trial.crashed(&first));
+        trial.proved(&first);
+        assert_eq!(trial.crashed, None, "a good run clears the count");
+        assert!(!trial.crashed(&first) && !trial.crashed(&first));
+        trial.proved(&first);
+        assert_eq!(trial.crashed, None, "a good run of a proven build too");
+        assert!(!trial.crashed(&first) && !trial.crashed(&first));
+        assert!(!trial.is_bad(&first.digest));
+        // #1412: a build that once worked, then crashes at every start.
+        assert!(trial.crashed(&first), "the third in a row is a pattern");
+        assert!(trial.is_bad(&first.digest));
+        assert!(!trial.crashed(&second));
+        let mut other = Trial::default();
+        assert!(!other.crashed(&first));
+        assert!(
+            !other.crashed(&second),
+            "another build's crash breaks the row"
+        );
+        assert!(other.crashed(&second));
+        assert!(!other.is_bad(&first.digest));
+        for index in 0..BAD_LIMIT as u64 + 3 {
+            let bad = build(&format!("bad-{index}"), 10 + index);
+            other.crashed(&bad);
+            assert!(other.crashed(&bad));
+        }
+        assert_eq!(other.bad.len(), BAD_LIMIT, "only the latest are kept");
+        assert!(other.is_bad(&build(&format!("bad-{}", BAD_LIMIT + 2), 0).digest));
+    }
+    #[tokio::test]
+    async fn adopting_keeps_the_replaced_build_to_go_back_to() {
+        let root = scratch();
+        private_dir(&root).unwrap();
+        let (old, new, newer) = (build("old", 1), build("new", 2), build("newer", 3));
+        adopt(&root, &old).await.unwrap();
+        assert!(pointer(&root, "previous.json").await.is_none());
+        remember(&root, "pending.json", &new).await.unwrap();
+        adopt(&root, &new).await.unwrap();
+        assert_eq!(
+            pointer(&root, "current.json").await.unwrap().digest,
+            new.digest
+        );
+        assert_eq!(
+            pointer(&root, "previous.json").await.unwrap().digest,
+            old.digest
+        );
+        assert!(pointer(&root, "pending.json").await.is_none());
+        adopt(&root, &new).await.unwrap();
+        assert_eq!(
+            pointer(&root, "previous.json").await.unwrap().digest,
+            old.digest
+        );
+        // A bad build is never one to go back to.
+        let mut trial = Trial::default();
+        trial.crashed(&new);
+        trial.crashed(&new);
+        record(&root, &trial).await.unwrap();
+        adopt(&root, &newer).await.unwrap();
+        assert!(pointer(&root, "previous.json").await.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    /// Collecting at start must leave the build a crashing new one replaced.
+    #[tokio::test]
+    async fn collect_keeps_the_previous_build_and_drops_bad_and_old_ones() {
+        let root = scratch();
+        private_dir(&root).unwrap();
+        let [old, previous, current, pending, bad] =
+            ["old", "previous", "current", "pending", "bad"].map(|name| build(name, 1));
+        for build in [&old, &previous, &current, &pending, &bad] {
+            private_dir(&root.join(&build.digest)).unwrap();
+        }
+        private_dir(&root.join("staging-0000000000000001")).unwrap();
+        remember(&root, "previous.json", &previous).await.unwrap();
+        remember(&root, "current.json", &current).await.unwrap();
+        remember(&root, "pending.json", &bad).await.unwrap();
+        let mut trial = Trial::default();
+        trial.crashed(&bad);
+        trial.crashed(&bad);
+        record(&root, &trial).await.unwrap();
+        let keep = kept(&root, &pending).await;
+        assert_eq!(
+            keep,
+            vec![
+                pending.digest.clone(),
+                current.digest.clone(),
+                previous.digest.clone()
+            ]
+        );
+        collect(&root, &keep).await.unwrap();
+        for (build, kept) in [
+            (&old, false),
+            (&previous, true),
+            (&current, true),
+            (&pending, true),
+            (&bad, false),
+        ] {
+            assert_eq!(root.join(&build.digest).exists(), kept, "{}", build.version);
+        }
+        assert!(
+            root.join("staging-0000000000000001").exists(),
+            "a fresh stage may be in use"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[tokio::test]
     async fn corrupted_build_is_never_restored_and_updates_are_due_before_expiry() {
         let root = scratch();
@@ -496,7 +856,7 @@ mod tests {
             checked: now() - 2 * DAY,
             digest: format!("{:x}", Sha256::digest(bytes)),
         };
-        assert!(build.due(now()));
+        assert!(build.due(now(), false));
         assert!(build.usable(now()));
         private_dir(build.path(&root).parent().unwrap()).unwrap();
         std::fs::write(build.path(&root), bytes).unwrap();
@@ -505,5 +865,66 @@ mod tests {
         std::fs::write(build.path(&root), b"modified").unwrap();
         assert!(saved(&root, "current.json").await.is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+    /// Antivirus holding the freshly run player for a moment made the install
+    /// fail with "Access is denied" and left its staging folder behind.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_briefly_held_player_still_moves_into_place() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = scratch();
+        let stage = root.join("staging-held");
+        let destination = root.join("build");
+        private_dir(&stage).unwrap();
+        std::fs::write(stage.join(executable()), b"executable").unwrap();
+        // Shares reading only, like a scanner: the folder can be neither
+        // renamed nor removed while it is open.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(stage.join(executable()))
+            .unwrap();
+        assert_eq!(
+            std::fs::rename(&stage, &destination)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(5)
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        patiently(|| tokio::fs::rename(&stage, &destination))
+            .await
+            .unwrap();
+        release.join().unwrap();
+        assert_eq!(
+            std::fs::read(destination.join(executable())).unwrap(),
+            b"executable"
+        );
+        assert!(!stage.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn a_lasting_refusal_or_another_error_is_reported() {
+        let attempts = std::cell::Cell::new(0);
+        let error = patiently(|| async {
+            attempts.set(attempts.get() + 1);
+            Err::<(), _>(std::io::Error::from_raw_os_error(5))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert_eq!(attempts.get(), BUSY_WAITS.len() + 1);
+        attempts.set(0);
+        let error = patiently(|| async {
+            attempts.set(attempts.get() + 1);
+            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(attempts.get(), 1, "only a busy file is worth waiting for");
     }
 }

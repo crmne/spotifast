@@ -138,13 +138,18 @@ pub fn onboarding(app: &mut App, ui: &mut egui::Ui) {
                             }
                             ui.add_space(6.0);
                         }
-                        if theme::link(
-                            ui,
-                            gettext(locale, "Use the built-in player"),
-                            theme::regular(13.0),
-                            palette.secondary,
-                        )
-                        .clicked()
+                        // A bad build's card offers the built-in player itself.
+                        let offered =
+                            matches!(app.soloist_status, Status::Failed(Failure::BadBuild))
+                                && app.soloist_retry_at.is_none();
+                        if !offered
+                            && theme::link(
+                                ui,
+                                gettext(locale, "Use the built-in player"),
+                                theme::regular(13.0),
+                                palette.secondary,
+                            )
+                            .clicked()
                         {
                             app.actions.push(Action::UseBuiltInPlayer);
                         }
@@ -155,7 +160,7 @@ pub fn onboarding(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn card(app: &mut App, ui: &mut egui::Ui) {
-    let key_again_id = egui::Id::new(KEY_AGAIN);
+    let key_again_id = egui::Id::unique(KEY_AGAIN);
     let key_again = ui.data(|data| data.get_temp::<bool>(key_again_id)) == Some(true);
     let stage = Stage::of(app, key_again);
     if let Some(step) = stage.step() {
@@ -406,7 +411,7 @@ fn key(app: &mut App, ui: &mut egui::Ui, failure: Option<Failure>) {
                         ui,
                         locale,
                         egui::TextEdit::singleline(&mut typed)
-                            .id(egui::Id::new("soloist-key"))
+                            .id(egui::Id::unique("soloist-key"))
                             .password(true)
                             .hint_text(
                                 egui::RichText::new(gettext(locale, "Soloist key"))
@@ -444,7 +449,7 @@ fn key(app: &mut App, ui: &mut egui::Ui, failure: Option<Failure>) {
         })
         .inner;
     if (clicked || submit) && valid {
-        ui.data_mut(|data| data.remove_temp::<bool>(egui::Id::new(KEY_AGAIN)));
+        ui.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(KEY_AGAIN)));
         app.actions.push(Action::SetSoloist(true));
     }
     ui.add_space(12.0);
@@ -505,7 +510,10 @@ fn downloading(app: &mut App, ui: &mut egui::Ui, received: u64, total: u64) {
     }
 }
 
-/// A thin bar in the accent colour; without a known size, a sliding segment.
+/// A thin bar in the accent colour; without a known size, a sliding segment
+/// on fastframe-ui's 30 frames a second grid for continuous indicators,
+/// held still in a background window and, in the middle, under reduced
+/// motion.
 pub(super) fn progress_bar(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -515,7 +523,7 @@ pub(super) fn progress_bar(
     let size = egui::vec2(ui.available_width(), 8.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), label)
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, ui.is_enabled(), label)
     });
     ui.painter().rect_filled(rect, 4.0, palette.surface_active);
     let fill = match fraction {
@@ -523,9 +531,9 @@ pub(super) fn progress_bar(
             egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * fraction, rect.height()))
         }
         None => {
-            ui.ctx().request_repaint();
             let width = rect.width() * 0.3;
-            let phase = (ui.input(|input| input.time) * 0.5).fract() as f32;
+            let phase = fastframe_ui::motion::indicator_time(ui, fastframe_ui::motion::SMOOTH_FPS)
+                .map_or(0.5, |time| (time * 0.5).fract() as f32);
             let left = rect.left() - width + (rect.width() + width) * phase;
             egui::Rect::from_min_max(
                 egui::pos2(left.max(rect.left()), rect.top()),
@@ -575,7 +583,7 @@ fn pairing(app: &mut App, ui: &mut egui::Ui, name: &str) {
     ui.add_space(14.0);
     activity(ui, &palette, &gettext(locale, "Waiting for Spotify…"));
     ui.add_space(12.0);
-    let help_id = egui::Id::new(HELP_OPEN);
+    let help_id = egui::Id::unique(HELP_OPEN);
     let open = ui
         .data(|data| data.get_temp::<bool>(help_id))
         .unwrap_or(app.soloist_status_at.elapsed() >= HELP_AFTER);
@@ -692,6 +700,25 @@ fn failed(app: &mut App, ui: &mut egui::Ui, failure: &Failure) {
         &failure.message(locale),
     );
     ui.add_space(24.0);
+    // Only Spotify's next build helps a bad one, so the built-in player
+    // comes first, and trying again looks for that build.
+    if *failure == Failure::BadBuild {
+        if super::login::big_button(ui, app, &gettext(locale, "Use the built-in player")) {
+            app.actions.push(Action::UseBuiltInPlayer);
+        }
+        ui.add_space(12.0);
+        if theme::link(
+            ui,
+            gettext(locale, "Try again"),
+            theme::regular(13.0),
+            palette.secondary,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::RetrySoloist);
+        }
+        return;
+    }
     if super::login::big_button(ui, app, &gettext(locale, "Try again")) {
         app.actions.push(Action::RetrySoloist);
     }
@@ -704,7 +731,7 @@ fn failed(app: &mut App, ui: &mut egui::Ui, failure: &Failure) {
     )
     .clicked()
     {
-        ui.data_mut(|data| data.insert_temp(egui::Id::new(KEY_AGAIN), true));
+        ui.data_mut(|data| data.insert_temp(egui::Id::unique(KEY_AGAIN), true));
     }
 }
 
@@ -730,6 +757,15 @@ pub fn banner(app: &mut App, ui: &mut egui::Ui) {
             let text = format!("{} {browsing}", failure.message(locale));
             (reconnecting, text.into(), true, vec![])
         }
+        Status::Failed(Failure::BadBuild) => (
+            gettext(locale, "Soloist isn't running"),
+            Failure::BadBuild.message(locale),
+            false,
+            vec![
+                built_in,
+                (gettext(locale, "Try again"), Action::RetrySoloist),
+            ],
+        ),
         Status::Failed(failure) => (
             gettext(locale, "Soloist isn't running"),
             failure.message(locale),
@@ -785,11 +821,13 @@ const OFFER: usize = 0;
 const STATUS: usize = 1;
 const VERSION: usize = 2;
 const QUALITY: usize = 3;
-const ACCESS: usize = 4;
-const TURN_OFF: usize = 5;
+const NORMALIZE: usize = 4;
+const ACCESS: usize = 5;
+const TURN_OFF: usize = 6;
+const ROWS: usize = 7;
 
 /// What the Settings section's rows say, for drawing and for searching.
-pub(super) fn rows(app: &App) -> [RowText<'static>; 6] {
+pub(super) fn rows(app: &App) -> [RowText<'static>; ROWS] {
     let locale = app.locale;
     let enabled = app.settings.soloist_enabled;
     let supported = crate::soloist::install::supported();
@@ -816,9 +854,14 @@ pub(super) fn rows(app: &App) -> [RowText<'static>; 6] {
         ),
         RowText::new(
             gettext(locale, "Audio quality"),
+            gettext(locale, "Soloist restarts to apply a change."),
+        )
+        .when(enabled),
+        RowText::new(
+            gettext(locale, "Normalize volume"),
             gettext(
                 locale,
-                "Spotify manages it. Soloist doesn't report the format it plays.",
+                "Keep songs at a similar loudness. Off plays each one as it was mastered.",
             ),
         )
         .when(enabled),
@@ -901,7 +944,7 @@ pub(super) fn settings(
     ui: &mut egui::Ui,
     needle: &str,
     section: &str,
-    rows: &[RowText<'static>; 6],
+    rows: &[RowText<'static>; ROWS],
 ) {
     let palette = app.palette;
     let locale = app.locale;
@@ -920,7 +963,18 @@ pub(super) fn settings(
         });
     }
     filtered_note(ui, &palette, needle, section, &rows[VERSION]);
-    filtered_note(ui, &palette, needle, section, &rows[QUALITY]);
+    filtered_row(ui, &palette, needle, section, &rows[QUALITY], |ui| {
+        quality_picker(app, ui);
+    });
+    filtered_row(ui, &palette, needle, section, &rows[NORMALIZE], |ui| {
+        let name = gettext(locale, "Normalize volume");
+        if super::widgets::switch(ui, &palette, &name, &mut app.settings.soloist_normalize)
+            .changed()
+        {
+            app.soloist_prefs_changed = Some(std::time::Instant::now());
+            app.actions.push(Action::SettingsChanged);
+        }
+    });
     filtered_row(ui, &palette, needle, section, &rows[ACCESS], |ui| {
         super::settings::spotify_access_control(app, ui);
     });
@@ -942,6 +996,45 @@ pub(super) fn settings(
         }
         ui.add_space(10.0);
     }
+}
+
+fn quality_picker(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let current = app.settings.soloist_quality;
+    let choices = [
+        (None, gettext(locale, "Spotify's default")),
+        (Some(2), gettext(locale, "Normal")),
+        (Some(3), gettext(locale, "High")),
+        (Some(4), gettext(locale, "Very high")),
+        (Some(5), gettext(locale, "Lossless")),
+    ];
+    let selected = choices
+        .iter()
+        .find(|(level, _)| *level == current)
+        .map_or_else(|| choices[0].1.clone(), |(_, label)| label.clone());
+    let response = egui::ComboBox::from_id_salt("soloist_quality")
+        .selected_text(selected.as_ref())
+        .width(160.0_f32.min(ui.available_width()))
+        .show_ui(ui, |ui| {
+            for (level, label) in &choices {
+                if ui
+                    .selectable_label(current == *level, label.as_ref())
+                    .clicked()
+                    && current != *level
+                {
+                    app.settings.soloist_quality = *level;
+                    app.soloist_prefs_changed = Some(std::time::Instant::now());
+                    app.actions.push(Action::SettingsChanged);
+                }
+            }
+        });
+    let name = gettext(locale, "Audio quality");
+    response.response.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), name.as_ref());
+        info.current_text_value = Some(selected.to_string());
+        info
+    });
 }
 
 /// What the status row offers: the one action that helps, if any.
@@ -968,5 +1061,24 @@ fn status_control(app: &mut App, ui: &mut egui::Ui) {
         None => {
             theme::spinner(ui, 16.0, palette.secondary);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Without a known size the bar's segment slides on the 30 frames a
+    /// second grid, not at the display's rate, and holds still in a
+    /// background window.
+    #[test]
+    fn the_sliding_bar_keeps_to_thirty_frames_a_second() {
+        let palette = crate::theme::Palette::dark();
+        let frames = crate::theme::tests::frames_in_two_seconds(true, |ui| {
+            super::progress_bar(ui, &palette, None, "Downloading");
+        });
+        assert!((58..=64).contains(&frames), "{frames} frames in 2 s");
+        let frames = crate::theme::tests::frames_in_two_seconds(false, |ui| {
+            super::progress_bar(ui, &palette, None, "Downloading");
+        });
+        assert!(frames <= 3, "{frames} frames in 2 s in the background");
     }
 }

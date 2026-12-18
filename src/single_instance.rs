@@ -238,7 +238,7 @@ fn claim(
             log::warn!("Spotifast is already running and declined this launch's request");
             Outcome::Surfaced
         }
-        fastframe_instance::Claim::Unanswered => {
+        fastframe_instance::Claim::Unanswered | _ => {
             log::warn!(
                 "Spotifast is already running but did not answer; not starting a second copy"
             );

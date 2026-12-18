@@ -93,10 +93,8 @@ impl Fixture {
                     );
                     let output = show(
                         &mut child,
-                        ScrollArea::vertical()
-                            .id_salt(index)
-                            .max_height(220.0)
-                            .animated(false),
+                        index,
+                        ScrollArea::vertical().max_height(220.0).animated(false),
                         egui::Vec2b::new(false, true),
                         |ui| {
                             let response =
@@ -132,7 +130,7 @@ impl Fixture {
                     self.areas.push((output.id, output.inner_rect));
                 }
                 if self.popup {
-                    egui::Area::new(Id::new("popup"))
+                    egui::Area::new(Id::unique("popup"))
                         .order(egui::Order::Foreground)
                         .fixed_pos(egui::pos2(20.0, 60.0))
                         .show(&ctx, |ui| {
@@ -165,11 +163,7 @@ impl Fixture {
     fn offsets(&self) -> Vec<Vec2> {
         self.areas
             .iter()
-            .map(|(id, _)| {
-                egui::scroll_area::State::load(&self.ctx, *id)
-                    .unwrap()
-                    .offset
-            })
+            .map(|(id, _)| super::offset(&self.ctx, *id))
             .collect()
     }
 }
@@ -305,6 +299,7 @@ fn escape_clicks_and_wheel_stop_the_gesture_without_immediately_rearming_it() {
                 delta: egui::vec2(0.0, -20.0),
                 phase: egui::TouchPhase::Move,
                 modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Unknown,
             },
         };
         f.frame(vec![event], true);
@@ -354,12 +349,14 @@ fn a_nested_horizontal_shelf_keeps_its_axis_and_never_scrolls_the_outer_page() {
                 controller.begin(&ctx, true);
                 let outer = show(
                     ui,
-                    ScrollArea::vertical().id_salt("outer").animated(false),
+                    "outer",
+                    ScrollArea::vertical().animated(false),
                     egui::Vec2b::new(false, true),
                     |ui| {
                         let shelf = show(
                             ui,
-                            ScrollArea::horizontal().id_salt("shelf").animated(false),
+                            "shelf",
+                            ScrollArea::horizontal().animated(false),
                             egui::Vec2b::new(true, false),
                             |ui| {
                                 ui.horizontal(|ui| {
@@ -385,7 +382,7 @@ fn a_nested_horizontal_shelf_keeps_its_axis_and_never_scrolls_the_outer_page() {
             },
         );
         output.textures_delta.clear();
-        let offsets = ids.map(|id| egui::scroll_area::State::load(&ctx, id).unwrap().offset);
+        let offsets = ids.map(|id| super::offset(&ctx, id));
         (first, controller.active(), offsets)
     };
     render(vec![]);

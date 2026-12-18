@@ -226,7 +226,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
             )
             .on_hover_text(gettext(locale, "Pre-save on Spotify"));
         save_button.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, save_label.as_ref())
+            egui::WidgetInfo::labeled(egui::Role::Button, enabled, save_label.as_ref())
         });
         let label_left = save_button.rect.center().x - content_width / 2.0;
         let icon_left = label_left + label.size().x + 8.0;
@@ -362,7 +362,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
                 Sense::click(),
             );
             play.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, gettext(locale, "Play"))
+                egui::WidgetInfo::labeled(egui::Role::Button, true, gettext(locale, "Play"))
             });
             play_clicked = play.clicked();
         } else {

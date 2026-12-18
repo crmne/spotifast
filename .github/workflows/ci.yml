@@ -166,9 +166,13 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      # projectm-sys's cached CMake build remembers the full path of the
+      # MSVC compiler, so a runner image with a newer MSVC fails to build
+      # from that cache. msvc-dev-cmd sets VCToolsVersion, which puts the
+      # compiler version in the key on Windows and nothing elsewhere.
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-generation: test-v1
+          cache-generation: test-v1${{ env.VCToolsVersion && format('-msvc-{0}', env.VCToolsVersion) || '' }}
       # The demo feature carries the headless render test that lays out every
       # page, panel, and dialog without a display.
       - name: Tests (default features)
@@ -221,7 +225,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$env:RUNNER_TEMP\wix" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           $env:PATH = "$env:RUNNER_TEMP\wix;$env:PATH"
-          gem install native-packages --version 0.11.0 --no-document
+          gem install native-packages --version 0.16.1 --no-document
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           $target, $id = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64-pc-windows-msvc', 'windows-arm64' } else { 'x86_64-pc-windows-msvc', 'windows-amd64' }
@@ -269,8 +273,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: wimpysworld/nothing-but-nix@v9
-      - uses: cachix/install-nix-action@v31
+      - uses: wimpysworld/nothing-but-nix@v12
+      - uses: cachix/install-nix-action@v32
       - uses: nix-community/cache-nix-action@v7
         with:
           primary-key: nix-${{ runner.os }}-${{ hashFiles('**/flake.lock') }}
@@ -301,8 +305,14 @@ jobs:
     name: docs
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Pull requests and the merge queue check that the docs build; the Docs
+    # workflow builds and deploys them from main.
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The newest release tag is built at / and needs the full history.
+          fetch-depth: 0
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -315,4 +325,4 @@ jobs:
         env:
           JEKYLL_ENV: production
         run: |
-          bundle exec jekyll build --destination "$RUNNER_TEMP/spotifast-site"
+          bundle exec jekyll-vitepress build --destination "$RUNNER_TEMP/spotifast-site"

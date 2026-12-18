@@ -1,5 +1,9 @@
 ---
-redirect_from: /what-is-fastpotify/
+redirect_from:
+  - /what-is-fastpotify/
+  - /renaming/
+seo:
+  title: "What is Spotifast? An Open-Source Spotify Client"
 title: What is Spotifast?
 description: What Spotifast offers, what you need to use it, and its current limits.
 nav_order: 0
@@ -70,7 +74,7 @@ Spotifast has a limited scope:
 - **The built-in player supports up to 320 kbps.** librespot cannot play
   Spotify Lossless. Since 0.15, Spotifast also offers the optional
   [Soloist player](/soloist/), which uses Spotify's own implementation with
-  lossless support. Soloist does not report the delivered audio format.
+  lossless support, and shows the audio format Soloist reports.
   Spotifast's [private audio routes](/soloist/#playback-and-current-limits)
   provide EQ and visualizers on Linux and Mac, and visualizers on Windows.
 - No video podcasts or social features.

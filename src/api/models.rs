@@ -833,6 +833,63 @@ impl SearchResults {
         .iter()
         .all(|empty| *empty)
     }
+
+    /// Where the next page of one kind of result starts, for a kind named
+    /// as the search request's `type` names it.
+    pub fn next_offset(&self, kind: &str) -> Option<u32> {
+        match kind {
+            "track" => self.tracks.as_ref()?.next_offset(),
+            "artist" => self.artists.as_ref()?.next_offset(),
+            "album" => self.albums.as_ref()?.next_offset(),
+            "playlist" => self.playlists.as_ref()?.next_offset(),
+            "show" => self.shows.as_ref()?.next_offset(),
+            "episode" => self.episodes.as_ref()?.next_offset(),
+            _ => None,
+        }
+    }
+
+    /// Adds the next page of one kind of result. Spotify may repeat an item
+    /// across pages; it is shown once.
+    pub fn append(&mut self, kind: &str, more: SearchResults) {
+        match kind {
+            "track" => append_page(&mut self.tracks, more.tracks, |item| &item.uri),
+            "artist" => append_page(&mut self.artists, more.artists, |item| &item.uri),
+            "album" => append_page(&mut self.albums, more.albums, |item| &item.uri),
+            "playlist" => append_page(&mut self.playlists, more.playlists, |item| &item.uri),
+            "show" => append_page(&mut self.shows, more.shows, |item| &item.uri),
+            "episode" => append_page(&mut self.episodes, more.episodes, |item| &item.uri),
+            _ => {}
+        }
+    }
+}
+
+/// Joins a later page onto the results so far, which start at offset zero.
+/// The joined page's limit is everything consumed so far, null slots
+/// included, so `next_offset` continues after the later page.
+fn append_page<T>(page: &mut Option<Page<T>>, more: Option<Page<T>>, uri: impl Fn(&T) -> &str) {
+    let (Some(page), Some(more)) = (page.as_mut(), more) else {
+        return;
+    };
+    let consumed = more
+        .offset
+        .saturating_add(more.limit.max(more.items.len() as u32));
+    let seen: std::collections::HashSet<String> = page
+        .items
+        .iter()
+        .map(|item| uri(item).to_string())
+        .collect();
+    let before = page.items.len();
+    page.items.extend(
+        more.items
+            .into_iter()
+            .filter(|item| !seen.contains(uri(item))),
+    );
+    page.offset = 0;
+    page.limit = consumed;
+    page.total = more.total;
+    // A page that adds nothing new ends the list, so a run of withheld or
+    // repeated results cannot keep asking Spotify for page after page.
+    page.next = more.next.filter(|_| page.items.len() > before);
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -1127,5 +1184,31 @@ mod tests {
         let playlists = results.playlists.unwrap();
         assert_eq!(playlists.items.len(), 1);
         assert_eq!(playlists.next_offset(), Some(2));
+    }
+
+    #[test]
+    fn a_search_page_that_adds_nothing_new_ends_the_list() {
+        let page = |uris: &[&str], offset: u32| SearchResults {
+            artists: Some(Page {
+                items: uris
+                    .iter()
+                    .map(|uri| Artist {
+                        uri: (*uri).into(),
+                        ..Artist::default()
+                    })
+                    .collect(),
+                limit: 2,
+                offset,
+                next: Some("next page".into()),
+                ..Page::default()
+            }),
+            ..SearchResults::default()
+        };
+        let mut results = page(&["a", "b"], 0);
+        results.append("artist", page(&["b", "c"], 2));
+        assert_eq!(results.next_offset("artist"), Some(4));
+        results.append("artist", page(&["a", "c"], 4));
+        assert_eq!(results.artists.as_ref().unwrap().items.len(), 3);
+        assert_eq!(results.next_offset("artist"), None);
     }
 }

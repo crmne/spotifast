@@ -31,7 +31,7 @@ fn show_steps(app: &App, ctx: &egui::Context) -> bool {
     ) {
         return true;
     }
-    let id = egui::Id::new(STEPS_OPEN);
+    let id = egui::Id::unique(STEPS_OPEN);
     ctx.data_mut(|data| {
         *data.get_temp_mut_or_insert_with(id, || {
             !app.settings
@@ -78,7 +78,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, connecting: bool) {
             };
             let inner = if steps { column * 2.0 + GUTTER } else { COLUMN };
             let card_width = inner + 72.0;
-            let proxy_id = egui::Id::new("login-proxy-open");
+            let proxy_id = egui::Id::unique("login-proxy-open");
             let proxy_open = !soloist
                 && ui
                     .ctx()
@@ -95,7 +95,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, connecting: bool) {
             // The card keeps its place, and grows down to fit what it holds
             // when that is taller, such as while waiting for the browser
             // (#782). It only scrolls when the window is too short for it.
-            let content_id = egui::Id::new("login-card-content");
+            let content_id = egui::Id::unique("login-card-content");
             let content = ui.ctx().data(|data| data.get_temp::<f32>(content_id));
             let card = card_rect(rect, card_width, card_height.min(room), content, room);
             let mut card_ui = ui.new_child(
@@ -333,7 +333,7 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
                 )
                 .clicked()
                 {
-                    ctx.data_mut(|data| data.insert_temp(egui::Id::new(STEPS_OPEN), true));
+                    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(STEPS_OPEN), true));
                 }
             }
         }
@@ -342,7 +342,7 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
     if app.is_connected() && app.soloist_waiting() {
         return;
     }
-    let proxy_id = egui::Id::new("login-proxy-open");
+    let proxy_id = egui::Id::unique("login-proxy-open");
     let mut proxy_open = ui
         .data(|data| data.get_temp::<bool>(proxy_id))
         .unwrap_or(false);
@@ -382,7 +382,7 @@ fn client_id_field(app: &mut App, ui: &mut egui::Ui) {
                 ui,
                 locale,
                 egui::TextEdit::singleline(&mut client_id)
-                    .id(egui::Id::new("login-client-id"))
+                    .id(egui::Id::unique("login-client-id"))
                     .hint_text(egui::RichText::new(gettext(locale, "Client ID")).color(palette.dim))
                     .font(theme::regular(14.0))
                     .frame(egui::Frame::NONE)
@@ -523,46 +523,16 @@ fn setup_steps(app: &mut App, ui: &mut egui::Ui, width: f32) {
 
 /// The redirect URI to paste, with a button that copies it.
 fn redirect_uri_row(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let locale = app.locale;
     let uri = crate::auth::personal_redirect_uri();
-    let copied_id = egui::Id::new("login-redirect-copied");
-    let now = ui.input(|input| input.time);
-    let copied = ui
-        .data(|data| data.get_temp::<f64>(copied_id))
-        .is_some_and(|at| now - at < 2.0);
-    // A narrow column puts the button under the address.
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-        Frame::new()
-            .fill(palette.surface)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&uri)
-                            .font(egui::FontId::monospace(12.5))
-                            .color(palette.text),
-                    )
-                    .selectable(true),
-                );
-            });
-        let label = if copied {
-            // Translators: shown on the Copy button for a moment after it copied.
-            gettext(locale, "Copied")
-        } else {
-            gettext(locale, "Copy")
-        };
-        if theme::pill_button(ui, &palette, &label, false).clicked() {
-            ui.ctx().copy_text(uri.clone());
-            ui.data_mut(|data| data.insert_temp(copied_id, now));
-        }
-    });
-    if copied {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(500));
-    }
+    crate::ui::widgets::copyable_text(
+        ui,
+        &app.palette,
+        app.locale,
+        egui::Id::unique("login-redirect-copied"),
+        &uri,
+        12.5,
+        crate::ui::widgets::CopyFit::Wrap,
+    );
 }
 
 /// The card: `base` tall around the window's centre, as it has always been,
@@ -674,9 +644,7 @@ fn big_button_painted(ui: &mut egui::Ui, app: &App, label: &str, readable: bool)
         .layout_no_wrap(label.to_string(), theme::bold(15.0), color);
     let size = Vec2::new(ui.available_width().min(300.0), 46.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let fill = if muted {
         palette.surface_active
     } else if !ui.is_enabled() {
@@ -726,7 +694,7 @@ mod tests {
             },
         );
         app.auth = AuthStatus::SignedOut;
-        ctx.data_mut(|data| data.insert_temp(egui::Id::new("login-proxy-open"), true));
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("login-proxy-open"), true));
         let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 520.0));
         let mut frame = |events| {
             let mut output = ctx.run_ui(
@@ -776,6 +744,7 @@ mod tests {
                 unit: egui::MouseWheelUnit::Point,
                 phase: egui::TouchPhase::Move,
                 delta: egui::vec2(0.0, -1000.0),
+                source: egui::MouseWheelSource::Unknown,
                 modifiers: egui::Modifiers::NONE,
             },
         ]);

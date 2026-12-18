@@ -223,6 +223,9 @@ pub struct PlayRequest {
     pub offset_uri: Option<String>,
     pub offset_position: Option<u32>,
     pub position_ms: u32,
+    /// The songs end the play, even a song on its own: the app starts what
+    /// comes next itself, so Autoplay must not.
+    pub ends_the_list: bool,
 }
 
 impl PlayRequest {
@@ -832,6 +835,33 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Turns shuffle on, then starts `request`. Shuffle applies to what is
+    /// playing now, and a context that forbids it, as autoplay's does, gets
+    /// a 403 "Restriction violated" until something replaces it (#1307,
+    /// #1346): then the start goes first, and shuffle follows on the new one.
+    pub async fn shuffle_play(&self, device_id: Option<&str>, request: &PlayRequest) -> Result<()> {
+        match self.set_shuffle(true, device_id).await {
+            Err(ApiError::Status {
+                status: 403,
+                message,
+            }) if message
+                .to_ascii_lowercase()
+                .contains("restriction violated") =>
+            {
+                self.play(device_id, Some(request)).await?;
+                // Playing is what was asked; an unshuffled start beats none.
+                if let Err(error) = self.set_shuffle(true, device_id).await {
+                    log::warn!("Shuffle after starting failed: {error}");
+                }
+                Ok(())
+            }
+            shuffled => {
+                shuffled?;
+                self.play(device_id, Some(request)).await
+            }
+        }
+    }
+
     /// `state` is `off`, `context`, or `track`.
     pub async fn set_repeat(&self, state: &str, device_id: Option<&str>) -> Result<()> {
         let mut query = Self::device_query(device_id);
@@ -1202,15 +1232,26 @@ impl ApiClient {
     // ---- catalog -----------------------------------------------------------
 
     pub async fn search(&self, query: &str, types: &[&str]) -> Result<SearchResults> {
-        self.get(
-            "/search",
-            &[
-                ("q", query.to_string()),
-                ("type", types.join(",")),
-                ("limit", self.search_limit.to_string()),
-            ],
-        )
-        .await
+        self.search_page(query, types, 0).await
+    }
+
+    /// One page of search results. A personal app gets at most ten of each
+    /// type per request; later ones come from `offset`.
+    pub async fn search_page(
+        &self,
+        query: &str,
+        types: &[&str],
+        offset: u32,
+    ) -> Result<SearchResults> {
+        let mut params = vec![
+            ("q", query.to_string()),
+            ("type", types.join(",")),
+            ("limit", self.search_limit.to_string()),
+        ];
+        if offset > 0 {
+            params.push(("offset", offset.to_string()));
+        }
+        self.get("/search", &params).await
     }
 
     pub async fn artist(&self, id: &str) -> Result<Artist> {
@@ -1327,7 +1368,7 @@ mod tests {
             delayed.await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1380,7 +1421,7 @@ mod tests {
                     socket.write_all(reply.as_bytes()).await.unwrap();
                 }
             });
-            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            let http = crate::http::plain_builder().no_proxy().build().unwrap();
             let activity = Arc::new(NetActivity::default());
             let mut client = ApiClient::new(http.clone(), activity.clone(), 20, 50, source);
             client.base_url = Some(format!("http://{address}"));
@@ -1424,7 +1465,7 @@ mod tests {
             socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 86400\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1476,7 +1517,7 @@ mod tests {
             delayed.await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1539,7 +1580,7 @@ mod tests {
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").await.unwrap();
         });
         let mut client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -1571,14 +1612,14 @@ mod tests {
     #[tokio::test]
     async fn shared_background_work_cannot_starve_personal_or_foreground_work() {
         let shared = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
             ApiSource::Shared,
         );
         let personal = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             10,
             10,
@@ -1612,7 +1653,7 @@ mod tests {
         });
         let slot = crate::credentials::Slot::Shared;
         let tokens = WebTokens::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             crate::auth::StoredToken {
                 client_id: "dummy-shared-client".into(),
                 access_token: "dummy-access".into(),
@@ -1643,8 +1684,80 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A context that forbids shuffle refuses turning it on as a violated
+    /// restriction (#1346), so Shuffle Play starts first and shuffles after.
+    /// Any other refusal still stops it before it starts.
+    #[tokio::test]
+    async fn shuffle_play_starts_first_when_the_playing_context_forbids_shuffle() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const OK: &str = "204 No Content";
+        const VIOLATED: &str = "Player command failed: Restriction violated";
+        const PREMIUM: &str = "Player command failed: Premium required";
+        let cases: [(&'static [&'static str], &[&str], bool); 4] = [
+            (&[OK, OK], &["shuffle", "play"], true),
+            (&[VIOLATED, OK, OK], &["shuffle", "play", "shuffle"], true),
+            // Shuffle refused again after the start: an unshuffled start beats none.
+            (
+                &[VIOLATED, OK, VIOLATED],
+                &["shuffle", "play", "shuffle"],
+                true,
+            ),
+            (&[PREMIUM], &["shuffle"], false),
+        ];
+        for (replies, expected, started) in cases {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut paths = Vec::new();
+                for reply in replies {
+                    let (mut socket, _) =
+                        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(socket.read_u8().await.unwrap());
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|length| length.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    socket.read_exact(&mut vec![0; length]).await.unwrap();
+                    let path = head.split(' ').nth(1).unwrap().split('?').next().unwrap();
+                    paths.push(path.trim_start_matches("/me/player/").to_string());
+                    let response = if *reply == OK {
+                        format!("HTTP/1.1 {OK}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    } else {
+                        let body = format!(r#"{{"error":{{"status":403,"message":"{reply}"}}}}"#);
+                        format!(
+                            "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                }
+                paths
+            });
+            let client = client_with_token(Some(format!("http://{address}")), "test-only");
+            let result = client
+                .shuffle_play(
+                    Some("soloist"),
+                    &PlayRequest::context("spotify:playlist:p1"),
+                )
+                .await;
+            assert_eq!(result.is_ok(), started, "{replies:?}: {result:?}");
+            assert_eq!(server.await.unwrap(), expected, "{replies:?}");
+        }
+    }
+
     fn client_with_token(base_url: Option<String>, access_token: &str) -> ApiClient {
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let mut client = ApiClient::new(
             http.clone(),
             Arc::new(NetActivity::default()),
@@ -1782,7 +1895,7 @@ mod tests {
                 }
                 paths
             });
-            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            let http = crate::http::plain_builder().no_proxy().build().unwrap();
             let mut client = ApiClient::new(
                 http.clone(),
                 Arc::new(NetActivity::default()),
@@ -1889,7 +2002,7 @@ mod tests {
                 .unwrap();
                 received
             });
-            let http = reqwest::Client::new();
+            let http = crate::http::plain_client();
             let mut client = ApiClient::new(
                 http.clone(),
                 Arc::new(NetActivity::default()),
@@ -1932,7 +2045,7 @@ mod tests {
     #[tokio::test]
     async fn oversized_cover_is_rejected_before_authentication_or_network() {
         let client = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             Arc::new(NetActivity::default()),
             20,
             50,
@@ -2016,14 +2129,14 @@ mod tests {
     async fn cooldown_state_is_owned_by_one_session() {
         let activity = Arc::new(NetActivity::default());
         let shared = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             activity.clone(),
             20,
             50,
             ApiSource::Shared,
         );
         let personal = ApiClient::new(
-            reqwest::Client::new(),
+            crate::http::plain_client(),
             activity,
             10,
             10,

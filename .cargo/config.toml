@@ -5,3 +5,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# fastframe-ui reorders right-to-left runs in its components' labels only
+# when told the egui fork (crmne/egui apps-0.38, see Cargo.toml) is in use.
+[env]
+FASTFRAME_EGUI_BIDI = "1"
