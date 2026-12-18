@@ -1098,9 +1098,9 @@ impl fastframe_shell::Resident for App {
     }
 
     /// A start at login in the tray (`--start-hidden`). Without a tray, or
-    /// with "Keep music playing when the window closes" off, closing the
-    /// window would quit, so there is no way back to a hidden one: the
-    /// window opens instead.
+    /// with Close button behaviour set to Close, the window would quit when
+    /// closed, so there is no way back to a hidden one: the window opens
+    /// instead.
     fn start_hidden(&mut self) -> bool {
         if self.tray.is_none() || !self.settings.keep_playing_in_background {
             log::info!("starting with the window: nothing would keep Spotifast in the tray");

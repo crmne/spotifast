@@ -26,8 +26,8 @@ struct Cli {
     verbose: bool,
 
     /// Start in the tray, without a window, as a start at login in the
-    /// tray does. Without the tray, or with "Keep music playing when the
-    /// window closes" off, the window opens anyway.
+    /// tray does. Without the tray, or with Close button behaviour set to
+    /// Close, the window opens anyway.
     #[arg(long)]
     start_hidden: bool,
 

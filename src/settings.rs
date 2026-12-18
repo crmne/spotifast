@@ -359,7 +359,8 @@ pub struct Settings {
     /// Local playback has been authorized at least once on this machine, so
     /// the app can resume it silently instead of prompting.
     pub playback_authorized: bool,
-    /// Closing the window hides to the tray and keeps the music playing.
+    /// Close button behaviour: `true` hides to the tray and keeps the music
+    /// playing, `false` quits Spotifast.
     pub keep_playing_in_background: bool,
     /// Linux and Windows: the tray icon in colour, white or black (#128).
     pub tray_icon: TrayIcon,

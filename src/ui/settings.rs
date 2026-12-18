@@ -756,7 +756,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let normalize_volume = gettext(locale, "Normalize volume");
     let autoplay = gettext(locale, "Autoplay");
     let gapless = gettext(locale, "Gapless playback");
-    let keep_playing = gettext(locale, "Keep music playing when the window closes");
+    let close_behaviour = gettext(locale, "Close button behaviour");
+    let close_tray = gettext(locale, "Minimize to Tray");
+    let close_quits = gettext(locale, "Close");
+    let close_detail = super::keys::platform_shortcut(
+        &gettext(
+            locale,
+            "Minimize to Tray hides the window and keeps music playing. Close quits Spotifast.",
+        ),
+        &gettext(
+            locale,
+            "Minimize to Tray hides the window to the menu bar and keeps music playing. Close quits Spotifast.",
+        ),
+    )
+    .to_owned();
     let audio_cache = gettext(locale, "Audio cache");
     let apply_playback = gettext(locale, "Apply and restart playback");
     let apply_playback_note = gettext(locale, "Restart local playback to apply these settings.");
@@ -798,21 +811,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             gapless.clone(),
             gettext(locale, "Play tracks without silence between them."),
         ),
-        RowText::new(
-            keep_playing.clone(),
-            super::keys::platform_shortcut(
-                &gettext(
-                    locale,
-                    "Spotifast hides to the system tray. Quit from the tray menu or with Ctrl+Q.",
-                ),
-                // macOS has a menu bar where the others have a tray (#1006).
-                &gettext(
-                    locale,
-                    "Spotifast hides to the menu bar. Quit from its menu-bar icon or with Cmd+Q.",
-                ),
-            )
-            .to_owned(),
-        ),
+        RowText::new(close_behaviour.clone(), close_detail),
         RowText::new(
             gettext(locale, "Output buffer"),
             gettext(
@@ -976,18 +975,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if widgets::switch(ui, &palette, &gapless, &mut app.settings.gapless).changed() {
                     changed = true;
                     playback_dirty = true;
-                }
-            });
-            filtered_row(ui, &palette, &needle, &playback, &playback_rows[6], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &keep_playing,
-                    &mut app.settings.keep_playing_in_background,
-                )
-                .changed()
-                {
-                    changed = true;
                 }
             });
             // Applied by the app's next pass (App::sync_dock_icon).
@@ -1177,6 +1164,56 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
             });
+            {
+                let choices = [(false, close_quits), (true, close_tray)];
+                let choice_gap = 6.0;
+                let choices_width = choices
+                    .iter()
+                    .map(|(_, label)| theme::soft_button_width(ui, label))
+                    .sum::<f32>()
+                    + choice_gap * (choices.len() - 1) as f32;
+                filtered_row_sized(
+                    ui,
+                    &palette,
+                    &needle,
+                    &playback,
+                    &playback_rows[6],
+                    choices_width,
+                    |ui| {
+                        let mut choose = |ui: &mut egui::Ui, keeps_playing: bool, label: &str| {
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                None,
+                                label,
+                                app.settings.keep_playing_in_background == keeps_playing,
+                            )
+                            .clicked()
+                                && app.settings.keep_playing_in_background != keeps_playing
+                            {
+                                app.settings.keep_playing_in_background = keeps_playing;
+                                changed = true;
+                            }
+                        };
+                        if ui.available_width() >= choices_width {
+                            // Laid right to left, so the last choice goes first.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = choice_gap;
+                                for (keeps_playing, label) in choices.iter().rev() {
+                                    choose(ui, *keeps_playing, label);
+                                }
+                            });
+                        } else {
+                            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                                ui.spacing_mut().item_spacing.y = choice_gap;
+                                for (keeps_playing, label) in &choices {
+                                    choose(ui, *keeps_playing, label);
+                                }
+                            });
+                        }
+                    },
+                );
+            }
             ui.add_space(4.0);
             if built_in
                 && (playback_dirty
@@ -2650,12 +2687,12 @@ fn start_with_computer_detail(
         if cfg!(target_os = "macos") {
             gettext(
                 locale,
-                "Starting in the menu bar needs Keep music playing when the window closes. Until then, the window opens.",
+                "Starting in the menu bar needs Close button behaviour set to Minimize to Tray. Until then, the window opens.",
             )
         } else {
             gettext(
                 locale,
-                "Starting in the tray needs Keep music playing when the window closes. Until then, the window opens.",
+                "Starting in the tray needs Close button behaviour set to Minimize to Tray. Until then, the window opens.",
             )
         }
     } else if cfg!(target_os = "macos") {

@@ -433,7 +433,7 @@ main fields are:
 | `milkdrop_panel_height` | `232` | The MilkDrop panel's height in the mini player, in skin pixels |
 | `lyrics_milkdrop` | `false` | MilkDrop rather than the cover's art behind full screen lyrics |
 | `milkdrop_size` | `640, 480` | The MilkDrop window's size in points |
-| `keep_playing_in_background` | `true` | Close to tray |
+| `keep_playing_in_background` | `true` | Close button behaviour: `true` is Minimize to Tray, which hides the window and keeps music playing; `false` is Close, which quits Spotifast |
 | `tray_icon` | `colour` | Linux and Windows: the tray icon in `colour`, or in `white` or `black` to match the panel or taskbar. macOS ignores it: the menu bar draws its icon black or white to match itself |
 | `mac_notch_widget` | `false` | Show interactive Now Playing widget when hovering over the MacBook notch (macOS only) |
 | `mac_show_in_dock` | `true` | macOS only: show Spotifast in the Dock and Cmd+Tab. `false` keeps it in the menu bar only; the menu-bar icon always stays |
@@ -462,8 +462,8 @@ spotifast [OPTIONS] [LINK]
 ```
 
 `--start-hidden` is what **Start with your computer > In the tray** runs at
-login. Without the tray, or with **Keep music playing when the window closes**
-off, the window opens anyway. A link, or a restart after an update, opens the
+login. Without the tray, or with **Close button behaviour** set to **Close**,
+the window opens anyway. A link, or a restart after an update, opens the
 window too. When Spotifast is already running, it stays as it is.
 
 A link goes to the running Spotifast when there is one, which then opens
