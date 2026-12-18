@@ -314,7 +314,12 @@ permission leaves ordinary playback available. Once routed, an output-device,
 sample-rate or speaker-configuration change stops the player, and Spotifast
 restarts it.
 
-On Windows, WASAPI captures only the owned Soloist process and its children
+On Windows, switching the default audio output during playback briefly
+interrupts the music. Spotifast restarts just Soloist on the new output
+and asks Spotify Connect to resume. Your audio quality stays the same.
+If you switch while paused, Spotifast checks the output when you play again.
+
+WASAPI captures only the owned Soloist process and its children
 for the spectrum, oscilloscope and MilkDrop. It does not change the audio
 output, so Soloist EQ remains unavailable. Capture failure leaves playback
 running. No virtual driver is installed on either platform and no captured
