@@ -3188,6 +3188,8 @@ impl App {
                     if self.settings.local_files_folder().as_ref() == Some(&folder) {
                         self.local_files = Some((folder, uris));
                         self.local_files_revision = self.local_files_revision.wrapping_add(1);
+                        // Liked files without tags are named after their file.
+                        self.liked_local_revision = self.liked_local_revision.wrapping_add(1);
                     }
                 }
                 Event::PlaylistCoverChosen {
@@ -13360,23 +13362,35 @@ impl App {
         }
     }
 
+    /// A local file as a track, from what its URI says of it. A file with no
+    /// title tag has none in its URI either: it goes by its file's name.
+    fn local_track(&self, uri: &str) -> Option<Track> {
+        let mut track = local_uri_track(uri)?;
+        if track.name.trim().is_empty()
+            && let Some(name) = self.local_file(uri).and_then(|path| path.file_stem())
+        {
+            track.name = name.to_string_lossy().into_owned();
+        }
+        Some(track)
+    }
+
     /// The local files liked on this computer, newest first, with when.
     pub fn liked_local_tracks(&self) -> Vec<(Track, String)> {
         self.liked_local_files
             .iter()
-            .filter_map(|liked| Some((local_uri_track(&liked.uri)?, liked.added_at.clone())))
+            .filter_map(|liked| Some((self.local_track(&liked.uri)?, liked.added_at.clone())))
             .collect()
     }
 
     /// The songs in the local files folder, ordered by artist, album and
-    /// title, described by what their URIs say of them.
+    /// title.
     pub fn local_file_tracks(&self) -> Vec<Track> {
         let Some((_, files)) = self.local_files.as_ref() else {
             return Vec::new();
         };
         let mut tracks: Vec<Track> = files
             .keys()
-            .filter_map(|uri| local_uri_track(uri))
+            .filter_map(|uri| self.local_track(uri))
             .collect();
         let key = |track: &Track| {
             (
@@ -26674,6 +26688,18 @@ mod tests {
             app.play_target_for(&PlayRequest::tracks(vec![listed])),
             Target::Local
         );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_local_file_without_tags_goes_by_its_file_name() {
+        let uri = "spotify:local::::100";
+        let mut app = soloist_with_local_files(&[]);
+        let files = HashMap::from([(local_file_key(uri), "/music/Без тегов.mp3".into())]);
+        app.local_files = Some(("/music".into(), std::sync::Arc::new(files)));
+        assert_eq!(app.local_file_tracks()[0].name, "Без тегов");
+        app.set_saved(uri.into(), true);
+        assert_eq!(app.liked_local_tracks()[0].0.name, "Без тегов");
         app.backend.shutdown();
     }
 

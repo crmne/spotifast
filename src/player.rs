@@ -1738,7 +1738,14 @@ fn local_track(item: &AudioItem) -> LocalTrack {
         .map(|cover| cover.url.clone());
     LocalTrack {
         uri: item.uri.clone(),
-        title: item.name.clone(),
+        title: match &item.unique_fields {
+            // A file with no title tag goes by its file's name.
+            UniqueFields::Local { path, .. } if item.name.trim().is_empty() => path
+                .file_stem()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            _ => item.name.clone(),
+        },
         artists,
         album,
         art_url,
