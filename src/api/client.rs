@@ -250,18 +250,28 @@ impl PlayRequest {
         self
     }
 
-    fn body(&self) -> Value {
-        let mut body = serde_json::Map::new();
-        // The Web API plays a lone track or episode only as `uris`; as a
-        // `context_uri` it answers 400 "Non supported context uri". (librespot
-        // takes a track as a context, so local playback keeps that form.)
-        let single_item = self
-            .context_uri
+    // The Web API plays a lone track or episode only as `uris`; as a
+    // `context_uri` it answers 400 "Non supported context uri". (librespot
+    // takes a track as a context, so local playback keeps that form.)
+    fn single_item(&self) -> Option<&str> {
+        self.context_uri
             .as_deref()
             .filter(|uri| matches!(crate::util::uri_kind(uri), Some("track" | "episode")))
             // A resume can name a later song than the context's (autoplay moved
             // on): the named song is the one to play.
-            .map(|context| self.offset_uri.as_deref().unwrap_or(context));
+            .map(|context| self.offset_uri.as_deref().unwrap_or(context))
+    }
+
+    /// Whether Spotify's `play` body sends a `uris` list rather than a
+    /// context. Starting one creates a new `spotify:webapi` context and can
+    /// reset shuffle to off.
+    fn starts_with_uris(&self) -> bool {
+        self.single_item().is_some() || (self.context_uri.is_none() && !self.uris.is_empty())
+    }
+
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        let single_item = self.single_item();
         if let Some(item) = single_item {
             body.insert("uris".into(), json!([item]));
         } else if let Some(context) = &self.context_uri {
@@ -836,7 +846,17 @@ impl ApiClient {
     /// playing now, and a context that forbids it, as autoplay's does, gets
     /// a 403 "Restriction violated" until something replaces it (#1307,
     /// #1346): then the start goes first, and shuffle follows on the new one.
+    /// A request Spotify plays as a URI list is also started first: doing so
+    /// creates a new `spotify:webapi` context and resets shuffle to off.
     pub async fn shuffle_play(&self, device_id: Option<&str>, request: &PlayRequest) -> Result<()> {
+        if request.starts_with_uris() {
+            self.play(device_id, Some(request)).await?;
+            // Playing is what was asked; an unshuffled start beats none.
+            if let Err(error) = self.set_shuffle(true, device_id).await {
+                log::warn!("Shuffle after starting failed: {error}");
+            }
+            return Ok(());
+        }
         match self.set_shuffle(true, device_id).await {
             Err(ApiError::Status {
                 status: 403,
@@ -1750,6 +1770,154 @@ mod tests {
                 .await;
             assert_eq!(result.is_ok(), started, "{replies:?}: {result:?}");
             assert_eq!(server.await.unwrap(), expected, "{replies:?}");
+        }
+    }
+
+    /// Requests Spotify plays as a URI list, whether a plain list or a lone
+    /// track or episode context, create a new `spotify:webapi` context and
+    /// reset shuffle to off. They must play first and then enable shuffle.
+    /// Context plays still enable shuffle before they start.
+    #[tokio::test]
+    async fn shuffle_play_starts_uri_lists_before_enabling_shuffle() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const OK: &str = "204 No Content";
+        const FAILED: &str = "Player command failed: Premium required";
+        let cases = [
+            // Plain list, keeping its chosen starting song.
+            (
+                PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                    .starting_at_index(1),
+                &["play", "shuffle"][..],
+                &[true, true][..],
+                &[
+                    r#""uris":["spotify:track:a","spotify:track:b"]"#,
+                    r#""offset":{"position":1}"#,
+                ][..],
+                true,
+            ),
+            // A lone track or episode context is sent as a URI list too.
+            (
+                PlayRequest::context("spotify:track:a"),
+                &["play", "shuffle"][..],
+                &[true, true][..],
+                &[r#""uris":["spotify:track:a"]"#][..],
+                true,
+            ),
+            (
+                PlayRequest::context("spotify:episode:e"),
+                &["play", "shuffle"][..],
+                &[true, true][..],
+                &[r#""uris":["spotify:episode:e"]"#][..],
+                true,
+            ),
+            // Context plays keep shuffle before play.
+            (
+                PlayRequest::context("spotify:playlist:p1"),
+                &["shuffle", "play"][..],
+                &[true, true][..],
+                &[r#""context_uri":"spotify:playlist:p1""#][..],
+                true,
+            ),
+            // A failed play propagates and does not try to shuffle.
+            (
+                PlayRequest::tracks(vec!["spotify:track:a".into()]),
+                &["play"][..],
+                &[false][..],
+                &[r#""uris":["spotify:track:a"]"#][..],
+                false,
+            ),
+            // Playing is what was asked; a failed shuffle after starting it
+            // leaves the list playing in order.
+            (
+                PlayRequest::tracks(vec!["spotify:track:a".into()]),
+                &["play", "shuffle"][..],
+                &[true, false][..],
+                &[r#""uris":["spotify:track:a"]"#][..],
+                true,
+            ),
+        ];
+        for (request, expected, replies, body_parts, succeeds) in cases {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut paths = Vec::new();
+                let mut targets = Vec::new();
+                let mut play_body = String::new();
+                for &ok in replies {
+                    let (mut socket, _) =
+                        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(socket.read_u8().await.unwrap());
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|length| length.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    let mut body = vec![0; length];
+                    socket.read_exact(&mut body).await.unwrap();
+                    let target = head.split(' ').nth(1).unwrap().to_string();
+                    let path = target
+                        .split('?')
+                        .next()
+                        .unwrap()
+                        .trim_start_matches("/me/player/")
+                        .to_string();
+                    if path == "play" {
+                        play_body = String::from_utf8(body).unwrap();
+                    }
+                    paths.push(path);
+                    targets.push(target);
+                    let response = if ok {
+                        format!("HTTP/1.1 {OK}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    } else {
+                        let body = format!(r#"{{"error":{{"status":403,"message":"{FAILED}"}}}}"#);
+                        format!(
+                            "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                }
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                        .await
+                        .is_err(),
+                    "unexpected extra request"
+                );
+                (paths, targets, play_body)
+            });
+            let client = client_with_token(Some(format!("http://{address}")), "test-only");
+            let result = client.shuffle_play(Some("soloist"), &request).await;
+            assert_eq!(result.is_ok(), succeeds, "{request:?}: {result:?}");
+            if !succeeds {
+                assert!(
+                    matches!(&result, Err(ApiError::Status { status: 403, .. })),
+                    "{result:?}"
+                );
+            }
+            let (paths, targets, play_body) = server.await.unwrap();
+            assert_eq!(paths, expected, "{request:?}");
+            for part in body_parts {
+                assert!(play_body.contains(part), "{play_body}");
+            }
+            for target in &targets {
+                assert!(target.contains("device_id=soloist"), "{target}");
+            }
+            for target in targets
+                .iter()
+                .filter(|target| target.starts_with("/me/player/shuffle"))
+            {
+                assert!(target.contains("state=true"), "{target}");
+            }
         }
     }
 
