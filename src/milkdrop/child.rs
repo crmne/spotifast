@@ -224,10 +224,15 @@ struct Child {
     /// by itself, another screen can mean another GPU.
     #[cfg(target_os = "macos")]
     screen: Option<winit::monitor::MonitorHandle>,
-    /// The window is covered (macOS and X11; winit does not report it on
-    /// Windows) or, on Wayland, suspended: nothing is drawn until it shows
-    /// again.
+    /// The window is covered (macOS and X11) or, on Wayland, suspended:
+    /// nothing is drawn until it shows again.
     occluded: bool,
+    /// Windows: whether our Z-order check found the window covered or cloaked,
+    /// since winit does not emit `WindowEvent::Occluded` there.
+    #[cfg(windows)]
+    win_occluded: bool,
+    #[cfg(windows)]
+    occlusion_checked: Option<Instant>,
 }
 
 impl Child {
@@ -261,6 +266,10 @@ impl Child {
             #[cfg(target_os = "macos")]
             screen: None,
             occluded: false,
+            #[cfg(windows)]
+            win_occluded: false,
+            #[cfg(windows)]
+            occlusion_checked: None,
         }
     }
 
@@ -449,9 +458,42 @@ impl Child {
         }
     }
 
+    /// Windows: polls Z-order occlusion conservatively at most every 500 ms
+    /// (or immediately when `force` is set, e.g. on focus/move/resize).
+    #[cfg(windows)]
+    fn poll_occlusion(&mut self, force: bool) {
+        const RECHECK: Duration = Duration::from_millis(500);
+        let Some(live) = &self.live else {
+            return;
+        };
+        if !force
+            && self
+                .occlusion_checked
+                .is_some_and(|at| at.elapsed() < RECHECK)
+        {
+            return;
+        }
+        self.occlusion_checked = Some(Instant::now());
+        let occluded = live
+            .window
+            .window_handle()
+            .ok()
+            .is_some_and(|handle| crate::window::is_window_occluded(handle.as_raw()));
+        let was = self.win_occluded;
+        self.win_occluded = occluded;
+        if was && !occluded {
+            live.window.request_redraw();
+        }
+    }
+
     /// Nobody can see the window: it is covered, suspended or minimised.
     fn hidden(&self) -> bool {
+        #[cfg(windows)]
+        let win_occluded = self.win_occluded;
+        #[cfg(not(windows))]
+        let win_occluded = false;
         self.occluded
+            || win_occluded
             || self
                 .live
                 .as_ref()
@@ -497,6 +539,8 @@ impl ApplicationHandler<Control> for Child {
         match event {
             WindowEvent::CloseRequested => self.close(event_loop),
             WindowEvent::Resized(size) => {
+                #[cfg(windows)]
+                self.poll_occlusion(true);
                 if let Some(live) = &self.live
                     && let (Some(width), Some(height)) =
                         (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -529,19 +573,34 @@ impl ApplicationHandler<Control> for Child {
                     live.window.request_redraw();
                 }
             }
+            #[cfg(windows)]
+            WindowEvent::Focused(_) | WindowEvent::Moved(_) => {
+                self.poll_occlusion(true);
+            }
             _ => {}
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        self.poll_occlusion(false);
         let Some(live) = &self.live else {
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
             return;
         };
         // A window nobody can see renders nothing. Showing it again brings
         // an event (Occluded, or a resize back from a minimised size) that
-        // asks for the next frame.
+        // asks for the next frame. On Windows, winit emits no Occluded event,
+        // so wake briefly to notice if the covering window moved away.
         if self.hidden() {
+            #[cfg(windows)]
+            if self.win_occluded && !self.occluded && live.window.is_minimized() != Some(true) {
+                let due = self
+                    .occlusion_checked
+                    .map_or_else(Instant::now, |at| at + Duration::from_millis(510));
+                event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(due));
+                return;
+            }
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
             return;
         }

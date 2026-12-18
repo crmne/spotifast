@@ -329,8 +329,82 @@ pub fn install(ctx: &egui::Context) {
     egui_extras::install_image_loaders(ctx);
     fastframe_icons::install::<Icon>(ctx);
     fastframe_titlebar::install(ctx);
+    // Keep embedded SVG UI icon textures permanently cached across hover
+    // transitions instead of letting egui's default loader evict secondary
+    // icon sizes every pass (which re-rasterises with resvg and re-uploads
+    // GPU textures on every row hover).
+    ctx.add_texture_loader(std::sync::Arc::new(SvgIconTextureLoader::default()));
     // Colour emoji over every text egui draws (see `crate::emoji`).
     ctx.add_plugin(fastframe_emoji::EmojiPlugin::default());
+}
+
+type SvgCacheKey = (String, egui::load::SizeHint, egui::TextureOptions);
+type SvgCacheMap = std::collections::HashMap<SvgCacheKey, (Vec2, egui::TextureHandle)>;
+
+#[derive(Default)]
+struct SvgIconTextureLoader {
+    cache: std::sync::Mutex<SvgCacheMap>,
+}
+
+impl egui::load::TextureLoader for SvgIconTextureLoader {
+    fn id(&self) -> &str {
+        concat!(module_path!(), "::SvgIconTextureLoader")
+    }
+
+    fn load(
+        &self,
+        ctx: &egui::Context,
+        uri: &str,
+        texture_options: egui::TextureOptions,
+        size_hint: egui::load::SizeHint,
+    ) -> egui::load::TextureLoadResult {
+        if !(uri.starts_with("bytes://") && uri.ends_with(".svg")) {
+            return Err(egui::load::LoadError::NotSupported);
+        }
+        let key = (uri.to_owned(), size_hint, texture_options);
+        if let Ok(guard) = self.cache.lock()
+            && let Some((source_size, handle)) = guard.get(&key)
+        {
+            return Ok(egui::load::TexturePoll::Ready {
+                texture: egui::load::SizedTexture::new(handle.id(), *source_size),
+            });
+        }
+        match ctx.try_load_image(uri, size_hint)? {
+            egui::load::ImagePoll::Pending { size } => {
+                Ok(egui::load::TexturePoll::Pending { size })
+            }
+            egui::load::ImagePoll::Ready { image } => {
+                let source_size = image.source_size();
+                let handle = ctx.load_texture(uri, image, texture_options);
+                let texture = egui::load::SizedTexture::new(handle.id(), source_size);
+                if let Ok(mut guard) = self.cache.lock() {
+                    if guard.len() >= 512 {
+                        guard.clear();
+                    }
+                    guard.insert(key, (source_size, handle));
+                }
+                Ok(egui::load::TexturePoll::Ready { texture })
+            }
+        }
+    }
+
+    fn forget(&self, uri: &str) {
+        if let Ok(mut guard) = self.cache.lock() {
+            guard.retain(|(cached_uri, _, _), _| cached_uri != uri);
+        }
+    }
+
+    fn forget_all(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            guard.clear();
+        }
+    }
+
+    fn byte_size(&self) -> usize {
+        self.cache
+            .lock()
+            .map_or(0, |guard| guard.values().map(|(_, h)| h.byte_size()).sum())
+    }
 }
 
 /// Applies the palette to egui's own widgets so dialogs, menus, and text
@@ -409,6 +483,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     visuals.widgets.open.bg_fill = palette.surface_hover;
     visuals.widgets.open.weak_bg_fill = palette.surface_hover;
     visuals.text_cursor.stroke = Stroke::new(2.0, palette.accent);
+    visuals.text_cursor.blink = false;
     visuals.grid.striped = false;
     visuals.table.striped = false;
     visuals.slider_trailing_fill = true;
@@ -437,7 +512,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         bar_inner_margin: 3.0,
         bar_outer_margin: 2.0,
         dormant_background_opacity: 0.0,
-        dormant_handle_opacity: 0.0,
+        dormant_handle_opacity: 0.35,
         active_background_opacity: 0.0,
         active_handle_opacity: 0.55,
         interact_handle_opacity: 0.85,
@@ -1770,5 +1845,47 @@ pub(crate) mod tests {
             5.0 + interval,
             "after a pause"
         );
+    }
+
+    /// Embedded SVG icons rendered at multiple sizes stay cached across passes
+    /// instead of being evicted when a hover-only size temporarily disappears.
+    #[test]
+    fn svg_icon_textures_stay_cached_across_passes() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let uri = Icon::PlayFilled.uri();
+        let opts = egui::TextureOptions::LINEAR;
+        let large = egui::load::SizeHint::Size {
+            width: 24,
+            height: 24,
+            maintain_aspect_ratio: true,
+        };
+        let hover = egui::load::SizeHint::Size {
+            width: 18,
+            height: 18,
+            maintain_aspect_ratio: true,
+        };
+
+        let load_id = |size: egui::load::SizeHint| match ctx.try_load_texture(uri, opts, size) {
+            Ok(egui::load::TexturePoll::Ready { texture }) => texture.id,
+            Ok(egui::load::TexturePoll::Pending { .. }) => {
+                panic!("expected ready SVG icon texture, got Pending")
+            }
+            Err(err) => panic!("expected ready SVG icon texture, got error: {err}"),
+        };
+
+        let large_id = load_id(large);
+        let hover_id = load_id(hover);
+        assert_ne!(large_id, hover_id);
+
+        // Advance several passes using only the large size; the hover size
+        // must keep the exact same TextureId without re-uploading.
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |_ui| {
+                assert_eq!(load_id(large), large_id);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(load_id(hover), hover_id);
     }
 }
