@@ -2105,6 +2105,10 @@ impl App {
             let device = remote.state.device.as_ref();
             return Target::Remote(device.and_then(|device| device.id.clone()));
         }
+        // With Soloist chosen, the built-in player is never the fallback.
+        if let Some(soloist) = &self.soloist_device_id {
+            return Target::Remote(Some(soloist.clone()));
+        }
         if self.local_ready {
             Target::Local
         } else {
@@ -3629,11 +3633,18 @@ impl App {
                 self.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
                 self.save_session();
             }
-            let elsewhere = self.remote_fresh().is_some_and(|remote| {
-                remote.state.is_playing
-                    && remote.state.device.as_ref().and_then(|d| d.id.as_deref())
-                        != Some(id.as_str())
-            });
+            let playing_on = self
+                .remote_fresh()
+                .filter(|remote| remote.state.is_playing)
+                .map(|remote| remote.state.device.as_ref().and_then(|d| d.id.as_deref()));
+            // librespot connects first and may take the last session over by
+            // itself. That is no other device the listener chose, and a song
+            // whose key Spotify refuses never makes `local` active.
+            let built_in_playing = self.local_device_id.is_some()
+                && playing_on == Some(self.local_device_id.as_deref());
+            let built_in_has_it = built_in_playing || self.local.is_active();
+            let elsewhere =
+                !built_in_playing && playing_on.is_some_and(|device| device != Some(id.as_str()));
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
             if self.queued_play.is_some() {
                 // A song chosen while the player was away outranks what it
@@ -3646,8 +3657,10 @@ impl App {
                 self.transfer_remote(id, play);
             } else if resume {
                 self.transfer_remote(id, true);
-            } else if !self.local.is_active()
-                && self.selected_device.is_none()
+            } else if built_in_has_it && self.selected_device.is_none() {
+                let play = built_in_playing || self.now_playing().is_some_and(|now| now.playing);
+                self.transfer_remote(id, play);
+            } else if self.selected_device.is_none()
                 && self
                     .remote_fresh()
                     .is_none_or(|remote| !remote.state.is_playing)
@@ -25141,6 +25154,89 @@ mod tests {
         app.bind_soloist_device();
         assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
         (ctx, app)
+    }
+
+    /// librespot connects before Soloist and may take the last session over
+    /// by itself. Spotify then reports the built-in player as playing, even
+    /// while it refuses the song's key and the engine never names a track.
+    #[test]
+    fn soloist_takes_over_what_the_built_in_player_resumed_by_itself() {
+        use crate::soloist::{Status, Update};
+        for (device, hands_over) in [("built-in", true), ("phone", false)] {
+            let (ctx, mut app) = listening_on_soloist("soloist-over-built-in");
+            app.on_soloist(Update::Status(Status::Starting));
+            app.local_ready = true;
+            app.local_device_id = Some("built-in".into());
+            app.local = LocalState {
+                connected: true,
+                ..local_refusal(0)
+            };
+            app.selected_device = None;
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some(device.into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.backend.take_transfer_requests();
+            app.backend.take_player_commands();
+            app.on_soloist(Update::Status(Status::Ready {
+                name: "owned".into(),
+                version: "test".into(),
+                expires: u64::MAX,
+            }));
+            app.devices = vec![Device {
+                id: Some("own".into()),
+                name: "owned".into(),
+                ..Default::default()
+            }];
+            app.bind_soloist_device();
+
+            let transfers = app.backend.take_transfer_requests();
+            if hands_over {
+                assert!(
+                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"),
+                    "{transfers:?}"
+                );
+                app.apply(
+                    Action::PlayUris {
+                        uris: vec!["spotify:track:chosen".into()],
+                        index: 0,
+                    },
+                    &ctx,
+                );
+                let plays = app.backend.take_remote_play_requests();
+                assert!(
+                    matches!(plays.as_slice(), [ApiRequest::Remote { device_id: Some(id), .. }] if id == "own"),
+                    "{plays:?}"
+                );
+                assert!(app.backend.take_player_commands().is_empty());
+            } else {
+                assert!(transfers.is_empty(), "{transfers:?}");
+                assert_eq!(app.target(), Target::Remote(Some("phone".into())));
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    /// Spotify's device list can leave a quiet Soloist out, which drops the
+    /// selection but not the running player.
+    #[test]
+    fn a_bound_soloist_is_the_fallback_instead_of_the_built_in_player() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-fallback");
+        app.local_ready = true;
+        app.local_device_id = Some("built-in".into());
+        app.selected_device = None;
+        app.remote = None;
+        assert_eq!(app.target(), Target::Remote(Some("own".into())));
+        app.clear_soloist_target();
+        assert_eq!(app.target(), Target::Local);
+        app.backend.shutdown();
     }
 
     fn soloist_is_due(app: &mut App, ctx: &egui::Context) {
