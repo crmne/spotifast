@@ -639,7 +639,10 @@ mod tests {
         }
         assert_eq!(format_date(Locale::Indonesian, "2024-01-05"), "5 Jan 2024");
         assert_eq!(format_date(Locale::Indonesian, "2024-09"), "Sep 2024");
-        assert_eq!(format_total_ms(Locale::Indonesian, 7_980_000), "2 jam 13 mnt");
+        assert_eq!(
+            format_total_ms(Locale::Indonesian, 7_980_000),
+            "2 jam 13 mnt"
+        );
         assert_eq!(format_episode_ms(Locale::Indonesian, 2_280_000), "38 mnt");
         for (added, expected) in [
             ("2026-08-31T11:59:59Z", "1 detik lalu"),
