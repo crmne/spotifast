@@ -2728,7 +2728,7 @@ pub(crate) fn playlist_cached_table_items(
 /// cannot be played as a context, so they play as a list of songs, on the
 /// built-in player: it is the one that reads files from the folder.
 pub fn local_files(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette.clone();
+    let palette = app.palette;
     theme::text(
         ui,
         gettext(app.locale, "Local files"),
