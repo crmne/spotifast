@@ -29,6 +29,16 @@ use fastframe_update::{MacConfig, ManagedUpdate, ReqwestTransport, UpdateConfig}
 use std::path::Path;
 use std::sync::Mutex;
 
+/// This is the fork's build, with changes Spotifast's releases lack.
+/// Installing a release over it would silently take them away, so it only
+/// hears about releases: they reach it by merging them into the fork.
+const FORK_BUILD: bool = true;
+
+/// What the update window says about a release in this build.
+const FORK_NOTICE: &str = "This is your own build from qqkillua/spotifast, with local files on \
+     Soloist. Installing the official release would remove that, so merge the release into the \
+     fork and build it there.";
+
 /// The version this build is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -108,6 +118,9 @@ pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer 
 /// helper took it and this process must quit now; it relaunches Spotifast
 /// with `arguments` once the new version is in place.
 pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<String>) -> bool {
+    if FORK_BUILD {
+        return false;
+    }
     let updater = Updater::new(CONFIG, NoNetwork);
     let prepared = match updater.kept() {
         Ok(Some(prepared)) => prepared,
@@ -215,6 +228,9 @@ impl Route {
 /// is the check's failure.
 pub fn support(updater: &Updater, release: &Release) -> anyhow::Result<Support> {
     let verified = updater.verify(release)?;
+    if FORK_BUILD {
+        return Ok(Err(Notice::failed(FORK_NOTICE)));
+    }
     Ok(updater
         .installable(&verified)
         .map_err(|reason| notice(updater, &reason, &release.version)))
@@ -419,6 +435,14 @@ mod tests {
             "the same policy must resolve the system proxy again"
         );
         cached_updater(&cache, &proxy, || panic!("replacement was not cached")).unwrap();
+    }
+
+    /// A release installed over the fork would take its changes away.
+    #[test]
+    fn the_fork_build_never_installs_a_release() {
+        const { assert!(FORK_BUILD) };
+        assert!(!install_kept(true, None, Vec::new()));
+        assert!(Notice::failed(FORK_NOTICE).route.is_none());
     }
 
     #[test]
