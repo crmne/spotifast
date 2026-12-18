@@ -3647,7 +3647,9 @@ impl App {
                 && playing_on == Some(self.local_device_id.as_deref());
             let elsewhere =
                 !built_in_playing && playing_on.is_some_and(|device| device != Some(id.as_str()));
-            let built_in_has_it = built_in_playing || (self.local.is_active() && !elsewhere);
+            // A song paused on another device is that device's too.
+            let built_in_has_it =
+                built_in_playing || (self.local.is_active() && self.remote_elsewhere().is_none());
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
             if self.queued_play.is_some() {
                 // A song chosen while the player was away outranks what it
@@ -3663,7 +3665,8 @@ impl App {
             } else if built_in_has_it && self.selected_device.is_none() {
                 let play = built_in_playing || self.now_playing().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
-            } else if self.selected_device.is_none()
+            } else if !self.local.is_active()
+                && self.selected_device.is_none()
                 && self
                     .remote_fresh()
                     .is_none_or(|remote| !remote.state.is_playing)
@@ -11789,63 +11792,72 @@ impl App {
         self.resume_load = expected;
     }
 
+    /// Plays the song in Spotify's last state from where it stopped.
+    fn resume_snapshot(&mut self) -> bool {
+        let Some(remote) = self.remote_fresh() else {
+            return false;
+        };
+        let Some(uri) = remote
+            .state
+            .item
+            .as_ref()
+            .map(|item| item.uri().to_string())
+        else {
+            return false;
+        };
+        let position = remote.state.progress_ms.unwrap_or(0);
+        // Spotify's last state can lose the context of the song this
+        // computer remembers playing from one.
+        let context = remote
+            .state
+            .context
+            .as_ref()
+            .map(|context| context.uri.clone())
+            .filter(|context| !context.is_empty())
+            .or_else(|| {
+                self.resume_context
+                    .clone()
+                    .filter(|_| self.resume_track.as_ref() == Some(&uri))
+            });
+        let mut request = match context {
+            Some(context) => PlayRequest::context(context).starting_at_uri(uri),
+            None => PlayRequest::tracks(vec![uri]),
+        };
+        request.position_ms = position;
+        self.play_resumed(request);
+        true
+    }
+
     fn toggle_play(&mut self) {
         let playing = self.now_playing().map(|now| now.playing);
         match self.target() {
             Target::Local => {
                 if self.local.is_active() {
                     self.backend.player(PlayerCommand::Toggle);
-                } else if let Some(remote) = self.remote_fresh() {
-                    // Nothing is playing locally: resume on this computer.
-                    let uri = remote
-                        .state
-                        .item
-                        .as_ref()
-                        .map(|item| item.uri().to_string());
-                    let position = remote.state.progress_ms.unwrap_or(0);
-                    if let Some(uri) = uri {
-                        // Spotify's last state can lose the context of the
-                        // song this computer remembers playing from one.
-                        let context = remote
-                            .state
-                            .context
-                            .as_ref()
-                            .map(|context| context.uri.clone())
-                            .filter(|context| !context.is_empty())
-                            .or_else(|| {
-                                self.resume_context
-                                    .clone()
-                                    .filter(|_| self.resume_track.as_ref() == Some(&uri))
-                            });
-                        let mut request = match context {
-                            Some(context) => PlayRequest::context(context).starting_at_uri(uri),
-                            None => PlayRequest::tracks(vec![uri]),
-                        };
-                        request.position_ms = position;
-                        self.play_resumed(request);
-                        return;
-                    }
-                    if !self.resume_last() {
-                        self.toast(gettext(self.locale, "Pick something to play"));
-                    }
-                    return;
                 } else {
-                    if !self.resume_last() {
+                    // Nothing is playing locally: resume on this computer.
+                    if !self.resume_snapshot() && !self.resume_last() {
                         self.toast(gettext(self.locale, "Pick something to play"));
                     }
                     return;
                 }
             }
             Target::Remote(device_id) => {
-                if (device_id.is_none() || self.selected_device.is_none())
-                    && self.remote_fresh().is_none()
-                {
+                let nothing_loaded = match device_id {
+                    None => self.remote_fresh().is_none(),
+                    Some(_) => {
+                        self.selected_device.is_none()
+                            && self.remote_elsewhere().is_none()
+                            && playing != Some(true)
+                    }
+                };
+                if nothing_loaded {
                     // Nothing is known to be playing anywhere, which is how
                     // a fresh start looks before the local engine is ready,
                     // or Soloist as the fallback, which holds no song yet:
                     // pick up where the last run left off, the way the
                     // local branch does. The engine plays it once it is up.
-                    if !self.resume_last() {
+                    if !self.resume_snapshot() && !self.resume_last() {
                         self.toast(gettext(self.locale, "Pick a song, album, or playlist"));
                     }
                     return;
@@ -25235,38 +25247,41 @@ mod tests {
 
     /// The engine can still hold a song after a phone has taken over.
     #[test]
-    fn binding_soloist_leaves_a_playing_phone_alone_while_the_engine_holds_a_song() {
-        let (_ctx, mut app) = listening_on_soloist("soloist-phone-over-held-song");
-        app.soloist_device_id = None;
-        app.selected_device = None;
-        app.local_ready = true;
-        app.local_device_id = Some("built-in".into());
-        app.local = LocalState {
-            connected: true,
-            track: Some(crate::player::LocalTrack {
-                uri: "spotify:track:held".into(),
-                ..Default::default()
-            }),
-            ..local_playing(1)
-        };
-        app.remote = Some(RemoteSnapshot {
-            state: PlaybackState {
-                device: Some(Device {
-                    id: Some("phone".into()),
+    fn binding_soloist_leaves_a_phone_s_song_alone_while_the_engine_holds_a_song() {
+        for is_playing in [true, false] {
+            let (_ctx, mut app) = listening_on_soloist("soloist-phone-over-held-song");
+            app.soloist_device_id = None;
+            app.selected_device = None;
+            app.local_ready = true;
+            app.local_device_id = Some("built-in".into());
+            app.local = LocalState {
+                connected: true,
+                track: Some(crate::player::LocalTrack {
+                    uri: "spotify:track:held".into(),
                     ..Default::default()
                 }),
-                is_playing: true,
-                ..Default::default()
-            },
-            received_at: Instant::now(),
-        });
-        app.backend.take_transfer_requests();
-        app.bind_soloist_device();
-        assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
-        let transfers = app.backend.take_transfer_requests();
-        assert!(transfers.is_empty(), "{transfers:?}");
-        assert!(app.selected_device.is_none());
-        app.backend.shutdown();
+                ..local_playing(1)
+            };
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some("phone".into()),
+                        ..Default::default()
+                    }),
+                    is_playing,
+                    item: Some(queued_song("spotify:track:phone")),
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.backend.take_transfer_requests();
+            app.bind_soloist_device();
+            assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
+            let transfers = app.backend.take_transfer_requests();
+            assert!(transfers.is_empty(), "{transfers:?}");
+            assert!(app.selected_device.is_none());
+            app.backend.shutdown();
+        }
     }
 
     #[test]
@@ -25349,6 +25364,46 @@ mod tests {
             ),
             "{plays:?}"
         );
+
+        // So does the song Spotify last saw paused on the built-in player.
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("built-in".into()),
+                    ..Default::default()
+                }),
+                item: Some(queued_song("spotify:track:paused")),
+                progress_ms: Some(30_000),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.selected_device = None;
+        app.toggle_play();
+        let plays = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(
+                plays.as_slice(),
+                [ApiRequest::Remote { device_id: Some(id), play: Some(play), .. }]
+                    if id == "own"
+                        && play.uris == ["spotify:track:paused"]
+                        && play.position_ms == 30_000
+            ),
+            "{plays:?}"
+        );
+        // One paused on Soloist itself only needs the plain command.
+        if let Some(device) = app.remote.as_mut().and_then(|r| r.state.device.as_mut()) {
+            device.id = Some("own".into());
+        }
+        app.toggle_play();
+        let plays = app.backend.take_remote_play_requests();
+        assert!(
+            plays
+                .iter()
+                .all(|request| matches!(request, ApiRequest::Remote { play: None, .. })),
+            "{plays:?}"
+        );
+        app.remote = None;
 
         // The built-in player, when asked for, is no fallback.
         app.transfer("built-in".into());
