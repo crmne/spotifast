@@ -2105,8 +2105,11 @@ impl App {
             let device = remote.state.device.as_ref();
             return Target::Remote(device.and_then(|device| device.id.clone()));
         }
-        // With Soloist chosen, the built-in player is never the fallback.
-        if let Some(soloist) = &self.soloist_device_id {
+        // With Soloist chosen, the built-in player is never the fallback. A
+        // transfer to it still on its way is a choice, not a fallback.
+        if let Some(soloist) = &self.soloist_device_id
+            && self.local_transfer_sequence.is_none()
+        {
             return Target::Remote(Some(soloist.clone()));
         }
         if self.local_ready {
@@ -11834,9 +11837,12 @@ impl App {
                 }
             }
             Target::Remote(device_id) => {
-                if device_id.is_none() && self.remote_fresh().is_none() {
+                if (device_id.is_none() || self.selected_device.is_none())
+                    && self.remote_fresh().is_none()
+                {
                     // Nothing is known to be playing anywhere, which is how
-                    // a fresh start looks before the local engine is ready:
+                    // a fresh start looks before the local engine is ready,
+                    // or Soloist as the fallback, which holds no song yet:
                     // pick up where the last run left off, the way the
                     // local branch does. The engine plays it once it is up.
                     if !self.resume_last() {
@@ -25325,6 +25331,30 @@ mod tests {
         app.selected_device = None;
         app.remote = None;
         assert_eq!(app.target(), Target::Remote(Some("own".into())));
+
+        // Play starts the remembered song there, not a bare play command
+        // that Soloist has nothing to resume with.
+        app.resume_track = Some("spotify:track:remembered".into());
+        app.resume_position_ms = 65_000;
+        app.backend.take_remote_play_requests();
+        app.toggle_play();
+        let plays = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(
+                plays.as_slice(),
+                [ApiRequest::Remote { device_id: Some(id), play: Some(play), .. }]
+                    if id == "own"
+                        && play.uris == ["spotify:track:remembered"]
+                        && play.position_ms == 65_000
+            ),
+            "{plays:?}"
+        );
+
+        // The built-in player, when asked for, is no fallback.
+        app.transfer("built-in".into());
+        assert_eq!(app.target(), Target::Local);
+        app.local_transfer_sequence = None;
+
         app.clear_soloist_target();
         assert_eq!(app.target(), Target::Local);
         app.backend.shutdown();

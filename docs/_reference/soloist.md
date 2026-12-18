@@ -89,7 +89,7 @@ fallback.
 
 The built-in player's session connects first, and Spotify may hand it the last
 song by itself. Once Soloist is verified, Spotifast moves that song to Soloist.
-Playback on another device stays where it is.
+Playback that Spotify reports on another device stays where it is.
 
 Setup is for setting up. Once you have finished it, nothing Soloist does takes
 the app away, and it is never reopened except by your own choice. If Soloist
