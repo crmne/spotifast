@@ -224,10 +224,15 @@ struct Child {
     /// by itself, another screen can mean another GPU.
     #[cfg(target_os = "macos")]
     screen: Option<winit::monitor::MonitorHandle>,
-    /// The window is covered (macOS and X11; winit does not report it on
-    /// Windows) or, on Wayland, suspended: nothing is drawn until it shows
-    /// again.
+    /// The window is covered (macOS and X11) or, on Wayland, suspended:
+    /// nothing is drawn until it shows again.
     occluded: bool,
+    /// Windows: whether our Z-order check found the window covered or cloaked,
+    /// since winit does not emit `WindowEvent::Occluded` there.
+    #[cfg(windows)]
+    win_occluded: bool,
+    #[cfg(windows)]
+    occlusion_checked: Option<Instant>,
 }
 
 impl Child {
@@ -261,6 +266,10 @@ impl Child {
             #[cfg(target_os = "macos")]
             screen: None,
             occluded: false,
+            #[cfg(windows)]
+            win_occluded: false,
+            #[cfg(windows)]
+            occlusion_checked: None,
         }
     }
 
@@ -449,9 +458,61 @@ impl Child {
         }
     }
 
+    /// Windows: polls Z-order occlusion conservatively at most every 500 ms
+    /// (or immediately when `force` is set, e.g. on focus/move/resize).
+    #[cfg(windows)]
+    fn poll_occlusion(&mut self, force: bool) {
+        const RECHECK: Duration = Duration::from_millis(500);
+        let Some(live) = &self.live else {
+            return;
+        };
+        if !force
+            && self
+                .occlusion_checked
+                .is_some_and(|at| at.elapsed() < RECHECK)
+        {
+            return;
+        }
+        self.occlusion_checked = Some(Instant::now());
+        let occluded = live
+            .window
+            .window_handle()
+            .ok()
+            .is_some_and(|handle| crate::window::is_window_occluded(handle.as_raw()));
+        self.set_win_occluded(occluded);
+    }
+
+    #[cfg(windows)]
+    fn set_win_occluded(&mut self, occluded: bool) {
+        let was = std::mem::replace(&mut self.win_occluded, occluded);
+        if was && !occluded {
+            // Clear pre-pause timestamps so the FPS counter measures only
+            // resumed frames instead of including the covered interval.
+            self.drawn.clear();
+            if let Some(live) = &self.live {
+                live.window.request_redraw();
+            }
+        }
+    }
+
+    fn set_os_occluded(&mut self, occluded: bool) {
+        let was = std::mem::replace(&mut self.occluded, occluded);
+        if was && !occluded {
+            self.drawn.clear();
+        }
+        if !occluded && let Some(live) = &self.live {
+            live.window.request_redraw();
+        }
+    }
+
     /// Nobody can see the window: it is covered, suspended or minimised.
     fn hidden(&self) -> bool {
+        #[cfg(windows)]
+        let win_occluded = self.win_occluded;
+        #[cfg(not(windows))]
+        let win_occluded = false;
         self.occluded
+            || win_occluded
             || self
                 .live
                 .as_ref()
@@ -497,12 +558,19 @@ impl ApplicationHandler<Control> for Child {
         match event {
             WindowEvent::CloseRequested => self.close(event_loop),
             WindowEvent::Resized(size) => {
+                #[cfg(windows)]
+                self.poll_occlusion(true);
+                let mut resized = false;
                 if let Some(live) = &self.live
                     && let (Some(width), Some(height)) =
                         (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
                 {
                     live.surface.resize(&live.context, width, height);
                     live.window.request_redraw();
+                    resized = true;
+                }
+                if resized {
+                    self.report_geometry();
                 }
             }
             #[cfg(target_os = "macos")]
@@ -524,24 +592,41 @@ impl ApplicationHandler<Control> for Child {
                 self.schedule_next_frame();
             }
             WindowEvent::Occluded(occluded) => {
-                self.occluded = occluded;
-                if !occluded && let Some(live) = &self.live {
-                    live.window.request_redraw();
-                }
+                self.set_os_occluded(occluded);
+            }
+            #[cfg(windows)]
+            WindowEvent::Focused(_) => {
+                self.poll_occlusion(true);
+            }
+            #[cfg(windows)]
+            WindowEvent::Moved(_) => {
+                self.poll_occlusion(true);
+                self.report_geometry();
             }
             _ => {}
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        self.poll_occlusion(false);
         let Some(live) = &self.live else {
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
             return;
         };
         // A window nobody can see renders nothing. Showing it again brings
         // an event (Occluded, or a resize back from a minimised size) that
-        // asks for the next frame.
+        // asks for the next frame. On Windows, winit emits no Occluded event,
+        // so wake briefly to notice if the covering window moved away.
         if self.hidden() {
+            #[cfg(windows)]
+            if self.win_occluded && !self.occluded && live.window.is_minimized() != Some(true) {
+                let due = self
+                    .occlusion_checked
+                    .map_or_else(Instant::now, |at| at + Duration::from_millis(510));
+                event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(due));
+                return;
+            }
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
             return;
         }
@@ -1378,5 +1463,37 @@ mod tests {
             (fps - 50.0).abs() < 0.001,
             "twenty milliseconds a frame is fifty a second, not {fps}"
         );
+    }
+
+    /// Clearing stale timestamps on occlusion resume prevents the covered
+    /// interval from dragging down the reported frame rate.
+    #[test]
+    fn resuming_from_occlusion_clears_stale_fps_samples() {
+        let mut child = headless_child();
+        let before = Instant::now() - Duration::from_secs(10);
+        child.drawn = vec![before, before + Duration::from_millis(16)];
+
+        child.set_os_occluded(true);
+        child.set_os_occluded(false);
+        assert!(child.drawn.is_empty());
+        assert_eq!(frames_per_second(&child.drawn), 0.0);
+
+        #[cfg(windows)]
+        {
+            child.drawn = vec![before, before + Duration::from_millis(16)];
+            child.set_win_occluded(true);
+            child.set_win_occluded(false);
+            assert!(child.drawn.is_empty());
+        }
+
+        let now = Instant::now();
+        child.drawn.push(now);
+        assert_eq!(
+            frames_per_second(&child.drawn),
+            0.0,
+            "one resumed frame still waits for a second sample"
+        );
+        child.drawn.push(now + Duration::from_millis(20));
+        assert!((frames_per_second(&child.drawn) - 50.0).abs() < 0.001);
     }
 }

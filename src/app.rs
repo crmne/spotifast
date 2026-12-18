@@ -636,6 +636,10 @@ pub struct App {
     #[cfg(target_os = "macos")]
     dock_icon_shown: Option<bool>,
     pub window_hidden: bool,
+    /// Windows: whether our Z-order check found the window completely covered
+    /// or cloaked on another virtual desktop. Always `false` on platforms
+    /// where winit reports `ViewportInfo::occluded` directly.
+    pub window_occluded: bool,
     /// The window should close but the process should stay in the tray.
     pub hide_intent: bool,
     /// The outer loop should recreate the hidden window.
@@ -1560,6 +1564,7 @@ impl App {
             #[cfg(target_os = "macos")]
             dock_icon_shown: None,
             window_hidden: false,
+            window_occluded: false,
             hide_intent: false,
             wants_show: false,
             switch_intent: false,
@@ -1924,6 +1929,7 @@ impl App {
             crate::hyprland::keep_borders();
         }
         self.window_hidden = false;
+        self.window_occluded = false;
         self.hide_intent = false;
         self.wants_show = false;
         self.switch_intent = false;
@@ -2000,6 +2006,7 @@ impl App {
     pub fn window_gone(&mut self) {
         self.forget_skin_textures();
         self.window_hidden = true;
+        self.window_occluded = false;
         self.hide_intent = false;
         self.wants_show = false;
         // Showing it again is coming back to it.
@@ -2020,6 +2027,7 @@ impl App {
     /// a tray no panel shows yet gets [`TRAY_WAIT`] to appear.
     fn begin_hidden_start(&mut self, now: Instant) {
         self.window_hidden = true;
+        self.window_occluded = false;
         if let Some(tray) = &mut self.tray {
             tray.create_item();
             if !tray.is_shown() {
@@ -5819,12 +5827,23 @@ impl App {
             self.winamp.tap.push(&crate::demo::demo_sound(), 1.0);
         }
         // Behind the lyrics the picture holds still with the music. Anywhere
-        // else it is a visualizer like the others, and they keep moving.
-        let frozen =
+        // else it is a visualizer like the others, and they keep moving unless
+        // nobody can see the window. Background freezing only pauses an already
+        // active stream so a disabled pane never spawns a child while hidden.
+        let lyrics_frozen =
             self.milkdrop_behind_lyrics() && !self.now_playing().is_some_and(|now| now.playing);
+        let background = self.budget == crate::power::Budget::Background;
         if let Some(stream) = &mut self.milkdrop_pane {
+            let frozen = lyrics_frozen || (background && stream.is_active());
             stream.tick(&presets, fps, seconds, frozen);
         }
+    }
+
+    /// The frame rate to ask egui for while drawing an embedded MilkDrop pane:
+    /// `None` when nobody can see the window.
+    #[cfg(feature = "milkdrop")]
+    pub fn milkdrop_pane_frame_fps(&self) -> Option<u32> {
+        (self.budget != crate::power::Budget::Background).then(|| self.milkdrop_pane_fps())
     }
 
     /// How fast the pane's child draws, up to what is worth copying between
@@ -17147,8 +17166,11 @@ impl App {
     /// system is about to do.
     fn sync_power(&mut self, ctx: &egui::Context) {
         let conditions = self.power.conditions();
-        let shown =
-            !self.window_hidden && !ctx.input(|input| input.viewport().minimized.unwrap_or(false));
+        let occluded =
+            self.window_occluded || ctx.input(|input| input.viewport().occluded.unwrap_or(false));
+        let shown = !self.window_hidden
+            && !occluded
+            && !ctx.input(|input| input.viewport().minimized.unwrap_or(false));
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true));
         let budget = crate::power::budget(conditions, shown, focused);
         if budget != self.budget {
@@ -17217,10 +17239,18 @@ impl App {
     /// The soonest that playback, a pending play or polling needs the logic
     /// to run again, if any of them does.
     fn next_pass(&self) -> Option<Duration> {
+        // While nobody can see the window, OS media controls only republish
+        // position once a second and backend events already wake track changes
+        // immediately, so wake at 1 Hz instead of 4 Hz.
+        let playing_interval = if self.budget == crate::power::Budget::Background {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_millis(250)
+        };
         let playing = self
             .now_playing()
             .is_some_and(|now| now.playing)
-            .then_some(Duration::from_millis(250));
+            .then_some(playing_interval);
         let pending = self
             .any_play_pending()
             .then_some(Duration::from_millis(120));
@@ -17518,9 +17548,12 @@ impl App {
                 .as_secs_f32()
         });
         // The mini player shows the latest toast as plain text, unfaded.
-        // A fade's frames come at the visualizers' frame rate, and none
-        // while nobody can see the window.
-        match crate::ui::toast_wake(ages, self.settings.winamp_window) {
+        // Reduced motion and hidden/occluded windows also skip fading and only
+        // wake when the toast expires.
+        let unfaded = self.settings.winamp_window
+            || crate::motion::reduced(ctx)
+            || self.budget == crate::power::Budget::Background;
+        match crate::ui::toast_wake(ages, unfaded) {
             Some(Duration::ZERO) => theme::visualiser_frame(ctx, self.visualiser_fps()),
             Some(wait) => theme::repaint_after(ctx, wait),
             None => {}
@@ -34890,6 +34923,51 @@ mod tests {
             "a hidden window's logic must wake again within 250 ms while playing, \
              without spinning; asked for {soonest:?}"
         );
+    }
+
+    #[test]
+    fn occluded_window_enters_background_budget_and_throttles_repaints() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:a".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let ctx = egui::Context::default();
+
+        // Visible and focused: normal budget, visualisers active, 250 ms playing tick.
+        app.sync_power(&ctx);
+        assert_eq!(app.budget, crate::power::Budget::Normal);
+        assert!(app.visualiser_fps().is_some());
+        assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
+
+        // Windows Z-order occlusion puts the app in Background budget.
+        app.window_occluded = true;
+        app.sync_power(&ctx);
+        assert_eq!(app.budget, crate::power::Budget::Background);
+        assert_eq!(app.visualiser_fps(), None);
+        assert_eq!(app.next_pass(), Some(Duration::from_secs(1)));
+
+        // Uncovering restores Normal budget and 250 ms tick.
+        app.window_occluded = false;
+        app.sync_power(&ctx);
+        assert_eq!(app.budget, crate::power::Budget::Normal);
+        assert!(app.visualiser_fps().is_some());
+        assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
+
+        // Platform ViewportInfo::occluded (macOS / Wayland / X11) also enters Background.
+        let mut raw = egui::RawInput::default();
+        raw.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .occluded = Some(true);
+        let mut output = ctx.run_ui(raw, |ui| {
+            app.sync_power(ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert_eq!(app.budget, crate::power::Budget::Background);
+        assert_eq!(app.visualiser_fps(), None);
+        assert_eq!(app.next_pass(), Some(Duration::from_secs(1)));
     }
 
     #[test]

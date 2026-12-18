@@ -117,10 +117,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 && empty.hovered()
                 && !badge.is_some_and(|badge| badge.hovered())
             {
-                empty.on_hover_text_at_pointer(gettext(
-                    app.locale,
-                    "Click to change the visualizer",
-                ));
+                empty.on_hover_text(gettext(app.locale, "Click to change the visualizer"));
             }
         });
 }
@@ -133,6 +130,9 @@ fn visualizer(app: &mut App, ui: &egui::Ui, rect: Rect, now: Option<&NowPlaying>
     use crate::settings::PlayerBarVis;
     use crate::vis;
     let mode = app.settings.player_bar_vis;
+    if mode == PlayerBarVis::Off || app.visualiser_fps().is_none() {
+        return false;
+    }
     let sounding = app.visualizer_sounding(now);
     let dark = ui.visuals().dark_mode;
     let colours = vis_colours(app.now_playing_palette(), app.palette.accent, dark);

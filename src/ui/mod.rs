@@ -765,6 +765,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
         return;
     }
     let palette = app.palette;
+    let reduced = crate::motion::reduced(ctx);
     egui::Area::new(egui::Id::unique("toasts"))
         .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -bottom_offset))
         .order(egui::Order::Tooltip)
@@ -776,7 +777,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
             ui.spacing_mut().item_spacing.y = 8.0;
             for toast in &app.toasts {
                 let age = toast.created.elapsed().as_secs_f32();
-                ui.set_opacity(toast_opacity(age));
+                ui.set_opacity(if reduced { 1.0 } else { toast_opacity(age) });
                 Frame::new()
                     .fill(palette.overlay)
                     .stroke(Stroke::new(1.0, palette.outline))
