@@ -28,6 +28,13 @@ jobs:
         with:
           arch: x64
       - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: The executable starts and says its version
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = & target/x86_64-pc-windows-msvc/release/spotifast.exe --version | Out-String
+          Write-Host $version
+          $wanted = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if (-not $version.Contains($wanted)) { throw "expected version $wanted" }
       - uses: actions/upload-artifact@v4
         with:
           name: spotifast-windows-x64
@@ -35,3 +42,19 @@ jobs:
             target/x86_64-pc-windows-msvc/release/spotifast.exe
             LICENSE
           retention-days: 30
+
+  # The same tests as upstream's CI, on the system this build is for. A
+  # failure here does not hold the executable back.
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: vcpkg install glew:x64-windows-static
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: cargo test --locked --lib
