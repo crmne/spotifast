@@ -11190,17 +11190,24 @@ impl App {
     }
 
     /// Soloist plays Liked Songs from the loaded rows (`liked_songs_as_list`).
-    /// With none loaded yet, as when Liked Songs starts from the sidebar or
-    /// Home before its page was opened, this loads them and holds the play
-    /// until they arrive (`replay_liked_play`). Returns whether it held it.
+    /// Until every page has loaded, as when Liked Songs starts from the
+    /// sidebar or Home before its page was opened, this loads the remaining
+    /// pages and holds the play until they arrive (`replay_liked_play`).
+    /// Returns whether it held it.
     fn wait_for_liked_songs(&mut self, request: &PlayRequest, shuffle_first: bool) -> bool {
         if !plays_liked_songs(request)
             || !self.targets_own_soloist()
-            || !self.library.liked.items.is_empty()
+            || self.library.liked.is_complete()
         {
             return false;
         }
         self.ensure_liked_songs();
+        if !self.library.liked.loading
+            && self.library.liked.error.is_none()
+            && self.library.liked.next_offset.is_some()
+        {
+            self.load_more(Page::LikedSongs);
+        }
         if !self.library.liked.loading {
             // Nothing is coming: the play goes as it is.
             return false;
@@ -11212,11 +11219,23 @@ impl App {
         true
     }
 
-    /// Starts the Liked Songs play held by `wait_for_liked_songs` once rows
-    /// have arrived, or once loading has ended without any.
+    /// Starts the Liked Songs play held by `wait_for_liked_songs` once every
+    /// page has loaded, loading the next page as each arrives. Once loading
+    /// has ended without the whole list, it plays what has loaded.
     fn replay_liked_play(&mut self) {
-        if self.library.liked.items.is_empty() && self.library.liked.loading {
+        if self.liked_play_wait.is_none() {
             return;
+        }
+        if !self.library.liked.is_complete() {
+            if self.library.liked.loading {
+                return;
+            }
+            if self.library.liked.error.is_none() && self.library.liked.next_offset.is_some() {
+                self.load_more(Page::LikedSongs);
+                if self.library.liked.loading {
+                    return;
+                }
+            }
         }
         if let Some((request, shuffle_first)) = self.liked_play_wait.take() {
             self.start_play(request, shuffle_first);
@@ -16449,12 +16468,11 @@ fn plays_liked_songs(request: &PlayRequest) -> bool {
 
 /// A Liked Songs play rewritten as a list of songs for Soloist, which cannot
 /// load the `spotify:user:<id>:collection` context (Spotify answers its
-/// lookup with 404). The list holds the loaded Liked Songs, up to
-/// `MAX_PLAYED_URIS` of them from the chosen song on (`cap_uris_around`),
-/// and its offset names the chosen song: without it, a shuffled play would
-/// start on a random one. With no song chosen, or one that cannot be found,
-/// it names none. `loaded` holds the loaded rows, the first at
-/// Spotify position `base_offset`. Any other play is returned unchanged.
+/// lookup with 404). The list holds the loaded Liked Songs, and its offset
+/// names the chosen song: without it, a shuffled play would start on a
+/// random one. With no song chosen, or one that cannot be found, it names
+/// none. `loaded` holds the loaded rows, the first at Spotify position
+/// `base_offset`. Any other play is returned unchanged.
 fn liked_songs_as_list(request: PlayRequest, loaded: &[&str], base_offset: u32) -> PlayRequest {
     if !plays_liked_songs(&request) {
         return request;
@@ -16492,12 +16510,12 @@ fn liked_songs_as_list(request: PlayRequest, loaded: &[&str], base_offset: u32) 
         // Nothing loaded to play: the request goes as it came.
         return request;
     }
-    let (uris, index) = cap_uris_around(&tracks, start.unwrap_or(0) as u32);
+    let uris = tracks;
     PlayRequest {
         context_uri: None,
         // With no song chosen, none is named, so that Spotify picks the
         // start as it does for the context: at random when shuffle is on.
-        offset_uri: start.and_then(|_| uris.get(index as usize).cloned()),
+        offset_uri: start.and_then(|index| uris.get(index).cloned()),
         uris,
         offset_position: None,
         position_ms: request.position_ms,
@@ -16776,42 +16794,41 @@ mod tests {
     }
 
     #[test]
-    fn soloist_liked_songs_list_caps_from_the_chosen_song() {
-        let many: Vec<String> = (0..600).map(|i| format!("spotify:track:{i}")).collect();
-        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    fn soloist_liked_songs_list_keeps_the_whole_library() {
+        let all: Vec<String> = (0..600).map(|i| format!("spotify:track:{i}")).collect();
+        let many: Vec<&str> = all.iter().map(String::as_str).collect();
 
-        // Up to the cap, the whole list plays, so Previous goes back.
-        let within =
+        // More than the old 500 cap: every song is sent, before and after
+        // the chosen one, so a shuffle can reach the whole library.
+        let middle =
             PlayRequest::context("spotify:user:me:collection").starting_at_uri("spotify:track:300");
-        let got = liked_songs_as_list(within, &many[..MAX_PLAYED_URIS], 0);
-        assert_eq!(got.uris.len(), MAX_PLAYED_URIS);
-        assert_eq!(
-            got.uris.first().map(String::as_str),
-            Some("spotify:track:0")
-        );
+        let got = liked_songs_as_list(middle, &many, 0);
+        assert_eq!(got.context_uri, None);
+        assert_eq!(got.uris.len(), 600);
+        assert_eq!(got.uris, all);
+        assert_eq!(got.offset_uri.as_deref(), Some("spotify:track:300"));
+        assert_eq!(got.offset_position, None);
+
+        // A chosen position also keeps the whole list and names its song.
+        let at = PlayRequest::context("spotify:user:me:collection").starting_at_index(300);
+        let got = liked_songs_as_list(at, &many, 0);
+        assert_eq!(got.uris, all);
         assert_eq!(got.offset_uri.as_deref(), Some("spotify:track:300"));
 
-        // Past it, the list runs on from the chosen song.
-        let middle =
-            PlayRequest::context("spotify:user:me:collection").starting_at_uri("spotify:track:50");
-        let got = liked_songs_as_list(middle, &many, 0);
-        assert_eq!(got.uris.len(), MAX_PLAYED_URIS);
-        assert_eq!(
-            got.uris.first().map(String::as_str),
-            Some("spotify:track:50")
-        );
-        assert_eq!(got.offset_uri.as_deref(), Some("spotify:track:50"));
-
-        // Near the end it moves back to stay full.
+        // Near the end the list is not moved back or shortened.
         let late =
             PlayRequest::context("spotify:user:me:collection").starting_at_uri("spotify:track:590");
         let got = liked_songs_as_list(late, &many, 0);
-        assert_eq!(got.uris.len(), MAX_PLAYED_URIS);
-        assert_eq!(
-            got.uris.first().map(String::as_str),
-            Some("spotify:track:100")
-        );
+        assert_eq!(got.uris, all);
         assert_eq!(got.offset_uri.as_deref(), Some("spotify:track:590"));
+
+        // No chosen song: the whole list still plays in order when shuffle
+        // is off, with no offset so a shuffled play can start anywhere.
+        let from_top =
+            liked_songs_as_list(PlayRequest::context("spotify:user:me:collection"), &many, 0);
+        assert_eq!(from_top.uris, all);
+        assert_eq!(from_top.uris[0], "spotify:track:0");
+        assert_eq!(from_top.offset_uri, None);
     }
 
     #[test]
@@ -25338,6 +25355,9 @@ mod tests {
     fn soloist_gets_liked_songs_as_a_list_and_other_devices_the_context() {
         let (ctx, mut app) = listening_on_soloist("soloist-liked-list");
         app.library.liked.items = liked_rows(&["spotify:track:a", "spotify:track:b"]);
+        app.library.liked.loaded_once = true;
+        app.library.liked.total = Some(2);
+        app.library.liked.next_offset = None;
         let liked = crate::link::liked_songs_uri("listener");
         let play_b = || Action::PlayContext {
             uri: liked.clone(),
@@ -25435,6 +25455,135 @@ mod tests {
             &ctx,
         );
         assert!(app.liked_play_wait.is_none());
+        app.backend.shutdown();
+    }
+
+    fn liked_page(offset: u32, total: u32) -> ApiPage<SavedTrack> {
+        let count = (total - offset).min(50);
+        ApiPage {
+            items: (offset..offset + count)
+                .map(|n| SavedTrack {
+                    track: Track {
+                        uri: format!("spotify:track:{n}"),
+                        id: Some(n.to_string()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .collect(),
+            total,
+            limit: 50,
+            offset,
+            next: (offset + count < total).then(|| "next".into()),
+        }
+    }
+
+    /// Soloist gets every Liked Songs page, not just the first one, before
+    /// the list is sent to the player.
+    #[test]
+    fn soloist_liked_songs_play_waits_for_every_page_before_listing() {
+        let (ctx, mut app) = listening_on_soloist("soloist-liked-pages");
+        app.network_reachable = true;
+        let liked = crate::link::liked_songs_uri("listener");
+        app.apply(Action::ShufflePlay(liked.clone()), &ctx);
+        assert!(app.liked_play_wait.is_some());
+        assert!(app.library.liked.loading);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+
+        // No cache: the first page starts a refresh of the whole library.
+        app.receive_liked_cache("listener", app.liked_songs.generation, None);
+        assert!(app.liked_play_wait.is_some());
+        assert!(app.library.liked.loading);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+
+        const TOTAL: u32 = 600;
+        let mut offset = 0;
+        while offset < TOTAL {
+            app.handle_api(ApiResponse::SavedTracks {
+                offset,
+                generation: app.liked_songs.generation,
+                account_id: Some("listener".into()),
+                result: Ok(liked_page(offset, TOTAL)),
+            });
+            offset += 50;
+            if offset < TOTAL {
+                assert!(
+                    app.liked_play_wait.is_some(),
+                    "still waiting after offset {offset}"
+                );
+                assert!(
+                    app.library.liked.loading,
+                    "the next page is asked for after offset {offset}"
+                );
+                assert!(
+                    app.backend.take_remote_play_requests().is_empty(),
+                    "nothing plays before every page arrives"
+                );
+            }
+        }
+        assert!(app.liked_play_wait.is_none());
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1);
+        assert!(matches!(sent[0], ApiRequest::ShufflePlay { .. }));
+        let play = sent_play(&sent[0]);
+        assert_eq!(play.context_uri, None);
+        assert_eq!(play.uris.len(), TOTAL as usize);
+        assert_eq!(
+            play.uris.first().map(String::as_str),
+            Some("spotify:track:0")
+        );
+        assert_eq!(
+            play.uris.last().map(String::as_str),
+            Some("spotify:track:599")
+        );
+        let offset = play
+            .offset_uri
+            .as_deref()
+            .expect("a shuffled start names its chosen song");
+        assert!(play.uris.iter().any(|uri| uri == offset));
+        app.backend.shutdown();
+    }
+
+    /// A fresh but partial Liked Songs cache is completed before Soloist
+    /// plays it, instead of listing only the cached prefix.
+    #[test]
+    fn soloist_liked_songs_play_completes_a_partial_cache() {
+        const TOTAL: u32 = 600;
+        let mut seed = crate::liked::LikedSongs::default();
+        seed.start_refresh(1);
+        seed.absorb(0, liked_page(0, TOTAL), jiff::Timestamp::now().as_second());
+        let cache = seed.checkpoint("listener".into(), true).unwrap();
+
+        let (ctx, mut app) = listening_on_soloist("soloist-liked-partial");
+        app.network_reachable = true;
+        let liked = crate::link::liked_songs_uri("listener");
+        app.apply(Action::ShufflePlay(liked.clone()), &ctx);
+        app.receive_liked_cache("listener", app.liked_songs.generation, Some(cache));
+        assert!(app.liked_play_wait.is_some());
+        assert_eq!(app.library.liked.items.len(), 50);
+        assert!(app.library.liked.loading);
+        assert!(app.backend.take_remote_play_requests().is_empty());
+
+        let mut offset = 50;
+        while offset < TOTAL {
+            app.handle_api(ApiResponse::SavedTracks {
+                offset,
+                generation: app.liked_songs.generation,
+                account_id: Some("listener".into()),
+                result: Ok(liked_page(offset, TOTAL)),
+            });
+            offset += 50;
+            if offset < TOTAL {
+                assert!(app.liked_play_wait.is_some());
+                assert!(app.backend.take_remote_play_requests().is_empty());
+            }
+        }
+        assert!(app.liked_play_wait.is_none());
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1);
+        let play = sent_play(&sent[0]);
+        assert_eq!(play.context_uri, None);
+        assert_eq!(play.uris.len(), TOTAL as usize);
         app.backend.shutdown();
     }
 
