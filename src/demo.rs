@@ -7652,6 +7652,37 @@ mod tests {
         );
     }
 
+    /// The theme's buttons keep a gap below its menu rather than touching
+    /// it.
+    #[test]
+    fn the_theme_buttons_keep_a_gap_below_the_theme_menu() {
+        let (ctx, mut app) = accessible_app("theme-buttons-gap");
+        app.backend.shutdown();
+        app.open(Page::Settings);
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("settings-filter"), "Theme".to_string())
+        });
+        accessible_frame(&ctx, &mut app, vec![]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let bounds = |label: &str, role| {
+            let id = accessible_node(&tree, label, role);
+            tree.nodes
+                .iter()
+                .find(|(node, _)| *node == id)
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("{label} has bounds"))
+        };
+        let menu = bounds("Theme", egui::accesskit::Role::ComboBox);
+        let folder = bounds("Open themes folder", egui::accesskit::Role::Button);
+        assert!(
+            folder.y0 - menu.y1 >= 5.5,
+            "the menu ends at {} and the buttons start at {}",
+            menu.y1,
+            folder.y0
+        );
+    }
+
     /// The painted rect of a sidebar label, for pointer tests against the
     /// sidebar's private rows.
     fn sidebar_text(painted: &[(String, egui::Rect)], label: &str) -> egui::Rect {
