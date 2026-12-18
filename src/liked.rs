@@ -109,6 +109,21 @@ impl LikedSongs {
         self.refresh.is_some()
     }
 
+    /// Whether a cache read or page request is on its way right now.
+    pub fn request_pending(&self) -> bool {
+        self.cache_loading
+            || self
+                .refresh
+                .as_ref()
+                .is_some_and(|refresh| refresh.rows.loading)
+            || self.server.loading
+    }
+
+    /// Drops an unfinished refresh, keeping the rows already loaded.
+    pub fn cancel_refresh(&mut self) {
+        self.refresh = None;
+    }
+
     pub fn start_refresh(&mut self, generation: u64) {
         self.generation = generation;
         self.refresh = Some(Refresh {
