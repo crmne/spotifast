@@ -9,6 +9,8 @@ mod protocol;
 pub mod quality;
 mod redact;
 mod volume;
+#[cfg(windows)]
+mod windows_output;
 use crate::{
     credentials::{Grant, Lease},
     http::Http,
@@ -436,6 +438,12 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
         };
         match outcome {
             Outcome::Stopped => return Ok(()),
+            #[cfg(windows)]
+            Outcome::OutputChanged => {
+                // Reuse this build and the normal Connect rebind. The app
+                // remembers playback before it lets go of the old device.
+                notify(Update::Status(Status::Starting));
+            }
             Outcome::Crashed { early } => {
                 if !early || !bad_now(&root, &build).await? {
                     bail!(Failure::Stopped);
@@ -550,6 +558,8 @@ fn early_crash(code: Option<i32>, played: bool, ran: Duration) -> bool {
 
 enum Outcome {
     Stopped,
+    #[cfg(windows)]
+    OutputChanged,
     Update(install::Build),
     Expired,
     /// The player exited by itself after its API came up.
@@ -657,6 +667,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // key. See the documented upstream limitation.
     // The bond ends the child with Spotifast however Spotifast exits, and
     // is let go only after the child has been reaped below.
+    #[cfg(windows)]
+    let mut output = windows_output::Output::at_launch().await;
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
     let started = Instant::now();
     let listening = Arc::new(tokio::sync::Notify::new());
@@ -754,8 +766,15 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             let mut reconnected = false;
             tokio::select! {
                 _ = stopped.changed() => return Ok(Outcome::Stopped),
-                _ = audio_tick.tick(), if bridge.is_some() => {
-                    let bridge = bridge.as_ref().expect("audio bridge");
+                _ = audio_tick.tick(), if bridge.is_some() || cfg!(windows) => {
+                    // On Windows Soloist plays directly, even when visualizer
+                    // capture is unavailable. Only the child has to reopen.
+                    #[cfg(windows)]
+                    if logged_in && active && output.changed().await {
+                        log::info!("Windows default output changed, reopening Soloist");
+                        return Ok(Outcome::OutputChanged);
+                    }
+                    let Some(bridge) = &bridge else { continue };
                     if bridge.failed() {
                         if !cfg!(target_os = "linux") { bail!(Failure::AudioLost); }
                         match repairs.next(Instant::now()) {
@@ -849,6 +868,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         }
                         let kind = message["type"].as_str().unwrap_or_default();
                         if let Some(value) = message["is_active"].as_bool() { active = value; client.active(active); }
+                        #[cfg(windows)]
+                        output.observe(&message);
                         if kind == "auth_state" {
                             let authenticated = message["logged_in"].as_bool().unwrap_or(false);
                             if authenticated != logged_in {

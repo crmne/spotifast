@@ -25631,6 +25631,53 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A new Windows output reopens the child without a quality change or
+    /// a failed launch. Only resume if Connect hasn't moved on in the meantime.
+    #[cfg(windows)]
+    #[test]
+    fn soloist_output_reopen_resumes_unless_another_device_took_over() {
+        use crate::soloist::{Status, Update};
+        for moved in [false, true] {
+            let (_ctx, mut app) = listening_on_soloist("soloist-output-reopen");
+            let playing = |id: &str| RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some(id.into()),
+                        ..Default::default()
+                    }),
+                    item: Some(queued_song("spotify:track:song")),
+                    is_playing: true,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            };
+            app.remote = Some(playing("own"));
+            app.backend.take_transfer_requests();
+            app.on_soloist(Update::Status(Status::Starting));
+            assert!(app.soloist_resume);
+            assert!(app.soloist_retry_at.is_none());
+            if moved {
+                app.remote = Some(playing("phone"));
+            }
+            app.on_soloist(Update::Status(Status::Ready {
+                name: "owned".into(),
+                version: "test".into(),
+                expires: u64::MAX,
+            }));
+            app.bind_soloist_device();
+            let requests = app.backend.take_transfer_requests();
+            if moved {
+                assert!(requests.is_empty());
+            } else {
+                assert!(matches!(
+                    requests.as_slice(),
+                    [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"
+                ));
+            }
+            app.backend.shutdown();
+        }
+    }
+
     /// Pressing Try again after the retries ran out still picks the song up.
     #[test]
     fn try_again_resumes_what_soloist_was_playing() {

@@ -56,6 +56,8 @@ The Mac route keeps Soloist at full volume after redirecting its output,
 then applies Spotifast’s volume after the visualizers, including mute. Phone
 volume changes adjust that output level; Spotify’s indicator returns to 100%.
 Windows visuals keep their level as Soloist’s volume falls and stop only when it is muted.
+When you switch the default Windows audio output during playback, Spotifast
+restarts Soloist automatically. The music may pause briefly as it reconnects.
 When enabled, Soloist appears as **This computer**; settings show the controls
 that apply to it. Turning it off restores the built-in player's preferences.
 While Soloist starts and its account is verified, the Spotify loading screen shows
