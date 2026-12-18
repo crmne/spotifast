@@ -194,7 +194,7 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
         } else {
             0.0
         },
-        0.15,
+        crate::motion::ANIMATION_TIME,
     );
     if show > 0.0 {
         ui.painter().vline(

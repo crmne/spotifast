@@ -221,6 +221,338 @@ pub fn set_fixed_size(on: bool) {
     FIXED_SIZE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the window is completely hidden behind other opaque windows,
+/// minimised, invisible, or cloaked (for instance on another virtual desktop).
+///
+/// macOS, X11 and Wayland report occlusion through winit's `Occluded` event;
+/// Windows does not, so this walks the desktop's Z-order above the window
+/// conservatively (skipping layered/transparent/shaped windows and insetting
+/// non-maximised rounded corners). Non-Windows targets always return `false`
+/// here and rely on `ViewportInfo::occluded`.
+pub fn is_window_occluded(window: raw_window_handle::RawWindowHandle) -> bool {
+    #[cfg(windows)]
+    {
+        win_occlusion::is_occluded(window)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+/// Maximum number of uncovered rectangle fragments tracked while subtracting
+/// covering windows. Exceeding this bails out conservatively (`false`) so
+/// worst-case work stays bounded.
+#[cfg(any(windows, test))]
+const MAX_OCCLUSION_PIECES: usize = 64;
+
+/// Integer screen rectangle with half-open bounds `[left, right) x [top, bottom)`.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScreenRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(any(windows, test))]
+impl ScreenRect {
+    const fn is_empty(self) -> bool {
+        self.left >= self.right || self.top >= self.bottom
+    }
+
+    fn intersect(self, other: Self) -> Option<Self> {
+        let rect = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (!rect.is_empty()).then_some(rect)
+    }
+
+    fn inset(self, margin: i32) -> Self {
+        Self {
+            left: self.left.saturating_add(margin),
+            top: self.top.saturating_add(margin),
+            right: self.right.saturating_sub(margin),
+            bottom: self.bottom.saturating_sub(margin),
+        }
+    }
+
+    /// Pushes the parts of `self` not covered by `cover` into `out`.
+    fn subtract(self, cover: Self, out: &mut Vec<Self>) {
+        let Some(hit) = self.intersect(cover) else {
+            out.push(self);
+            return;
+        };
+        let strips = [
+            Self {
+                left: self.left,
+                top: self.top,
+                right: self.right,
+                bottom: hit.top,
+            },
+            Self {
+                left: self.left,
+                top: hit.bottom,
+                right: self.right,
+                bottom: self.bottom,
+            },
+            Self {
+                left: self.left,
+                top: hit.top,
+                right: hit.left,
+                bottom: hit.bottom,
+            },
+            Self {
+                left: hit.right,
+                top: hit.top,
+                right: self.right,
+                bottom: hit.bottom,
+            },
+        ];
+        for strip in strips {
+            if !strip.is_empty() {
+                out.push(strip);
+            }
+        }
+    }
+}
+
+/// Returns `true` when every pixel of `target` is covered by the union of
+/// `covers`.
+#[cfg(any(windows, test))]
+fn rect_covered_by(target: ScreenRect, covers: impl IntoIterator<Item = ScreenRect>) -> bool {
+    if target.is_empty() {
+        return true;
+    }
+    let mut uncovered = vec![target];
+    let mut next = Vec::new();
+    for cover in covers {
+        if cover.is_empty() {
+            continue;
+        }
+        next.clear();
+        for piece in &uncovered {
+            piece.subtract(cover, &mut next);
+            if next.len() > MAX_OCCLUSION_PIECES {
+                return false;
+            }
+        }
+        if next.is_empty() {
+            return true;
+        }
+        std::mem::swap(&mut uncovered, &mut next);
+    }
+    uncovered.is_empty()
+}
+
+#[cfg(windows)]
+mod win_occlusion {
+    use super::{ScreenRect, rect_covered_by};
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, GetWindowRgnBox, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        RGN_ERROR,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GW_HWNDNEXT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow,
+        GetLayeredWindowAttributes, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect,
+        IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, LWA_COLORKEY, WS_EX_LAYERED,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+
+    /// Safety cap on how many top-level Z-order windows we inspect before
+    /// reaching the target. Windows desktops routinely keep hundreds of hidden
+    /// system/helper HWNDs in the list, and walking top-down reaches real
+    /// covering windows first.
+    const MAX_ZORDER_STEPS: usize = 2048;
+    /// Margin inset from non-maximised, non-fullscreen covering windows so
+    /// Windows 11 rounded corners never cause a false positive.
+    const ROUNDED_CORNER_MARGIN: i32 = 12;
+
+    fn to_screen_rect(rect: RECT) -> ScreenRect {
+        ScreenRect {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+    }
+
+    fn is_cloaked(hwnd: HWND) -> Option<bool> {
+        let mut cloaked: u32 = 0;
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&raw mut cloaked).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        (hr == 0).then_some(cloaked != 0)
+    }
+
+    fn window_bounds(hwnd: HWND) -> Option<ScreenRect> {
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&raw mut rect).cast(),
+                std::mem::size_of::<RECT>() as u32,
+            )
+        };
+        if hr == 0 {
+            return Some(to_screen_rect(rect));
+        }
+        let ok = unsafe { GetWindowRect(hwnd, &raw mut rect) };
+        (ok != 0).then(|| to_screen_rect(rect))
+    }
+
+    fn fills_monitor(hwnd: HWND, bounds: ScreenRect) -> bool {
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if monitor.is_null() {
+            return false;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            rcWork: RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            dwFlags: 0,
+        };
+        if unsafe { GetMonitorInfoW(monitor, &raw mut info) } == 0 {
+            return false;
+        }
+        let mon = to_screen_rect(info.rcMonitor);
+        bounds.left <= mon.left
+            && bounds.top <= mon.top
+            && bounds.right >= mon.right
+            && bounds.bottom >= mon.bottom
+    }
+
+    fn is_opaque_occluder(hwnd: HWND) -> bool {
+        if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+            return false;
+        }
+        let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        if ex & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW) != 0 {
+            return false;
+        }
+        // If DWM cannot report cloaking (or says it is cloaked), skip it.
+        if is_cloaked(hwnd) != Some(false) {
+            return false;
+        }
+        if ex & WS_EX_LAYERED != 0 {
+            let mut alpha: u8 = 0;
+            let mut flags: u32 = 0;
+            let ok = unsafe {
+                GetLayeredWindowAttributes(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    &raw mut alpha,
+                    &raw mut flags,
+                )
+            };
+            // Per-pixel alpha (`UpdateLayeredWindow`) fails here, colour-keyed
+            // windows have holes, and alpha < 255 is translucent.
+            if ok == 0 || (flags & LWA_COLORKEY) != 0 || ((flags & LWA_ALPHA) != 0 && alpha < 255) {
+                return false;
+            }
+        }
+        let mut rgn = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // Skip shaped windows with a custom window region.
+        if unsafe { GetWindowRgnBox(hwnd, &raw mut rgn) } != RGN_ERROR {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn is_occluded(handle: RawWindowHandle) -> bool {
+        let RawWindowHandle::Win32(win32) = handle else {
+            return false;
+        };
+        let hwnd = win32.hwnd.get() as HWND;
+        if hwnd.is_null() {
+            return false;
+        }
+        if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+            return true;
+        }
+        if is_cloaked(hwnd) == Some(true) {
+            return true;
+        }
+        if unsafe { GetForegroundWindow() } == hwnd {
+            return false;
+        }
+        // Only walk top-level windows, which are the siblings `GetTopWindow`
+        // visits. A child HWND would never be encountered in that list.
+        if unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+            return false;
+        }
+        let Some(target) = window_bounds(hwnd) else {
+            return false;
+        };
+        if target.is_empty() {
+            return false;
+        }
+
+        // Walk top-down from the highest Z-order window until we reach `hwnd`.
+        // This reaches real covering windows (like a maximised browser) in a
+        // handful of steps and short-circuits as soon as `target` is covered,
+        // instead of wading through hundreds of hidden bottom-of-stack HWNDs.
+        let mut cur = unsafe { GetTopWindow(std::ptr::null_mut()) };
+        let mut steps = 0;
+        let covers = std::iter::from_fn(move || {
+            while !cur.is_null() && cur != hwnd && steps < MAX_ZORDER_STEPS {
+                steps += 1;
+                let candidate = cur;
+                cur = unsafe { GetWindow(candidate, GW_HWNDNEXT) };
+                if is_opaque_occluder(candidate)
+                    && let Some(mut cover) = window_bounds(candidate)
+                    && target.intersect(cover).is_some()
+                {
+                    if unsafe { IsZoomed(candidate) } == 0 && !fills_monitor(candidate, cover) {
+                        cover = cover.inset(ROUNDED_CORNER_MARGIN);
+                    }
+                    if !cover.is_empty() {
+                        return Some(cover);
+                    }
+                }
+            }
+            None
+        });
+        rect_covered_by(target, covers) && unsafe { GetForegroundWindow() } != hwnd
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +744,92 @@ mod tests {
         for size in [MAIN_MIN_SIZE, [1240.0, 800.0], [1920.0, 1129.0]] {
             assert_eq!(usable_size(Some(size)), Some(size));
         }
+    }
+
+    #[test]
+    fn occlusion_rect_subtraction_tracks_full_and_partial_coverage() {
+        let target = ScreenRect {
+            left: 100,
+            top: 100,
+            right: 500,
+            bottom: 400,
+        };
+        assert!(!rect_covered_by(target, []));
+        // Single covering window (exact match and larger).
+        assert!(rect_covered_by(target, [target]));
+        assert!(rect_covered_by(
+            target,
+            [ScreenRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            }]
+        ));
+        // One-pixel sliver uncovered on the right edge.
+        assert!(!rect_covered_by(
+            target,
+            [ScreenRect {
+                left: 0,
+                top: 0,
+                right: 499,
+                bottom: 1080,
+            }]
+        ));
+        // Two side-by-side tiled windows cover the whole target.
+        assert!(rect_covered_by(
+            target,
+            [
+                ScreenRect {
+                    left: 0,
+                    top: 0,
+                    right: 300,
+                    bottom: 1080,
+                },
+                ScreenRect {
+                    left: 300,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1080,
+                },
+            ]
+        ));
+        // Rounded-corner inset leaves a barely-aligned floating window non-occluding.
+        let barely = target.inset(12);
+        assert!(!rect_covered_by(target, [barely]));
+        let generous = ScreenRect {
+            left: target.left - 12,
+            top: target.top - 12,
+            right: target.right + 12,
+            bottom: target.bottom + 12,
+        }
+        .inset(12);
+        assert!(rect_covered_by(target, [generous]));
+    }
+
+    #[test]
+    fn occlusion_caps_fragment_growth_conservatively() {
+        let target = ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1000,
+            bottom: 1000,
+        };
+        // Punch many small interior holes to force fragment splitting past the cap.
+        let holes = (0..40).map(|i| ScreenRect {
+            left: 10 + i * 20,
+            top: 10 + i * 20,
+            right: 20 + i * 20,
+            bottom: 20 + i * 20,
+        });
+        assert!(!rect_covered_by(target, holes));
+    }
+
+    #[test]
+    fn non_windows_handles_never_report_win32_occlusion() {
+        use raw_window_handle::{RawWindowHandle, XlibWindowHandle};
+        assert!(!is_window_occluded(RawWindowHandle::Xlib(
+            XlibWindowHandle::new(1)
+        )));
     }
 }

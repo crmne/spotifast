@@ -727,18 +727,26 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
         return;
     }
     let palette = app.palette;
+    let reduced = crate::motion::reduced(ctx);
+    let fade_in = crate::app::TOAST_FADE_IN.as_secs_f32();
+    let fade_out_at = crate::app::TOAST_FADE_OUT_AT.as_secs_f32();
+    let lifetime = crate::app::TOAST_LIFETIME.as_secs_f32();
+    let fade_out = lifetime - fade_out_at;
     egui::Area::new(egui::Id::unique("toasts"))
         .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -bottom_offset))
         .order(egui::Order::Tooltip)
         .interactable(false)
+        .fade_in(false)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             for toast in &app.toasts {
                 let age = toast.created.elapsed().as_secs_f32();
-                let alpha = if age < 0.15 {
-                    age / 0.15
-                } else if age > 2.8 {
-                    ((3.2 - age) / 0.4).clamp(0.0, 1.0)
+                let alpha = if reduced {
+                    1.0
+                } else if age < fade_in {
+                    age / fade_in
+                } else if age > fade_out_at {
+                    ((lifetime - age) / fade_out).clamp(0.0, 1.0)
                 } else {
                     1.0
                 };

@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 const RECHECK: Duration = Duration::from_secs(1);
 
 /// egui's easing time for hover, expansion and similar state changes.
-pub const ANIMATION_TIME: f32 = 0.12;
+/// Set to `0.0` for crisp instant hover transitions with zero multi-frame GPU
+/// fade tails.
+pub const ANIMATION_TIME: f32 = 0.0;
 
 /// The system's preference, asked at most once a second.
 #[derive(Default)]
