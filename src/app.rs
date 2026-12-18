@@ -3642,9 +3642,9 @@ impl App {
             // whose key Spotify refuses never makes `local` active.
             let built_in_playing = self.local_device_id.is_some()
                 && playing_on == Some(self.local_device_id.as_deref());
-            let built_in_has_it = built_in_playing || self.local.is_active();
             let elsewhere =
                 !built_in_playing && playing_on.is_some_and(|device| device != Some(id.as_str()));
+            let built_in_has_it = built_in_playing || (self.local.is_active() && !elsewhere);
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
             if self.queued_play.is_some() {
                 // A song chosen while the player was away outranks what it
@@ -10463,8 +10463,11 @@ impl App {
             }
             ApiResponse::Transferred { device_id, result } => match result {
                 Ok(()) => {
-                    self.selected_device = Some(device_id);
-                    self.show_devices = false;
+                    // `transfer_remote` selected the device when asked. A late
+                    // answer must not undo a choice made since.
+                    if self.selected_device.as_ref() == Some(&device_id) {
+                        self.show_devices = false;
+                    }
                     self.remote_command_at = Some(Instant::now());
                     self.poll_remote_soon();
                     self.refresh_devices();
@@ -25222,6 +25225,94 @@ mod tests {
             }
             app.backend.shutdown();
         }
+    }
+
+    /// The engine can still hold a song after a phone has taken over.
+    #[test]
+    fn binding_soloist_leaves_a_playing_phone_alone_while_the_engine_holds_a_song() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-phone-over-held-song");
+        app.soloist_device_id = None;
+        app.selected_device = None;
+        app.local_ready = true;
+        app.local_device_id = Some("built-in".into());
+        app.local = LocalState {
+            connected: true,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:held".into(),
+                ..Default::default()
+            }),
+            ..local_playing(1)
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.backend.take_transfer_requests();
+        app.bind_soloist_device();
+        assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
+        let transfers = app.backend.take_transfer_requests();
+        assert!(transfers.is_empty(), "{transfers:?}");
+        assert!(app.selected_device.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_late_transfer_answer_keeps_the_device_chosen_since() {
+        let (_ctx, mut app) = listening_on_soloist("late-transfer-answer");
+        for chosen in [Some("phone"), None, Some("own")] {
+            app.transfer_remote("own".into(), true);
+            app.selected_device = chosen.map(str::to_owned);
+            app.handle_api(ApiResponse::Transferred {
+                device_id: "own".into(),
+                result: Ok(()),
+            });
+            assert_eq!(app.selected_device.as_deref(), chosen);
+        }
+        app.backend.shutdown();
+    }
+
+    /// A refused handover keeps controls on a built-in player that is really
+    /// playing. One that only looks active, its key refused, gets none.
+    #[test]
+    fn a_refused_handover_keeps_controls_on_a_playing_built_in_player() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-refused-handover");
+        app.local_ready = true;
+        app.local_device_id = Some("built-in".into());
+        for playing in [true, false] {
+            app.local = if playing {
+                LocalState {
+                    track: Some(crate::player::LocalTrack {
+                        uri: "spotify:track:held".into(),
+                        ..Default::default()
+                    }),
+                    ..local_playing(1)
+                }
+            } else {
+                local_refusal(1)
+            };
+            app.transfer_remote("own".into(), true);
+            app.handle_api(ApiResponse::Transferred {
+                device_id: "own".into(),
+                result: Err(crate::api::ApiError::Status {
+                    status: 502,
+                    message: "refused".into(),
+                }),
+            });
+            let expected = if playing {
+                Target::Local
+            } else {
+                Target::Remote(Some("own".into()))
+            };
+            assert_eq!(app.target(), expected);
+        }
+        app.backend.shutdown();
     }
 
     /// Spotify's device list can leave a quiet Soloist out, which drops the
