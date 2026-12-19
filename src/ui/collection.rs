@@ -3469,14 +3469,38 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let revision = app.library.liked.revision;
     let names = app.user_names_revision;
+    app.ensure_liked_uploads();
+    let extra_rows = app.liked_upload_rows();
+    let extra_count = extra_rows.len();
+    let rows_gen = if extra_count == 0 {
+        revision
+    } else {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        revision.hash(&mut hasher);
+        for (item, added_at, _) in &extra_rows {
+            item.uri().hash(&mut hasher);
+            added_at.hash(&mut hasher);
+        }
+        hasher.finish()
+    };
+    let can_extend = extra_count == 0
+        && app
+            .table_rows
+            .get(&Page::LikedSongs)
+            .is_some_and(|cached| cached.generation == cached.items_revision);
     let items =
-        if let Some(items) = table_items_hit(app, &Page::LikedSongs, revision, revision, names) {
+        if let Some(items) = table_items_hit(app, &Page::LikedSongs, rows_gen, revision, names) {
             items
-        } else if let Some(items) = extend_liked_rows(app, revision, names) {
+        } else if can_extend && let Some(items) = extend_liked_rows(app, revision, names) {
             items
         } else {
-            let rows = app.library.liked.items.iter().map(liked_row).collect();
-            remember_table_items(app, Page::LikedSongs, revision, revision, names, rows)
+            let mut rows: Vec<TableItem> = app.library.liked.items.iter().map(liked_row).collect();
+            rows.extend(extra_rows);
+            if extra_count > 0 {
+                sort_liked_rows(&mut rows);
+            }
+            remember_table_items(app, Page::LikedSongs, rows_gen, revision, names, rows)
         };
     if items.is_empty() && !app.network_reachable {
         widgets::empty_state(
@@ -3491,7 +3515,12 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     }
-    let total = app.library.liked.total.unwrap_or(items.len() as u32);
+    let total = app
+        .library
+        .liked
+        .total
+        .map(|total| total + extra_count as u32)
+        .unwrap_or(items.len() as u32);
     let user = app
         .user
         .as_ref()
@@ -3539,7 +3568,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             sort,
             plays_shown_rows: false,
         },
-        app.library.liked.revision,
+        rows_gen,
     );
     let liked_view = table_view.view_uris.as_ref().map(Arc::clone);
     let actions = Actions {
@@ -6960,5 +6989,73 @@ mod tests {
             app.table_rows.contains_key(&Page::Playlist("pl4".into())),
             "the open page stays"
         );
+    }
+}
+
+fn sort_liked_rows(rows: &mut [TableItem]) {
+    rows.sort_by_cached_key(|item| {
+        let parsed = item
+            .1
+            .as_deref()
+            .and_then(|s| s.parse::<jiff::Timestamp>().ok());
+        match (parsed, item.1.as_deref()) {
+            (Some(ts), _) => (0u8, Some(std::cmp::Reverse(ts)), None),
+            (None, Some(raw)) => (1u8, None, Some(std::cmp::Reverse(raw.to_owned()))),
+            (None, None) => (2u8, None, None),
+        }
+    });
+}
+
+#[cfg(test)]
+mod liked_upload_sort_tests {
+    use super::*;
+
+    fn episode_row(name: &str, added_at: Option<&str>) -> TableItem {
+        let episode = crate::api::models::Episode {
+            name: name.to_string(),
+            uri: format!("spotify:episode:{name}"),
+            ..Default::default()
+        };
+        (
+            PlayableItem::Episode(episode),
+            added_at.map(str::to_string),
+            None,
+        )
+    }
+
+    #[test]
+    fn sorts_timestamps_newest_first_across_offsets() {
+        let mut rows = vec![
+            episode_row("missing", None),
+            episode_row("raw_old", Some("not-a-date-a")),
+            episode_row("older_utc", Some("2026-12-19T06:00:00Z")),
+            episode_row("newest_offset", Some("2026-12-19T01:30:00-05:00")),
+            episode_row("raw_new", Some("not-a-date-z")),
+            episode_row("middle_utc", Some("2026-12-19T06:15:00Z")),
+        ];
+        sort_liked_rows(&mut rows);
+        let names: Vec<&str> = rows.iter().map(|(item, _, _)| item.name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "newest_offset",
+                "middle_utc",
+                "older_utc",
+                "raw_new",
+                "raw_old",
+                "missing",
+            ]
+        );
+    }
+
+    #[test]
+    fn preserves_relative_order_for_equal_timestamps() {
+        let mut rows = vec![
+            episode_row("first", Some("2026-12-19T06:00:00Z")),
+            episode_row("second", Some("2026-12-19T00:00:00-06:00")),
+        ];
+        sort_liked_rows(&mut rows);
+        let names: Vec<&str> = rows.iter().map(|(item, _, _)| item.name()).collect();
+        assert_eq!(names, vec!["first", "second"]);
     }
 }
