@@ -1,6 +1,6 @@
 
 
-<h0 align="center"> original fork </h0>
+<h1 align="center"> original fork </h1>
 <p align="center">
   <img src="docs/assets/images/logo.svg" alt="Spotifast logo" width="88" height="88">
 </p>
