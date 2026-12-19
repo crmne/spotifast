@@ -19,12 +19,13 @@ const ICON_BUTTON_ICON: f32 = 19.0;
 const ICON_BUTTON_SIZE: f32 = ICON_BUTTON_ICON + 12.0;
 const SPINNER_SIZE: f32 = 15.0;
 /// A badge is as tall as its text plus this, and as wide as its text plus
-/// the padding its own label needs.
+/// the icon and matching padding at both ends.
 const BADGE_PADDING_Y: f32 = 12.0;
-const DEVICE_BADGE_PADDING: f32 = 28.0;
+const BADGE_ICON_CENTER: f32 = 14.0;
+const BADGE_TEXT_LEFT: f32 = 24.0;
 /// The text starts 24 px in; leave 8 px after it to match the space before
 /// the icon.
-const UPDATE_BADGE_PADDING: f32 = 32.0;
+const BADGE_PADDING_X: f32 = BADGE_TEXT_LEFT + 8.0;
 /// The width the search field aims for, the most it ever takes, and the
 /// least it shrinks to before the badges give up their labels instead.
 const SEARCH_IDEAL: f32 = 200.0;
@@ -97,11 +98,11 @@ fn topbar_fit(room: f32, controls: f32, labelled: f32, icons: f32) -> TopbarFit 
 }
 
 /// What a badge asks of the bar, including the spacing before it.
-fn badge_width(galley: Option<&Arc<Galley>>, padding: f32, labels: bool) -> f32 {
+fn badge_width(galley: Option<&Arc<Galley>>, labels: bool) -> f32 {
     galley.map_or(0.0, |galley| {
         ITEM_SPACING
             + if labels {
-                galley.size().x + padding
+                galley.size().x + BADGE_PADDING_X
             } else {
                 galley.size().y + BADGE_PADDING_Y
             }
@@ -115,12 +116,11 @@ fn badge(
     palette: &Palette,
     icon: Icon,
     galley: Arc<Galley>,
-    padding: f32,
     labels: bool,
 ) -> egui::Response {
     let height = galley.size().y + BADGE_PADDING_Y;
     let size = if labels {
-        vec2(galley.size().x + padding, height)
+        vec2(galley.size().x + BADGE_PADDING_X, height)
     } else {
         Vec2::splat(height)
     };
@@ -136,7 +136,7 @@ fn badge(
         palette.accent.gamma_multiply(0.16),
     );
     let icon_center = if labels {
-        pos2(rect.left() + 14.0, rect.center().y)
+        pos2(rect.left() + BADGE_ICON_CENTER, rect.center().y)
     } else {
         rect.center()
     };
@@ -146,7 +146,10 @@ fn badge(
     );
     if labels {
         ui.painter().galley(
-            pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
+            pos2(
+                rect.left() + BADGE_TEXT_LEFT,
+                rect.center().y - galley.size().y / 2.0,
+            ),
             galley,
             palette.accent,
         );
@@ -324,8 +327,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let activity = app.background_activity();
             let busy = activity.is_some();
             let badges = |labels: bool| {
-                badge_width(device_galley.as_ref(), DEVICE_BADGE_PADDING, labels)
-                    + badge_width(update_galley.as_ref(), UPDATE_BADGE_PADDING, labels)
+                badge_width(device_galley.as_ref(), labels)
+                    + badge_width(update_galley.as_ref(), labels)
             };
             let controls = RIGHT_CONTROLS_WIDTH
                 - if !app.visualizers_available() {
@@ -622,14 +625,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // Where playback is.
                 if let Some(galley) = device_galley {
                     let device = galley.text().to_owned();
-                    let response = badge(
-                        ui,
-                        &palette,
-                        device_icon,
-                        galley,
-                        DEVICE_BADGE_PADDING,
-                        fit.labels,
-                    );
+                    let response = badge(ui, &palette, device_icon, galley, fit.labels);
                     // Without its label the badge still has to say where
                     // playback went.
                     let response = if fit.labels {
@@ -644,20 +640,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // A newer release. Most people never visit a releases page,
                 // so the app says so, quietly, until they do.
                 if let (Some(galley), Some(update)) = (update_galley, update)
-                    && badge(
-                        ui,
-                        &palette,
-                        Icon::Info,
-                        galley,
-                        UPDATE_BADGE_PADDING,
-                        fit.labels,
-                    )
-                    .on_hover_text(
-                        // Translators: {version} is a version number such as 1.2.0.
-                        gettext(locale, "Version {version} is available.")
-                            .replace("{version}", &update.version),
-                    )
-                    .clicked()
+                    && badge(ui, &palette, Icon::Info, galley, fit.labels)
+                        .on_hover_text(
+                            // Translators: {version} is a version number such as 1.2.0.
+                            gettext(locale, "Version {version} is available.")
+                                .replace("{version}", &update.version),
+                        )
+                        .clicked()
                 {
                     app.actions.push(Action::ShowUpdate);
                 }
@@ -680,7 +669,7 @@ mod topbar_fit_tests {
 
     // What the badges measure on a bar showing "Playing on MacBook de Luis"
     // and "Update to 0.7.1", each including the spacing before it.
-    const DEVICE: f32 = ITEM_SPACING + 176.0;
+    const DEVICE: f32 = ITEM_SPACING + 180.0;
     const UPDATE: f32 = ITEM_SPACING + 152.0;
     // Collapsed, a badge is a square chip as tall as its text.
     const CHIP: f32 = ITEM_SPACING + 15.0 + BADGE_PADDING_Y;
@@ -764,5 +753,31 @@ mod topbar_fit_tests {
             assert!(fit.search <= SEARCH_MAX);
             room += 1.0;
         }
+    }
+
+    #[test]
+    fn badge_leaves_matching_end_padding() {
+        let ctx = egui::Context::default();
+        let palette = Palette::dark();
+        let mut rect = egui::Rect::NOTHING;
+        let mut text_width = 0.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let galley = ui.painter().layout_no_wrap(
+                "Playing on ZenbookS16".into(),
+                theme::medium(12.5),
+                palette.accent,
+            );
+            text_width = galley.size().x;
+            assert_eq!(
+                badge_width(Some(&galley), true),
+                ITEM_SPACING + text_width + BADGE_PADDING_X
+            );
+            rect = badge(ui, &palette, Icon::Laptop, galley, true).rect;
+        });
+        output.textures_delta.clear();
+        let right_padding = rect.width() - (BADGE_TEXT_LEFT + text_width);
+        let left_icon_box_padding = BADGE_ICON_CENTER - 13.0 / 2.0;
+        assert_eq!(right_padding, 8.0);
+        assert!((right_padding - left_icon_box_padding).abs() <= 0.5);
     }
 }
