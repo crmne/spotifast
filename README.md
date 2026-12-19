@@ -5,6 +5,11 @@
 - Accent color as a dynamic color
 - TV mode viewing with Lucid styling
 - Add Lucid styling to Fullscreen lyric page
+- setting for things to not be rounded
+
+<h2 align="center">Added Features</h2> 
+
+- cloud saved local files show up and are clickable
   
 <h1 align="center"> Original Fork </h1>
 <p align="center">
