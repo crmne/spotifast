@@ -312,6 +312,10 @@ pub(crate) struct SegmentPlan {
     /// from the moment before it starts.
     pub started: bool,
     pub started_at: Instant,
+    /// Occurrence in this run, since the same URI can appear twice.
+    cursor: usize,
+    retried: bool,
+    near_end: bool,
     /// When the plan last asked for Soloist's state out of turn.
     pub polled_at: Option<Instant>,
 }
@@ -589,6 +593,8 @@ pub struct App {
     pub local_device_id: Option<String>,
     /// Ignore the previous local song until a Connect transfer reports its track.
     local_transfer_sequence: Option<u64>,
+    /// A late local pause must not reclaim the controls from Soloist.
+    local_released: bool,
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
     pub local_playback: LocalPlayback,
@@ -1437,6 +1443,7 @@ impl App {
             user: None,
             local_device_id: None,
             local_transfer_sequence: None,
+            local_released: false,
             local_ready: false,
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
@@ -2154,7 +2161,15 @@ impl App {
 
     /// Where playback commands go: this computer's player or a remote device.
     pub fn target(&self) -> Target {
-        if self.local_ready && self.local.is_active() && !self.builtin_yields_to_soloist() {
+        if self.local_released && self.soloist_device_id.is_some() && self.selected_device.is_none()
+        {
+            return Target::Remote(self.soloist_device_id.clone());
+        }
+        if self.local_ready
+            && !self.local_released
+            && self.local.is_active()
+            && !self.builtin_yields_to_soloist()
+        {
             return Target::Local;
         }
         if let Some(selected) = &self.selected_device
@@ -2292,6 +2307,9 @@ impl App {
     /// describes the past, however late it arrived, and its context with it:
     /// a playlist left for an album must not light up again (#1121).
     fn remote_lags_local(&self) -> bool {
+        if self.local_released {
+            return false;
+        }
         let Some(track) = self.local.track.as_ref().filter(|_| self.local.is_active()) else {
             return false;
         };
@@ -2419,7 +2437,11 @@ impl App {
     /// Shows a user-requested track until the responsible playback surface
     /// has had a chance to report what really started.
     fn expect_track(&mut self, uri: String, position_ms: u32) {
-        let confirmation = match self.target() {
+        self.expect_track_on(uri, position_ms, self.target());
+    }
+
+    fn expect_track_on(&mut self, uri: String, position_ms: u32, target: Target) {
+        let confirmation = match target {
             Target::Local => TrackConfirmation::Local,
             Target::Remote(_) => TrackConfirmation::Remote {
                 after_poll: self.remote_poll_seq,
@@ -2442,6 +2464,10 @@ impl App {
     /// song before it (#1438).
     fn intent_held(&self, intent: &TrackIntent) -> bool {
         intent.at.elapsed() < PLAYBACK_HOLD
+            || (self.local_released
+                && self.segment_plan.as_ref().is_some_and(|p| {
+                    !p.started && p.segments[p.index].uris[p.cursor] == intent.uri
+                }))
             || self.queued_play.is_some()
             || (matches!(intent.confirmation, TrackConfirmation::Local)
                 && self.local.loading
@@ -2465,6 +2491,9 @@ impl App {
     /// held and checked once more. Agreement, or two later mismatches, settles
     /// on the reported state.
     fn reconcile_remote_track_intent(&mut self, poll: u64, reported: Option<&str>) {
+        if self.local_released && self.segment_plan.as_ref().is_some_and(|plan| !plan.started) {
+            return;
+        }
         let mut settled = false;
         let mut recheck = false;
         if let Some(intent) = &mut self.intent_track
@@ -2590,7 +2619,9 @@ impl App {
 
     /// What a device is actually playing, here or elsewhere.
     fn now_playing_live(&self) -> Option<NowPlaying> {
-        if self.local.is_active() && self.local_transfer_sequence != Some(self.local.track_sequence)
+        if !self.local_released
+            && self.local.is_active()
+            && self.local_transfer_sequence != Some(self.local.track_sequence)
         {
             let track = self.local.track.as_ref()?;
             let cached = track
@@ -3502,6 +3533,7 @@ impl App {
     }
 
     fn clear_soloist_target(&mut self) {
+        self.local_released = false;
         let Some(id) = self.soloist_device_id.take() else {
             return;
         };
@@ -4229,13 +4261,13 @@ impl App {
             // Accept shuffle changes made by another client.
             self.shuffle_wanted = state.shuffle;
         }
-        if state.playback != self.local.playback {
+        if !self.local_released && state.playback != self.local.playback {
             self.optimistic_playing = None;
             if matches!(state.playback, Playback::Playing | Playback::Loading) {
                 self.clear_play_pending();
             }
         }
-        if state.track != self.local.track {
+        if !self.local_released && state.track != self.local.track {
             self.clear_play_pending();
         }
         self.reconcile_local_track_intent(
@@ -8284,7 +8316,8 @@ impl App {
         }
         // For local playback, reject a fetched current row that differs from
         // the engine's current track.
-        if self.local.is_active()
+        if !self.local_released
+            && self.local.is_active()
             && let Some(track) = &self.local.track
             && fetched
                 .currently_playing
@@ -11383,6 +11416,17 @@ impl App {
         // Shuffle applies across contexts until disabled. A selected row still
         // starts first; otherwise choose a random starting track.
         let mut request = request;
+        // A selected local tail has no second run to form a mixed plan.
+        if forced.is_none()
+            && self.settings.soloist_enabled
+            && self.local_ready
+            && !self.only_local_files(&request)
+        {
+            let remaining = self.requested_songs(&request);
+            if !remaining.is_empty() && remaining.iter().all(|uri| self.local_file(uri).is_some()) {
+                request = PlayRequest::tracks(remaining).starting_at_index(0);
+            }
+        }
         self.queue_shuffle_pending = None;
         if shuffle_first {
             self.shuffle_wanted = true;
@@ -11434,12 +11478,14 @@ impl App {
             }
             None => {}
         }
+        let is_run = forced.is_some();
+        let target = forced.unwrap_or_else(|| self.play_target_for(&request));
         let expected_track = keys.iter().find(|key| key.contains(":track:")).cloned();
         if let Some(uri) = expected_track {
             if let Some(context) = &request.context_uri {
                 self.cache_track_from_context(context, &uri);
             }
-            self.expect_track(uri, request.position_ms);
+            self.expect_track_on(uri, request.position_ms, target.clone());
         } else {
             self.intent_track = None;
         }
@@ -11454,8 +11500,6 @@ impl App {
             shuffle: shuffle.then_some(true),
             at: Instant::now(),
         });
-        let is_run = forced.is_some();
-        let target = forced.unwrap_or_else(|| self.play_target_for(&request));
         if self.settings.soloist_enabled {
             self.silence_other_player(&target);
         }
@@ -11912,6 +11956,9 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
+        if let Some(plan) = self.segment_plan.as_mut() {
+            plan.retried = true; // A user pause always wins over a delayed retry.
+        }
         let playing = self.now_playing().map(|now| now.playing);
         match self.target() {
             Target::Local => {
@@ -12320,6 +12367,7 @@ impl App {
     }
 
     fn transfer(&mut self, device_id: String) {
+        self.segment_plan = None;
         if self
             .pending_remote_volume
             .as_ref()
@@ -12337,7 +12385,7 @@ impl App {
         if Some(device_id.as_str()) == self.local_device_id.as_deref() {
             self.selected_device = None;
             self.show_devices = false;
-            if !self.local.is_active() {
+            if std::mem::take(&mut self.local_released) || !self.local.is_active() {
                 // Connect transfers the active device's full playback state.
                 // A Web API snapshot may be stale and cannot recreate its queue.
                 self.queue_start_pending = Some(Target::Local);
@@ -12978,6 +13026,8 @@ impl App {
         self.carry_volume(target);
         match target {
             Target::Local => {
+                self.local_released = false;
+                self.local_transfer_sequence = None;
                 let soloist_playing = self.remote.as_ref().is_some_and(|remote| {
                     remote.state.is_playing
                         && remote
@@ -12992,12 +13042,23 @@ impl App {
                 }
             }
             Target::Remote(_) => {
-                if matches!(
-                    self.local.playback,
-                    crate::player::Playback::Playing | crate::player::Playback::Loading
-                ) {
-                    self.backend.player(PlayerCommand::Toggle);
-                    self.local.playback = crate::player::Playback::Paused;
+                if self.is_own_soloist(target)
+                    && !self.local_released
+                    && (self.local.is_active()
+                        || self.segment_plan.as_ref().is_some_and(|p| p.index > 0))
+                {
+                    self.local_released = true;
+                    self.selected_device = self.soloist_device_id.clone();
+                    self.backend.player(PlayerCommand::Release);
+                    if self.local.is_active() {
+                        self.local.playback = crate::player::Playback::Paused;
+                    }
+                    self.poll_remote_soon();
+                } else if !self.local_released
+                    && matches!(self.local.playback, Playback::Playing | Playback::Loading)
+                {
+                    self.backend.player(PlayerCommand::Pause);
+                    self.local.playback = Playback::Paused;
                 }
             }
         }
@@ -13007,11 +13068,23 @@ impl App {
     /// now, so a local file after a Spotify song, or the other way round,
     /// does not come louder or quieter because each player kept its own.
     fn carry_volume(&mut self, target: &Target) {
-        if self.target() == *target || !self.can_set_volume() {
-            return;
-        }
-        let Some(percent) = self.now_playing().map(|now| now.volume_percent) else {
-            return;
+        let from_local_run = self.is_own_soloist(target)
+            && !self.local_released
+            && self
+                .segment_plan
+                .as_ref()
+                .is_some_and(|plan| plan.index > 0 && plan.segments[plan.index - 1].local);
+        let percent = if from_local_run {
+            // At natural end the local engine can already have dropped its track.
+            volume_to_percent(self.local.volume)
+        } else {
+            if self.target() == *target || !self.can_set_volume() {
+                return;
+            }
+            let Some(now) = self.now_playing() else {
+                return;
+            };
+            now.volume_percent
         };
         match target {
             Target::Local => {
@@ -13169,12 +13242,19 @@ impl App {
             index: 0,
             started: false,
             started_at: Instant::now(),
+            cursor: 0,
+            retried: false,
+            near_end: false,
             polled_at: None,
         })
     }
 
     /// Starts the plan's current run on its player.
     fn start_segment(&mut self) {
+        self.start_segment_at(0);
+    }
+
+    fn start_segment_at(&mut self, cursor: usize) {
         let Some(plan) = self.segment_plan.as_mut() else {
             return;
         };
@@ -13184,7 +13264,11 @@ impl App {
         };
         plan.started = false;
         plan.started_at = Instant::now();
-        let mut request = PlayRequest::tracks(segment.uris).starting_at_index(0);
+        plan.cursor = cursor;
+        plan.retried = false;
+        plan.near_end = false;
+        plan.polled_at = None;
+        let mut request = PlayRequest::tracks(segment.uris).starting_at_index(cursor as u32);
         // Soloist follows a song played on its own with Autoplay's, which
         // would sound before the local file that comes next.
         request.ends_the_list = plan.index + 1 < plan.segments.len();
@@ -13260,7 +13344,9 @@ impl App {
             || plan.index + 1 >= plan.segments.len()
             || self
                 .segment_player_state(segment.local)
-                .is_none_or(|(uri, _, _)| segment.uris.last() != Some(&uri))
+                .is_none_or(|(uri, _, _)| {
+                    Self::run_position(segment, plan.cursor, &uri) != Some(segment.uris.len() - 1)
+                })
         {
             return false;
         }
@@ -13268,6 +13354,34 @@ impl App {
             plan.index += 1;
         }
         self.start_segment();
+        true
+    }
+
+    fn run_position(segment: &Segment, cursor: usize, uri: &str) -> Option<usize> {
+        segment.uris[cursor..]
+            .iter()
+            .position(|song| song == uri)
+            .map(|offset| cursor + offset)
+            .or_else(|| segment.uris.iter().position(|song| song == uri))
+    }
+
+    fn previous_segment(&mut self) -> bool {
+        let Some(plan) = self.segment_plan.as_ref() else {
+            return false;
+        };
+        if plan.index == 0 || plan.cursor != 0 || !self.manual_queue.is_empty() {
+            return false;
+        }
+        let current = &plan.segments[plan.index];
+        if self.now_playing_live().is_none_or(|now| {
+            now.uri != current.uris[0] || now.position_ms > RESTART_BEFORE_PREVIOUS
+        }) {
+            return false;
+        }
+        let plan = self.segment_plan.as_mut().unwrap();
+        plan.index -= 1;
+        let cursor = plan.segments[plan.index].uris.len() - 1;
+        self.start_segment_at(cursor);
         true
     }
 
@@ -13296,8 +13410,11 @@ impl App {
         }
         let item = remote.state.item.as_ref()?;
         let duration = item.duration_ms();
-        let progress = remote.state.progress_ms.unwrap_or(0);
-        let at_rest = progress == 0 || (duration > 0 && progress + 2_500 >= duration);
+        // A paused track with missing progress or a few seconds left is not finished.
+        let at_rest = remote.state.progress_ms.is_some_and(|progress| {
+            (duration > 0 && progress >= duration)
+                || (progress == 0 && self.segment_plan.as_ref().is_some_and(|p| p.near_end))
+        });
         Some((
             item.uri().to_string(),
             remote.state.is_playing,
@@ -13326,30 +13443,95 @@ impl App {
         let Some(plan) = self.segment_plan.as_ref() else {
             return;
         };
-        let segment = plan.segments[plan.index].clone();
-        let Some((uri, playing, ended)) = self.segment_player_state(segment.local) else {
-            if !segment.local {
+        let segment = &plan.segments[plan.index];
+        let local = segment.local;
+        let state = self.segment_player_state(local);
+        if !plan.started {
+            let fresh = local
+                || self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.received_at >= plan.started_at);
+            let confirmed = fresh
+                && state
+                    .as_ref()
+                    .is_some_and(|(uri, playing, _)| *playing && uri == &segment.uris[plan.cursor]);
+            if !confirmed {
+                let elapsed = plan.started_at.elapsed();
+                if elapsed > SEGMENT_START_GRACE {
+                    log::warn!("A run of local files and Spotify songs did not start");
+                    self.segment_plan = None;
+                    self.queue_start_pending = None;
+                    self.clear_play_pending();
+                    self.intent_track = None;
+                    self.optimistic_playing = None;
+                    self.toast(gettext(self.locale, "Couldn't start playback"));
+                } else if !local {
+                    // A play issued as Connect releases the file can be lost.
+                    // Retry only this handoff, once, without moving the deadline.
+                    if self.local_released
+                        && !plan.retried
+                        && elapsed >= Duration::from_secs(4)
+                        && self.is_own_soloist(&self.target())
+                        && !self.soloist_waiting()
+                        && self.queued_play.is_none()
+                        && self.manual_queue.is_empty()
+                        && !self.remote_elsewhere().is_some_and(|r| {
+                            r.state.is_playing
+                                && r.state.device.as_ref().and_then(|d| d.id.as_ref())
+                                    != self.soloist_device_id.as_ref()
+                        })
+                    {
+                        let mut request = PlayRequest::tracks(segment.uris.clone())
+                            .starting_at_index(plan.cursor as u32);
+                        request.ends_the_list = plan.index + 1 < plan.segments.len();
+                        self.segment_plan.as_mut().unwrap().retried = true;
+                        self.backend.api(ApiRequest::Remote {
+                            action: RemoteAction::Play,
+                            device_id: self.soloist_device_id.clone(),
+                            play: Some(request),
+                            position_ms: 0,
+                            percent: 0,
+                            flag: false,
+                            repeat: String::new(),
+                        });
+                    }
+                    self.poll_segment_soon();
+                }
+                return;
+            }
+        }
+        let Some((uri, playing, ended)) = state else {
+            if !local {
                 self.poll_segment_soon();
             }
             return;
         };
-        let inside = segment.uris.contains(&uri);
-        let plan = self.segment_plan.as_mut().expect("checked above");
-        if !plan.started {
-            if inside && playing {
-                plan.started = true;
-            } else if plan.started_at.elapsed() > SEGMENT_START_GRACE {
-                log::warn!(
-                    "A run of local files and Spotify songs did not start; the list stops here"
-                );
-                self.segment_plan = None;
-            }
+        let position = Self::run_position(segment, plan.cursor, &uri);
+        let last = position == Some(segment.uris.len() - 1);
+        let plan = self.segment_plan.as_mut().unwrap();
+        plan.started = true;
+        if let Some(position) = position {
+            plan.cursor = position;
+        }
+        if !local && playing {
+            plan.near_end = last
+                && self.remote.as_ref().is_some_and(|snapshot| {
+                    let state = &snapshot.state;
+                    state.item.as_ref().is_some_and(|item| {
+                        item.duration_ms() > 0
+                            && state
+                                .progress_ms
+                                .is_some_and(|ms| ms.saturating_add(3_000) >= item.duration_ms())
+                    })
+                });
+        }
+        if !self.manual_queue.is_empty() {
             return;
         }
-        let last = segment.uris.last().is_some_and(|last| *last == uri);
         // Moved past the run (an autoplayed song), or stopped at its end.
-        if !(!inside && !uri.is_empty() || (ended && (last || uri.is_empty()))) {
-            if !segment.local && last {
+        if !(position.is_none() && !uri.is_empty() || (ended && (last || uri.is_empty()))) {
+            if !local && last {
                 self.poll_segment_soon();
             }
             return;
@@ -14183,6 +14365,9 @@ impl App {
             }
             Action::Previous => {
                 self.resume_load = None;
+                if self.previous_segment() {
+                    return;
+                }
                 // Next names its expected destination so the row moves before
                 // the engine does. Previous has no forward queue row to name;
                 // discard that expectation or a quick Next, Previous leaves
@@ -16929,6 +17114,7 @@ pub fn engine_config(
         bitrate_kbps: settings.bitrate,
         normalisation: settings.normalisation,
         autoplay: settings.autoplay,
+        match_soloist_volume: cfg!(target_os = "windows") && settings.soloist_enabled,
         gapless: settings.gapless,
         buffer_ms: settings.audio_buffer_ms,
         audio_device: settings
@@ -26649,7 +26835,7 @@ mod tests {
             ..Default::default()
         };
         app.remote = Some(RemoteSnapshot {
-            state: state(true, 1_000),
+            state: state(true, 99_000),
             received_at: Instant::now(),
         });
         app.advance_segments();
@@ -26764,6 +26950,124 @@ mod tests {
             app.queue_start_pending,
             Some(Target::Remote(Some("soloist".into())))
         );
+        assert_eq!(app.target(), Target::Remote(Some("soloist".into())));
+        assert!(
+            app.backend
+                .take_player_commands()
+                .contains(&PlayerCommand::Release)
+        );
+        assert!(matches!(
+            app.intent_track.as_ref().unwrap().confirmation,
+            TrackConfirmation::Remote { .. }
+        ));
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        // An old callback arrives after the button press, before Soloist starts.
+        let mut late = app.local.clone();
+        late.playback = Playback::Playing;
+        app.handle_local(late);
+        assert!(app.targets_own_soloist());
+        assert_eq!(app.current_track_uri().as_deref(), Some("spotify:track:b"));
+        app.remote = None;
+        app.segment_plan.as_mut().unwrap().started_at -= Duration::from_secs(5);
+        app.advance_segments();
+        app.advance_segments();
+        let requests = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(&requests[..], [ApiRequest::Remote { device_id: Some(id), play: Some(request), .. }]
+            if id == "soloist" && request.uris == ["spotify:track:b"])
+        );
+        app.remote = Some(run_state(true, Some(200)));
+        app.advance_segments();
+        assert!(app.segment_plan.as_ref().unwrap().started);
+        assert_eq!(app.now_playing_live().unwrap().uri, "spotify:track:b");
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    fn run_state(playing: bool, progress_ms: Option<u32>) -> RemoteSnapshot {
+        RemoteSnapshot {
+            received_at: Instant::now(),
+            state: PlaybackState {
+                is_playing: playing,
+                progress_ms,
+                device: Some(Device {
+                    id: Some("soloist".into()),
+                    ..Default::default()
+                }),
+                item: Some(PlayableItem::Track(Track {
+                    uri: "spotify:track:b".into(),
+                    duration_ms: 100_000,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_pause_on_soloist_does_not_skip_to_the_file() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.start_play(
+            PlayRequest::tracks(vec!["spotify:track:b".into(), LOCAL_SONG.into()]),
+            false,
+        );
+        app.remote = Some(run_state(true, Some(1500)));
+        app.advance_segments();
+        for position in [Some(0), None, Some(99_000)] {
+            app.remote = Some(run_state(false, position));
+            app.advance_segments();
+            assert_eq!(app.segment_plan.as_ref().unwrap().index, 0);
+        }
+        app.remote = Some(run_state(false, Some(100_000)));
+        app.advance_segments();
+        assert_eq!(app.segment_plan.as_ref().unwrap().index, 1);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn mixed_list_times_out_even_without_a_device_report() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.start_play(
+            PlayRequest::tracks(vec!["spotify:track:b".into(), LOCAL_SONG.into()]),
+            false,
+        );
+        app.remote = None;
+        app.segment_plan.as_mut().unwrap().started_at -= Duration::from_secs(21);
+        app.advance_segments();
+        assert!(app.segment_plan.is_none());
+        assert!(app.queue_start_pending.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn selecting_the_last_local_row_uses_the_builtin_player() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.local.connected = true;
+        app.start_play(
+            PlayRequest::tracks(vec!["spotify:track:b".into(), LOCAL_SONG.into()])
+                .starting_at_index(1),
+            false,
+        );
+        assert_eq!(app.queue_start_pending, Some(Target::Local));
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_repeated_song_is_not_the_end_of_the_run_on_first_play() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.start_play(
+            PlayRequest::tracks(vec![
+                "spotify:track:b".into(),
+                "spotify:track:c".into(),
+                "spotify:track:b".into(),
+                LOCAL_SONG.into(),
+            ]),
+            false,
+        );
+        app.remote = Some(run_state(true, Some(100)));
+        app.advance_segments();
+        assert!(!app.skip_to_next_segment());
         app.backend.shutdown();
     }
 

@@ -6,16 +6,7 @@
 use super::{Bridge, State};
 use std::sync::Arc;
 
-/// The gain Soloist itself applies at a source volume percent: 0.5 dB per
-/// percent down to 10%, then a linear fade to silence.
-fn soloist_gain(volume: u8) -> f64 {
-    let volume = f64::from(volume.min(100));
-    if volume >= 10.0 {
-        10_f64.powf((volume - 100.0) / 40.0)
-    } else {
-        volume / 10.0 * 10_f64.powf(-90.0 / 40.0)
-    }
-}
+use crate::player::soloist_gain;
 
 struct Audio {
     shared: crate::eq::SharedEq,

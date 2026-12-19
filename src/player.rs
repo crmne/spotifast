@@ -49,6 +49,7 @@ pub struct EngineConfig {
     pub device_name: String,
     pub bitrate_kbps: u16,
     pub normalisation: bool,
+    pub match_soloist_volume: bool,
     pub autoplay: bool,
     pub gapless: bool,
     /// The saved output, an id or an older build's name (`crate::sink::Saved`).
@@ -292,6 +293,9 @@ impl LoadSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerCommand {
     Toggle,
+    Pause,
+    /// Pause and yield the Connect device when switching to Soloist.
+    Release,
     Next,
     Previous,
     /// Remove manually queued tracks and keep context tracks.
@@ -730,7 +734,11 @@ impl Engine {
         // top quarter. The cubic curve reaches -16 dB at the middle and -7 dB
         // at three quarters, spreading the useful range across the slider.
         let mixer = mixer_builder(MixerConfig {
-            volume_ctrl: VolumeCtrl::Cubic(VolumeCtrl::DEFAULT_DB_RANGE),
+            volume_ctrl: if config.match_soloist_volume {
+                VolumeCtrl::Linear
+            } else {
+                VolumeCtrl::Cubic(VolumeCtrl::DEFAULT_DB_RANGE)
+            },
             ..MixerConfig::default()
         })
         .context("unable to create the mixer")?;
@@ -1014,7 +1022,10 @@ impl Engine {
     }
 
     pub fn command(&self, command: PlayerCommand) -> Result<()> {
-        if matches!(command, PlayerCommand::Load(_) | PlayerCommand::Transfer) {
+        if matches!(
+            command,
+            PlayerCommand::Load(_) | PlayerCommand::Transfer | PlayerCommand::Release
+        ) {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
         }
@@ -1049,6 +1060,8 @@ impl Engine {
         let spirc = &self.spirc;
         match command {
             PlayerCommand::Toggle => spirc.play_pause()?,
+            PlayerCommand::Pause => spirc.pause()?,
+            PlayerCommand::Release => spirc.disconnect(true)?,
             PlayerCommand::Next => spirc.next()?,
             PlayerCommand::Previous => spirc.prev()?,
             PlayerCommand::ClearQueue => spirc.clear_queue()?,
@@ -1154,6 +1167,27 @@ fn command_interrupts_audio(state: &LocalState, command: &PlayerCommand) -> bool
         )
 }
 
+/// The gain Soloist itself applies at a source volume percent: 0.5 dB per
+/// percent down to 10%, then a linear fade to silence.
+pub(crate) fn soloist_gain(volume: u8) -> f64 {
+    let volume = f64::from(volume.min(100));
+    if volume >= 10.0 {
+        10_f64.powf((volume - 100.0) / 40.0)
+    } else {
+        volume / 10.0 * 10_f64.powf(-90.0 / 40.0)
+    }
+}
+
+/// Keep the slider and Connect volume linear. Only the sink and limiter
+/// need the gain of the matching Soloist source level.
+struct SoloistVolume(Box<dyn VolumeGetter + Send>);
+
+impl VolumeGetter for SoloistVolume {
+    fn attenuation_factor(&self) -> f64 {
+        soloist_gain((self.0.attenuation_factor() * 100.0).round() as u8)
+    }
+}
+
 /// Builds the audio sink and chooses where volume is applied.
 ///
 /// The default sink opens the device on playback and reports errors instead
@@ -1191,10 +1225,18 @@ fn sink_builder(
             id: id.as_str().to_string(),
         });
     });
-    let volume = mixer.get_soft_volume();
+    let output_volume = || -> Box<dyn VolumeGetter + Send> {
+        let raw = mixer.get_soft_volume();
+        if config.match_soloist_volume {
+            Box::new(SoloistVolume(raw))
+        } else {
+            raw
+        }
+    };
+    let volume = output_volume();
     // The output applies volume to queued audio. The wrapper reads the same
     // value to calculate the pre-volume limiter ceiling.
-    let ceiling = mixer.get_soft_volume();
+    let ceiling = output_volume();
     (
         Box::new(move || {
             let sink = Box::new(
@@ -2521,6 +2563,24 @@ mod tests {
     }
 
     #[test]
+    fn windows_local_output_tracks_the_soloist_slider() {
+        struct Level(f64);
+        impl VolumeGetter for Level {
+            fn attenuation_factor(&self) -> f64 {
+                self.0
+            }
+        }
+        for percent in 0..=100u8 {
+            let level = f64::from(crate::app::percent_to_volume(percent)) / f64::from(u16::MAX);
+            assert_eq!(
+                SoloistVolume(Box::new(Level(level))).attenuation_factor(),
+                soloist_gain(percent)
+            );
+        }
+        assert!((20.0 * soloist_gain(40).log10() + 30.0).abs() < 0.001);
+    }
+
+    #[test]
     fn device_id_is_stable_hex() {
         let config = EngineConfig {
             buffer_ms: crate::sink::DEFAULT_BUFFER_MS,
@@ -2529,6 +2589,7 @@ mod tests {
             device_name: "Spotifast".into(),
             bitrate_kbps: 320,
             normalisation: false,
+            match_soloist_volume: false,
             autoplay: true,
             gapless: true,
             audio_device: None,
