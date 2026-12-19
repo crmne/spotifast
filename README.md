@@ -1,9 +1,9 @@
 <h2 align="center"> Features I'm planning to add </h2> 
-  -some sort of lyric plugin file so you can pull lyrics from anywhere you want 
-  -lucid background styling with cover art from the current song 
-  -accent color as a dynamic color 
-  -tv mode viewing with lucid styling 
-  -add lucid styling to Fullscreen lyric page 
+  - some sort of lyric plugin file so you can pull lyrics from anywhere you want 
+  - lucid background styling with cover art from the current song 
+  - accent color as a dynamic color 
+  - tv mode viewing with lucid styling 
+  - add lucid styling to Fullscreen lyric page 
 
 <h1 align="center"> Original Fork </h1>
 <p align="center">
