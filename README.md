@@ -5,7 +5,6 @@
 - Accent color as a dynamic color
 - TV mode viewing with Lucid styling
 - Add Lucid styling to Fullscreen lyric page
-
 <h1 align="center"> Original Fork </h1>
 <p align="center">
   <img src="docs/assets/images/logo.svg" alt="Spotifast logo" width="88" height="88">
