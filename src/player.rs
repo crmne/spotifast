@@ -507,6 +507,21 @@ impl KeptPlayer {
         self.player.stop();
     }
 
+    /// An explicit pause must not turn a delayed second click into Play.
+    pub fn pause(&self) -> bool {
+        let mut state = lock(&self.state);
+        if !state.is_active() {
+            return false;
+        }
+        if state.playback != Playback::Paused {
+            state.position_ms = state.position_now();
+            state.position_at = None;
+            state.playback = Playback::Paused;
+            self.player.pause();
+        }
+        true
+    }
+
     /// Pauses the song or plays it again, while there is no session to ask.
     /// False when it has no song left to pause or play.
     pub fn toggle(&self) -> bool {
@@ -1029,12 +1044,14 @@ impl Engine {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
         }
-        if command == PlayerCommand::Toggle {
+        if matches!(command, PlayerCommand::Toggle | PlayerCommand::Pause) {
             let held = {
                 let mut state = lock(&self.state);
                 let watch = lock(&self.watch);
                 (watch.stalled || watch.reloading.is_some()).then(|| {
-                    toggle_held(&mut state);
+                    if command == PlayerCommand::Toggle || state.playback != Playback::Paused {
+                        toggle_held(&mut state);
+                    }
                     state.clone()
                 })
             };
@@ -2560,6 +2577,97 @@ mod tests {
         assert_eq!(RepeatMode::Track.next(), RepeatMode::Off);
         assert_eq!(RepeatMode::from_api("track"), RepeatMode::Track);
         assert_eq!(RepeatMode::Context.api_name(), "context");
+    }
+
+    // tone.mp3 is a four-second generated 440 Hz sine, stereo at 44.1 kHz.
+    // The player polls commands on the decoder thread. Cross several Tokio
+    // scheduling budgets without an idle gap and check that Pause beats EOF.
+    #[tokio::test]
+    async fn local_seek_bursts_pause_before_eof_and_another_file_can_start() {
+        use librespot_playback::{
+            audio_backend::SinkResult, convert::Converter, decoder::AudioPacket,
+            local_file::create_local_file_lookup,
+        };
+        // Hold just the first output packet until every command is queued.
+        // No physical audio device, Spotify login or clock-based pacing.
+        struct Output(Option<std::sync::mpsc::Receiver<()>>);
+        impl Sink for Output {
+            fn write(&mut self, _: AudioPacket, _: &mut Converter) -> SinkResult<()> {
+                if let Some(start) = self.0.take() {
+                    let _ = start.recv_timeout(Duration::from_secs(10));
+                }
+                Ok(())
+            }
+        }
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let folders = vec![
+            root.join("src/testdata/seek"),
+            root.join("vendor/librespot-playback/src/decoder/testdata"),
+        ];
+        let files = create_local_file_lookup(&folders);
+        let uri = |name: &str| {
+            files
+                .iter()
+                .find(|(_, path)| path.ends_with(name))
+                .unwrap()
+                .0
+                .clone()
+        };
+        let first = uri("tone.mp3");
+        let second = uri("stereo-44100.flac");
+        let (start, wait) = std::sync::mpsc::channel();
+        let player = Player::new(
+            PlayerConfig {
+                local_file_directories: folders,
+                ..Default::default()
+            },
+            Session::new(Default::default(), None),
+            Box::new(NoOpVolume),
+            move || Box::new(Output(Some(wait))),
+        );
+        let mut events = player.get_player_event_channel();
+        player.load(first.clone(), true, 0);
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut started = false;
+            let mut paused = false;
+            let mut seeks = 0;
+            while let Some(event) = events.recv().await {
+                match event {
+                    PlayerEvent::Playing { track_id, .. } if track_id == first && !started => {
+                        started = true;
+                        for n in 0..160u16 {
+                            player.seek(100);
+                            player.seek(300 + u32::from(n % 8) * 100);
+                            // A non-seek bounds each burst.
+                            player.emit_volume_changed_event(n);
+                        }
+                        player.pause();
+                        start.send(()).unwrap();
+                    }
+                    PlayerEvent::Seeked { track_id, .. } => {
+                        assert_eq!(track_id, first);
+                        seeks += 1;
+                    }
+                    PlayerEvent::Paused { track_id, .. } => {
+                        assert_eq!(track_id, first);
+                        assert_eq!(seeks, 160);
+                        paused = true;
+                        player.load(second.clone(), true, 0);
+                    }
+                    PlayerEvent::Playing { track_id, .. } if paused => {
+                        assert_eq!(track_id, second);
+                        player.stop();
+                        return;
+                    }
+                    PlayerEvent::EndOfTrack { .. } => panic!("commands waited until EOF"),
+                    PlayerEvent::Unavailable { .. } => panic!("fixture could not be loaded"),
+                    _ => {}
+                }
+            }
+            panic!("player stopped before switching files");
+        })
+        .await
+        .expect("local player did not answer");
     }
 
     #[test]

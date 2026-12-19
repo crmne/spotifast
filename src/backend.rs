@@ -2556,12 +2556,39 @@ impl Worker {
                 }
                 Command::ApplyProxy { request, config } => self.change_proxy(request, config, None),
                 Command::Player(command) => {
-                    if matches!(&command, PlayerCommand::Load(_)) {
+                    if matches!(
+                        &command,
+                        PlayerCommand::Load(_) | PlayerCommand::Release | PlayerCommand::Transfer
+                    ) {
+                        // VerifyResume may already be on its way. Never let it
+                        // reload the previous track over an explicit choice.
                         self.resume = None;
+                        self.resume_verify = None;
+                        self.stall_pickup = false;
+                    }
+                    if command == PlayerCommand::Pause {
+                        for resume in self
+                            .resume
+                            .iter_mut()
+                            .chain(self.resume_verify.iter_mut().map(|(spec, _)| spec))
+                        {
+                            match resume {
+                                PlaybackResume::Track(spec) => spec.play = false,
+                                PlaybackResume::Session(snapshot) => {
+                                    *snapshot = Arc::new(
+                                        snapshot.at_position(snapshot.position_ms(), false),
+                                    );
+                                }
+                            }
+                        }
                     }
                     match &self.engine {
                         // Until the new session picks the song up, it has
                         // nothing to pause: the player does it (#268).
+                        Some(engine)
+                            if command == PlayerCommand::Pause
+                                && engine.carrying()
+                                && engine.keep_player().pause() => {}
                         Some(engine)
                             if command == PlayerCommand::Toggle
                                 && engine.carrying()
@@ -2573,9 +2600,15 @@ impl Worker {
                         }
                         // While the session reconnects, the song it left
                         // pauses and plays on its own player (#268).
+                        None if command == PlayerCommand::Pause
+                            && self.kept_player.as_ref().is_some_and(KeptPlayer::pause) => {}
                         None if command == PlayerCommand::Toggle
                             && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
                         None => {
+                            if command == PlayerCommand::Release {
+                                self.stop_kept_player();
+                                continue;
+                            }
                             if matches!(&command, PlayerCommand::Load(_)) {
                                 // Something else chosen: the old song stops.
                                 self.stop_kept_player();
@@ -10586,6 +10619,7 @@ mod tests {
         super::authorization_tests::verify(&mut worker, ApiSource::Shared, "alice");
         worker.waiting_for_network = true;
         worker.resume = Some(PlaybackResume::Track(crate::player::LoadSpec::default()));
+        worker.resume_verify = Some((worker.resume.clone().unwrap(), 1));
 
         let (commands, receiver) = mpsc::unbounded_channel();
         commands
@@ -10597,6 +10631,7 @@ mod tests {
         runtime.block_on(worker.run(receiver));
 
         assert!(worker.resume.is_none());
+        assert!(worker.resume_verify.is_none());
         assert!(worker.waiting_for_network);
     }
 

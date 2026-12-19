@@ -1571,13 +1571,15 @@ impl SpircTask {
             .connect_state
             .active_for()
             .is_some_and(|active| active < Duration::from_secs(5));
+        // A paused local file also belongs here. A stale report of an
+        // idle Soloist device must not drop the file or its queue.
         just_activated
-            || matches!(
-                self.play_status,
-                SpircPlayStatus::Playing { .. } | SpircPlayStatus::LoadingPlay { .. }
-            ) && self
-                .connect_state
-                .current_track(|track| track.uri.starts_with("spotify:local:"))
+            || (!matches!(self.play_status, SpircPlayStatus::Stopped) && self.current_is_local())
+    }
+
+    fn current_is_local(&self) -> bool {
+        self.connect_state
+            .current_track(|track| track.uri.starts_with("spotify:local:"))
     }
 
     async fn handle_connect_state_request(
@@ -2490,6 +2492,9 @@ impl SpircTask {
 
         let current_uri = self.connect_state.current_track(|t| &t.uri);
         let id = SpotifyUri::from_uri(current_uri)?;
+        // Retire the previous request immediately. A late EndOfTrack
+        // must not advance the queue we have just loaded.
+        self.play_request_id = None;
         self.player.load(id, start_playing, position_ms);
 
         self.connect_state
@@ -2514,6 +2519,12 @@ impl SpircTask {
         }
 
         self.connect_state.set_now(self.now_ms() as u64);
+
+        // Local files cannot be published to Connect. Their events still
+        // reach local subscribers, without a network wait for each seek.
+        if self.current_is_local() {
+            return Ok(());
+        }
 
         self.connect_state
             .send_state(&self.session)

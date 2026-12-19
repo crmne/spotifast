@@ -3607,7 +3607,6 @@ dependencies = [
 [[package]]
 name = "librespot-playback"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
 dependencies = [
  "form_urlencoded",
  "futures-util",

@@ -1,10 +1,12 @@
 # librespot-connect from crmne/librespot at
-# 46053103d75932e3fa66250d794d4dd827e67c93, with one change in
+# 46053103d75932e3fa66250d794d4dd827e67c93, with local-file changes in
 # src/spirc.rs (and a helper in src/state.rs): a Connect update naming
 # another device as active stops a local file here only when that device
 # plays. Spotify refuses the state of a device playing a local file, so the
 # cluster keeps naming the device that played before (Soloist), and its next
 # update, even while Soloist rested, stopped the local file seconds in.
+# Keep pauses local too, skip rejected local state uploads and retire old
+# play requests before their final events can advance a new queue.
 [package]
 name = "librespot-connect"
 version = "0.8.0"

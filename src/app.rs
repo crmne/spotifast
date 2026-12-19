@@ -11387,6 +11387,9 @@ impl App {
     }
 
     fn start_play(&mut self, request: PlayRequest, shuffle_first: bool) {
+        // Positions belong to the old track, even when the next one
+        // takes a while to load.
+        self.pending_local_position = None;
         // Whatever starts now replaces a play still waiting for Liked Songs.
         self.liked_play_wait = None;
         // A run of a mixed list names its player, also when it comes back
@@ -11963,7 +11966,19 @@ impl App {
         match self.target() {
             Target::Local => {
                 if self.local.is_active() {
-                    self.backend.player(PlayerCommand::Toggle);
+                    let pause_file = playing == Some(true)
+                        && self
+                            .local
+                            .track
+                            .as_ref()
+                            .is_some_and(|track| track.uri.starts_with(LOCAL_URI_PREFIX));
+                    if pause_file {
+                        self.queued_play = None;
+                        self.resume_load = None;
+                        self.backend.player(PlayerCommand::Pause);
+                    } else {
+                        self.backend.player(PlayerCommand::Toggle);
+                    }
                 } else if let Some(remote) = self.remote_fresh() {
                     // Nothing is playing locally: resume on this computer.
                     let uri = remote
@@ -27002,6 +27017,29 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn a_local_pause_after_seeking_cancels_a_queued_restart() {
+        let mut app = soloist_with_local_files(&[LOCAL_SONG]);
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: LOCAL_SONG.into(),
+            duration_ms: 100_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.queued_play = Some(PlayRequest::tracks(vec![LOCAL_SONG.into()]));
+        app.seek(30_000);
+        app.toggle_play();
+        assert!(app.queued_play.is_none());
+        assert_eq!(
+            app.backend.take_player_commands().last(),
+            Some(&PlayerCommand::Pause)
+        );
+        app.start_play(PlayRequest::tracks(vec![LOCAL_SONG.into()]), false);
+        assert!(app.pending_local_position.is_none());
+        app.backend.shutdown();
     }
 
     #[test]
