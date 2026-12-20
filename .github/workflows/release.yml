@@ -141,7 +141,9 @@ jobs:
       # signature covers both, so the app's updater replaces an AppImage
       # only with a signed one (fastframe-update), and AppImageUpdate and
       # the updaters built on it find the .zsync file through the update
-      # information inside it. Stable releases only, as before.
+      # information inside it. Stable releases only, as before: a
+      # prerelease's would follow that information to the newest stable
+      # release. Its DEB, RPM and Arch packages come from the packaging job.
       - uses: ruby/setup-ruby@v1
         if: runner.os == 'Linux' && !contains(github.ref_name, '-')
         with:
@@ -150,7 +152,7 @@ jobs:
         if: runner.os == 'Linux' && !contains(github.ref_name, '-')
         run: |
           sudo apt-get install -y --no-install-recommends libarchive-tools squashfs-tools zsync
-          gem install native-packages --version 0.16.1 --no-document
+          gem install native-packages --version 0.17.0 --no-document
           case "${{ matrix.target }}" in
             x86_64-unknown-linux-gnu) id=appimage-amd64 ;;
             aarch64-unknown-linux-gnu) id=appimage-arm64 ;;
@@ -214,7 +216,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - name: Install native-packages
-        run: gem install native-packages --version 0.16.1 --no-document
+        run: gem install native-packages --version 0.17.0 --no-document
       - name: Sign in to Azure for code signing
         if: vars.AZURE_SIGNING_PROFILE != ''
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -309,7 +311,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - name: Install native packaging
-        run: gem install native-packages --version 0.16.1 --no-document
+        run: gem install native-packages --version 0.17.0 --no-document
 
       - name: App bundle
         run: |
@@ -400,7 +402,7 @@ jobs:
         env:
           SPOTIFAST_UPDATE_SIGNING_KEY: ${{ secrets.SPOTIFAST_UPDATE_SIGNING_KEY }}
         run: |
-          gem install native-packages --version 0.16.1 --no-document
+          gem install native-packages --version 0.17.0 --no-document
           native-packages sign-checksums dist/checksums.txt \
             --public-key assets/update-public-key.hex \
             --key-env SPOTIFAST_UPDATE_SIGNING_KEY
@@ -429,9 +431,14 @@ jobs:
       id-token: write
     uses: ./.github/workflows/docs.yml
 
+  # DEB, RPM and Arch packages, attached to the release and published to the
+  # signed repositories at pkgs.plenty.is. A prerelease runs it too, for the
+  # release marked a prerelease above: its packages go to the repositories'
+  # beta channel alone, and nothing reaches the AUR or Homebrew
+  # (packaging.yml).
   packaging:
     # The optional Flatpak job may fail without blocking native packages.
-    if: ${{ !cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: publish
     uses: ./.github/workflows/packaging.yml
     with:

@@ -30,7 +30,7 @@ Linux desktop assets beside its binaries and packages the signed macOS
 desktop hooks.
 
 ```sh
-gem install native-packages --version 0.16.1
+gem install native-packages --version 0.17.0
 native-packages validate
 native-packages doctor --target linux-amd64 --target linux-arm64
 native-packages build --release v1.2.3 --target linux-amd64 --target linux-arm64
@@ -55,6 +55,35 @@ Stable tags run the existing native build jobs first. After binaries and
 builds the configured packages, and attaches them to the GitHub release.
 Configured recipes are attached as an archive. Package checksums are separate
 from the original binary checksums. PR validation never publishes.
+
+## Prereleases
+
+A tag with a suffix (`v1.2.3-beta.1`; native-packages accepts `-alpha.N`,
+`-beta.N` and `-rc.N`) runs the same release workflow, and its GitHub release
+is marked a prerelease, so it stays off "latest" and the app's update check
+never offers it. It ships the archives, the disk image, the Windows Installer
+packages and the Flatpak bundle, and no AppImage.
+
+Once that release is published, the packaging workflow builds its DEB, RPM
+and Arch packages from the same `native-packages.yaml`, attaches them to the
+prerelease and, while `PUBLISH_HOSTED` is `true`, publishes them to the
+**beta channel** of the repositories at pkgs.plenty.is. The beta channel is a
+repository of its own in each stable one's `beta/` folder (`apt/beta`,
+`rpm/beta`, `arch/beta`), named `plenty-beta` and signed by the same key. A
+prerelease goes there alone; a stable release goes to stable and then to
+beta, so beta always offers the newest build of either kind. `beta: true` on
+`apt`, `dnf` and `pacman`, with `release.prereleases: true`, turns it on.
+
+Nobody gets a prerelease without asking: the stable repositories, the AUR,
+the Homebrew tap, Flathub, the Nix flake and the website never see one.
+native-packages renders no recipe for a prerelease and says so in the build's
+log, the shared workflow skips the AUR and Homebrew steps, and the packaging
+workflow skips its Homebrew cask and AppImage checks. The installation checks
+run on the prerelease's packages as for a stable release.
+
+The repositories are shared with Plenty's other apps. Every app that
+publishes there must use native-packages 0.16.1 or later, or its stable
+release indexes the beta RPMs into the stable repository.
 
 The Linux release runners are pinned to Ubuntu 24.04 (glibc 2.39). The native
 packages declare that floor (`libc6 (>= 2.39)`, `glibc >= 2.39`), so they
@@ -95,18 +124,19 @@ bash packaging/test-install.sh archlinux:latest dist/packages/1.2.3
 
 ## Signed repositories at pkgs.plenty.is
 
-Stable releases also publish the DEB, RPM and Arch packages into Plenty's
+Releases also publish the DEB, RPM and Arch packages into Plenty's
 signed apt, dnf and pacman repositories at <https://pkgs.plenty.is>, shared
 with Plenty's other apps under the name `plenty` (`apt`, `dnf` and `pacman` in
 `native-packages.yaml`). The shared workflow does it right after attaching the
-release assets, on a publishing run of a stable version while the repository
+release assets, on a publishing run while the repository
 variable `PUBLISH_HOSTED` is `true`. It needs the secrets
 `NATIVE_PACKAGES_GPG_KEY` and `NATIVE_PACKAGES_GPG_PASSPHRASE` (the
 repositories' key, fingerprint `B0B95BF2B3E883399AD408210F7B5D50F63E25E8`) and
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the R2 bucket `pkgs`). Each
-repository keeps the newest 5 versions. Prereleases never go there. To publish
-an existing release, run the Packaging workflow with its version and
-`publish` on.
+repository keeps the newest 5 versions, and so does each beta channel. A
+prerelease goes to the beta channels alone (see [Prereleases](#prereleases)).
+To publish an existing release, run the Packaging workflow with its version
+and `publish` on.
 
 Review or publish an existing build with the same installed CLI:
 
@@ -128,7 +158,7 @@ Homebrew automation needs `PUBLISH_HOMEBREW=true` and
 The macOS and Windows targets and the Flatpak build step remain responsible
 for their native artifacts. Additional nFPM formats require suitable platform
 inputs and dependencies; adding a format does not port the application.
-See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.16.1)
+See the [shared CLI documentation](https://github.com/crmne/native-packages/tree/v0.17.0)
 for commands and supported formats.
 
 The manual **Flatpak from release** workflow can rebuild a missing Flatpak from
@@ -169,7 +199,7 @@ secrets, which the job exposes as environment variables:
 A complete set enables notarization automatically. An incomplete set fails;
 no values retain local builds without Developer ID signing. Application inputs
 and the user's normal keychains remain unchanged. See the shared
-[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.16.1/docs/apple-notarization.md).
+[Apple setup and phase contract](https://github.com/crmne/native-packages/blob/v0.17.0/docs/apple-notarization.md).
 
 After preparing `dist/macos-input` on a Mac, test packaging without publishing:
 
@@ -192,7 +222,7 @@ checksum. Each
 signature is SHA-256 Authenticode with Microsoft's RFC 3161 timestamp,
 checked to be `Valid` and PlentyLabs' before the Windows job uploads the
 release's Windows downloads (see native-packages'
-[Windows code signing](https://github.com/crmne/native-packages/blob/v0.16.1/docs/_guides/windows-signing.md)).
+[Windows code signing](https://github.com/crmne/native-packages/blob/v0.17.0/docs/_guides/windows-signing.md)).
 The account, `plentylabs` in West Europe, is shared by Carmine's Windows apps
 and managed in `crmne/terraform` (`azure/signing.tf`, its README's "Code
 signing").

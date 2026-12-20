@@ -231,7 +231,8 @@ A release is not the tag alone. Do these in order:
    notes, screenshot and download links. Never publish generated placeholder notes.
 3. A prerelease stops here. Keep the stable version current on the website,
    Homebrew, and AUR. The prerelease remains available from GitHub's releases
-   page.
+   page, and its DEB, RPM and Arch packages from the beta channel of the
+   repositories at pkgs.plenty.is (`PACKAGING.md`, "Prereleases").
 4. For a stable release, the release workflow deploys the website once the
    GitHub release is published: the site at `/` is built from the newest
    tag, whose docs now name the new version, so the download page never

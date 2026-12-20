@@ -1,10 +1,10 @@
-# Shared CLI: gem install native-packages --version 0.16.1
+# Shared CLI: gem install native-packages --version 0.17.0
 # The DEB, RPM and Arch packages also go into Plenty's signed apt, dnf and
 # pacman repositories at https://pkgs.plenty.is (apt, dnf and pacman below).
 ---
 schema: 1
 tool:
-  version: 0.16.1
+  version: 0.17.0
   nfpm: 2.47.0
 # Ubuntu 24.04 and Debian 13 use the ALSA t64 package name. Override ELF
 # inference as well as the explicit dependencies below.
@@ -177,7 +177,8 @@ targets:
       release_asset: spotifast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
   # The AppImages come from the release's Linux build jobs, before the
   # release is published, so checksums.txt lists them and its signature
-  # covers them: the app replaces an AppImage only with a signed one. The
+  # covers them: the app replaces an AppImage only with a signed one. A
+  # prerelease ships none (release.yml skips these targets for it). The
   # update information points AppImageUpdate and the updaters built on it
   # at the newest stable release's .zsync file for the same architecture.
   appimage-amd64:
@@ -297,12 +298,15 @@ repositories:
     publish: push
 version_file: Cargo.toml
 # The signed repositories at pkgs.plenty.is, shared with Plenty's other apps
-# under one name, "plenty". Stable releases only: native-packages never
-# publishes a prerelease here, and packaging.yml publishes only when the
-# repository variable PUBLISH_HOSTED is true.
+# under one name, "plenty". beta: true gives each a beta channel, a
+# repository of its own named "plenty-beta" in its beta/ folder: a prerelease
+# goes there alone, a stable release to stable and then to beta.
+# packaging.yml publishes only when the repository variable PUBLISH_HOSTED
+# is true.
 apt:
   url: https://pkgs.plenty.is/apt
   name: plenty
+  beta: true
   signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
   keep: 5
   bucket:
@@ -313,6 +317,7 @@ apt:
 dnf:
   url: https://pkgs.plenty.is/rpm
   name: plenty
+  beta: true
   signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
   keep: 5
   bucket:
@@ -323,6 +328,7 @@ dnf:
 pacman:
   url: https://pkgs.plenty.is/arch
   name: plenty
+  beta: true
   signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
   keep: 5
   bucket:
