@@ -439,10 +439,13 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
         match outcome {
             Outcome::Stopped => return Ok(()),
             #[cfg(windows)]
-            Outcome::OutputChanged => {
+            Outcome::OutputChanged(next) => {
                 // Reuse this build and the normal Connect rebind. The app
                 // remembers playback before it lets go of the old device.
                 notify(Update::Status(Status::Starting));
+                if let Some(next) = next {
+                    build = next;
+                }
             }
             Outcome::Crashed { early } => {
                 if !early || !bad_now(&root, &build).await? {
@@ -559,7 +562,7 @@ fn early_crash(code: Option<i32>, played: bool, ran: Duration) -> bool {
 enum Outcome {
     Stopped,
     #[cfg(windows)]
-    OutputChanged,
+    OutputChanged(Option<install::Build>),
     Update(install::Build),
     Expired,
     /// The player exited by itself after its API came up.
@@ -772,7 +775,20 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     #[cfg(windows)]
                     if logged_in && active && output.changed().await {
                         log::info!("Windows default output changed, reopening Soloist");
-                        return Ok(Outcome::OutputChanged);
+                        // Save the app's playing state before pausing so its
+                        // existing rebind path can resume on the new output.
+                        notify(Update::Status(Status::Starting));
+                        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                            protocol::send(&mut socket, json!({"command":"pause"})).await?;
+                            loop {
+                                let message = protocol::receive(&mut socket).await?;
+                                if message["status"] == "paused" || message["status"] == "idle" {
+                                    break;
+                                }
+                            }
+                            Ok::<_, anyhow::Error>(())
+                        }).await;
+                        return Ok(Outcome::OutputChanged(pending.take()));
                     }
                     let Some(bridge) = &bridge else { continue };
                     if bridge.failed() {
