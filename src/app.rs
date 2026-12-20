@@ -776,10 +776,10 @@ pub struct App {
     /// Whether the panel follows the current line. Manual scrolling disables
     /// it until Follow is used or the track changes.
     pub lyrics_following: bool,
-    /// The line the panel last positioned itself for (`Some(None)` before
-    /// the first line), so it moves once per change; `None` until it has
-    /// positioned itself at all for this track.
-    pub lyrics_line_shown: Option<Option<usize>>,
+    /// The lyric line or untimed playback position the view last positioned
+    /// itself for, so it moves once per change; `None` until it has positioned
+    /// itself at all for this track.
+    pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -14174,6 +14174,7 @@ impl App {
                     self.show_queue_panel = false;
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
+                    self.lyrics_line_shown = None;
                     self.request_lyrics();
                 }
             }
@@ -14219,11 +14220,11 @@ impl App {
                     self.leave_lyrics_fullscreen(ctx);
                 }
             }
-            Action::LyricsLineShown(line) => {
+            Action::LyricsLineShown(position) => {
                 // Escape or navigation may already have left the view earlier
                 // in this frame. The returning panel still needs to reposition.
                 if self.lyrics_fullscreen.is_some() {
-                    self.lyrics_line_shown = Some(line);
+                    self.lyrics_line_shown = Some(position);
                 }
             }
             Action::FollowLyrics => {
@@ -30018,6 +30019,215 @@ mod tests {
                 .commands
                 .contains(&egui::ViewportCommand::Fullscreen(false))
         );
+    }
+
+    /// Untimed lyrics while paused must stop asking for immediate repaints once
+    /// positioned, both in the side panel and in full screen, including at the
+    /// start and end of a track and for short lyrics that fit in view.
+    #[test]
+    fn paused_unsynced_lyrics_do_not_repaint_continuously() {
+        let make_lyrics = |count: usize| {
+            Loadable::Loaded(Some(crate::lyrics::Lyrics {
+                lines: (0..count)
+                    .map(|i| crate::lyrics::Line {
+                        at_ms: None,
+                        text: format!("Untimed lyric line {i}"),
+                    })
+                    .collect(),
+                synced: false,
+                instrumental: false,
+            }))
+        };
+
+        for fullscreen in [false, true] {
+            for (line_count, position_ms) in
+                [(80, 0), (80, 100_000), (80, 200_000), (5, 0), (5, 200_000)]
+            {
+                let mut app = headless_app();
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                app.auth = AuthStatus::Connected {
+                    username: "alice".into(),
+                };
+                app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+                app.settings.sidebar_visible = false;
+                app.history = vec![Page::Search];
+                app.history_index = 0;
+                app.user = Some(User {
+                    id: "alice".into(),
+                    ..Default::default()
+                });
+                assert_eq!(app.soloist_view(), SoloistView::App);
+                app.local.track = Some(crate::player::LocalTrack {
+                    uri: "spotify:track:unsynced".into(),
+                    title: "Untimed".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                });
+                app.local.playback = Playback::Paused;
+                app.local.position_ms = position_ms;
+                app.show_lyrics_panel = !fullscreen;
+                app.lyrics_fullscreen = fullscreen.then_some(false);
+                app.lyrics_uri = Some("spotify:track:unsynced".into());
+                app.lyrics = make_lyrics(line_count);
+                app.lyrics_following = true;
+                app.lyrics_line_shown = None;
+
+                let run_frame = |app: &mut App, time: f64| {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        time: Some(time),
+                        ..Default::default()
+                    };
+                    if fullscreen {
+                        input
+                            .viewports
+                            .get_mut(&egui::ViewportId::ROOT)
+                            .unwrap()
+                            .fullscreen = Some(true);
+                    }
+                    let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                    output.textures_delta.clear();
+                    output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                };
+
+                // Let the initial one-shot positioning and any scroll animation settle.
+                let mut time = 0.0;
+                for _ in 0..8 {
+                    let _ = run_frame(&mut app, time);
+                    time += 0.2;
+                }
+                assert_eq!(
+                    app.lyrics_line_shown,
+                    Some(crate::model::LyricsPosition::Clock {
+                        position_ms,
+                        duration_ms: 200_000,
+                    }),
+                    "the lyrics view must actually render and record the untimed position"
+                );
+                let settled = run_frame(&mut app, time);
+                assert_eq!(
+                    settled,
+                    Duration::MAX,
+                    "static paused untimed lyrics kept requesting repaints (fullscreen={fullscreen}, lines={line_count}, pos={position_ms}): {settled:?}"
+                );
+
+                // Seeking while paused repositions once, then settles back to idle.
+                if line_count == 80 && position_ms == 0 {
+                    app.local.position_ms = 120_000;
+                    time += 0.2;
+                    let on_seek = run_frame(&mut app, time);
+                    assert_eq!(
+                        on_seek,
+                        Duration::ZERO,
+                        "seeking paused untimed lyrics should trigger a scroll (fullscreen={fullscreen})"
+                    );
+                    for _ in 0..8 {
+                        time += 0.2;
+                        let _ = run_frame(&mut app, time);
+                    }
+                    let after_seek = run_frame(&mut app, time + 0.2);
+                    assert_eq!(
+                        after_seek,
+                        Duration::MAX,
+                        "seeking paused untimed lyrics should settle (fullscreen={fullscreen}): {after_seek:?}"
+                    );
+                }
+
+                app.backend.shutdown();
+            }
+        }
+    }
+
+    /// Timed lyrics while paused also settle with no continuous repaint loop.
+    #[test]
+    fn paused_synced_lyrics_do_not_repaint_continuously() {
+        for fullscreen in [false, true] {
+            for position_ms in [0, 50_000, 195_000] {
+                let mut app = headless_app();
+                let ctx = egui::Context::default();
+                app.attach(&ctx);
+                app.auth = AuthStatus::Connected {
+                    username: "alice".into(),
+                };
+                app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+                app.settings.sidebar_visible = false;
+                app.history = vec![Page::Search];
+                app.history_index = 0;
+                app.user = Some(User {
+                    id: "alice".into(),
+                    ..Default::default()
+                });
+                assert_eq!(app.soloist_view(), SoloistView::App);
+                app.local.track = Some(crate::player::LocalTrack {
+                    uri: "spotify:track:synced".into(),
+                    title: "Timed".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                });
+                app.local.playback = Playback::Paused;
+                app.local.position_ms = position_ms;
+                app.show_lyrics_panel = !fullscreen;
+                app.lyrics_fullscreen = fullscreen.then_some(false);
+                app.lyrics_uri = Some("spotify:track:synced".into());
+                app.lyrics = Loadable::Loaded(Some(crate::lyrics::Lyrics {
+                    lines: (0..80)
+                        .map(|i| crate::lyrics::Line {
+                            at_ms: Some(i * 2500),
+                            text: format!("Timed lyric line {i}"),
+                        })
+                        .collect(),
+                    synced: true,
+                    instrumental: false,
+                }));
+                app.lyrics_following = true;
+                app.lyrics_line_shown = None;
+
+                let run_frame = |app: &mut App, time: f64| {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        time: Some(time),
+                        ..Default::default()
+                    };
+                    if fullscreen {
+                        input
+                            .viewports
+                            .get_mut(&egui::ViewportId::ROOT)
+                            .unwrap()
+                            .fullscreen = Some(true);
+                    }
+                    let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                    output.textures_delta.clear();
+                    output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                };
+
+                let mut time = 0.0;
+                for _ in 0..8 {
+                    let _ = run_frame(&mut app, time);
+                    time += 0.2;
+                }
+                assert!(
+                    matches!(
+                        app.lyrics_line_shown,
+                        Some(crate::model::LyricsPosition::Line(_))
+                    ),
+                    "the lyrics view must actually render and record the timed line"
+                );
+                let settled = run_frame(&mut app, time);
+                assert_eq!(
+                    settled,
+                    Duration::MAX,
+                    "static paused timed lyrics kept requesting repaints (fullscreen={fullscreen}, pos={position_ms}): {settled:?}"
+                );
+                app.backend.shutdown();
+            }
+        }
     }
 
     fn headless_app() -> App {
