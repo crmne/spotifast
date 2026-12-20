@@ -414,6 +414,7 @@ pub enum ApiRequest {
         repeat: String,
     },
     Transfer {
+        seq: u64,
         device_id: String,
         play: bool,
     },
@@ -684,6 +685,7 @@ pub enum ApiResponse {
         result: ApiResult<()>,
     },
     Transferred {
+        seq: u64,
         device_id: String,
         result: ApiResult<()>,
     },
@@ -751,10 +753,14 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// Stop the current process ahead of its replacement without reporting Soloist as off.
+    StopSoloistForRestart,
     Soloist {
         enabled: bool,
         key: Option<String>,
         prefs: crate::soloist::quality::Prefs,
+        #[cfg(windows)]
+        audio_device: Option<String>,
     },
     SoloistDevice(Option<crate::api::models::Device>),
     SoloistUpdate {
@@ -1408,6 +1414,16 @@ impl Backend {
     #[cfg_attr(not(any(test, feature = "demo")), allow(dead_code))]
     pub fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
+    }
+
+    /// Observe the app's commands in a test without running the playback worker.
+    #[cfg(test)]
+    pub(crate) fn capture_commands(&mut self) -> mpsc::UnboundedReceiver<Command> {
+        self.shutdown();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        self.commands = commands;
+        self.offline = false;
+        receiver
     }
 
     pub fn send(&self, command: Command) {
@@ -2306,6 +2322,8 @@ impl Worker {
                     enabled,
                     key,
                     prefs,
+                    #[cfg(windows)]
+                    audio_device,
                 } => {
                     if enabled
                         && key.is_none()
@@ -2351,12 +2369,17 @@ impl Worker {
                                 lease: self.credentials.lease(CredentialSlot::Soloist),
                                 http: self.http.clone(),
                                 notify,
-                                audio_config: self.engine_config.clone(),
+                                audio_config: EngineConfig {
+                                    #[cfg(windows)]
+                                    audio_device,
+                                    ..self.engine_config.clone()
+                                },
                                 output_volume: self.soloist_output_volume.clone(),
                                 prefs,
                             }));
                     }
                 }
+                Command::StopSoloistForRestart => self.stop_soloist().await,
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
                         soloist.client.bind(device);
@@ -6260,7 +6283,12 @@ async fn handle(
             action: RemoteAction::Play,
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
-        ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
+        ApiRequest::Transfer {
+            seq,
+            device_id,
+            play,
+        } => ApiResponse::Transferred {
+            seq,
             result: routed!(transfer(&device_id, play)),
             device_id,
         },
@@ -6399,9 +6427,10 @@ async fn over_connect(
                 result,
             }
         }
-        ApiRequest::Transfer { device_id, .. } => {
+        ApiRequest::Transfer { seq, device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
             ApiResponse::Transferred {
+                seq: *seq,
                 result: connect.transfer(session, device_id).await,
                 device_id: device_id.clone(),
             }
