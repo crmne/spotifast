@@ -9,7 +9,7 @@ use crate::{
     i18n::gettext,
     model::Action,
     settings::SoloistOnboarding,
-    soloist::{Failure, Status},
+    soloist::{Failure, LoginProblem, Status},
     theme,
 };
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, Vec2};
@@ -60,6 +60,7 @@ impl Stage {
             Status::Failed(failure) if key_again => Self::Key(Some(failure.clone())),
             Status::Failed(_) if app.soloist_retry_at.is_some() => Self::Starting,
             Status::Failed(failure) => Self::Failed(failure.clone()),
+            Status::Pairing { .. } if key_again && app.soloist_login_refused => Self::Key(None),
             Status::Pairing { name, .. } => Self::Pairing(name.clone()),
             Status::Ready { .. } if app.soloist_device_id.is_some() => Self::Ready,
             Status::Ready { name, .. } => Self::Verifying(name.clone()),
@@ -545,6 +546,10 @@ pub(super) fn progress_bar(
 }
 
 fn pairing(app: &mut App, ui: &mut egui::Ui, name: &str) {
+    if let Some(problem) = app.soloist_login_problem() {
+        login_problem(app, ui, name, problem);
+        return;
+    }
     let palette = app.palette;
     let locale = app.locale;
     heading(
@@ -600,6 +605,58 @@ fn pairing(app: &mut App, ui: &mut egui::Ui, name: &str) {
     if open {
         ui.add_space(10.0);
         pairing_help(app, ui);
+    }
+}
+
+/// Spotify reached the player and the sign-in went nowhere (#1633). Soloist
+/// still waits, so this says what helps instead of waiting with it.
+fn login_problem(app: &mut App, ui: &mut egui::Ui, name: &str, problem: LoginProblem) {
+    let palette = app.palette;
+    let locale = app.locale;
+    badge(ui, &palette, theme::Icon::CircleAlert, palette.danger);
+    ui.add_space(16.0);
+    match problem {
+        LoginProblem::Refused => {
+            heading(
+                ui,
+                &palette,
+                &gettext(locale, "Spotify refused the sign-in"),
+                &gettext(
+                    locale,
+                    "Create a new key on Spotify's Soloist page, signed in there with this same Premium account, then enter it here.",
+                ),
+            );
+            ui.add_space(24.0);
+            if super::login::big_button(ui, app, &gettext(locale, "Enter a different key")) {
+                ui.data_mut(|data| data.insert_temp(egui::Id::unique(KEY_AGAIN), true));
+            }
+        }
+        LoginProblem::Dropped => {
+            heading(
+                ui,
+                &palette,
+                &gettext(locale, "Soloist didn't sign in"),
+                &gettext(
+                    locale,
+                    "Spotify reached it, but the sign-in never finished. Choose it in the Spotify app on your phone instead, on the same Wi-Fi. You only do this once.",
+                ),
+            );
+            ui.add_space(20.0);
+            device_name(ui, &palette, name);
+            ui.add_space(16.0);
+            activity(ui, &palette, &gettext(locale, "Waiting for Spotify…"));
+        }
+    }
+    ui.add_space(12.0);
+    if theme::link(
+        ui,
+        gettext(locale, "Try again"),
+        theme::regular(13.0),
+        palette.secondary,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::RetrySoloist);
     }
 }
 
@@ -897,7 +954,11 @@ fn status_text(app: &App) -> Cow<'static, str> {
             let percent = (*received * 100).checked_div(*total).unwrap_or(0);
             format!("{downloading} {percent}%").into()
         }
-        Status::Pairing { .. } => gettext(locale, "Waiting for Spotify…"),
+        Status::Pairing { .. } => match app.soloist_login_problem() {
+            Some(LoginProblem::Refused) => gettext(locale, "Spotify refused the sign-in"),
+            Some(LoginProblem::Dropped) => gettext(locale, "Soloist didn't sign in"),
+            None => gettext(locale, "Waiting for Spotify…"),
+        },
         Status::NeedsKey => gettext(locale, "Spotifast can't find the key you saved."),
         Status::Failed(failure) => failure.message(locale),
     }

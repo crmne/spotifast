@@ -2423,6 +2423,26 @@ msgstr ""
 msgid "Open its list of devices and choose:"
 msgstr "デバイスの一覧を開いて、次を選択します："
 
+#: src/ui/soloist.rs
+msgid "Spotify refused the sign-in"
+msgstr ""
+
+#: src/ui/soloist.rs
+msgid ""
+"Create a new key on Spotify's Soloist page, signed in there with this same "
+"Premium account, then enter it here."
+msgstr ""
+
+#: src/ui/soloist.rs
+msgid "Soloist didn't sign in"
+msgstr ""
+
+#: src/ui/soloist.rs
+msgid ""
+"Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
+"app on your phone instead, on the same Wi-Fi. You only do this once."
+msgstr ""
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Spotifyを待っています…"

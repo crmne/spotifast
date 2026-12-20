@@ -54,6 +54,14 @@ through your account. On a network that keeps devices apart, join this computer 
 phone's hotspot and pair once there: only the first pairing needs local
 discovery. Restarting the computer has also helped some people.
 
+If Spotify lists the device but keeps saying **Connecting…**, the sign-in went
+wrong after Spotify reached Soloist, and setup says which way. When Spotify
+refused it, create a new key on Spotify's Soloist page, signed in there with
+this same account, and choose **Enter a different key**. When Soloist took the
+request and did nothing for 15 seconds, choose the device in the Spotify app on
+your phone, on the same network: some versions of the desktop app send a sign-in
+Soloist ignores.
+
 You can choose **Use the built-in player** at any setup step, including after
 a failed download or while waiting for pairing. This stops Soloist if setup
 started it. The built-in player's separate browser approval is requested only

@@ -2450,6 +2450,30 @@ msgstr "Включи трек. Soloist часто появляется толь�
 msgid "Open its list of devices and choose:"
 msgstr "Открой список устройств и выбери:"
 
+#: src/ui/soloist.rs
+msgid "Spotify refused the sign-in"
+msgstr "Spotify не разрешил вход"
+
+#: src/ui/soloist.rs
+msgid ""
+"Create a new key on Spotify's Soloist page, signed in there with this same "
+"Premium account, then enter it here."
+msgstr ""
+"Создай новый ключ на странице Soloist на сайте Spotify, войдя там в этот же "
+"аккаунт Premium, и введи его здесь."
+
+#: src/ui/soloist.rs
+msgid "Soloist didn't sign in"
+msgstr "Soloist не смог войти"
+
+#: src/ui/soloist.rs
+msgid ""
+"Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
+"app on your phone instead, on the same Wi-Fi. You only do this once."
+msgstr ""
+"Spotify до него дошёл, но вход так и не завершился. Выбери его в приложении "
+"Spotify на телефоне, в той же сети Wi-Fi. Это нужно сделать один раз."
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Ожидание Spotify…"

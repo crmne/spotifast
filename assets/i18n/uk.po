@@ -2455,6 +2455,31 @@ msgstr "Увімкніть пісню. Soloist часто з’являєтьс�
 msgid "Open its list of devices and choose:"
 msgstr "Відкрийте список пристроїв і виберіть:"
 
+#: src/ui/soloist.rs
+msgid "Spotify refused the sign-in"
+msgstr "Spotify не дозволив вхід"
+
+#: src/ui/soloist.rs
+msgid ""
+"Create a new key on Spotify's Soloist page, signed in there with this same "
+"Premium account, then enter it here."
+msgstr ""
+"Створи новий ключ на сторінці Soloist на сайті Spotify, увійшовши там у цей "
+"самий обліковий запис Premium, і введи його тут."
+
+#: src/ui/soloist.rs
+msgid "Soloist didn't sign in"
+msgstr "Soloist не зміг увійти"
+
+#: src/ui/soloist.rs
+msgid ""
+"Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
+"app on your phone instead, on the same Wi-Fi. You only do this once."
+msgstr ""
+"Spotify до нього дійшов, але вхід так і не завершився. Вибери його в "
+"застосунку Spotify на телефоні, у тій самій мережі Wi-Fi. Це потрібно "
+"зробити один раз."
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Очікування Spotify…"

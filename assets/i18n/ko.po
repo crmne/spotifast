@@ -2393,6 +2393,26 @@ msgstr "곡을 재생합니다. Soloist는 곡이 재생될 때만 나타나는 
 msgid "Open its list of devices and choose:"
 msgstr "기기 목록을 열고 다음을 선택합니다:"
 
+#: src/ui/soloist.rs
+msgid "Spotify refused the sign-in"
+msgstr ""
+
+#: src/ui/soloist.rs
+msgid ""
+"Create a new key on Spotify's Soloist page, signed in there with this same "
+"Premium account, then enter it here."
+msgstr ""
+
+#: src/ui/soloist.rs
+msgid "Soloist didn't sign in"
+msgstr ""
+
+#: src/ui/soloist.rs
+msgid ""
+"Spotify reached it, but the sign-in never finished. Choose it in the Spotify "
+"app on your phone instead, on the same Wi-Fi. You only do this once."
+msgstr ""
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Spotify를 기다리는 중…"

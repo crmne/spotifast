@@ -609,6 +609,10 @@ pub struct App {
     soloist_select: bool,
     /// When `soloist_status` last became what it is now.
     pub(crate) soloist_status_at: Instant,
+    /// When a Spotify app first asked the waiting Soloist to sign in.
+    pub(crate) soloist_login_asked: Option<Instant>,
+    /// Spotify turned that sign-in down.
+    pub(crate) soloist_login_refused: bool,
     /// The app has opened since sign-in, so the loading screen stays away.
     pub(crate) soloist_settled: bool,
     /// When Spotifast next starts a stopped player by itself.
@@ -1189,6 +1193,9 @@ const SOLOIST_LOADING_GRACE: Duration = Duration::from_secs(10);
 /// How soon to look again for a Soloist that just signed in: Spotify lists it
 /// about a second later.
 const SOLOIST_DEVICE_RETRY: Duration = Duration::from_secs(1);
+/// How long a sign-in asked for by a Spotify app may take. One that works is
+/// done within a few seconds.
+const SOLOIST_LOGIN_GRACE: Duration = Duration::from_secs(15);
 /// Every start reports pairing until Soloist answers, and a dropped session
 /// usually comes back. Only past this does it need the listener.
 pub(crate) const SOLOIST_PAIRING_GRACE: Duration = Duration::from_secs(20);
@@ -1456,6 +1463,8 @@ impl App {
             soloist_update: None,
             soloist_select: false,
             soloist_status_at: Instant::now(),
+            soloist_login_asked: None,
+            soloist_login_refused: false,
             soloist_settled: false,
             soloist_retry_at: None,
             soloist_retries: 0,
@@ -3562,6 +3571,12 @@ impl App {
                 if std::mem::discriminant(&status) != std::mem::discriminant(&self.soloist_status) {
                     self.soloist_status_at = Instant::now();
                 }
+                // A sign-in restored at launch can fail before the API is up,
+                // so what was heard while starting still holds for pairing.
+                if !matches!(status, Status::Pairing { .. }) {
+                    self.soloist_login_asked = None;
+                    self.soloist_login_refused = false;
+                }
                 if !ready {
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
@@ -3612,12 +3627,43 @@ impl App {
                 };
                 self.toast_error(message);
             }
+            // Once signed in, Soloist sorts out its own connection.
+            Update::LoginAsked => {
+                if matches!(self.soloist_status, Status::Starting | Status::Pairing { .. }) {
+                    self.soloist_login_asked.get_or_insert_with(Instant::now);
+                }
+            }
+            Update::LoginRefused => {
+                if matches!(self.soloist_status, Status::Starting | Status::Pairing { .. })
+                    && !std::mem::replace(&mut self.soloist_login_refused, true)
+                {
+                    log::warn!("Spotify refused to sign Soloist in; its key may need replacing");
+                }
+            }
             Update::Registered => {
                 // Read the device list now rather than on the next retry.
                 if self.soloist_device_id.is_none() {
                     self.devices_fetched_at = None;
                 }
             }
+        }
+    }
+
+    /// Why a Soloist that waits to be signed in will go on waiting, if its log
+    /// says so. Spotify's apps show "Connecting…" for good in either case.
+    pub(crate) fn soloist_login_problem(&self) -> Option<crate::soloist::LoginProblem> {
+        use crate::soloist::{LoginProblem, Status};
+        if !matches!(self.soloist_status, Status::Pairing { .. }) {
+            None
+        } else if self.soloist_login_refused {
+            Some(LoginProblem::Refused)
+        } else if self
+            .soloist_login_asked
+            .is_some_and(|at| at.elapsed() >= SOLOIST_LOGIN_GRACE)
+        {
+            Some(LoginProblem::Dropped)
+        } else {
+            None
         }
     }
 
@@ -26605,6 +26651,51 @@ mod tests {
         });
         app.bind_soloist_device();
         assert!(app.soloist_device_id.is_none());
+    }
+
+    /// Spotify's apps say "Connecting…" for good when the sign-in they started
+    /// fails, and Soloist reports nothing, so its log has to end the wait.
+    #[test]
+    fn a_soloist_sign_in_that_went_nowhere_says_why() {
+        use crate::soloist::{LoginProblem, Status, Update};
+        let mut app = test_app("soloist-login-problem");
+        let pairing = || Status::Pairing {
+            name: "Spotifast Soloist (12345678)".into(),
+            version: "2.0.0".into(),
+        };
+        app.settings.soloist_enabled = true;
+        app.on_soloist(Update::Status(Status::Starting));
+        // A restored session can be refused before the API is up.
+        app.on_soloist(Update::LoginRefused);
+        assert_eq!(app.soloist_login_problem(), None, "still starting");
+        app.on_soloist(Update::Status(pairing()));
+        assert_eq!(app.soloist_login_problem(), Some(LoginProblem::Refused));
+
+        app.on_soloist(Update::Status(Status::Starting));
+        app.on_soloist(Update::Status(pairing()));
+        assert_eq!(app.soloist_login_problem(), None, "a new start is clean");
+        app.on_soloist(Update::LoginAsked);
+        assert_eq!(app.soloist_login_problem(), None, "it gets its time");
+        let first = Instant::now() - SOLOIST_LOGIN_GRACE;
+        app.soloist_login_asked = Some(first);
+        app.on_soloist(Update::LoginAsked);
+        assert_eq!(
+            app.soloist_login_asked,
+            Some(first),
+            "an app that keeps asking does not restart the wait"
+        );
+        assert_eq!(app.soloist_login_problem(), Some(LoginProblem::Dropped));
+
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "Spotifast Soloist (12345678)".into(),
+            version: "2.0.0".into(),
+            expires: 0,
+        }));
+        app.on_soloist(Update::LoginRefused);
+        assert_eq!(app.soloist_login_problem(), None, "signed in after all");
+        app.on_soloist(Update::Status(pairing()));
+        assert_eq!(app.soloist_login_problem(), None);
+        app.backend.shutdown();
     }
 
     #[test]

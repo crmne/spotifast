@@ -1251,6 +1251,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             | "soloist-downloading"
             | "soloist-download-unknown"
             | "soloist-pairing"
+            | "soloist-refused"
+            | "soloist-dropped"
             | "soloist-ready"
             | "soloist-verifying"
             | "soloist-playing"
@@ -1280,10 +1282,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         received: 8_000_000,
                         total: 14_000_000,
                     },
-                    "soloist-pairing" => Status::Pairing {
-                        name: "Spotifast Soloist (12345678)".into(),
-                        version: "1.3.10".into(),
-                    },
+                    "soloist-pairing" | "soloist-refused" | "soloist-dropped" => {
+                        app.soloist_login_refused = surface == "soloist-refused";
+                        app.soloist_login_asked = (surface == "soloist-dropped").then(|| {
+                            std::time::Instant::now() - std::time::Duration::from_secs(60)
+                        });
+                        Status::Pairing {
+                            name: "Spotifast Soloist (12345678)".into(),
+                            version: "1.3.10".into(),
+                        }
+                    }
                     "soloist-ready" | "soloist-playing" | "soloist-verifying" => {
                         app.soloist_device_id =
                             (surface != "soloist-verifying").then(|| "demo-soloist".into());
@@ -9999,6 +10007,49 @@ mod tests {
             app.soloist_onboarding,
             crate::settings::SoloistOnboarding::Complete
         );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_refused_soloist_sign_in_leads_to_another_key() {
+        if !crate::soloist::install::supported() {
+            return;
+        }
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let shows = |tree: &egui::accesskit::TreeUpdate, text: &str| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(text) || node.value() == Some(text))
+        };
+        let (ctx, mut app) = accessible_app("soloist-refused");
+        app.settings.soloist_enabled = true;
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Setup;
+        app.soloist_status = crate::soloist::Status::Pairing {
+            name: "Spotifast Soloist (12345678)".into(),
+            version: "2.0.0".into(),
+        };
+        app.soloist_login_asked =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(60));
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(shows(&tree, "Soloist didn't sign in"));
+        assert!(shows(&tree, "Spotifast Soloist (12345678)"));
+        accessible_node(&tree, "Try again", Role::Link);
+
+        app.soloist_login_refused = true;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(shows(&tree, "Spotify refused the sign-in"));
+        assert!(!shows(&tree, "Waiting for Spotify…"));
+        let other = accessible_node(&tree, "Enter a different key", Role::Button);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(other, AccessibleAction::Click, None)],
+        );
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(shows(&tree, "Get your Soloist key"));
         app.backend.shutdown();
     }
 

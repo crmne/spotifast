@@ -150,6 +150,15 @@ impl Status {
         }
     }
 }
+/// What keeps a Soloist that a Spotify app reached from signing in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginProblem {
+    /// Spotify turned it down, which a new key usually mends.
+    Refused,
+    /// It took what the app sent and did nothing. Another Spotify app, above
+    /// all the one on a phone, usually gets through (spotify/soloist#35).
+    Dropped,
+}
 #[derive(Clone, Debug)]
 pub enum Update {
     Status(Status),
@@ -167,6 +176,12 @@ pub enum Update {
     /// Soloist logged its first Connect cluster message: it has registered
     /// with Spotify, so the device list can name it now.
     Registered,
+    /// Soloist logged that a Spotify app asked it to sign in. Nothing follows
+    /// when it drops what that app sent.
+    LoginAsked,
+    /// Soloist logged that Spotify turned its sign-in down. It keeps running
+    /// and reports no state for it, so only its log says so.
+    LoginRefused,
     /// The key could not be saved. It still serves until Spotifast quits.
     KeyNotKept,
 }
@@ -1087,6 +1102,8 @@ const OUTPUT_LIMIT: usize = 1 << 20;
 
 const LISTENING_LINE: &str = "websocket server listening on ";
 const REGISTERED_LINE: &str = "hm://connect-state/v1/cluster";
+const LOGIN_ASKED_LINE: &str = "zeroconf: received addUser";
+const LOGIN_REFUSED_LINE: &str = "login failed";
 const PORT_FALLBACK: Duration = Duration::from_millis(250);
 
 /// How long a playing Soloist has to find its rebuilt audio route.
@@ -1114,6 +1131,11 @@ async fn copy_output(
         if !registered && line.contains(REGISTERED_LINE) {
             registered = true;
             (watch.notify)(Update::Registered);
+        }
+        if line.contains(LOGIN_ASKED_LINE) {
+            (watch.notify)(Update::LoginAsked);
+        } else if line.contains(LOGIN_REFUSED_LINE) {
+            (watch.notify)(Update::LoginRefused);
         }
         if let Some(stream) = reader.line(&line) {
             (watch.notify)(Update::Stream(Some(stream)));
@@ -1317,6 +1339,42 @@ mod tests {
             update,
             Update::Stream(Some(stream)) if stream.uri == "spotify:track:a" && stream.codec == "flac"
         )));
+    }
+    /// The lines a refused pairing logs (crmne/spotifast#1633), which reach
+    /// the API as nothing at all.
+    #[tokio::test]
+    async fn a_refused_sign_in_is_read_from_the_log() {
+        use tokio::io::AsyncWriteExt;
+        let path = std::env::temp_dir().join(format!("soloist-login-{}", rand::random::<u64>()));
+        let file = tokio::fs::File::create(&path).await.unwrap();
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        let copy = tokio::spawn(copy_output(
+            stream,
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening: Arc::new(tokio::sync::Notify::new()),
+            },
+            Arc::new(tokio::sync::Mutex::new((file, 0))),
+        ));
+        child
+            .write_all(
+                b"23:22:31.984 I [/f:296 ] zeroconf: received getInfo\n\
+                  23:22:32.234 I [/f:170 ] zeroconf: received addUser\n\
+                  23:22:32.900 I [/f:114 ] UCS login result: outcome=success attempts=1\n\
+                  23:22:33.013 W [/f:572 ] login failed: make sure the API key is valid\n",
+            )
+            .await
+            .unwrap();
+        drop(child);
+        copy.await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert!(matches!(
+            updates.lock().unwrap()[..],
+            [Update::LoginAsked, Update::LoginRefused]
+        ));
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]
