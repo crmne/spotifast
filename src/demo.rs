@@ -14205,4 +14205,89 @@ mod tests {
         );
         app.backend.shutdown();
     }
+
+    /// At a fractional zoom such as 90%, the account menu sat a pixel apart
+    /// on alternate repaints while a song played: it was lined up by its
+    /// end, from the width it measured on the last frame, and that width
+    /// depends on where it sits on the pixel grid.
+    #[test]
+    fn the_account_menu_holds_still_at_a_fractional_zoom() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        for zoom in [0.9_f32, 1.0, 1.1, 1.25] {
+            let (ctx, mut app) = accessible_app("account-menu-zoom");
+            app.settings.zoom = zoom;
+            ctx.set_zoom_factor(zoom);
+            let now = app.now_playing().expect("the demo plays a song");
+            app.local_ready = true;
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: now.uri,
+                title: now.title,
+                artists: now.artists,
+                album: now.album_name,
+                art_url: now.art_url,
+                art_small_url: now.art_small,
+                duration_ms: now.duration_ms.max(200_000),
+                is_episode: false,
+            });
+            app.local.playback = crate::player::Playback::Playing;
+            app.local.position_ms = 60_000;
+            let name = app.user.as_ref().expect("signed in").name().to_string();
+            // A 1920 by 1040 pixel window.
+            let size = egui::vec2(1920.0, 1040.0) / zoom;
+            let mut time = 0.0;
+            let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+                time += 0.25;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        time: Some(time),
+                        predicted_dt: 1.0 / 60.0,
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                let tree = output.platform_output.accesskit_update.expect("tree");
+                let avatar = tree.nodes.iter().find(|(_, node)| {
+                    node.label() == Some(name.as_str()) && node.role() == Role::Button
+                });
+                let avatar = avatar.map(|(id, node)| (*id, node.bounds()));
+                let menu = ctx.memory(|memory| {
+                    memory
+                        .areas()
+                        .visible_layer_ids()
+                        .into_iter()
+                        .filter(|layer| layer.order == egui::Order::Foreground)
+                        .find_map(|layer| memory.area_rect(layer.id))
+                });
+                (avatar, menu)
+            };
+            for _ in 0..4 {
+                frame(&mut app, vec![]);
+            }
+            let (avatar, _) = frame(&mut app, vec![]);
+            let (avatar, bounds) = avatar.expect("the avatar");
+            let click = accessible_action(avatar, AccessibleAction::Click, None);
+            frame(&mut app, vec![click]);
+            let (_, first) = frame(&mut app, vec![]);
+            let first = first.expect("the menu opened");
+            for step in 0..12 {
+                app.local.position_ms = 60_000 + step * 250;
+                let (_, menu) = frame(&mut app, vec![]);
+                assert_eq!(
+                    menu,
+                    Some(first),
+                    "zoom {zoom}, repaint {step}: the menu held still"
+                );
+            }
+            // It still ends at the avatar, within two pixels.
+            let avatar_right = bounds.expect("the avatar's bounds").x1 as f32;
+            assert!(
+                (first.right() - avatar_right).abs() <= 2.0 / zoom,
+                "zoom {zoom}: the menu {first:?} ends at the avatar's right edge {avatar_right}"
+            );
+            app.backend.shutdown();
+        }
+    }
 }
