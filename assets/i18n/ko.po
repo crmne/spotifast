@@ -2413,6 +2413,13 @@ msgid ""
 "app on your phone instead, on the same Wi-Fi. You only do this once."
 msgstr ""
 
+#: src/ui/login.rs
+msgid ""
+"Spotify has paused your Client ID: its Development Mode quota is used up. "
+"Spotifast keeps trying and opens by itself once Spotify resets it. Music "
+"already playing on Soloist or your phone keeps playing."
+msgstr ""
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Spotify를 기다리는 중…"

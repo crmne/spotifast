@@ -157,6 +157,7 @@ Spotify's Development Mode quota is exhausted; try again after the quota resets
 ```
 
 your Client ID has used up the allowance Spotify gives it. Requests with it
-fail until Spotify resets it, so try again later. If you registered several,
+fail until Spotify resets it, so try again later. When this happens while
+Spotifast opens, its waiting screen says so and keeps trying on its own. If you registered several,
 they share one allowance for your account, so another registration doesn't
 help.

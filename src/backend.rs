@@ -1038,6 +1038,9 @@ pub struct LyricsRequest {
 }
 
 pub enum Event {
+    /// Signing in waits because Spotify says the Client ID's Development
+    /// Mode quota is used up. Spotifast keeps trying until it resets.
+    SignInQuotaExhausted,
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     /// The folder picked in the local files dialog; `None` when cancelled.
@@ -3284,9 +3287,11 @@ impl Worker {
         let client = self.api.verification_client(source);
         let gateway = Arc::clone(&self.api);
         let commands = self.commands.clone();
+        let events = self.events.clone();
         let attempt = self.authorization_attempt;
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(2);
+            let mut quota_told = false;
             let error = loop {
                 if !lease.current() {
                     let _ = commands.send(Command::SignInEnded { source, attempt });
@@ -3306,6 +3311,11 @@ impl Worker {
                     Err(error @ ApiError::SignInExpired { .. }) => break error,
                     Err(error) if error.status().is_some_and(|status| status < 500) => break error,
                     Err(error) => {
+                        if matches!(error, ApiError::QuotaExhausted)
+                            && !std::mem::replace(&mut quota_told, true)
+                        {
+                            let _ = events.send(Event::SignInQuotaExhausted);
+                        }
                         log::warn!("Spotify sign-in verification will retry: {error}");
                         tokio::time::sleep(wait).await;
                         wait = (wait * 2).min(Duration::from_secs(60));

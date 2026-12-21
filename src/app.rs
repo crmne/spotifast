@@ -609,6 +609,8 @@ pub struct App {
     soloist_select: bool,
     /// When `soloist_status` last became what it is now.
     pub(crate) soloist_status_at: Instant,
+    /// Signing in is held up by the Client ID's exhausted quota.
+    pub(crate) sign_in_quota_exhausted: bool,
     /// When a Spotify app first asked the waiting Soloist to sign in.
     pub(crate) soloist_login_asked: Option<Instant>,
     /// Spotify turned that sign-in down.
@@ -1463,6 +1465,7 @@ impl App {
             soloist_update: None,
             soloist_select: false,
             soloist_status_at: Instant::now(),
+            sign_in_quota_exhausted: false,
             soloist_login_asked: None,
             soloist_login_refused: false,
             soloist_settled: false,
@@ -3240,6 +3243,7 @@ impl App {
                     self.cover_chosen(&id, request, result);
                 }
                 Event::Soloist(update) => self.on_soloist(update),
+                Event::SignInQuotaExhausted => self.sign_in_quota_exhausted = true,
                 Event::Auth(status) => self.handle_auth(status),
                 Event::Playback(status) => self.handle_playback(status),
                 Event::NetworkStatus(reachable) => {
@@ -3805,6 +3809,9 @@ impl App {
     }
 
     fn handle_auth(&mut self, status: AuthStatus) {
+        if !matches!(status, AuthStatus::Connecting) {
+            self.sign_in_quota_exhausted = false;
+        }
         match &status {
             AuthStatus::Connected { .. } => {
                 self.sign_in_url = None;
@@ -26695,6 +26702,22 @@ mod tests {
         assert_eq!(app.soloist_login_problem(), None, "signed in after all");
         app.on_soloist(Update::Status(pairing()));
         assert_eq!(app.soloist_login_problem(), None);
+        app.backend.shutdown();
+    }
+
+    /// Signing in can wait for hours on an exhausted quota; the waiting
+    /// screen says so, and stops once the sign-in ends either way.
+    #[test]
+    fn an_exhausted_quota_while_signing_in_is_shown_until_it_ends() {
+        let mut app = test_app("sign-in-quota");
+        app.handle_auth(AuthStatus::Connecting);
+        app.handle_backend_events(vec![crate::backend::Event::SignInQuotaExhausted]);
+        app.handle_auth(AuthStatus::Connecting);
+        assert!(app.sign_in_quota_exhausted, "still waiting");
+        app.handle_auth(AuthStatus::Connected {
+            username: "listener".into(),
+        });
+        assert!(!app.sign_in_quota_exhausted);
         app.backend.shutdown();
     }
 

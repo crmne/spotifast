@@ -2474,6 +2474,17 @@ msgstr ""
 "Spotify до него дошёл, но вход так и не завершился. Выбери его в приложении "
 "Spotify на телефоне, в той же сети Wi-Fi. Это нужно сделать один раз."
 
+#: src/ui/login.rs
+msgid ""
+"Spotify has paused your Client ID: its Development Mode quota is used up. "
+"Spotifast keeps trying and opens by itself once Spotify resets it. Music "
+"already playing on Soloist or your phone keeps playing."
+msgstr ""
+"Spotify приостановил твой Client ID: закончился лимит запросов Development "
+"Mode. Spotifast продолжает пробовать и откроется сам, когда Spotify сбросит "
+"лимит. Музыка, которая уже играет через Soloist или на телефоне, не "
+"остановится."
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Ожидание Spotify…"
