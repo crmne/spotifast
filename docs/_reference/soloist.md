@@ -76,7 +76,7 @@ audio route is established, even while paused. This is automatic and separate
 from account verification. Shared controls for the tray, startup and Spotifast updates remain
 under **Application**. **Settings → Spotify Soloist** holds its rows: status,
 with the one action that helps when it needs you, version and expiry, audio
-quality, **Normalize volume**, **Spotify access** and **Turn off Soloist**, with
+quality, **Normalize volume**, **Audio cache**, **Spotify access** and **Turn off Soloist**, with
 a link to this guide.
 Setup itself stays in setup: with Soloist off, **Set up Soloist** there tries
 your saved key first and asks for one only if it has none.
@@ -169,6 +169,10 @@ account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.
 
+If a preference change restarts Soloist, you can keep listening on another
+Connect device or switch to one in the device picker. Playback stays there
+when Soloist reconnects, including when you have paused the song.
+
 The badge in the player bar shows the codec Soloist reports for the playing
 song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
 bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent
@@ -177,10 +181,13 @@ bitrate. Hovering the badge lists the bitrate, the quality tier, the decoded
 and output formats and whether normalization is on. It appears only while
 Soloist on this computer plays, and gives way first in a narrow window.
 
-Its
-[startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
-include a cache-size limit and a PipeWire output on Linux; Spotifast does not
-yet expose those as Soloist preferences.
+In **Settings → Spotify Soloist → Audio cache**, choose **512 MB**, **1 GB**,
+**4 GB**, or **Unlimited**. For another size, choose **Custom…**, enter a
+whole number from `100` to `2147483647` MB, and press **Enter** or choose
+**Apply settings**. Spotifast saves the choice for future launches and
+restarts Soloist when its active limit changes. If Soloist is waiting for a
+key or a retry, it uses the saved limit at its next start. The default is 512 MB.
+[Soloist startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
 
 Library browsing, search and playlist management keep using Spotifast's
 existing Spotify connections. Soloist's loopback API handles basic playback
