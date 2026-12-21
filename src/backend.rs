@@ -4780,16 +4780,15 @@ impl Worker {
                 result: result.map_err(|message| ApiError::Status { status: 0, message }),
             }))
         };
-        // The Web API would remove every copy, so without the session the
-        // change is refused rather than made bigger than asked.
+        // The Web API would remove every copy of a repeated song and refuses
+        // `spotify:local:` URIs, so without the session the change is refused.
         let Some(engine) = self.engine.clone().filter(|_| self.signed_in) else {
-            self.emit(answer(
-                playlist_id,
-                Err(
-                    "Removing one copy of a repeated song needs local playback. Try again when connected."
-                        .into(),
-                ),
-            ));
+            let message = if rows.iter().any(|row| row.uri.starts_with("spotify:local:")) {
+                "Removing a local file from a playlist needs local playback. Try again when connected."
+            } else {
+                "Removing one copy of a repeated song needs local playback. Try again when connected."
+            };
+            self.emit(answer(playlist_id, Err(message.into())));
             return;
         };
         let events = self.events.clone();
@@ -10854,6 +10853,49 @@ mod tests {
             events
                 .try_iter()
                 .any(|event| matches!(event, Event::Playback(LocalPlayback::Failed(_))))
+        );
+    }
+
+    #[test]
+    fn remove_playlist_rows_without_session_explains_local_vs_repeated_need() {
+        let (_runtime, worker, events) =
+            super::authorization_tests::worker("remove-rows-without-session");
+
+        worker.remove_playlist_rows(
+            "edit".into(),
+            vec![session_reads::RemovedRow {
+                uri: "spotify:local:Artist:Album:Song:180".into(),
+                position: Some(0),
+                copy: Some(0),
+            }],
+        );
+        worker.remove_playlist_rows(
+            "edit".into(),
+            vec![session_reads::RemovedRow {
+                uri: "spotify:track:twice".into(),
+                position: Some(1),
+                copy: Some(1),
+            }],
+        );
+
+        let messages: Vec<String> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Api(response) => match *response {
+                    ApiResponse::PlaylistItemsChanged {
+                        result: Err(error), ..
+                    } => Some(error.to_string()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            vec![
+                "Removing a local file from a playlist needs local playback. Try again when connected.",
+                "Removing one copy of a repeated song needs local playback. Try again when connected.",
+            ]
         );
     }
 }
