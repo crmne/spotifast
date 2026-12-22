@@ -1500,6 +1500,8 @@ pub enum Action {
     SetStartWithComputer(Option<fastframe_autostart::Start>),
     /// Play through this output, by name; `None` is the system default.
     SetAudioDevice(Option<String>),
+    /// Leave an output that went away for the system's default, and play on.
+    ContinueOnDefaultOutput,
     /// Empty Next up of its queued songs, keeping the context's own.
     ClearQueue,
     /// Save the current and upcoming queue as a playlist.

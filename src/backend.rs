@@ -1326,6 +1326,7 @@ pub use fastframe_shell::Waker;
 /// The interface's handle to the runtime.
 pub struct Backend {
     pub soloist_output_volume: crate::soloist::OutputVolume,
+    pub soloist_output_target: crate::soloist::OutputTarget,
     commands: mpsc::UnboundedSender<Command>,
     events: std::sync::mpsc::Receiver<Event>,
     art: ArtLoader,
@@ -1406,6 +1407,8 @@ impl Backend {
 
         let soloist_output_volume = crate::soloist::OutputVolume::default();
         let worker_output_volume = soloist_output_volume.clone();
+        let soloist_output_target = crate::soloist::OutputTarget::default();
+        let worker_output_target = soloist_output_target.clone();
         let worker_activity = Arc::clone(&activity);
         let worker_art = art.clone();
         let worker_commands = command_tx.clone();
@@ -1425,6 +1428,7 @@ impl Backend {
                         waker,
                     );
                     worker.soloist_output_volume = worker_output_volume;
+                    worker.soloist_output_target = worker_output_target;
                     if restore_sign_in {
                         worker.restore_session();
                     }
@@ -1437,6 +1441,7 @@ impl Backend {
 
         Self {
             soloist_output_volume,
+            soloist_output_target,
             commands: command_tx,
             events: event_rx,
             art,
@@ -2111,6 +2116,7 @@ impl PlaylistHeaderLookup {
 
 struct Worker {
     soloist_output_volume: crate::soloist::OutputVolume,
+    soloist_output_target: crate::soloist::OutputTarget,
     soloist: Option<crate::soloist::Handle>,
     soloist_generation: u64,
     /// The Soloist key entered this session, kept for later starts in case
@@ -2288,6 +2294,7 @@ impl Worker {
     ) -> Self {
         Self {
             soloist_output_volume: crate::soloist::OutputVolume::default(),
+            soloist_output_target: crate::soloist::OutputTarget::default(),
             soloist: None,
             soloist_generation: 0,
             soloist_session_key: None,
@@ -2575,6 +2582,7 @@ impl Worker {
                                 notify,
                                 audio_config: self.engine_config.clone(),
                                 output_volume: self.soloist_output_volume.clone(),
+                                output_target: self.soloist_output_target.clone(),
                                 prefs,
                             }));
                     }

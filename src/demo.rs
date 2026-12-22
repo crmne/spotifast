@@ -1546,6 +1546,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.show_devices = true;
                 app.output_devices = Loadable::Loaded(demo_outputs());
             }
+            // The output chosen for Soloist was unplugged.
+            "soloist-output-lost" => {
+                app.soloist_output_lost = true;
+                if let Some(remote) = &mut app.remote {
+                    remote.state.is_playing = false;
+                }
+            }
             "sonos-idle" => sonos_devices(app, false),
             "sonos-active" => sonos_devices(app, true),
             // The phone plays instead of the speaker, for captures of how
@@ -10441,9 +10448,18 @@ mod tests {
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "This computer", Role::Button);
         accessible_node(&tree, "Spotifast Soloist (12345678)", Role::Button);
-        assert!(!tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|s| {
-            s.starts_with("Playing on") || s == "Spotifast (this computer)" || s == "Audio output"
-        })));
+        assert!(
+            !tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|s| {
+                s.starts_with("Playing on") || s == "Spotifast (this computer)"
+            }))
+        );
+        // The output picker is there only where it moves Soloist.
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Audio output")),
+            crate::soloist::output_can_be_chosen()
+        );
         assert!(app.targets_own_soloist());
         assert!(
             matches!(app.target(), crate::app::Target::Remote(Some(id)) if id == "demo-soloist")
@@ -14538,6 +14554,79 @@ mod tests {
         click(&ctx, &mut app, "System default");
         accessible_frame(&ctx, &mut app, vec![]);
         assert_eq!(app.settings.audio_device, None);
+        app.backend.shutdown();
+    }
+
+    /// Headphones plugged in after the list was opened show up in it: it is
+    /// read again while it shows, and when the popup comes back with it open.
+    #[test]
+    fn the_shown_audio_outputs_are_read_again() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("audio-outputs");
+        app.show_devices = true;
+        app.output_devices = Loadable::Loaded(demo_outputs()[..1].to_vec());
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.outputs_listed_at, None, "nothing is read while closed");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let node = accessible_node(&tree, "Audio output", Role::Button);
+        let click = accessible_action(node, AccessibleAction::Click, None);
+        accessible_frame(&ctx, &mut app, vec![click]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        let first = app.outputs_listed_at.expect("read on opening");
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.outputs_listed_at, Some(first), "not every frame");
+        app.show_devices = false;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let old = first - std::time::Duration::from_secs(3);
+        app.outputs_listed_at = Some(old);
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.outputs_listed_at, Some(old), "nor while hidden");
+        app.show_devices = true;
+        accessible_frame(&ctx, &mut app, vec![]);
+        accessible_frame(&ctx, &mut app, vec![]);
+        assert!(app.outputs_listed_at.is_some_and(|at| at > old));
+        app.backend.shutdown();
+    }
+
+    /// With Soloist on a Mac, the picker moves Soloist's own route.
+    #[cfg(all(target_os = "macos", feature = "soloist-native-audio"))]
+    #[test]
+    fn the_device_popup_chooses_an_output_for_soloist() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("audio-outputs");
+        app.show_devices = true;
+        app.settings.audio_device = None;
+        app.settings.soloist_enabled = true;
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        };
+        app.soloist_device_id = Some("soloist".into());
+        let outputs = demo_outputs()[..2].to_vec();
+        let interface = outputs[1].id.as_str().to_string();
+        app.output_devices = Loadable::Loaded(outputs);
+        let click = |ctx: &egui::Context, app: &mut App, label: &str| {
+            let tree = accessible_frame(ctx, app, vec![]);
+            let node = accessible_node(&tree, label, Role::Button);
+            accessible_frame(
+                ctx,
+                app,
+                vec![accessible_action(node, AccessibleAction::Click, None)],
+            );
+            accessible_frame(ctx, app, vec![]);
+        };
+        accessible_frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, "Audio output");
+        click(
+            &ctx,
+            &mut app,
+            "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)",
+        );
+        assert_eq!(app.settings.audio_device.as_ref(), Some(&interface));
+        assert_eq!(app.backend.soloist_output_target.choice(), Some(interface));
+        click(&ctx, &mut app, "System default");
+        assert_eq!(app.backend.soloist_output_target.choice(), None);
         app.backend.shutdown();
     }
 

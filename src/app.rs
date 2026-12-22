@@ -872,6 +872,12 @@ pub struct App {
     pub devices_loading: bool,
     /// This computer's audio outputs, listed when the device picker asks.
     pub output_devices: Loadable<Vec<fastframe_audio::DeviceInfo>>,
+    /// When the outputs were last asked for.
+    pub outputs_listed_at: Option<Instant>,
+    /// The output chosen for Soloist is gone, and its music is paused.
+    pub soloist_output_lost: bool,
+    /// The built-in player still has the output from before the last choice.
+    engine_output_stale: bool,
     devices_fetched_at: Option<Instant>,
     /// The last device list read failed. A Soloist that just signed in is
     /// then looked for at the usual pace, not once a second, so a failing
@@ -1602,6 +1608,9 @@ impl App {
         backend
             .soloist_output_volume
             .set(session.soloist_output_volume.unwrap_or(100));
+        backend
+            .soloist_output_target
+            .set(soloist_output_choice(&settings));
         if let Some(volume) = session.soloist_volume {
             backend.soloist_output_volume.remember(volume);
         }
@@ -1760,6 +1769,9 @@ impl App {
             activating_play: false,
             devices_loading: false,
             output_devices: Loadable::NotLoaded,
+            outputs_listed_at: None,
+            soloist_output_lost: false,
+            engine_output_stale: false,
             devices_fetched_at: None,
             devices_failed: false,
             devices_failure: None,
@@ -2540,6 +2552,23 @@ impl App {
         cfg!(all(target_os = "macos", feature = "soloist-native-audio"))
             && self.settings.soloist_enabled
             && self.soloist_audio
+    }
+
+    /// Whether the output picker moves Soloist: only the Mac route can play
+    /// anywhere but the system's default output.
+    pub fn can_choose_soloist_output(&self) -> bool {
+        self.settings.soloist_enabled
+            && matches!(self.soloist_status, crate::soloist::Status::Ready { .. })
+            && crate::soloist::output_can_be_chosen()
+    }
+
+    /// Tells Soloist's route the output the settings hold.
+    fn send_soloist_output(&mut self) {
+        self.backend
+            .soloist_output_target
+            .set(soloist_output_choice(&self.settings));
+        // The route says again if the new choice is missing too.
+        self.soloist_output_lost = self.backend.soloist_output_target.lost();
     }
 
     /// The level Linux's route plays our Soloist at. A change is heard from
@@ -4059,6 +4088,16 @@ impl App {
             }
             Update::Audio(available) => self.soloist_audio = available && self.settings.soloist_enabled && matches!(self.soloist_status, Status::Ready { .. }),
             Update::OutputVolume => self.session_dirty = true,
+            Update::OutputLost(lost) => {
+                self.soloist_output_lost = lost;
+                if lost && self.targets_own_soloist() {
+                    self.optimistic_playing = Some((false, Instant::now()));
+                }
+                // The picker's list is from before it came or went.
+                if self.output_devices.get().is_some() {
+                    self.actions.push(Action::ListOutputDevices);
+                }
+            }
             Update::Changed { queue } => {
                 if self.soloist_device_id.is_some() {
                     self.poll_remote_soon();
@@ -17002,6 +17041,7 @@ impl App {
             Action::ListOutputDevices => {
                 // An earlier list stays on screen until the new one arrives.
                 if !self.output_devices.is_loading() {
+                    self.outputs_listed_at = Some(Instant::now());
                     if self.output_devices.get().is_none() {
                         self.output_devices = Loadable::Loading;
                     }
@@ -17012,9 +17052,26 @@ impl App {
                 if self.settings.audio_device != device {
                     self.settings.audio_device = device;
                     self.mark_settings_dirty();
+                    self.send_soloist_output();
+                    if self.can_choose_soloist_output() && !self.local.is_active() {
+                        // Soloist moves at once. The idle built-in player
+                        // takes the choice when it is next wanted: starting
+                        // it again now would drop its Spotify session.
+                        self.engine_output_stale = true;
+                        return;
+                    }
                     // The output is chosen when local playback starts, so
                     // it restarts on the new one, keeping its place.
                     self.apply(Action::RestartEngine, ctx);
+                }
+            }
+            Action::ContinueOnDefaultOutput => {
+                self.apply(Action::SetAudioDevice(None), ctx);
+                if self.targets_own_soloist()
+                    && let Target::Remote(device) = self.target()
+                {
+                    self.remote(RemoteAction::Play, device);
+                    self.optimistic_playing = Some((true, Instant::now()));
                 }
             }
             Action::StartSoloistSetup => {
@@ -17085,6 +17142,9 @@ impl App {
                     key: (!key.trim().is_empty()).then_some(key),
                     prefs: self.soloist_prefs(),
                 });
+                if !enabled && self.engine_output_stale {
+                    self.apply(Action::RestartEngine, ctx);
+                }
             }
             Action::RetrySoloist => {
                 // Stops whatever is left first: a player that is only slow
@@ -17098,6 +17158,7 @@ impl App {
                 self.apply(Action::SetSoloist(true), ctx);
             }
             Action::RestartEngine => {
+                self.engine_output_stale = false;
                 self.save_settings();
                 let config = engine_config(
                     &self.dirs,
@@ -19124,6 +19185,14 @@ pub fn engine_config(
         proxy,
         local_files: settings.local_files_folder(),
     }
+}
+
+/// Where the settings send Soloist; `None` is the system's default output.
+fn soloist_output_choice(settings: &Settings) -> Option<String> {
+    settings
+        .audio_device
+        .clone()
+        .filter(|device| !device.trim().is_empty())
 }
 
 /// The equalizer as the settings describe it.
@@ -44780,6 +44849,54 @@ mod tests {
         app.wmp_command(Command::SetVolume(dragged), &deck);
         assert_eq!(app.volume_preview, None);
         assert!(matches!(app.actions.last(), Some(Action::SetVolume(_))));
+    }
+
+    #[test]
+    fn a_lost_soloist_output_shows_paused_until_the_default_is_chosen() {
+        let mut app = remote_volume_app();
+        app.settings.soloist_enabled = true;
+        app.settings.audio_device = Some("interface".into());
+        app.soloist_device_id = app
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.device.as_ref())
+            .and_then(|device| device.id.clone());
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        };
+        app.send_soloist_output();
+        app.on_soloist(crate::soloist::Update::OutputLost(true));
+        assert!(app.soloist_output_lost);
+        assert!(!app.now_playing().unwrap().playing);
+        assert_eq!(
+            app.settings.audio_device.as_deref(),
+            Some("interface"),
+            "losing it never moves the music by itself"
+        );
+        app.apply(Action::ContinueOnDefaultOutput, &egui::Context::default());
+        assert!(!app.soloist_output_lost);
+        assert_eq!(app.settings.audio_device, None);
+        assert_eq!(app.backend.soloist_output_target.choice(), None);
+        assert!(app.now_playing().unwrap().playing);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "soloist-native-audio"))]
+    #[test]
+    fn an_output_chosen_for_soloist_reaches_the_built_in_player_when_it_returns() {
+        let mut app = remote_volume_app();
+        let ctx = egui::Context::default();
+        app.settings.soloist_enabled = true;
+        app.soloist_status = crate::soloist::Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        };
+        app.apply(Action::SetAudioDevice(Some("interface".into())), &ctx);
+        assert!(app.engine_output_stale, "its session is left alone");
+        app.apply(Action::SetSoloist(false), &ctx);
+        assert!(!app.engine_output_stale, "and restarts on the new output");
     }
 
     #[test]

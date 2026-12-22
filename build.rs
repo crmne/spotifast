@@ -103,6 +103,7 @@ fn native_soloist_audio() {
     };
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-changed=src/soloist/native/audio.h");
+    println!("cargo:rerun-if-changed=src/soloist/native/drift.h");
     let mut build = cc::Build::new();
     build.cpp(true).std("c++17").file(source);
     if target == "macos" {

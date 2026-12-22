@@ -352,9 +352,22 @@ stereo mixdown would fold every channel of a multichannel interface into two at
 a fraction of their level, about 22 dB down on a 24-output interface. A mono
 output, or a stereo pair split across two streams, still uses the mixdown.
 Until capture receives audio, Soloist's ordinary output continues. Denying
-permission leaves ordinary playback available. Once routed, an output-device,
-sample-rate or speaker-configuration change stops the player, and Spotifast
-restarts it.
+permission leaves ordinary playback available. Once routed, a change of the
+default output (plugging in headphones, for example), its sample rate or its
+speaker configuration opens a new route while Soloist keeps running. A second
+tap keeps Soloist's own full-volume sound off every output meanwhile. Only a
+route that fails ten times in a row stops the player, and Spotifast restarts it.
+
+**Audio output** in the device picker chooses where the Mac route plays. The
+tap stays on the default output, where Soloist believes it plays; only
+Spotifast's own queue moves. While the chosen output is missing or refuses to play, Soloist is
+paused and a banner offers the system default. The choice needs the same
+permission as the equalizer: without it, and for the moment before the first
+sound is captured, Soloist is heard on the system default output.
+
+Two outputs never keep exactly the same time, so the route holds about 80 ms of
+sound and plays up to 0.1% slow or fast, too little to hear, when that margin
+drifts. While it doesn't, the samples pass through unchanged.
 
 On Windows, WASAPI captures only the owned Soloist process and its children
 for the spectrum, oscilloscope and MilkDrop. It does not change the audio

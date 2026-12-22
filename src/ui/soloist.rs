@@ -817,6 +817,27 @@ pub fn banner(app: &mut App, ui: &mut egui::Ui) {
     super::banner(app, ui, &title, &text, busy, buttons, None);
 }
 
+/// Says why the music stopped when the chosen output went away, and offers to
+/// go on through the system's.
+pub fn output_banner(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    super::banner(
+        app,
+        ui,
+        &gettext(locale, "Your audio output isn't available"),
+        &gettext(
+            locale,
+            "The music is paused, so it doesn't move to other speakers by itself. Connect the output again, or continue through the system default.",
+        ),
+        false,
+        vec![(
+            gettext(locale, "Continue on system default"),
+            Action::ContinueOnDefaultOutput,
+        )],
+        None,
+    );
+}
+
 const OFFER: usize = 0;
 const STATUS: usize = 1;
 const VERSION: usize = 2;

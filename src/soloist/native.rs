@@ -116,7 +116,14 @@ mod adapter {
             control: extern "C" fn(*mut c_void) -> u32,
             process: extern "C" fn(*mut c_void, *mut f32, usize, u32),
             event: extern "C" fn(*mut c_void, u32),
+            #[cfg(target_os = "macos")] chosen: extern "C" fn(
+                *mut c_void,
+                *mut std::ffi::c_char,
+                usize,
+            ),
         ) -> i32;
+        #[cfg(target_os = "macos")]
+        fn spotifast_output_can_be_chosen() -> bool;
     }
     #[cfg(all(test, target_os = "windows"))]
     mod windows_test {
@@ -125,8 +132,38 @@ mod adapter {
     extern "C" fn control(context: *mut c_void) -> u32 {
         // SAFETY: the native worker joins its callbacks before returning.
         let state = unsafe { &(*context.cast::<Context>()).state };
-        u32::from(state.stop.load(Ordering::Acquire))
-            | (u32::from(state.playing.load(Ordering::Acquire)) << 1)
+        let flags = u32::from(state.stop.load(Ordering::Acquire))
+            | (u32::from(state.playing.load(Ordering::Acquire)) << 1);
+        #[cfg(target_os = "macos")]
+        let flags = flags | (state.output_target.generation() << 2);
+        flags
+    }
+    #[cfg(target_os = "macos")]
+    extern "C" fn chosen(context: *mut c_void, uid: *mut std::ffi::c_char, room: usize) {
+        // SAFETY: called on the native worker with a buffer of `room` bytes.
+        let choice = unsafe { &(*context.cast::<Context>()).state }
+            .output_target
+            .choice();
+        let id = choice.unwrap_or_default();
+        if room == 0 {
+            return;
+        }
+        // An id that cannot be passed on must not turn into the default
+        // output; cut short, it names no device and counts as missing.
+        let id = id.replace('\0', "?");
+        let mut end = id.len().min(room - 1);
+        while !id.is_char_boundary(end) {
+            end -= 1;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(id.as_ptr().cast(), uid, end);
+            *uid.add(end) = 0;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub fn output_can_be_chosen() -> bool {
+        // SAFETY: only asks for the system's version.
+        unsafe { spotifast_output_can_be_chosen() }
     }
     extern "C" fn process(context: *mut c_void, data: *mut f32, count: usize, rate: u32) {
         // SAFETY: exclusive buffer for this call; Audio has one worker owner.
@@ -161,21 +198,34 @@ mod adapter {
             3 => {
                 context.state.fail("native capture stopped");
             }
+            #[cfg(target_os = "macos")]
+            4 | 5 => {
+                let lost = event == 4;
+                if lost != context.state.output_target.lost() {
+                    log::info!(
+                        "Soloist's chosen audio output {}",
+                        if lost { "is not available" } else { "is back" }
+                    );
+                }
+                context.state.output_target.mark_lost(lost);
+            }
             _ => {}
         }
     }
     pub fn open(
         config: crate::player::EngineConfig,
         output_volume: super::super::OutputVolume,
+        output_target: super::super::OutputTarget,
     ) -> Option<Bridge> {
         let state = State::new();
         #[cfg(target_os = "macos")]
         let state = State {
             output_volume,
+            output_target,
             ..state
         };
         #[cfg(not(target_os = "macos"))]
-        let _ = output_volume;
+        let _ = (output_volume, output_target);
         let state = Arc::new(state);
         let worker = state.clone();
         std::thread::Builder::new().name("soloist-native-audio".into()).spawn(move || {
@@ -189,7 +239,8 @@ mod adapter {
             };
             // SAFETY: Context stays alive until every native callback ends.
             let status = unsafe { spotifast_soloist_audio(worker.child.load(Ordering::Acquire),
-                (&mut context as *mut Context).cast(), control, process, event) };
+                (&mut context as *mut Context).cast(), control, process, event,
+                #[cfg(target_os = "macos")] chosen) };
             worker.routed.store(false, Ordering::Release);
             // Errors before the Mac source is muted, and all Windows capture
             // errors, leave ordinary Soloist playback alone. The muted Mac
@@ -205,6 +256,8 @@ mod adapter {
 }
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) use adapter::open;
+#[cfg(target_os = "macos")]
+pub(super) use adapter::output_can_be_chosen;
 
 #[cfg(test)]
 mod tests {
