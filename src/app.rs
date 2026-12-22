@@ -3754,6 +3754,15 @@ impl App {
                     for id in artists {
                         self.request_artist_top_tracks(&id);
                     }
+                    let playlists: Vec<_> = self
+                        .playlist_pages
+                        .iter()
+                        .filter(|(_, page)| page.without_session && playlist_page_failed(page))
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in playlists {
+                        self.reload(Page::Playlist(id));
+                    }
                     // The session reads Spotify's own feed of new releases,
                     // which the Web API stand-in only approximates.
                     if self.home.requested {
@@ -3831,6 +3840,23 @@ impl App {
         {
             self.load_playlists();
         }
+    }
+
+    /// A playlist page asked for before the playback session was up was
+    /// read by the Web API, and a personal app cannot read Spotify's own
+    /// playlists, such as Discover Weekly. A failure that arrives once the
+    /// session is ready is asked again over it, once (#1643).
+    fn retry_playlist_over_session(&mut self, id: &str) -> bool {
+        if !self.local_ready
+            || !self
+                .playlist_pages
+                .get(id)
+                .is_some_and(|page| page.without_session)
+        {
+            return false;
+        }
+        self.reload(Page::Playlist(id.to_owned()));
+        true
     }
 
     fn on_network_restored(&mut self) {
@@ -6891,6 +6917,7 @@ impl App {
                 let generation = page.generation;
                 if page.playlist.needs_load() && self.network_reachable {
                     page.playlist = Loadable::Loading;
+                    page.without_session = !self.local_ready;
                     self.backend.api(ApiRequest::Playlist {
                         id: id.clone(),
                         generation,
@@ -6899,6 +6926,7 @@ impl App {
                 if !page.items.loaded_once && page.items.can_load_more() {
                     if self.network_reachable {
                         page.items.loading = true;
+                        page.without_session = !self.local_ready;
                         self.backend.api(ApiRequest::PlaylistItems {
                             id: id.clone(),
                             offset: 0,
@@ -7691,6 +7719,7 @@ impl App {
                 if let Some(playlist) = self.playlist_pages.get_mut(id) {
                     playlist.items.loading = true;
                     playlist.items.error = None;
+                    playlist.without_session = !self.local_ready;
                     if playlist.pending_writes > 0 || playlist.optimistic_snapshot.is_some() {
                         // A refresh must not turn pre-write rows into a new,
                         // apparently current generation. Wait for the write's
@@ -9338,6 +9367,9 @@ impl App {
                 {
                     return;
                 }
+                if result.is_err() && self.retry_playlist_over_session(&id) {
+                    return;
+                }
                 let stale_write_snapshot = self.playlist_pages.get_mut(&id).is_some_and(|page| {
                     let Some(expected) = page.optimistic_snapshot.as_deref() else {
                         return false;
@@ -9425,6 +9457,9 @@ impl App {
                     {
                         page.items.total = Some(playlist.track_total());
                     }
+                    if result.is_ok() {
+                        page.without_session = false;
+                    }
                     page.playlist.refresh(result);
                 }
                 self.try_adopt_playlist_cache(&id);
@@ -9446,6 +9481,9 @@ impl App {
                 }) {
                     return;
                 }
+                if result.is_err() && self.retry_playlist_over_session(&id) {
+                    return;
+                }
                 let mut uris = Vec::new();
                 let mut adders: Vec<String> = Vec::new();
                 let mut tracks = Vec::new();
@@ -9461,6 +9499,7 @@ impl App {
                             // a longer cached prefix was restored.
                         }
                         Ok(mut items) => {
+                            page.without_session = false;
                             note_availability(&mut self.playlist_availability, &items.items);
                             fill_availability(&self.playlist_availability, &mut items.items);
                             tracks = items
@@ -16654,6 +16693,11 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
 
 mod radio;
 
+/// Whether a playlist page shows a failure: its header, or its rows.
+fn playlist_page_failed(page: &PlaylistPage) -> bool {
+    matches!(page.playlist, Loadable::Failed(_)) || page.items.error.is_some()
+}
+
 /// A list read before the playback session is up may come from a personal
 /// app, which cannot see Spotify's own playlists. The ones shown keep their
 /// places until the session's list, which can, replaces it (#1500).
@@ -19296,6 +19340,107 @@ mod tests {
             app.library.playlists_generation, over_session,
             "a list read over the session is not read again"
         );
+    }
+
+    /// A playlist opened before the playback session is up is read by the
+    /// Web API, and a personal app cannot read Spotify's own playlists, so
+    /// Discover Weekly failed until Retry. The page is asked for again once
+    /// the session is ready, whether the failure came before it or after,
+    /// and only once (#1643).
+    #[test]
+    fn a_playlist_page_that_failed_before_the_session_is_read_again_over_it() {
+        let ready = || LocalPlayback::Ready {
+            device_id: "here".into(),
+        };
+        let not_found = |generation| ApiResponse::Playlist {
+            id: "weekly".into(),
+            generation,
+            result: Err(crate::api::ApiError::Status {
+                status: 404,
+                message: "Not Found".into(),
+            }),
+        };
+        for failure_after_ready in [false, true] {
+            let mut app = listener_app();
+            app.local_ready = false;
+            app.auth = AuthStatus::Connected {
+                username: "alice".into(),
+            };
+            app.ensure_loaded(Page::Playlist("weekly".into()));
+            let before_session = app.playlist_pages["weekly"].generation;
+            assert_eq!(
+                app.backend.take_playlist_item_requests(),
+                [("weekly".into(), 0, before_session)]
+            );
+            if failure_after_ready {
+                app.handle_playback(ready());
+                assert!(
+                    app.backend.take_playlist_item_requests().is_empty(),
+                    "the read in flight is waited for, not doubled"
+                );
+                app.handle_api(not_found(before_session));
+            } else {
+                app.handle_api(not_found(before_session));
+                assert!(matches!(
+                    app.playlist_pages["weekly"].playlist,
+                    Loadable::Failed(_)
+                ));
+                app.handle_playback(ready());
+            }
+            let over_session = app.playlist_pages["weekly"].generation;
+            assert_ne!(over_session, before_session, "the page is asked again");
+            assert_eq!(
+                app.backend.take_playlist_item_requests(),
+                [("weekly".into(), 0, over_session)]
+            );
+
+            app.handle_api(not_found(over_session));
+            app.handle_playback(LocalPlayback::Unavailable);
+            app.handle_playback(ready());
+            assert_eq!(
+                app.playlist_pages["weekly"].generation, over_session,
+                "a failure over the session is shown, not asked again"
+            );
+            assert!(matches!(
+                app.playlist_pages["weekly"].playlist,
+                Loadable::Failed(_)
+            ));
+            assert!(app.backend.take_playlist_item_requests().is_empty());
+        }
+    }
+
+    /// A playlist the Web API could read before the session came up keeps
+    /// its rows: only a failed page is asked for again (#1643).
+    #[test]
+    fn a_playlist_page_read_before_the_session_is_kept_when_it_comes_up() {
+        let mut app = listener_app();
+        app.local_ready = false;
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.ensure_loaded(Page::Playlist("mine".into()));
+        let generation = app.playlist_pages["mine"].generation;
+        app.backend.take_playlist_item_requests();
+        app.handle_api(ApiResponse::Playlist {
+            id: "mine".into(),
+            generation,
+            result: Ok(Playlist {
+                id: "mine".into(),
+                ..Default::default()
+            }),
+        });
+        app.handle_api(ApiResponse::PlaylistItems {
+            id: "mine".into(),
+            offset: 0,
+            generation,
+            result: Ok(crate::api::models::Page::default()),
+        });
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert_eq!(app.playlist_pages["mine"].generation, generation);
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+        assert!(app.playlist_pages["mine"].playlist.get().is_some());
     }
 
     /// A deletion Spotify refused is forgotten: the next list shows the
