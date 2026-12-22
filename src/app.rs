@@ -12854,7 +12854,11 @@ impl App {
                         copy: (items.base_offset == 0).then(|| {
                             items.items[..local_index]
                                 .iter()
-                                .filter(|row| holds(row, uri))
+                                .filter(|row| {
+                                    row.playable().is_some_and(|item| {
+                                        crate::session_reads::same_playlist_uri(item.uri(), uri)
+                                    })
+                                })
                                 .count() as u32
                         }),
                     })
@@ -34376,6 +34380,38 @@ mod tests {
                     uri: local.into(),
                     position: Some(0),
                     copy: None,
+                }]
+            )]
+        );
+    }
+
+    /// The session matches both spellings of a local file, so the copy number
+    /// sent to it has to count both too.
+    #[test]
+    fn local_file_copies_count_every_spelling() {
+        let track = "spotify:track:a";
+        let spaced = "spotify:local:The+Artist:An+Album:A+Song:215";
+        let encoded = "spotify:local:The%20Artist:An%20Album:A%20Song:215";
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, spaced, encoded]);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![encoded.into()],
+                positions: vec![2],
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(row_uris(&app), [track, spaced]);
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: encoded.into(),
+                    position: Some(2),
+                    copy: Some(1),
                 }]
             )]
         );
