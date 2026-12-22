@@ -908,10 +908,12 @@ pub struct PlaylistPage {
     /// When to read the metadata again while Spotify still reports the
     /// pre-write snapshot.
     pub snapshot_recheck_at: Option<Instant>,
-    /// The page was asked for before the playback session was up. A
+    /// The header was asked for before the playback session was up. A
     /// personal app cannot read Spotify's own playlists, so a read that
     /// failed then is asked again once the session is ready (#1643).
-    pub without_session: bool,
+    pub header_without_session: bool,
+    /// The same for the rows: either read can fail on its own.
+    pub items_without_session: bool,
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.

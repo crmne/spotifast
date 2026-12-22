@@ -3757,7 +3757,7 @@ impl App {
                     let playlists: Vec<_> = self
                         .playlist_pages
                         .iter()
-                        .filter(|(_, page)| page.without_session && playlist_page_failed(page))
+                        .filter(|(_, page)| playlist_page_failed_without_session(page))
                         .map(|(id, _)| id.clone())
                         .collect();
                     for id in playlists {
@@ -3846,12 +3846,16 @@ impl App {
     /// read by the Web API, and a personal app cannot read Spotify's own
     /// playlists, such as Discover Weekly. A failure that arrives once the
     /// session is ready is asked again over it, once (#1643).
-    fn retry_playlist_over_session(&mut self, id: &str) -> bool {
+    fn retry_playlist_over_session(
+        &mut self,
+        id: &str,
+        asked_without_session: fn(&PlaylistPage) -> bool,
+    ) -> bool {
         if !self.local_ready
             || !self
                 .playlist_pages
                 .get(id)
-                .is_some_and(|page| page.without_session)
+                .is_some_and(asked_without_session)
         {
             return false;
         }
@@ -6917,7 +6921,7 @@ impl App {
                 let generation = page.generation;
                 if page.playlist.needs_load() && self.network_reachable {
                     page.playlist = Loadable::Loading;
-                    page.without_session = !self.local_ready;
+                    page.header_without_session = !self.local_ready;
                     self.backend.api(ApiRequest::Playlist {
                         id: id.clone(),
                         generation,
@@ -6926,7 +6930,7 @@ impl App {
                 if !page.items.loaded_once && page.items.can_load_more() {
                     if self.network_reachable {
                         page.items.loading = true;
-                        page.without_session = !self.local_ready;
+                        page.items_without_session = !self.local_ready;
                         self.backend.api(ApiRequest::PlaylistItems {
                             id: id.clone(),
                             offset: 0,
@@ -7719,7 +7723,8 @@ impl App {
                 if let Some(playlist) = self.playlist_pages.get_mut(id) {
                     playlist.items.loading = true;
                     playlist.items.error = None;
-                    playlist.without_session = !self.local_ready;
+                    playlist.header_without_session = !self.local_ready;
+                    playlist.items_without_session = !self.local_ready;
                     if playlist.pending_writes > 0 || playlist.optimistic_snapshot.is_some() {
                         // A refresh must not turn pre-write rows into a new,
                         // apparently current generation. Wait for the write's
@@ -9367,7 +9372,9 @@ impl App {
                 {
                     return;
                 }
-                if result.is_err() && self.retry_playlist_over_session(&id) {
+                if result.is_err()
+                    && self.retry_playlist_over_session(&id, |page| page.header_without_session)
+                {
                     return;
                 }
                 let stale_write_snapshot = self.playlist_pages.get_mut(&id).is_some_and(|page| {
@@ -9458,7 +9465,7 @@ impl App {
                         page.items.total = Some(playlist.track_total());
                     }
                     if result.is_ok() {
-                        page.without_session = false;
+                        page.header_without_session = false;
                     }
                     page.playlist.refresh(result);
                 }
@@ -9481,7 +9488,9 @@ impl App {
                 }) {
                     return;
                 }
-                if result.is_err() && self.retry_playlist_over_session(&id) {
+                if result.is_err()
+                    && self.retry_playlist_over_session(&id, |page| page.items_without_session)
+                {
                     return;
                 }
                 let mut uris = Vec::new();
@@ -9499,7 +9508,7 @@ impl App {
                             // a longer cached prefix was restored.
                         }
                         Ok(mut items) => {
-                            page.without_session = false;
+                            page.items_without_session = false;
                             note_availability(&mut self.playlist_availability, &items.items);
                             fill_availability(&self.playlist_availability, &mut items.items);
                             tracks = items
@@ -16693,9 +16702,11 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
 
 mod radio;
 
-/// Whether a playlist page shows a failure: its header, or its rows.
-fn playlist_page_failed(page: &PlaylistPage) -> bool {
-    matches!(page.playlist, Loadable::Failed(_)) || page.items.error.is_some()
+/// Whether a playlist page shows a failure, of its header or its rows, from
+/// a read that started before the playback session was up.
+fn playlist_page_failed_without_session(page: &PlaylistPage) -> bool {
+    (page.header_without_session && matches!(page.playlist, Loadable::Failed(_)))
+        || (page.items_without_session && page.items.error.is_some())
 }
 
 /// A list read before the playback session is up may come from a personal
@@ -19406,6 +19417,74 @@ mod tests {
                 Loadable::Failed(_)
             ));
             assert!(app.backend.take_playlist_item_requests().is_empty());
+        }
+    }
+
+    /// The header and the rows are read on their own, so one of them can
+    /// fail while the other is read. The page is still asked for again
+    /// over the session (#1643).
+    #[test]
+    fn a_playlist_page_that_failed_in_part_before_the_session_is_read_again_over_it() {
+        let refused = || crate::api::ApiError::Status {
+            status: 403,
+            message: "Forbidden".into(),
+        };
+        for header_fails in [false, true] {
+            for failure_after_ready in [false, true] {
+                let mut app = listener_app();
+                app.local_ready = false;
+                app.auth = AuthStatus::Connected {
+                    username: "alice".into(),
+                };
+                app.ensure_loaded(Page::Playlist("weekly".into()));
+                let generation = app.playlist_pages["weekly"].generation;
+                app.backend.take_playlist_item_requests();
+                let header = |result| ApiResponse::Playlist {
+                    id: "weekly".into(),
+                    generation,
+                    result,
+                };
+                let rows = |result| ApiResponse::PlaylistItems {
+                    id: "weekly".into(),
+                    offset: 0,
+                    generation,
+                    result,
+                };
+                let (read, failed) = if header_fails {
+                    (
+                        rows(Ok(crate::api::models::Page::default())),
+                        header(Err(refused())),
+                    )
+                } else {
+                    (
+                        header(Ok(Playlist {
+                            id: "weekly".into(),
+                            ..Default::default()
+                        })),
+                        rows(Err(refused())),
+                    )
+                };
+                let ready = LocalPlayback::Ready {
+                    device_id: "here".into(),
+                };
+                app.handle_api(read);
+                if failure_after_ready {
+                    app.handle_playback(ready);
+                    app.handle_api(failed);
+                } else {
+                    app.handle_api(failed);
+                    app.handle_playback(ready);
+                }
+                let over_session = app.playlist_pages["weekly"].generation;
+                assert_ne!(
+                    over_session, generation,
+                    "header fails: {header_fails}, after ready: {failure_after_ready}"
+                );
+                assert_eq!(
+                    app.backend.take_playlist_item_requests(),
+                    [("weekly".into(), 0, over_session)]
+                );
+            }
         }
     }
 
