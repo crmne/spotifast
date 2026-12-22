@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-25 11:29-0500\n"
+"POT-Creation-Date: 2026-12-25 11:30-0500\n"
 "PO-Revision-Date: 2026-10-15 12:00+0900\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Korean\n"
@@ -316,7 +316,7 @@ msgstr "음소거"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Spotifast에서 이 기기의 볼륨을 변경할 수 없습니다"
 
-#: src/ui/player_bar.rs:1165 src/ui/devices.rs:419
+#: src/ui/player_bar.rs:1165 src/ui/devices.rs:421
 msgid "Connect to a device"
 msgstr "기기에 연결"
 
@@ -2963,7 +2963,7 @@ msgstr "필터"
 msgid "Refreshing…"
 msgstr "새로고침하는 중…"
 
-#: src/ui/collection.rs:551 src/ui/devices.rs:432
+#: src/ui/collection.rs:551 src/ui/devices.rs:434
 msgid "Refresh"
 msgstr "새로고침"
 
@@ -3045,7 +3045,7 @@ msgid_plural "and {count} others"
 msgstr[0] "외 {count}명 참여"
 
 #. Translators: {name} is the name this computer uses in Spotify Connect.
-#: src/ui/devices.rs:137 src/ui/devices.rs:559
+#: src/ui/devices.rs:137 src/ui/devices.rs:561
 #, rust-format
 msgid "{name} (this computer)"
 msgstr "{name} (이 컴퓨터)"
@@ -3074,32 +3074,32 @@ msgstr "시스템 기본값"
 msgid "Audio output"
 msgstr "오디오 출력"
 
-#: src/ui/devices.rs:385
+#: src/ui/devices.rs:387
 msgid "Couldn't list this computer's audio outputs."
 msgstr "이 컴퓨터의 오디오 출력을 나열할 수 없습니다."
 
-#: src/ui/devices.rs:389
+#: src/ui/devices.rs:391
 msgid "Finding audio outputs…"
 msgstr "오디오 출력을 찾는 중…"
 
-#: src/ui/devices.rs:538
+#: src/ui/devices.rs:540
 msgid "No devices found. Open Spotify on another device, then refresh."
 msgstr ""
 "기기를 찾을 수 없습니다. 다른 기기에서 Spotify를 연 다음 새로고침하세요."
 
-#: src/ui/devices.rs:556
+#: src/ui/devices.rs:558
 msgid "This computer"
 msgstr "이 컴퓨터"
 
-#: src/ui/devices.rs:599
+#: src/ui/devices.rs:601
 msgid "Listening on this device"
 msgstr "이 기기에서 듣는 중"
 
-#: src/ui/devices.rs:601
+#: src/ui/devices.rs:603
 msgid "Restricted"
 msgstr "제한됨"
 
-#: src/ui/devices.rs:603
+#: src/ui/devices.rs:605
 msgid "Play here"
 msgstr "여기에서 재생"
 

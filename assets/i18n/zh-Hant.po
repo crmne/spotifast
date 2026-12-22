@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-25 11:29-0500\n"
+"POT-Creation-Date: 2026-12-25 11:30-0500\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Traditional Chinese\n"
@@ -316,7 +316,7 @@ msgstr "靜音"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "無法從 Spotifast 變更此裝置的音量"
 
-#: src/ui/player_bar.rs:1165 src/ui/devices.rs:419
+#: src/ui/player_bar.rs:1165 src/ui/devices.rs:421
 msgid "Connect to a device"
 msgstr "連接至裝置"
 
@@ -2894,7 +2894,7 @@ msgstr "篩選"
 msgid "Refreshing…"
 msgstr "正在重新整理…"
 
-#: src/ui/collection.rs:551 src/ui/devices.rs:432
+#: src/ui/collection.rs:551 src/ui/devices.rs:434
 msgid "Refresh"
 msgstr "重新整理"
 
@@ -2976,7 +2976,7 @@ msgid_plural "and {count} others"
 msgstr[0] "及其他 {count} 人"
 
 #. Translators: {name} is the name this computer uses in Spotify Connect.
-#: src/ui/devices.rs:137 src/ui/devices.rs:559
+#: src/ui/devices.rs:137 src/ui/devices.rs:561
 #, rust-format
 msgid "{name} (this computer)"
 msgstr "{name}（這台電腦）"
@@ -3005,31 +3005,31 @@ msgstr "系統預設"
 msgid "Audio output"
 msgstr "音訊輸出"
 
-#: src/ui/devices.rs:385
+#: src/ui/devices.rs:387
 msgid "Couldn't list this computer's audio outputs."
 msgstr "無法列出此電腦的音訊輸出。"
 
-#: src/ui/devices.rs:389
+#: src/ui/devices.rs:391
 msgid "Finding audio outputs…"
 msgstr "正在尋找音訊輸出…"
 
-#: src/ui/devices.rs:538
+#: src/ui/devices.rs:540
 msgid "No devices found. Open Spotify on another device, then refresh."
 msgstr "找不到裝置。請在其他裝置上開啟 Spotify，然後重新整理。"
 
-#: src/ui/devices.rs:556
+#: src/ui/devices.rs:558
 msgid "This computer"
 msgstr "這部電腦"
 
-#: src/ui/devices.rs:599
+#: src/ui/devices.rs:601
 msgid "Listening on this device"
 msgstr "正在這台裝置上收聽"
 
-#: src/ui/devices.rs:601
+#: src/ui/devices.rs:603
 msgid "Restricted"
 msgstr "受限制"
 
-#: src/ui/devices.rs:603
+#: src/ui/devices.rs:605
 msgid "Play here"
 msgstr "在這裡播放"
 

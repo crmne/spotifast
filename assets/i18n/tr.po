@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-25 11:29-0500\n"
+"POT-Creation-Date: 2026-12-25 11:30-0500\n"
 "PO-Revision-Date: 2026-10-02 20:30+0300\n"
 "Last-Translator: Barış Berke Çetin <brsberkectn@gmail.com>\n"
 "Language-Team: Turkish\n"
@@ -320,7 +320,7 @@ msgstr "Sesi kapat"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Bu cihazın ses düzeyi Spotifast üzerinden değiştirilemez"
 
-#: src/ui/player_bar.rs:1165 src/ui/devices.rs:419
+#: src/ui/player_bar.rs:1165 src/ui/devices.rs:421
 msgid "Connect to a device"
 msgstr "Bir cihaza bağlan"
 
@@ -3018,7 +3018,7 @@ msgstr "Filtrele"
 msgid "Refreshing…"
 msgstr "Yenileniyor…"
 
-#: src/ui/collection.rs:551 src/ui/devices.rs:432
+#: src/ui/collection.rs:551 src/ui/devices.rs:434
 msgid "Refresh"
 msgstr "Yenile"
 
@@ -3103,7 +3103,7 @@ msgstr[0] "ve {count} kişi daha"
 msgstr[1] "ve {count} kişi daha"
 
 #. Translators: {name} is the name this computer uses in Spotify Connect.
-#: src/ui/devices.rs:137 src/ui/devices.rs:559
+#: src/ui/devices.rs:137 src/ui/devices.rs:561
 #, rust-format
 msgid "{name} (this computer)"
 msgstr "{name} (bu bilgisayar)"
@@ -3132,31 +3132,31 @@ msgstr "Sistem varsayılanı"
 msgid "Audio output"
 msgstr "Ses çıkışı"
 
-#: src/ui/devices.rs:385
+#: src/ui/devices.rs:387
 msgid "Couldn't list this computer's audio outputs."
 msgstr "Bu bilgisayarın ses çıkışları listelenemedi."
 
-#: src/ui/devices.rs:389
+#: src/ui/devices.rs:391
 msgid "Finding audio outputs…"
 msgstr "Ses çıkışları aranıyor…"
 
-#: src/ui/devices.rs:538
+#: src/ui/devices.rs:540
 msgid "No devices found. Open Spotify on another device, then refresh."
 msgstr "Cihaz bulunamadı. Başka bir cihazda Spotify'ı açın ve yenileyin."
 
-#: src/ui/devices.rs:556
+#: src/ui/devices.rs:558
 msgid "This computer"
 msgstr "Bu bilgisayar"
 
-#: src/ui/devices.rs:599
+#: src/ui/devices.rs:601
 msgid "Listening on this device"
 msgstr "Bu cihazda dinleniyor"
 
-#: src/ui/devices.rs:601
+#: src/ui/devices.rs:603
 msgid "Restricted"
 msgstr "Kısıtlı"
 
-#: src/ui/devices.rs:603
+#: src/ui/devices.rs:605
 msgid "Play here"
 msgstr "Burada çal"
 

@@ -162,7 +162,12 @@ impl OutputTarget {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
-    #[cfg(any(test, all(feature = "soloist-native-audio", target_os = "macos")))]
+    /// Whether the output is lost, when `said` doesn't have it for this choice
+    /// yet: a second choice that is missing too is news of its own.
+    pub fn news(&self, said: &mut Option<(u32, bool)>) -> Option<bool> {
+        let now = (self.generation(), self.lost());
+        (said.replace(now) != Some(now)).then_some(now.1)
+    }
     fn generation(&self) -> u32 {
         self.0.generation.load(Ordering::Acquire)
     }
@@ -555,6 +560,20 @@ mod tests {
         assert_ne!(target.generation(), seen);
         assert_eq!(target.choice(), None, "clones share the choice");
         assert!(!target.lost());
+    }
+
+    #[test]
+    fn each_missing_output_is_reported() {
+        let target = OutputTarget::default();
+        let mut said = None;
+        assert_eq!(target.news(&mut said), Some(false));
+        target.set(Some("first".into()));
+        target.mark_lost(true);
+        assert_eq!(target.news(&mut said), Some(true));
+        assert_eq!(target.news(&mut said), None, "said once");
+        target.set(Some("second".into()));
+        target.mark_lost(true);
+        assert_eq!(target.news(&mut said), Some(true), "it is missing too");
     }
 
     /// A slider is heard at once, and Soloist's report of an older level, on

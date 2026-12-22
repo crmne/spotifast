@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-25 11:29-0500\n"
+"POT-Creation-Date: 2026-12-25 11:30-0500\n"
 "PO-Revision-Date: 2026-09-23 20:00+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Russian\n"
@@ -325,7 +325,7 @@ msgstr "Выключить звук"
 msgid "This device's volume can't be changed from Spotifast"
 msgstr "Громкость этого устройства нельзя изменить из Spotifast"
 
-#: src/ui/player_bar.rs:1165 src/ui/devices.rs:419
+#: src/ui/player_bar.rs:1165 src/ui/devices.rs:421
 msgid "Connect to a device"
 msgstr "Подключиться к устройству"
 
@@ -3030,7 +3030,7 @@ msgstr "Фильтр"
 msgid "Refreshing…"
 msgstr "Обновление…"
 
-#: src/ui/collection.rs:551 src/ui/devices.rs:432
+#: src/ui/collection.rs:551 src/ui/devices.rs:434
 msgid "Refresh"
 msgstr "Обновить"
 
@@ -3118,7 +3118,7 @@ msgstr[1] "и ещё {count} человека"
 msgstr[2] "и ещё {count} человек"
 
 #. Translators: {name} is the name this computer uses in Spotify Connect.
-#: src/ui/devices.rs:137 src/ui/devices.rs:559
+#: src/ui/devices.rs:137 src/ui/devices.rs:561
 #, rust-format
 msgid "{name} (this computer)"
 msgstr "{name} (этот компьютер)"
@@ -3147,32 +3147,32 @@ msgstr "Системное по умолчанию"
 msgid "Audio output"
 msgstr "Аудиовыход"
 
-#: src/ui/devices.rs:385
+#: src/ui/devices.rs:387
 msgid "Couldn't list this computer's audio outputs."
 msgstr "Не удалось получить список аудиовыходов этого компьютера."
 
-#: src/ui/devices.rs:389
+#: src/ui/devices.rs:391
 msgid "Finding audio outputs…"
 msgstr "Поиск аудиовыходов…"
 
-#: src/ui/devices.rs:538
+#: src/ui/devices.rs:540
 msgid "No devices found. Open Spotify on another device, then refresh."
 msgstr ""
 "Устройства не найдены. Открой Spotify на другом устройстве и обнови список."
 
-#: src/ui/devices.rs:556
+#: src/ui/devices.rs:558
 msgid "This computer"
 msgstr "Этот компьютер"
 
-#: src/ui/devices.rs:599
+#: src/ui/devices.rs:601
 msgid "Listening on this device"
 msgstr "Воспроизведение на этом устройстве"
 
-#: src/ui/devices.rs:601
+#: src/ui/devices.rs:603
 msgid "Restricted"
 msgstr "Ограничено"
 
-#: src/ui/devices.rs:603
+#: src/ui/devices.rs:605
 msgid "Play here"
 msgstr "Играть здесь"
 

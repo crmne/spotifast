@@ -44885,6 +44885,9 @@ mod tests {
     #[cfg(all(target_os = "macos", feature = "soloist-native-audio"))]
     #[test]
     fn an_output_chosen_for_soloist_reaches_the_built_in_player_when_it_returns() {
+        if !crate::soloist::output_can_be_chosen() {
+            return; // Before macOS 14.2.
+        }
         let mut app = remote_volume_app();
         let ctx = egui::Context::default();
         app.settings.soloist_enabled = true;

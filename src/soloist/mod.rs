@@ -742,7 +742,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         let mut audio_tick = tokio::time::interval(Duration::from_millis(250));
         let mut audio_routed = false;
         // Unsaid at first: the run before may have ended with it lost.
-        let mut output_lost = None;
+        let mut output_said = None;
         let mut paused_for_output: Option<Instant> = None;
         let mut repairs = audio::Repairs::default();
         let mut rebuilt_at: Option<Instant> = None;
@@ -794,7 +794,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                     }
                     let lost = output_target.lost();
-                    if output_lost != Some(lost) { output_lost = Some(lost); notify(Update::OutputLost(lost)); }
+                    if let Some(lost) = output_target.news(&mut output_said) { notify(Update::OutputLost(lost)); }
                     // Nothing may play into an output that isn't there, nor
                     // move to other speakers by itself. Asked again if a
                     // play from anywhere gets past this.

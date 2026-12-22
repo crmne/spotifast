@@ -318,9 +318,11 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     }
     // Headphones plugged in while the list shows, or since it last did, are
     // an output of their own on a Mac, there only while they are connected.
-    if app
-        .outputs_listed_at
-        .is_none_or(|at| at.elapsed() >= OUTPUTS_FRESH)
+    // The click that opens it has just asked.
+    if !response.clicked()
+        && app
+            .outputs_listed_at
+            .is_none_or(|at| at.elapsed() >= OUTPUTS_FRESH)
     {
         app.actions.push(Action::ListOutputDevices);
     }

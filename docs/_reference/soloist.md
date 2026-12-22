@@ -367,7 +367,7 @@ sound is captured, Soloist is heard on the system default output.
 
 Two outputs never keep exactly the same time, so the route holds about 80 ms of
 sound and plays up to 0.1% slow or fast, too little to hear, when that margin
-drifts. While it doesn't, the samples pass through unchanged.
+drifts. While it doesn't, the speed stays exactly as it is.
 
 On Windows, WASAPI captures only the owned Soloist process and its children
 for the spectrum, oscilloscope and MilkDrop. It does not change the audio

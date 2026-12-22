@@ -14588,10 +14588,46 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Music that moved to a phone is not paused, whatever Soloist's output is.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_lost_output_is_only_said_while_soloist_is_the_player() {
+        let (ctx, mut app) = accessible_app("devices");
+        apply_flags(
+            &mut app,
+            Some("home"),
+            Some("soloist-playing,soloist-output-lost"),
+        );
+        app.show_devices = false;
+        let said = |ctx: &egui::Context, app: &mut App| {
+            accessible_frame(ctx, app, vec![]);
+            accessible_frame(ctx, app, vec![])
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Continue on system default"))
+        };
+        assert!(app.targets_own_soloist());
+        assert!(said(&ctx, &mut app));
+        let soloist = app.selected_device.clone();
+        app.selected_device = app
+            .devices
+            .iter()
+            .find(|device| device.name == "Pixel 9")
+            .and_then(|device| device.id.clone());
+        assert!(app.selected_device.is_some());
+        assert!(!said(&ctx, &mut app));
+        app.selected_device = soloist;
+        assert!(said(&ctx, &mut app), "it is still lost");
+        app.backend.shutdown();
+    }
+
     /// With Soloist on a Mac, the picker moves Soloist's own route.
     #[cfg(all(target_os = "macos", feature = "soloist-native-audio"))]
     #[test]
     fn the_device_popup_chooses_an_output_for_soloist() {
+        if !crate::soloist::output_can_be_chosen() {
+            return; // Before macOS 14.2.
+        }
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("audio-outputs");
         app.show_devices = true;

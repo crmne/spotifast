@@ -108,7 +108,32 @@ AudioObjectID deviceFor(NSString *uid) {
     if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &alive) || !alive) return 0;
     return device;
 }
+// The UID of the output `chosen` names. Older builds saved a device's name, so
+// an output with that name counts too. nil when there is none.
+NSString *outputFor(NSString *chosen) {
+    if (deviceFor(chosen)) return chosen;
+    auto address = property(kAudioHardwarePropertyDevices); UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &address, 0, nullptr, &size)) return nil;
+    std::vector<AudioObjectID> devices(size / sizeof(AudioObjectID));
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, devices.data())) return nil;
+    devices.resize(size / sizeof(AudioObjectID));
+    for (AudioObjectID device : devices) {
+        // An interface's microphone may be a device with the same name.
+        AudioObjectPropertyAddress streams = {kAudioDevicePropertyStreams,
+            kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &size) || !size) continue;
+        try {
+            NSString *name = (__bridge_transfer NSString *)get<CFStringRef>(device, kAudioObjectPropertyName);
+            if (![name isEqualToString:chosen]) continue;
+            NSString *uid = (__bridge_transfer NSString *)get<CFStringRef>(device, kAudioDevicePropertyDeviceUID);
+            if (deviceFor(uid)) return uid;
+        } catch (OSStatus) {} // It went away meanwhile.
+    }
+    return nil;
+}
 constexpr uint32_t choiceBits = ~3u;
+// 60 ms in blocks of 10: half of it ran dry now and then on a busy Mac.
+constexpr int queueBlocks = 6;
 API_AVAILABLE(macos(14.2)) NSDictionary *tapDevice(CATapDescription *description, NSString *name) {
     return @{@kAudioAggregateDeviceNameKey:name,
         @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString, @kAudioAggregateDeviceIsPrivateKey:@YES,
@@ -161,7 +186,6 @@ struct API_AVAILABLE(macos(14.2)) Route {
     Ring input, rendered;
     // Whether the queue plays what is rendered, or waits for its cushion.
     std::atomic<bool> flowing{false}, closing{false};
-    static constexpr int queueBlocks = 6;
     Drift drift;
     std::vector<float> paced;
     std::atomic<bool> audible{false}, overflow{false}, resetOutput{false};
@@ -269,7 +293,6 @@ struct API_AVAILABLE(macos(14.2)) Route {
             check(AudioQueueSetProperty(queue, kAudioQueueProperty_CurrentDevice, &uid, sizeof uid));
         }
         const UInt32 bytes = static_cast<UInt32>(format.mSampleRate / 100) * 8;
-        // 60 ms in blocks of 10: half of it ran dry now and then on a busy Mac.
         for (int i = 0; i < queueBlocks; ++i) {
             AudioQueueBufferRef buffer = nullptr;
             check(AudioQueueAllocateBuffer(queue, bytes, &buffer)); render(this, queue, buffer);
@@ -291,8 +314,10 @@ struct API_AVAILABLE(macos(14.2)) Route {
         target = uid[0] ? [NSString stringWithUTF8String:uid.data()] : nil;
         bool missing = false;
         if (target) {
-            missing = !deviceFor(target);
-            if (!missing) {
+            NSString *found = outputFor(target);
+            missing = !found;
+            if (found) {
+                target = found;
                 try { startQueue(); }
                 catch (OSStatus) { closeQueue(); missing = true; }
             }
@@ -374,7 +399,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
                 if (!target) check(queueError.load());
                 else if (!lost && (queueError.load() || !deviceFor(target))) {
                     closeQueue(); lost = true; event(context, 4);
-                } else if (lost && deviceFor(target)) openQueue(event);
+                } else if (lost && outputFor(target)) openQueue(event);
             }
             size_t count = input.pop(samples.data(), samples.size());
             if (playing && count) {
@@ -454,7 +479,23 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
 #pragma clang diagnostic pop
     }
 }
+extern "C" uint32_t spotifast_soloist_delay_ms() {
+    return static_cast<uint32_t>(Drift::cushion(1000)) + 10 * queueBlocks;
+}
 extern "C" bool spotifast_output_can_be_chosen() {
     // Not @available, for the reason given in spotifast_soloist_audio.
     return [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:{14, 2, 0}];
+}
+// The Rust tests drive the clock correction through these.
+extern "C" void *spotifast_drift_test_new(double rate) { auto *drift = new Drift; drift->reset(rate); return drift; }
+extern "C" void spotifast_drift_test_free(void *drift) { delete static_cast<Drift *>(drift); }
+extern "C" double spotifast_drift_test_step(void *drift, size_t waiting, size_t added) {
+    return static_cast<Drift *>(drift)->step(waiting, added);
+}
+// Returns how many frames came out; `out` has room for `room` of them.
+extern "C" size_t spotifast_drift_test_process(void *drift, const float *data, size_t frames, double step, float *out, size_t room) {
+    std::vector<float> paced;
+    static_cast<Drift *>(drift)->process(data, frames, step, paced);
+    std::copy_n(paced.data(), std::min(paced.size(), 2 * room), out);
+    return paced.size() / 2;
 }

@@ -19,7 +19,7 @@ class Drift {
 public:
     // The slack a level may wander in before it is corrected: the devices'
     // block sizes move it by a few milliseconds all the time. Within it the
-    // samples pass through untouched.
+    // speed stays exactly as it is.
     static constexpr double slack = 0.008, limit = 0.001;
     Drift() {
         const double pi = std::acos(-1.0);
