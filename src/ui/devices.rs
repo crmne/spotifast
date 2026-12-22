@@ -234,13 +234,20 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
 }
 
 /// The name to show for the saved output: the listed device whose id it
-/// is, or whose name an older build saved; otherwise what was saved.
-fn saved_output_name<'a>(saved: &'a str, devices: &'a [DeviceInfo]) -> &'a str {
+/// is, or whose name an older build saved; for one that is unplugged, the
+/// name it had when last seen; otherwise what was saved.
+fn saved_output_name<'a>(
+    saved: &'a str,
+    devices: &'a [DeviceInfo],
+    seen: &'a std::collections::HashMap<String, String>,
+) -> &'a str {
     devices
         .iter()
         .find(|device| device.id.as_str() == saved)
         .or_else(|| devices.iter().find(|device| device.name == saved))
-        .map_or(saved, |device| device.name.as_str())
+        .map(|device| device.name.as_str())
+        .or_else(|| seen.get(saved).map(String::as_str))
+        .unwrap_or(saved)
 }
 
 /// Where this computer plays: the system's default output or a device,
@@ -262,7 +269,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     let listed = app.output_devices.get().map_or(&[][..], Vec::as_slice);
     let current_name = current
         .as_deref()
-        .map(|saved| saved_output_name(saved, listed).to_string());
+        .map(|saved| saved_output_name(saved, listed, &app.output_names).to_string());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
     if response.hovered() {
@@ -354,7 +361,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
             if let Some(saved) = current.as_ref().filter(|_| chosen.is_none()) {
                 choices.push((
                     Action::SetAudioDevice(Some(saved.clone())),
-                    saved.clone(),
+                    saved_output_name(saved, devices, &app.output_names).to_string(),
                     true,
                 ));
             }

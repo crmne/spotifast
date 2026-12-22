@@ -872,6 +872,9 @@ pub struct App {
     pub devices_loading: bool,
     /// This computer's audio outputs, listed when the device picker asks.
     pub output_devices: Loadable<Vec<fastframe_audio::DeviceInfo>>,
+    /// The names of the outputs seen in this run, by id: one that is
+    /// unplugged leaves the list, and only its id is saved.
+    pub output_names: HashMap<String, String>,
     /// When the outputs were last asked for.
     pub outputs_listed_at: Option<Instant>,
     /// The output chosen for Soloist is gone, and its music is paused.
@@ -1769,6 +1772,7 @@ impl App {
             activating_play: false,
             devices_loading: false,
             output_devices: Loadable::NotLoaded,
+            output_names: HashMap::new(),
             outputs_listed_at: None,
             soloist_output_lost: false,
             engine_output_stale: false,
@@ -3726,7 +3730,12 @@ impl App {
                 Event::AudioDeviceFound { name, id } => self.on_audio_device_found(&name, id),
                 Event::OutputDevices(result) => {
                     self.output_devices = match result {
-                        Ok(devices) => Loadable::Loaded(devices),
+                        Ok(devices) => {
+                            self.output_names.extend(devices.iter().map(|device| {
+                                (device.id.as_str().to_string(), device.name.clone())
+                            }));
+                            Loadable::Loaded(devices)
+                        }
                         Err(error) => {
                             log::warn!("couldn't list audio outputs: {error}");
                             Loadable::Failed(error)
@@ -4093,8 +4102,13 @@ impl App {
                 if lost && self.targets_own_soloist() {
                     self.optimistic_playing = Some((false, Instant::now()));
                 }
-                // The picker's list is from before it came or went.
-                if self.output_devices.get().is_some() {
+                // The picker's list is from before it came or went. The first
+                // word that the saved output is there is the time to learn
+                // its name, which is gone once it is unplugged.
+                let unnamed = !lost
+                    && crate::soloist::output_can_be_chosen()
+                    && self.settings.audio_device.as_ref().is_some_and(|id| !self.output_names.contains_key(id));
+                if unnamed || self.output_devices.get().is_some() {
                     self.actions.push(Action::ListOutputDevices);
                 }
             }

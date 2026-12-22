@@ -14666,6 +14666,36 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// An unplugged output leaves the list, but keeps the name it had there.
+    #[test]
+    fn an_unplugged_output_keeps_its_name() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("audio-outputs");
+        app.show_devices = true;
+        let outputs = demo_outputs();
+        let (saved, others) = outputs.split_first().unwrap();
+        app.settings.audio_device = Some(saved.id.as_str().into());
+        app.output_names = outputs
+            .iter()
+            .map(|device| (device.id.as_str().to_string(), device.name.clone()))
+            .collect();
+        app.output_devices = Loadable::Loaded(others.to_vec());
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let node = accessible_node(&tree, "Audio output", Role::Button);
+        let click = accessible_action(node, AccessibleAction::Click, None);
+        accessible_frame(&ctx, &mut app, vec![click]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, &saved.name, Role::Button);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(saved.id.as_str()))
+        );
+        app.backend.shutdown();
+    }
+
     /// A name an older build saved shows as that device, chosen, and gives
     /// way to its id once playback opened on it; a name no output has, such
     /// as an ALSA one from before PipeWire's host, stays listed as saved.
