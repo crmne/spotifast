@@ -314,6 +314,19 @@ struct PendingAlbumQueue {
     tracks: Vec<Track>,
 }
 
+struct PendingAlbumAdd {
+    album_id: String,
+    album: Album,
+    target: AlbumAddTarget,
+    offset: u32,
+    tracks: Vec<Track>,
+}
+
+struct PendingPrereleaseAdd {
+    uri: String,
+    target: AlbumAddTarget,
+}
+
 struct PendingQueueAdd {
     item: PlayableItem,
     at: Instant,
@@ -963,8 +976,11 @@ pub struct App {
     /// Queue additions shown before Spotify confirms them, with request time.
     pending_queue_adds: Vec<PendingQueueAdd>,
     pending_album_queues: HashMap<u64, PendingAlbumQueue>,
+    pending_album_adds: HashMap<u64, PendingAlbumAdd>,
+    pending_prerelease_adds: HashMap<u64, PendingPrereleaseAdd>,
     pending_queue_batches: HashMap<u64, Target>,
     album_queue_serial: u64,
+    album_playlist_add_serial: u64,
     /// The latest `play-search` command. Its answer plays only while this
     /// still names it: a newer search or anything the user started since
     /// takes precedence over a search that finishes late.
@@ -1626,8 +1642,11 @@ impl App {
             manual_queue: Vec::new(),
             pending_queue_adds: Vec::new(),
             pending_album_queues: HashMap::new(),
+            pending_album_adds: HashMap::new(),
+            pending_prerelease_adds: HashMap::new(),
             pending_queue_batches: HashMap::new(),
             album_queue_serial: 0,
+            album_playlist_add_serial: 0,
             play_search_serial: 0,
             last_album_queue: None,
             rootlist: Vec::new(),
@@ -3994,6 +4013,8 @@ impl App {
         self.local_transfer_sequence = None;
         self.queue_start_pending = None;
         self.pending_album_queues.clear();
+        self.pending_album_adds.clear();
+        self.pending_prerelease_adds.clear();
         self.pending_queue_batches.clear();
         self.last_album_queue = None;
         self.cover_uploads.clear();
@@ -10304,6 +10325,13 @@ impl App {
             } => {
                 self.receive_album_queue(request, offset, result);
             }
+            ApiResponse::AlbumPlaylistTracks {
+                request,
+                offset,
+                result,
+            } => {
+                self.receive_album_playlist_tracks(request, offset, result);
+            }
             ApiResponse::Show { id, result } => {
                 if let Ok(show) = &result
                     && let Some(image) = pick_image(&show.images, 64)
@@ -10693,6 +10721,30 @@ impl App {
         generation: u64,
         result: Result<crate::prerelease::Prerelease, String>,
     ) {
+        if let Some(pending) = self.pending_prerelease_adds.remove(&generation) {
+            if self.user.is_none() || pending.uri != uri {
+                return;
+            }
+            match result {
+                Ok(data) => {
+                    let tracks = data
+                        .tracks
+                        .into_iter()
+                        .collect::<Option<Vec<_>>>()
+                        .map(|tracks| attach_album_metadata(tracks, &data.album));
+                    let Some(tracks) = tracks else {
+                        self.toast_error(gettext(
+                            self.locale,
+                            "Couldn't load the album's songs in order. Try again",
+                        ));
+                        return;
+                    };
+                    self.finish_album_add(pending.target, tracks);
+                }
+                Err(error) => self.toast_error(error),
+            }
+            return;
+        }
         if self.user.is_none()
             || self.pending_link.as_deref() != Some(uri)
             || self.prerelease_request != Some(generation)
@@ -12348,6 +12400,176 @@ impl App {
         }
     }
 
+    fn add_album_to_target(&mut self, dragged_album: DragAlbum, target: AlbumAddTarget) {
+        let album_uri = dragged_album.uri.clone();
+        if util::uri_kind(&album_uri) == Some("prerelease") {
+            if crate::link::parse(&album_uri).as_deref() != Some(album_uri.as_str()) {
+                return;
+            }
+            self.prerelease_serial = self.prerelease_serial.wrapping_add(1);
+            let request = self.prerelease_serial;
+            self.pending_prerelease_adds.insert(
+                request,
+                PendingPrereleaseAdd {
+                    uri: album_uri.clone(),
+                    target,
+                },
+            );
+            self.backend.send(Command::Prerelease {
+                uri: album_uri,
+                generation: request,
+            });
+            self.toast(gettext(self.locale, "Loading…").into_owned());
+            return;
+        }
+        if util::uri_kind(&album_uri) != Some("album") {
+            return;
+        }
+        let Some(id) = util::uri_id(&album_uri).map(str::to_string) else {
+            return;
+        };
+        let fallback_album = album_metadata_from_drag(&dragged_album);
+        if let Some(page) = self.album_pages.get(&id) {
+            if let Some(prerelease) = &page.prerelease {
+                let tracks = prerelease
+                    .tracks
+                    .iter()
+                    .cloned()
+                    .collect::<Option<Vec<_>>>()
+                    .map(|tracks| attach_album_metadata(tracks, &prerelease.album));
+                let Some(tracks) = tracks else {
+                    self.toast_error(gettext(
+                        self.locale,
+                        "Couldn't load the album's songs in order. Try again",
+                    ));
+                    return;
+                };
+                self.finish_album_add(target, tracks);
+                return;
+            }
+            if page.tracks.is_complete() {
+                let album = page.album.get().unwrap_or(&fallback_album);
+                let tracks = attach_album_metadata(page.tracks.items.clone(), album);
+                self.finish_album_add(target, tracks);
+                return;
+            }
+        }
+        self.album_playlist_add_serial = self.album_playlist_add_serial.wrapping_add(1);
+        let request = self.album_playlist_add_serial;
+        self.pending_album_adds.insert(
+            request,
+            PendingAlbumAdd {
+                album_id: id.clone(),
+                album: self
+                    .album_pages
+                    .get(&id)
+                    .and_then(|page| page.album.get())
+                    .cloned()
+                    .unwrap_or(fallback_album),
+                target,
+                offset: 0,
+                tracks: Vec::new(),
+            },
+        );
+        self.backend.api(ApiRequest::AlbumPlaylistTracks {
+            id,
+            offset: 0,
+            request,
+        });
+        self.toast(gettext(self.locale, "Loading…").into_owned());
+    }
+
+    fn receive_album_playlist_tracks(
+        &mut self,
+        request: u64,
+        offset: u32,
+        result: crate::api::client::Result<crate::api::models::Page<Track>>,
+    ) {
+        let Some(pending) = self.pending_album_adds.get(&request) else {
+            return;
+        };
+        if pending.offset != offset {
+            return;
+        }
+        let mut pending = self
+            .pending_album_adds
+            .remove(&request)
+            .expect("pending album playlist add");
+        let page = match result {
+            Ok(page) if page.offset == offset => page,
+            Ok(_) => {
+                self.toast_error(gettext(
+                    self.locale,
+                    "Couldn't load the album's songs in order. Try again",
+                ));
+                return;
+            }
+            Err(error) => {
+                self.toast_error(friendly_api_error(self.locale, &error));
+                return;
+            }
+        };
+        let next = page.next_offset();
+        if page.next.is_some() && next.is_none() {
+            self.toast_error(gettext(
+                self.locale,
+                "Couldn't load the album's songs in order. Try again",
+            ));
+            return;
+        }
+        pending.tracks.extend(page.items);
+        if let Some(next) = next {
+            if next <= offset {
+                self.toast_error(gettext(
+                    self.locale,
+                    "Couldn't load the album's songs in order. Try again",
+                ));
+                return;
+            }
+            pending.offset = next;
+            self.backend.api(ApiRequest::AlbumPlaylistTracks {
+                id: pending.album_id.clone(),
+                offset: next,
+                request,
+            });
+            self.pending_album_adds.insert(request, pending);
+        } else {
+            let tracks = attach_album_metadata(pending.tracks, &pending.album);
+            self.finish_album_add(pending.target, tracks);
+        }
+    }
+
+    fn finish_album_add(&mut self, target: AlbumAddTarget, tracks: Vec<Track>) {
+        let Some(items) = album_playlist_items(tracks) else {
+            self.toast_error(gettext(
+                self.locale,
+                "Couldn't load the album's songs in order. Try again",
+            ));
+            return;
+        };
+        match target {
+            AlbumAddTarget::Playlist { id, name, position } => {
+                self.request_playlist_add(id, name, items, position);
+            }
+            AlbumAddTarget::LikedSongs => {
+                let now = Instant::now();
+                let mut uris = Vec::with_capacity(items.len());
+                for item in &items {
+                    if let PlayableItem::Track(track) = item {
+                        self.remember_track_recording(track);
+                        if let Some(id) = util::uri_id(&track.uri) {
+                            self.track_cache.insert(id.to_string(), track.clone());
+                            self.track_used.insert(id.to_string(), now);
+                        }
+                        uris.push(track.uri.clone());
+                    }
+                }
+                self.actions
+                    .push(Action::SetSavedMany { uris, saved: true });
+            }
+        }
+    }
+
     fn queue_album_tracks(&mut self, tracks: Vec<Track>, label: String) {
         let pending_start = self.pending_queue_adds.len();
         let mut uris = Vec::new();
@@ -13679,7 +13901,9 @@ impl App {
             }
             Action::SetSavedMany { uris, saved } => {
                 let mut changed_tracks = false;
-                for uri in &uris {
+                // Liked Songs shows the newest save first; reverse optimistic
+                // updates so a batch keeps the order of its input URIs.
+                for uri in uris.iter().rev() {
                     self.set_saved_state(uri.clone(), saved);
                     self.saved_writes.insert(uri.clone(), saved);
                     changed_tracks |= self.change_liked_song(uri, saved);
@@ -13709,6 +13933,9 @@ impl App {
                 items,
             } => {
                 self.request_playlist_add(playlist_id, playlist_name, items, None);
+            }
+            Action::AddAlbumToTarget { album, target } => {
+                self.add_album_to_target(album, target);
             }
             Action::InsertInPlaylist {
                 playlist_id,
@@ -16184,6 +16411,74 @@ fn same_recording_hint(left: &Track, right: &Track) -> bool {
                 (Some(left), Some(right)) => left == right,
                 _ => left.name == right.name,
             })
+}
+
+fn album_playlist_items(tracks: impl IntoIterator<Item = Track>) -> Option<Vec<PlayableItem>> {
+    let tracks: Vec<_> = tracks.into_iter().collect();
+    if tracks.is_empty()
+        || tracks
+            .iter()
+            .any(|track| track.is_local || util::uri_kind(&track.uri) != Some("track"))
+    {
+        return None;
+    }
+    Some(tracks.into_iter().map(PlayableItem::Track).collect())
+}
+
+fn album_metadata_from_drag(album: &DragAlbum) -> Album {
+    Album {
+        id: util::uri_id(&album.uri).unwrap_or_default().to_string(),
+        name: album.title.clone(),
+        uri: album.uri.clone(),
+        images: album
+            .image
+            .as_ref()
+            .map(|url| {
+                vec![crate::api::models::Image {
+                    url: url.clone(),
+                    ..Default::default()
+                }]
+            })
+            .unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
+fn attach_album_metadata(tracks: Vec<Track>, album: &Album) -> Vec<Track> {
+    let album = Album {
+        id: album.id.clone(),
+        name: album.name.clone(),
+        uri: album.uri.clone(),
+        album_type: album.album_type.clone(),
+        album_group: album.album_group.clone(),
+        total_tracks: album.total_tracks,
+        images: album.images.clone(),
+        artists: album.artists.clone(),
+        release_date: album.release_date.clone(),
+        ..Default::default()
+    };
+    tracks
+        .into_iter()
+        .map(|mut track| {
+            let track_album = track.album.get_or_insert_with(|| album.clone());
+            if track_album.id.is_empty() {
+                track_album.id.clone_from(&album.id);
+            }
+            if track_album.name.is_empty() {
+                track_album.name.clone_from(&album.name);
+            }
+            if track_album.uri.is_empty() {
+                track_album.uri.clone_from(&album.uri);
+            }
+            if track_album.images.is_empty() {
+                track_album.images.clone_from(&album.images);
+            }
+            if track_album.artists.is_empty() {
+                track_album.artists.clone_from(&album.artists);
+            }
+            track
+        })
+        .collect()
 }
 
 fn increase_playlist_total(playlist: &mut Playlist, added: u32) {
@@ -30133,6 +30428,407 @@ mod tests {
             .insert(id.to_string(), PlaylistPage::default());
         app.open(Page::Playlist(id.to_string()));
         std::thread::sleep(Duration::from_millis(1));
+    }
+
+    fn empty_complete_playlist() -> PlaylistPage {
+        PlaylistPage {
+            items: PagedList {
+                total: Some(0),
+                next_offset: None,
+                loaded_once: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn adding_an_upcoming_album_keeps_unplayable_tracks_in_order() {
+        let mut app = test_app("album-playlist-add-upcoming");
+        app.playlist_pages
+            .insert("target".into(), empty_complete_playlist());
+        let track = |id: &str| Track {
+            uri: format!("spotify:track:{id}"),
+            is_playable: Some(false),
+            ..Default::default()
+        };
+        app.album_pages.insert(
+            "upcoming".into(),
+            AlbumPage {
+                prerelease: Some(crate::prerelease::Prerelease {
+                    album: Album {
+                        uri: "spotify:album:upcoming".into(),
+                        ..Default::default()
+                    },
+                    tracks: vec![Some(track("first")), Some(track("second"))],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+
+        app.apply(
+            Action::AddAlbumToTarget {
+                album: DragAlbum {
+                    uri: "spotify:album:upcoming".into(),
+                    title: "Upcoming".into(),
+                    image: Some("https://i.scdn.co/image/upcoming".into()),
+                },
+                target: AlbumAddTarget::Playlist {
+                    id: "target".into(),
+                    name: "Target".into(),
+                    position: None,
+                },
+            },
+            &egui::Context::default(),
+        );
+
+        let added: Vec<_> = app.playlist_pages["target"]
+            .items
+            .items
+            .iter()
+            .filter_map(PlaylistItem::playable)
+            .map(PlayableItem::uri)
+            .collect();
+        assert_eq!(added, ["spotify:track:first", "spotify:track:second"]);
+        assert!(matches!(
+            app.backend.take_playlist_add_requests().as_slice(),
+            [ApiRequest::AddToPlaylist { uris, .. }]
+                if uris == &["spotify:track:first", "spotify:track:second"]
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn dropping_an_artist_countdown_adds_its_upcoming_tracks_without_navigation() {
+        let mut app = test_app("album-playlist-add-countdown");
+        app.user = Some(crate::api::models::User::default());
+        app.playlist_pages
+            .insert("target".into(), empty_complete_playlist());
+        let page = app.page().clone();
+        app.apply(
+            Action::AddAlbumToTarget {
+                album: DragAlbum {
+                    uri: "spotify:prerelease:1234567890123456789012".into(),
+                    title: "Upcoming".into(),
+                    image: Some("https://i.scdn.co/image/upcoming".into()),
+                },
+                target: AlbumAddTarget::Playlist {
+                    id: "target".into(),
+                    name: "Target".into(),
+                    position: None,
+                },
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(app.pending_prerelease_adds.len(), 1);
+        let (request, uri) = app
+            .pending_prerelease_adds
+            .iter()
+            .map(|(request, pending)| (*request, pending.uri.clone()))
+            .next()
+            .expect("the countdown release should be resolved");
+        assert_eq!(uri, "spotify:prerelease:1234567890123456789012");
+        app.receive_prerelease(
+            &uri,
+            request,
+            Ok(crate::prerelease::Prerelease {
+                album: Album {
+                    uri: "spotify:album:upcoming".into(),
+                    ..Default::default()
+                },
+                tracks: vec![
+                    Some(Track {
+                        uri: "spotify:track:first".into(),
+                        is_playable: Some(false),
+                        ..Default::default()
+                    }),
+                    Some(Track {
+                        uri: "spotify:track:second".into(),
+                        is_playable: Some(false),
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            }),
+        );
+        assert_eq!(app.page(), &page);
+        assert_eq!(
+            app.playlist_pages["target"]
+                .items
+                .items
+                .iter()
+                .filter_map(PlaylistItem::playable)
+                .map(PlayableItem::uri)
+                .collect::<Vec<_>>(),
+            ["spotify:track:first", "spotify:track:second"]
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn adding_an_upcoming_album_with_unknown_rows_does_not_add_a_partial_album() {
+        let mut app = test_app("album-playlist-add-incomplete");
+        app.playlist_pages
+            .insert("target".into(), empty_complete_playlist());
+        app.album_pages.insert(
+            "upcoming".into(),
+            AlbumPage {
+                prerelease: Some(crate::prerelease::Prerelease {
+                    album: Album {
+                        uri: "spotify:album:upcoming".into(),
+                        ..Default::default()
+                    },
+                    tracks: vec![
+                        Some(Track {
+                            uri: "spotify:track:first".into(),
+                            ..Default::default()
+                        }),
+                        None,
+                        Some(Track {
+                            uri: "spotify:track:last".into(),
+                            ..Default::default()
+                        }),
+                    ],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+
+        app.apply(
+            Action::AddAlbumToTarget {
+                album: DragAlbum {
+                    uri: "spotify:album:upcoming".into(),
+                    title: "Upcoming".into(),
+                    image: Some("https://i.scdn.co/image/upcoming".into()),
+                },
+                target: AlbumAddTarget::Playlist {
+                    id: "target".into(),
+                    name: "Target".into(),
+                    position: None,
+                },
+            },
+            &egui::Context::default(),
+        );
+
+        assert!(app.playlist_pages["target"].items.items.is_empty());
+        assert!(app.backend.take_playlist_add_requests().is_empty());
+        assert_eq!(
+            app.toasts.last().map(|toast| toast.message.as_str()),
+            Some("Couldn't load the album's songs in order. Try again")
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn adding_an_album_fetches_every_page_before_inserting_in_order() {
+        let mut app = test_app("album-playlist-add-pages");
+        app.playlist_pages.insert(
+            "target".into(),
+            PlaylistPage {
+                items: PagedList {
+                    items: vec![cached_playlist_row("spotify:track:existing")],
+                    total: Some(1),
+                    next_offset: None,
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        app.apply(
+            Action::AddAlbumToTarget {
+                album: DragAlbum {
+                    uri: "spotify:album:album".into(),
+                    title: "Album title".into(),
+                    image: Some("https://i.scdn.co/image/album-cover".into()),
+                },
+                target: AlbumAddTarget::Playlist {
+                    id: "target".into(),
+                    name: "Target".into(),
+                    position: Some(1),
+                },
+            },
+            &egui::Context::default(),
+        );
+        let requests = app.backend.take_queue_requests();
+        let [
+            ApiRequest::AlbumPlaylistTracks {
+                offset: 0, request, ..
+            },
+        ] = requests.as_slice()
+        else {
+            panic!("the first album page should be requested");
+        };
+        let request = *request;
+
+        app.handle_api(ApiResponse::AlbumPlaylistTracks {
+            request,
+            offset: 0,
+            result: Ok(crate::api::models::Page {
+                items: vec![
+                    Track {
+                        uri: "spotify:track:first".into(),
+                        ..Default::default()
+                    },
+                    Track {
+                        uri: "spotify:track:second".into(),
+                        ..Default::default()
+                    },
+                ],
+                offset: 0,
+                limit: 2,
+                total: 3,
+                next: Some("next".into()),
+            }),
+        });
+        assert!(matches!(
+            app.backend.take_queue_requests().as_slice(),
+            [ApiRequest::AlbumPlaylistTracks { offset: 2, .. }]
+        ));
+        assert_eq!(
+            app.playlist_pages["target"]
+                .items
+                .items
+                .iter()
+                .filter_map(PlaylistItem::playable)
+                .map(PlayableItem::uri)
+                .collect::<Vec<_>>(),
+            ["spotify:track:existing"]
+        );
+
+        app.handle_api(ApiResponse::AlbumPlaylistTracks {
+            request,
+            offset: 2,
+            result: Ok(crate::api::models::Page {
+                items: vec![Track {
+                    uri: "spotify:track:third".into(),
+                    ..Default::default()
+                }],
+                offset: 2,
+                limit: 2,
+                total: 3,
+                next: None,
+            }),
+        });
+
+        assert_eq!(
+            app.playlist_pages["target"]
+                .items
+                .items
+                .iter()
+                .filter_map(PlaylistItem::playable)
+                .map(PlayableItem::uri)
+                .collect::<Vec<_>>(),
+            [
+                "spotify:track:existing",
+                "spotify:track:first",
+                "spotify:track:second",
+                "spotify:track:third",
+            ]
+        );
+        let added_track = app.playlist_pages["target"]
+            .items
+            .items
+            .iter()
+            .filter_map(PlaylistItem::playable)
+            .find_map(|item| match item {
+                PlayableItem::Track(track) if track.uri == "spotify:track:first" => Some(track),
+                _ => None,
+            })
+            .expect("the added row should retain album metadata");
+        let album = added_track
+            .album
+            .as_ref()
+            .expect("album should be attached");
+        assert_eq!(album.name, "Album title");
+        assert_eq!(album.images[0].url, "https://i.scdn.co/image/album-cover");
+        assert!(matches!(
+            app.backend.take_playlist_add_requests().as_slice(),
+            [ApiRequest::AddToPlaylist {
+                position: Some(1),
+                uris,
+                ..
+            }] if uris == &[
+                "spotify:track:first",
+                "spotify:track:second",
+                "spotify:track:third",
+            ]
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn dropping_an_album_on_liked_songs_saves_its_tracks() {
+        let mut app = test_app("album-to-liked-songs");
+        app.user = Some(crate::api::models::User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        app.apply(
+            Action::AddAlbumToTarget {
+                album: DragAlbum {
+                    uri: "spotify:album:album".into(),
+                    title: "Album title".into(),
+                    image: Some("https://i.scdn.co/image/album-cover".into()),
+                },
+                target: AlbumAddTarget::LikedSongs,
+            },
+            &egui::Context::default(),
+        );
+        let requests = app.backend.take_queue_requests();
+        let [ApiRequest::AlbumPlaylistTracks { request, .. }] = requests.as_slice() else {
+            panic!("the album tracks should be requested");
+        };
+        let request = *request;
+        app.handle_api(ApiResponse::AlbumPlaylistTracks {
+            request,
+            offset: 0,
+            result: Ok(crate::api::models::Page {
+                items: vec![
+                    Track {
+                        uri: "spotify:track:first".into(),
+                        is_playable: Some(false),
+                        ..Default::default()
+                    },
+                    Track {
+                        uri: "spotify:track:second".into(),
+                        is_playable: Some(false),
+                        ..Default::default()
+                    },
+                ],
+                offset: 0,
+                limit: 50,
+                total: 2,
+                next: None,
+            }),
+        });
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::SetSavedMany { uris, saved: true }]
+                if uris == &["spotify:track:first", "spotify:track:second"]
+        ));
+        let action = app.actions.pop().expect("saving the album was queued");
+        app.apply(action, &egui::Context::default());
+        assert_eq!(
+            app.library
+                .liked
+                .items
+                .iter()
+                .map(|item| item.track.uri.as_str())
+                .collect::<Vec<_>>(),
+            ["spotify:track:first", "spotify:track:second"]
+        );
+        assert_eq!(
+            app.library.liked.items[0]
+                .track
+                .album
+                .as_ref()
+                .map(|album| album.name.as_str()),
+            Some("Album title")
+        );
+        app.backend.shutdown();
     }
 
     fn store_track(app: &mut App, id: &str) {

@@ -8,7 +8,7 @@ use egui::{
 use crate::api::models::*;
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext, pgettext};
-use crate::model::{Action, Dialog, DragEntry, DragTrack, Page, RowContext, RowPick};
+use crate::model::{Action, Dialog, DragAlbum, DragEntry, DragTrack, Page, RowContext, RowPick};
 use crate::theme::{self, Icon, Palette};
 use crate::util;
 use egui::emath::GuiRounding as _;
@@ -66,6 +66,25 @@ pub fn paint_cover(
         fallback,
         art,
     );
+}
+
+pub(crate) fn set_album_drag(
+    ctx: &egui::Context,
+    response: &egui::Response,
+    uri: &str,
+    title: &str,
+    image: Option<&str>,
+) {
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(
+            ctx,
+            DragAlbum {
+                uri: uri.to_string(),
+                title: title.to_string(),
+                image: image.map(str::to_string),
+            },
+        );
+    }
 }
 
 /// Paints the requested cover, keeping a softened thumbnail visible until it
@@ -2296,17 +2315,35 @@ pub(crate) fn album_cell(
     let clip = ui.clip_rect();
     ui.set_clip_rect(album_rect.intersect(clip));
     let spacing = ui.spacing().item_spacing.x;
-    album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    let response = album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    if let Some(response) = response
+        && let PlayableItem::Track(track) = row.item
+        && let Some(album) = &track.album
+        && !album.id.is_empty()
+    {
+        set_album_drag(
+            ui.ctx(),
+            &response,
+            &album.uri,
+            &album.name,
+            pick_image(&album.images, 64),
+        );
+    }
     ui.set_clip_rect(clip);
 }
 
 /// The link to the song's album, where `ui` puts it.
-fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowLook) {
+fn album_link(
+    ui: &mut impl Flow,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+) -> Option<egui::Response> {
     let PlayableItem::Track(track) = row.item else {
-        return;
+        return None;
     };
     let Some(album) = &track.album else {
-        return;
+        return None;
     };
     let palette = app.palette;
     let subtitle_color = if look.hovered {
@@ -2314,11 +2351,12 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     } else {
         palette.secondary
     };
-    let response = ui.link(&album.name, theme::regular(13.0), subtitle_color);
+    let response = ui.draggable_link(&album.name, theme::regular(13.0), subtitle_color);
     if response.clicked() && !album.id.is_empty() {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
     }
+    Some(response)
 }
 
 /// The cell naming who added the song.
@@ -2710,9 +2748,13 @@ fn drag_label(locale: Locale, track: &DragTrack) -> String {
 
 /// The chip that rides the pointer while a song is being dragged.
 pub fn drag_ghost(ctx: &egui::Context, palette: &Palette, locale: Locale) {
-    // A song and a sidebar row ride the pointer the same way.
+    // Songs, albums, and sidebar rows ride the pointer the same way.
     let chip = egui::DragAndDrop::payload::<DragTrack>(ctx)
         .map(|track| (drag_label(locale, &track), track.image.clone()))
+        .or_else(|| {
+            egui::DragAndDrop::payload::<DragAlbum>(ctx)
+                .map(|album| (album.title.clone(), album.image.clone()))
+        })
         .or_else(|| {
             egui::DragAndDrop::payload::<DragEntry>(ctx)
                 .map(|entry| (entry.title.clone(), entry.image.clone()))
@@ -2887,7 +2929,8 @@ pub fn card(
     });
     let height =
         PAD + image_size + TITLE_GAP + title_row + SUBTITLE_GAP + 2.0 * subtitle_row + BOTTOM_PAD;
-    let (rect, response) = ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,

@@ -73,6 +73,7 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
         ui,
         Hero {
             images: hero_images(&images, None, false, HeroArt::of(app)),
+            album_uri: None,
             liked: false,
             kind: gettext(locale, "Radio"),
             title: &name,

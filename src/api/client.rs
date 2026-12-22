@@ -1039,19 +1039,26 @@ impl ApiClient {
         uris: &[String],
         position: Option<u32>,
     ) -> Result<Option<String>> {
-        let mut body = json!({ "uris": uris });
-        if let Some(position) = position {
-            body["position"] = json!(position);
+        let mut snapshot = None;
+        let mut next_position = position;
+        for items in uris.chunks(100) {
+            let mut body = json!({ "uris": items });
+            if let Some(position) = next_position {
+                body["position"] = json!(position);
+            }
+            let value = self
+                .write(
+                    Method::POST,
+                    &format!("/playlists/{id}/items"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            snapshot = Self::snapshot(value);
+            next_position =
+                next_position.map(|position| position.saturating_add(items.len() as u32));
         }
-        let value = self
-            .write(
-                Method::POST,
-                &format!("/playlists/{id}/items"),
-                &[],
-                Some(&body),
-            )
-            .await?;
-        Ok(Self::snapshot(value))
+        Ok(snapshot)
     }
 
     pub async fn remove_playlist_items(
@@ -1780,6 +1787,74 @@ mod tests {
             Arc::new(|_| {}),
         ))));
         client
+    }
+
+    #[tokio::test]
+    async fn playlist_add_splits_large_batches_without_changing_track_order() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for (batch, expected_count, expected_position) in [(0, 100, 10), (1, 1, 110)] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut received = Vec::new();
+                let mut buffer = [0; 4096];
+                let body_start = loop {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert!(count > 0);
+                    received.extend_from_slice(&buffer[..count]);
+                    if let Some(end) = received.windows(4).position(|part| part == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                        let length: usize = headers
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length: "))
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                        if received.len() >= end + 4 + length {
+                            break end + 4;
+                        }
+                    }
+                };
+                let headers_end = body_start - 4;
+                let headers = String::from_utf8_lossy(&received[..headers_end]);
+                assert!(headers.starts_with("POST /playlists/playlist/items "));
+                let body: serde_json::Value =
+                    serde_json::from_slice(&received[body_start..]).unwrap();
+                let uris = body["uris"].as_array().unwrap();
+                assert_eq!(body["position"].as_u64(), Some(expected_position));
+                let expected_uris: Vec<_> = (batch * 100..batch * 100 + expected_count)
+                    .map(|index| serde_json::Value::String(format!("spotify:track:{index}")))
+                    .collect();
+                assert_eq!(uris, &expected_uris);
+                let response = format!("{{\"snapshot_id\":\"snapshot-{batch}\"}}");
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            response.len(),
+                            response
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..101)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        assert_eq!(
+            client
+                .add_playlist_items("playlist", &uris, Some(10))
+                .await
+                .unwrap(),
+            Some("snapshot-1".into())
+        );
+        server.await.unwrap();
     }
 
     #[tokio::test]

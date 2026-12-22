@@ -110,6 +110,12 @@ playlist still moves one song at a time. Several selected songs dropped back
 between the rows of their own open playlist stay where they are. Dropped on
 that playlist in the sidebar, they ask before being added again.
 
+Drag an album cover from Home, Search, an artist's discography or upcoming
+release card, or Your Library. On an album page, drag its cover or title. Drag
+an album name from a song row to do the same. Drop it on a sidebar playlist to
+append, or on LikedSongs to save every song. Songs are added in album order. 
+Unavailable tracks are included.
+
 ## Copying and pasting songs
 
 Since 0.10.0, press `Ctrl+A` (`Cmd+A` on macOS) in a playlist,

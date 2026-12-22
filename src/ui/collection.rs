@@ -27,6 +27,7 @@ pub(super) enum Avatar {
 
 pub(super) struct Hero<'a> {
     pub images: HeroImages<'a>,
+    pub album_uri: Option<&'a str>,
     pub liked: bool,
     pub kind: Cow<'a, str>,
     pub title: &'a str,
@@ -113,14 +114,17 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
         ui.spacing_mut().item_spacing.x = 24.0;
         // Clicking the cover shows it enlarged (#586).
         let enlarged = hero.images.enlarged.filter(|_| !hero.liked);
-        let (rect, response) = ui.allocate_exact_size(
-            Vec2::splat(cover_size),
-            if enlarged.is_some() {
-                Sense::click()
-            } else {
-                Sense::hover()
-            },
-        );
+        let sense = if hero.album_uri.is_some() {
+            Sense::click_and_drag()
+        } else if enlarged.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(cover_size), sense);
+        if let Some(uri) = hero.album_uri {
+            widgets::set_album_drag(ui.ctx(), &response, uri, hero.title, hero.images.image);
+        }
         if let Some(url) = enlarged {
             let label = gettext(app.locale, "Enlarge cover");
             response.widget_info(|| {
@@ -177,7 +181,13 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                 }
                 size -= 6.0;
             }
-            theme::text(ui, hero.title, theme::bold(size), palette.text);
+            if let Some(uri) = hero.album_uri {
+                let response =
+                    theme::draggable_text(ui, hero.title, theme::bold(size), palette.text);
+                widgets::set_album_drag(ui.ctx(), &response, uri, hero.title, hero.images.image);
+            } else {
+                theme::text(ui, hero.title, theme::bold(size), palette.text);
+            }
             if let Some(description) = &hero.description
                 && !description.is_empty()
             {
@@ -1649,10 +1659,17 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             0.0
         };
     let move_slot = move_playlist.as_ref().and_then(|playlist_id| {
-        let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx())?;
+        let held = egui::DragAndDrop::payload::<DragTrack>(ui.ctx());
+        let dragging_album =
+            egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx());
+        if held.is_none() && !dragging_album {
+            return None;
+        }
         // Several rows from this playlist have no single source index to
         // move, and inserting them would add copies, so refuse the drop.
-        if held.from.is_none() && held.source_playlist.as_ref() == Some(playlist_id) {
+        if held.is_some_and(|held| {
+            held.from.is_none() && held.source_playlist.as_ref() == Some(playlist_id)
+        }) {
             return None;
         }
         if !ui.rect_contains_pointer(ui.clip_rect()) {
@@ -1968,7 +1985,6 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             egui::Stroke::new(2.0, palette.accent),
         );
         if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
-            && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
             && let Some(playlist_id) = move_playlist
         {
             let to = if finite.is_some() {
@@ -1976,24 +1992,43 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             } else {
                 table.row_offset.saturating_add(slot as u32)
             };
-            // The slot is Spotify's insert_before, exactly what the
-            // action's handler sends; a row dropped back on its own
-            // edges moves nothing.
-            if let Some((origin, from)) = &track.from
-                && *origin == playlist_id
-            {
-                if to != *from && to != from.saturating_add(1) {
-                    app.actions.push(Action::MoveInPlaylist {
+            if let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx()) {
+                // The slot is Spotify's insert_before, exactly what the
+                // action's handler sends; a row dropped back on its own
+                // edges moves nothing.
+                if let Some((origin, from)) = &track.from
+                    && *origin == playlist_id
+                {
+                    if to != *from && to != from.saturating_add(1) {
+                        app.actions.push(Action::MoveInPlaylist {
+                            playlist_id,
+                            from: *from,
+                            to,
+                        });
+                    }
+                } else {
+                    app.actions.push(Action::InsertInPlaylist {
                         playlist_id,
-                        from: *from,
-                        to,
+                        position: to,
+                        items: track.items.clone(),
                     });
                 }
-            } else {
-                app.actions.push(Action::InsertInPlaylist {
-                    playlist_id,
-                    position: to,
-                    items: track.items.clone(),
+            } else if let Some(album) =
+                egui::DragAndDrop::take_payload::<crate::model::DragAlbum>(ui.ctx())
+                && let Some(playlist_name) = app
+                    .playlist_pages
+                    .get(&playlist_id)
+                    .and_then(|page| page.playlist.get())
+                    .filter(|playlist| app.can_edit_playlist(playlist))
+                    .map(|playlist| playlist.name.clone())
+            {
+                app.actions.push(Action::AddAlbumToTarget {
+                    album: album.as_ref().clone(),
+                    target: crate::model::AlbumAddTarget::Playlist {
+                        id: playlist_id,
+                        name: playlist_name,
+                        position: Some(to),
+                    },
                 });
             }
         }
@@ -3275,6 +3310,7 @@ fn playlist_hero<'a>(
         ui,
         Hero {
             images,
+            album_uri: None,
             liked: false,
             kind: if collaborative {
                 gettext(app.locale, "Collaborative Playlist")
@@ -3421,6 +3457,7 @@ fn album_hero(
         ui,
         Hero {
             images,
+            album_uri: Some(&album.uri),
             liked: false,
             kind: app.album_kind_label(album),
             title: &album.name,
@@ -3509,6 +3546,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         ui,
         Hero {
             images: HeroImages::default(),
+            album_uri: None,
             liked: true,
             kind: gettext(locale, "Playlist"),
             title: &liked_title,
@@ -3804,6 +3842,7 @@ mod tests {
                 _ => {}
             }
         }
+
         /// The text on screen while the pointer rests on the year.
         fn hovering_the_year(release_date: &str) -> Vec<String> {
             let mut app = test_app();
@@ -3870,6 +3909,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dragging_an_album_title_starts_an_album_drag() {
+        fn title_center(shape: &egui::epaint::Shape, title: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == title => {
+                    Some(text.pos + text.galley.rect.center().to_vec2())
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().find_map(|shape| title_center(shape, title))
+                }
+                _ => None,
+            }
+        }
+
+        let mut app = test_app();
+        let album = Album {
+            name: "Album title".into(),
+            uri: "spotify:album:album".into(),
+            ..Default::default()
+        };
+        let tracks = PagedList::default();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut time = 0.0;
+        let mut draw = |events| {
+            time += 1.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 600.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| album_hero(&mut app, ui, &album, &tracks, None),
+            );
+            let title = output
+                .shapes
+                .iter()
+                .find_map(|shape| title_center(&shape.shape, "Album title"));
+            output.textures_delta.clear();
+            title
+        };
+        let title = draw(Vec::new()).expect("the album title is visible");
+        draw(vec![egui::Event::PointerMoved(title)]);
+        draw(vec![egui::Event::PointerButton {
+            pos: title,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        draw(vec![egui::Event::PointerMoved(title + vec2(20.0, 0.0))]);
+        assert!(
+            egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx)
+                .is_some_and(|drag| drag.uri == album.uri),
+            "dragging the title carries its album"
+        );
+        app.backend.shutdown();
+    }
+
     /// A link in a playlist's description opens what it points to, and
     /// the text around it does nothing.
     #[test]
@@ -3911,6 +4009,7 @@ mod tests {
                             ui,
                             Hero {
                                 images: HeroImages::default(),
+                                album_uri: None,
                                 liked: false,
                                 kind: Cow::Borrowed("Playlist"),
                                 title: "Mix",

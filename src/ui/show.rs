@@ -185,6 +185,7 @@ fn show_hero(app: &mut App, ui: &mut egui::Ui, show: &Show, preview: Option<&Sho
         ui,
         Hero {
             images,
+            album_uri: None,
             liked: false,
             kind: gettext(locale, "Podcast"),
             title: &show.name,

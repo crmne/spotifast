@@ -5,7 +5,9 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Vec2, pos2, 
 use crate::api::models::pick_image;
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
-use crate::model::{Action, Dialog, DragEntry, DragTrack, Loadable, Page};
+use crate::model::{
+    Action, AlbumAddTarget, Dialog, DragAlbum, DragEntry, DragTrack, Loadable, Page,
+};
 use crate::settings::{LIKED_SONGS_KEY, LibraryShelf as Filter, LibrarySort};
 use crate::theme::{self, Icon, Palette};
 
@@ -275,6 +277,29 @@ fn finish_entry_interaction(
             });
         }
     }
+    if drop_allowed
+        && (entry.liked || entry.editable)
+        && egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ui.ctx())
+        && let Some(album) = response.dnd_release_payload::<DragAlbum>()
+    {
+        let target = if entry.liked {
+            Some(AlbumAddTarget::LikedSongs)
+        } else if let Page::Playlist(id) = &entry.page {
+            Some(AlbumAddTarget::Playlist {
+                id: id.clone(),
+                name: entry.name.clone(),
+                position: None,
+            })
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            app.actions.push(Action::AddAlbumToTarget {
+                album: album.as_ref().clone(),
+                target,
+            });
+        }
+    }
     theme::focus_ring(ui, response);
     if response.clicked() && !cover_took_click {
         if let Some((folder_id, _, _)) = &entry.folder {
@@ -298,6 +323,15 @@ fn finish_entry_interaction(
     }
     entry_menu(app, response, entry, custom_order);
     crate::autoscroll::row(ui, response);
+}
+
+fn dragging_playlist_add(ctx: &egui::Context) -> bool {
+    egui::DragAndDrop::has_payload_of_type::<DragTrack>(ctx)
+        || egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ctx)
+}
+
+fn accepts_playlist_add_drop(ctx: &egui::Context, entry: &Entry) -> bool {
+    (entry.liked || entry.editable) && dragging_playlist_add(ctx)
 }
 
 fn liked_entry(app: &App) -> Entry {
@@ -1375,6 +1409,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         egui::Vec2b::new(false, true),
         |ui| {
             if egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
+                || egui::DragAndDrop::has_payload_of_type::<DragAlbum>(ui.ctx())
                 || egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx())
             {
                 super::widgets::scroll_during_drag(ui);
@@ -1426,16 +1461,14 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             let pointer = ui.ctx().pointer_latest_pos().filter(|pos| {
                 ui.clip_rect().contains(*pos) && ui.rect_contains_pointer(ui.clip_rect())
             });
-            // Tracks may drop on Liked Songs or playlists that take songs
-            // from this account.
-            let dragging_song = egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx());
-            let drop_target = dragging_song
+            let dragging_addition = dragging_playlist_add(ui.ctx());
+            let drop_target = dragging_addition
                 .then_some(pointer)
                 .flatten()
                 .map(|pos| ((pos.y - list_top) / row_height).floor())
                 .filter(|row| *row >= 0.0 && *row < entries.len() as f32)
                 .map(|row| row as usize)
-                .filter(|row| entries[*row].liked || entries[*row].editable);
+                .filter(|row| accepts_playlist_add_drop(ui.ctx(), &entries[*row]));
             // Sidebar entries, including Liked Songs, drop between rows.
             let reordering = egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx());
             let reorder_slot = reordering.then_some(pointer).flatten().map(|pos| {
@@ -1450,7 +1483,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     // Prepare the enlarged preview before this row is opened.
                     app.softened_covers.texture(ui.ctx(), &art, image);
                 }
-                let droppable = entry.liked || entry.editable;
+                let droppable = accepts_playlist_add_drop(ui.ctx(), entry);
                 let drop_hover = drop_target == Some(index);
                 let active = entry.folder.is_none() && entry.page == current_page;
                 // Liked Songs has no URI of its own here; Spotify plays it
@@ -1666,8 +1699,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             .image(palette.secondary, 13.0)
                             .paint_at(ui, icon_rect);
                     }
-                    // Rows that cannot take the song step back a little.
-                    if dragging_song && !droppable {
+                    // Rows that cannot accept a song or album step back a little.
+                    if dragging_addition && !droppable {
                         ui.painter().rect_filled(
                             rect,
                             CornerRadius::same(6),
@@ -1800,7 +1833,7 @@ fn library_grid(
             && ui.rect_contains_pointer(ui.clip_rect())
             && !grid_art.is_some_and(|art| art.contains(*pos))
     });
-    let dragging_song = egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx());
+    let dragging_addition = dragging_playlist_add(ui.ctx());
     let reordering = egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx());
     let reorder_slot = reordering
         .then_some(pointer)
@@ -1829,7 +1862,7 @@ fn library_grid(
                             entry_is_playing_context(entry, playing_context.as_deref());
                         let playing = context_playing && playing_here;
                         let pinned = pins.iter().any(|key| key == entry.ordering_key());
-                        let droppable = entry.liked || entry.editable;
+                        let droppable = accepts_playlist_add_drop(ui.ctx(), entry);
                         let (rect, response) = ui.allocate_exact_size(
                             vec2(layout.card_width, layout.card_height),
                             Sense::click_and_drag(),
@@ -1946,13 +1979,13 @@ fn library_grid(
                                     Rect::from_center_size(pin_rect.center(), Vec2::splat(12.0)),
                                 );
                             }
-                            if dragging_song && !droppable {
+                            if dragging_addition && !droppable {
                                 ui.painter().rect_filled(
                                     rect,
                                     CornerRadius::same(6),
                                     palette.panel.gamma_multiply(0.5),
                                 );
-                            } else if dragging_song
+                            } else if dragging_addition
                                 && droppable
                                 && pointer.is_some_and(|pos| rect.contains(pos))
                             {
