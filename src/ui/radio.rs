@@ -165,6 +165,7 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
                 context_uri: station,
                 editable_playlist: None,
             },
+            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: false,

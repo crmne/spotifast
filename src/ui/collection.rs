@@ -558,6 +558,8 @@ pub struct Table<'a> {
     pub row_offset: u32,
     pub pagination: Option<TablePagination<'a>>,
     pub context: RowContext,
+    /// Name for a validated editable playlist destination.
+    pub editable_playlist_name: Option<&'a str>,
     pub show_album: bool,
     pub show_cover: bool,
     pub show_added: bool,
@@ -1921,7 +1923,10 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         }
     }
     // After the table, whose own scroll area would take the scrolling.
-    if move_playlist.is_some() && egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx()) {
+    if move_playlist.is_some()
+        && (egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
+            || egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx()))
+    {
         widgets::scroll_during_drag(ui);
     }
     if app.dialog.is_none()
@@ -1992,7 +1997,9 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             } else {
                 table.row_offset.saturating_add(slot as u32)
             };
-            if let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx()) {
+            if egui::DragAndDrop::has_payload_of_type::<DragTrack>(ui.ctx())
+                && let Some(track) = egui::DragAndDrop::take_payload::<DragTrack>(ui.ctx())
+            {
                 // The slot is Spotify's insert_before, exactly what the
                 // action's handler sends; a row dropped back on its own
                 // edges moves nothing.
@@ -2013,20 +2020,16 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                         items: track.items.clone(),
                     });
                 }
-            } else if let Some(album) =
-                egui::DragAndDrop::take_payload::<crate::model::DragAlbum>(ui.ctx())
-                && let Some(playlist_name) = app
-                    .playlist_pages
-                    .get(&playlist_id)
-                    .and_then(|page| page.playlist.get())
-                    .filter(|playlist| app.can_edit_playlist(playlist))
-                    .map(|playlist| playlist.name.clone())
+            } else if egui::DragAndDrop::has_payload_of_type::<crate::model::DragAlbum>(ui.ctx())
+                && let Some(album) =
+                    egui::DragAndDrop::take_payload::<crate::model::DragAlbum>(ui.ctx())
+                && let Some(playlist_name) = table.editable_playlist_name
             {
                 app.actions.push(Action::AddAlbumToTarget {
                     album: album.as_ref().clone(),
                     target: crate::model::AlbumAddTarget::Playlist {
                         id: playlist_id,
-                        name: playlist_name,
+                        name: playlist_name.to_string(),
                         position: Some(to),
                     },
                 });
@@ -2829,6 +2832,7 @@ pub fn top_songs(app: &mut App, ui: &mut egui::Ui) {
             row_offset: 0,
             pagination: None,
             context: RowContext::Uris(Arc::clone(&uris)),
+            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: false,
@@ -2971,6 +2975,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let editable = app
                 .can_edit_playlist(playlist)
                 .then(|| (playlist.id.clone(), playlist.snapshot_id.clone()));
+            let editable_playlist_name = editable.as_ref().map(|_| playlist.name.as_str());
             table(
                 app,
                 ui,
@@ -2986,6 +2991,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         uri: playlist.uri.clone(),
                         editable_playlist: editable,
                     },
+                    editable_playlist_name,
                     show_album: true,
                     show_cover: true,
                     // Spotify's own mixes carry no dates, or only the epoch
@@ -3168,6 +3174,7 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         uri: album.uri.clone(),
                         editable_playlist: None,
                     },
+                    editable_playlist_name: None,
                     show_album: false,
                     show_cover: false,
                     show_added: false,
@@ -3622,6 +3629,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             row_offset: 0,
             pagination: None,
             context,
+            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: true,
@@ -4528,6 +4536,7 @@ mod tests {
                                 uri: "spotify:playlist:retry".into(),
                                 editable_playlist: None,
                             },
+                            editable_playlist_name: None,
                             show_album: false,
                             show_cover: false,
                             show_added: false,
@@ -4617,6 +4626,7 @@ mod tests {
                         uri: "spotify:playlist:filtered".into(),
                         editable_playlist: None,
                     },
+                    editable_playlist_name: None,
                     show_album: false,
                     show_cover: false,
                     show_added: false,
@@ -5159,6 +5169,7 @@ mod tests {
                                         .editable
                                         .then(|| ("test".to_string(), None)),
                                 },
+                                editable_playlist_name: self.editable.then_some("Test playlist"),
                                 show_album: true,
                                 show_cover: true,
                                 show_added: false,
@@ -5661,6 +5672,60 @@ mod tests {
                 .any(|item| item.uri() == "spotify:track:t_1")),
             "it drags its song"
         );
+    }
+
+    #[test]
+    fn dropping_an_album_between_playlist_songs_keeps_its_position() {
+        let mut table = KeyboardTable::new();
+        table.editable = true;
+        let tree = table.frame(vec![]);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label()
+                    .is_some_and(|label| label.starts_with("Play Bohemian Rhapsody,"))
+            })
+            .expect("first playlist song")
+            .1
+            .bounds()
+            .expect("song row bounds");
+        let at = pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        egui::DragAndDrop::set_payload(
+            &table.ctx,
+            crate::model::DragAlbum {
+                uri: "spotify:album:album".into(),
+                title: "Album".into(),
+                image: None,
+            },
+        );
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        table.frame(vec![egui::Event::PointerMoved(at), button(true)]);
+        table.app.actions.clear();
+        table.frame(vec![button(false)]);
+
+        assert!(matches!(
+            table.app.actions.as_slice(),
+            [Action::AddAlbumToTarget {
+                album,
+                target: crate::model::AlbumAddTarget::Playlist {
+                    id,
+                    name,
+                    position: Some(1),
+                },
+            }] if album.uri == "spotify:album:album"
+                && id == "test"
+                && name == "Test playlist"
+        ));
+        table.app.backend.shutdown();
     }
 
     #[test]
