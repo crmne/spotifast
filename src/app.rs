@@ -12894,7 +12894,7 @@ impl App {
             }
             return None;
         }
-        let items = items?;
+        let items = items.filter(|items| items.base_offset == 0)?;
         let repeated = uris
             .iter()
             .any(|uri| items.items.iter().filter(|row| holds(row, uri)).count() > 1);
@@ -34442,6 +34442,29 @@ mod tests {
             assert_eq!(row_uris(&app), left);
             assert!(app.backend.take_playlist_row_removals().is_empty());
         }
+    }
+
+    /// A repeated song in a window that does not start at the first row keeps
+    /// the Web API's removal by URI, which needs no local playback.
+    #[test]
+    fn removing_a_repeated_song_from_a_later_window_still_removes_by_uri() {
+        let once = "spotify:track:once";
+        let twice = "spotify:track:twice";
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[once, twice, twice]);
+        let page = app.playlist_pages.get_mut("edit").unwrap();
+        page.items.base_offset = 100;
+        page.items.total = Some(103);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![twice.into()],
+                positions: vec![101],
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.backend.take_playlist_row_removals().is_empty());
     }
 
     #[test]
