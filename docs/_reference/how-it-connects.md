@@ -48,7 +48,7 @@ Spotifast uses separate credentials for Web API access and local playback:
    a personal app cannot: other people's, Spotify's own among them, and the
    account's own when there is no personal app. A playlist opened before the
    session is up, such as Discover Weekly right after starting, goes to the
-   Web API; if that fails, the page is read again over the session once it
+   Web API; if that fails, what failed is read again over the session once it
    connects. The personalized Made for you
    shelf needs this active session and a verified Web API grant, preferably
    personal. Spotify's private Home request receives the Web API access token as
