@@ -410,13 +410,24 @@ Spotify's own among them, in one request per 500 playlists. The rootlist names
 each owner by ID only, so their display names are read from their profiles
 over the same session, four at a time, for at most five seconds; a name that
 does not arrive in time shows as the ID. A playlist without a cover of its
-own keeps the mosaic the earlier list showed for it. A list still waiting on
+own keeps the mosaic the earlier list showed for it. For an owned playlist
+with songs but no cover, a confirmed write starts the cover checks even when
+the header still describes the empty playlist, and so does a confirmed add to
+a playlist just created, as Save as playlist does. Spotifast asks for the images
+(`GET /playlists/{id}?fields=images`) after 2 seconds. If still missing,
+it checks the first 50 entries of `GET /me/playlists` 8 seconds later, using
+only the matching cover, then tries the individual playlist once more after
+another 30 seconds. A rate limit or exhausted quota stops the retries.
+The page and the sidebar take the cover together, also while the sidebar's
+list is being read again. A list still waiting on
 the shared app when local playback connects is read again this way, and so is
 a list read before it connected: a personal app answers that one without
 Spotify's own playlists, so those the sidebar already shows stay until the
 session's list arrives. If the
 session cannot read the list, the request waits for the shared grant, or
-goes to the personal app when there is none. None of these reads use Web API quota.
+goes to the personal app when there is none. The rootlist, owner and header
+reads over the session use no Web API quota; the cover checks above are Web API
+requests.
 
 Spotify can also explicitly refuse the key needed to decrypt a track. When
 that happens, Spotifast stops local playback and leaves the rest of the queue

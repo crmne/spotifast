@@ -252,6 +252,12 @@ pub enum ApiRequest {
         id: String,
         generation: u64,
     },
+    /// A playlist's cover from the Web API, which composes the mosaic the
+    /// session's header lacks.
+    PlaylistCover {
+        id: String,
+        from_library: bool,
+    },
     PlaylistItems {
         id: String,
         offset: u32,
@@ -454,6 +460,7 @@ impl ApiRequest {
                 | Self::NewReleaseTracks { .. }
                 | Self::HiddenSongs { .. }
                 | Self::MyPlaylists { .. }
+                | Self::PlaylistCover { .. }
                 | Self::PlaylistSample { .. }
                 | Self::Contains { .. }
         )
@@ -527,6 +534,10 @@ pub enum ApiResponse {
         generation: u64,
         result: ApiResult<Playlist>,
     },
+    PlaylistCover {
+        id: String,
+        result: ApiResult<Vec<crate::api::models::Image>>,
+    },
     PlaylistItems {
         id: String,
         offset: u32,
@@ -560,6 +571,9 @@ pub enum ApiResponse {
     PlaylistItemsChanged {
         id: String,
         message: String,
+        /// Whether the write added songs, so the playlist has some even
+        /// while every count read so far is from before.
+        added: bool,
         result: ApiResult<Option<String>>,
     },
     PlaylistFollowChanged {
@@ -4851,6 +4865,7 @@ impl Worker {
             Event::Api(Box::new(ApiResponse::PlaylistItemsChanged {
                 id,
                 message: "Removed from playlist".to_string(),
+                added: false,
                 result: result.map_err(|message| ApiError::Status { status: 0, message }),
             }))
         };
@@ -5413,7 +5428,12 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             Operation::PlaylistSearch
         }
         ApiRequest::PlaySearch { .. } | ApiRequest::SearchMore { .. } => Operation::CatalogSearch,
-        ApiRequest::Playlist { id, .. } => Operation::PlaylistMetadata(api.playlist_access(id)),
+        ApiRequest::PlaylistCover {
+            from_library: true, ..
+        } => Operation::PlaylistLibrary,
+        ApiRequest::Playlist { id, .. } | ApiRequest::PlaylistCover { id, .. } => {
+            Operation::PlaylistMetadata(api.playlist_access(id))
+        }
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
         | ApiRequest::CheckPlaylistDuplicates {
@@ -6020,6 +6040,23 @@ async fn handle(
             id,
             generation,
         },
+        ApiRequest::PlaylistCover { id, from_library } => ApiResponse::PlaylistCover {
+            // Startup's library list can already have a mosaic while the
+            // individual playlist still has none. Read only the first page
+            // for a newly created playlist, without replacing the library.
+            result: if from_library {
+                routed!(my_playlists(0, 50)).map(|page| {
+                    page.items
+                        .into_iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.images)
+                        .unwrap_or_default()
+                })
+            } else {
+                routed!(playlist_images(&id))
+            },
+            id,
+        },
         ApiRequest::PlaylistItems {
             id,
             offset,
@@ -6094,6 +6131,7 @@ async fn handle(
             result: routed!(add_playlist_items(&playlist_id, &uris, position)),
             id: playlist_id,
             message: format!("Added to {playlist_name}"),
+            added: true,
         },
         ApiRequest::RemoveFromPlaylist {
             playlist_id,
@@ -6107,6 +6145,7 @@ async fn handle(
             )),
             id: playlist_id,
             message: "Removed from playlist".to_string(),
+            added: false,
         },
         ApiRequest::ReorderPlaylist {
             playlist_id,
@@ -6122,6 +6161,7 @@ async fn handle(
             )),
             id: playlist_id,
             message: String::new(),
+            added: false,
         },
         ApiRequest::FollowPlaylist { id, follow } => ApiResponse::PlaylistFollowChanged {
             result: if follow {
@@ -10301,6 +10341,16 @@ mod session_tests {
         };
         assert_eq!(session_read(&duplicates), None);
         assert_eq!(session_read(&ApiRequest::Me), None);
+        // The session has no mosaic to give, so a cover read is the Web API's.
+        for from_library in [false, true] {
+            assert_eq!(
+                session_read(&ApiRequest::PlaylistCover {
+                    id: "pl1".into(),
+                    from_library
+                }),
+                None
+            );
+        }
     }
 
     /// A session answer reaches the app as the Web API's would: a value, a
