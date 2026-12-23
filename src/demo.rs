@@ -1735,6 +1735,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.settings.theme = crate::settings::ThemeChoice::Dark;
                 app.actions.push(Action::SettingsChanged);
             }
+            // Settings filtered down to the equalizer, with Rock applied.
+            "settings-equalizer" => {
+                app.winamp.demo_settings_filter = Some("Equalizer".into());
+                app.settings.eq_on = true;
+                app.settings.eq_bands_db = crate::eq::PRESETS[13].bands_db;
+            }
             // Settings filtered down to the skin cards.
             "settings-skins" => {
                 app.winamp.demo_settings_filter = Some("Mini player".into());
