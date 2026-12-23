@@ -192,8 +192,11 @@ through the existing Spotify playback request, retaining its context and
 position; it does not skip through earlier songs or shorten the playlist.
 Liked Songs is the exception: Soloist cannot load it as a context, so
 Spotifast hands it the loaded Liked Songs as a list of up to 500 songs from
-the chosen one, starting on that song even with shuffle on. Spotify then
-reports no context for that play, and the list stops at its end. Liked
+the chosen one, starting on that song even with shuffle on. With shuffle on,
+Spotifast sends the start request first and enables shuffle afterwards, so
+starting the list does not reset shuffle to off; the chosen song remains the
+starting song. Spotify then reports no context for that play, and the list
+stops at its end. Liked
 Songs started before its page has loaded, from the sidebar or Home, starts
 once its songs arrive, unless you pause, skip or choose a device first.
 When none can be loaded, Spotifast says why instead of playing.
