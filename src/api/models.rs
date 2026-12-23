@@ -496,6 +496,19 @@ pub struct TrackCount {
     pub total: u32,
 }
 
+/// A member of a Blend playlist, as the playlist's own header names them.
+/// Spotify puts these beside the list, so a Blend's adders need no profile
+/// lookup.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct BlendMember {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub image: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Playlist {
     #[serde(default)]
@@ -523,6 +536,10 @@ pub struct Playlist {
     pub tracks: Option<TrackCount>,
     #[serde(default, rename = "items")]
     pub items_count: Option<TrackCount>,
+    /// A Blend's members, whose names and pictures the playlist's own
+    /// header carries. Other playlists carry none.
+    #[serde(default)]
+    pub blend_members: Vec<BlendMember>,
     /// How many people saved the playlist. Only the Web API's playlist view
     /// reports it; a header read over the streaming session carries none.
     #[serde(default)]
