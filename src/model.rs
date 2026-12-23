@@ -968,6 +968,11 @@ impl EarlyReads {
         }
     }
 
+    /// Whether a failed row read still has to be sent again.
+    pub fn rows_waiting(&self) -> bool {
+        self.rows_failed.is_some()
+    }
+
     /// For a new generation of rows, which the old answers don't belong to.
     pub fn forget_rows(&mut self) {
         self.rows_sent.clear();

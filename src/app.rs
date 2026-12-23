@@ -3867,12 +3867,24 @@ impl App {
                 generation: page.generation,
             });
         }
+        self.retry_early_playlist_rows(id);
+    }
+
+    /// Sends the row read that failed before the session was up again, over
+    /// the session if it is ready by now.
+    fn retry_early_playlist_rows(&mut self, id: &str) {
+        let Some(page) = self.playlist_pages.get_mut(id) else {
+            return;
+        };
+        if page.pending_writes > 0 || page.optimistic_snapshot.is_some() {
+            return;
+        }
         if let Some(offset) = page.early_reads.take_failed_rows()
             && page.items.error.is_some()
         {
             page.items.error = None;
             page.items.loading = true;
-            page.early_reads.rows_asked(offset, true);
+            page.early_reads.rows_asked(offset, self.local_ready);
             self.backend.api(ApiRequest::PlaylistItems {
                 id: id.to_owned(),
                 offset,
@@ -3956,7 +3968,13 @@ impl App {
                     }
                 };
                 if incomplete {
-                    if let Some(page) = self.playlist_pages.get_mut(&id) {
+                    // A refresh that failed left the old rows on the page,
+                    // and `ensure_loaded` takes those for loaded. The error
+                    // stays until the rows are asked for again.
+                    self.retry_early_playlist_rows(&id);
+                    if let Some(page) = self.playlist_pages.get_mut(&id)
+                        && !page.early_reads.rows_waiting()
+                    {
                         page.items.error = None;
                     }
                     self.ensure_loaded(Page::Playlist(id));
@@ -19683,6 +19701,36 @@ mod tests {
             app.backend.take_playlist_item_requests(),
             [("weekly".into(), 0, generation)]
         );
+    }
+
+    /// The network can come back before the session is up. Rows whose refresh
+    /// failed are asked for right away then, and once more over the session
+    /// if that fails too (#1643).
+    #[test]
+    fn a_failed_playlist_refresh_is_not_forgotten_when_the_network_comes_back_first() {
+        let (mut app, generation) = playlist_opened_without_session();
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, true));
+        app.reload(Page::Playlist("weekly".into()));
+        let generation = app.playlist_pages["weekly"].generation;
+        app.backend.take_playlist_item_requests();
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, false));
+
+        app.network_reachable = false;
+        app.open(Page::Playlist("weekly".into()));
+        app.network_reachable = true;
+        app.on_network_restored();
+        let asked = [("weekly".to_string(), 0, generation)];
+        assert_eq!(app.backend.take_playlist_item_requests(), asked);
+        assert!(app.playlist_pages["weekly"].items.error.is_none());
+
+        app.handle_api(weekly_row(generation, 0, false));
+        assert!(app.playlist_pages["weekly"].items.error.is_some());
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+        app.handle_playback(session_ready());
+        assert_eq!(app.backend.take_playlist_item_requests(), asked);
+        assert_eq!(app.playlist_pages["weekly"].items.items.len(), 1);
     }
 
     /// An edit moves the rows, so a read that failed before it is not sent
