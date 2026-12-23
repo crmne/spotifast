@@ -918,13 +918,22 @@ fn page(items: Vec<PlaylistItem>, total: u32, offset: u32, limit: u32) -> Page<P
 /// The account's rootlist, page by page in Spotify's order: one request per
 /// 500 rows, each row decorated with its playlist's name, cover, owner,
 /// length, and what the account may do to it.
+///
+/// librespot's own `get_rootlist` puts the account's name in the path as it
+/// is, which Spotify refuses with 400 when the name is not plain ASCII, so
+/// the request is made here (#1540).
 pub async fn rootlist(session: &Session) -> anyhow::Result<Vec<ListItems>> {
     let mut pages = Vec::new();
     let mut from = 0usize;
     loop {
         let bytes = session
             .spclient()
-            .get_rootlist(from, Some(ROOTLIST_PAGE))
+            .request(
+                &reqwest::Method::GET,
+                &rootlist_endpoint(&session.username(), from),
+                None,
+                None,
+            )
             .await
             .map_err(|error| anyhow::anyhow!("rootlist: {error}"))?;
         let Some((contents, more)) =
@@ -943,6 +952,14 @@ pub async fn rootlist(session: &Session) -> anyhow::Result<Vec<ListItems>> {
 }
 
 const ROOTLIST_PAGE: usize = 500;
+
+/// Where the page of `username`'s rootlist that starts at `from` is read.
+fn rootlist_endpoint(username: &str, from: usize) -> String {
+    let user = crate::link::user_id_segment(username);
+    format!(
+        "/playlist/v2/user/{user}/rootlist?decorate=revision,attributes,length,owner,capabilities,status_code&from={from}&length={ROOTLIST_PAGE}"
+    )
+}
 
 /// One rootlist answer read at `from`: its page, and whether rows follow
 /// it; `None` when the list ends before `from`. An answer that leaves rows
@@ -1234,7 +1251,7 @@ pub struct UserProfile {
 pub async fn user_profile(session: &Session, user_id: &str) -> Option<UserProfile> {
     let bytes = session
         .spclient()
-        .get_user_profile(user_id, Some(0), Some(0))
+        .get_user_profile(&crate::link::user_id_segment(user_id), Some(0), Some(0))
         .await
         .ok()?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -3919,6 +3936,18 @@ mod tests {
             answers_tolerating(&asked, &tolerated, response([failed_batch])).is_err(),
             "a provider error over the batch"
         );
+    }
+
+    /// An account name that is not plain ASCII is encoded in the rootlist's
+    /// path: Spotify answers the raw name with 400, which left Spotify's own
+    /// playlists out of the library (#1540).
+    #[test]
+    fn the_rootlist_is_asked_for_by_an_encoded_account_name() {
+        assert_eq!(
+            rootlist_endpoint("jürgen", 500),
+            "/playlist/v2/user/j%C3%BCrgen/rootlist?decorate=revision,attributes,length,owner,capabilities,status_code&from=500&length=500"
+        );
+        assert!(rootlist_endpoint("alice", 0).starts_with("/playlist/v2/user/alice/rootlist?"));
     }
 
     /// A rootlist row and the details Spotify decorates it with.

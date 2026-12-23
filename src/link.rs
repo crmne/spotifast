@@ -43,6 +43,21 @@ pub fn canonical_context_uri(uri: &str) -> String {
     uri.to_owned()
 }
 
+/// What a user id keeps readable where Spotify wants it percent-encoded.
+const USER_ID: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+/// A user id as a segment of a request path. Spotify answers a raw `zoé`
+/// with 400 there, as it does in a context URI. An id that arrives encoded
+/// already, from a URI, stays as it is.
+pub(crate) fn user_id_segment(user_id: &str) -> String {
+    const SEGMENT: &percent_encoding::AsciiSet = &USER_ID.remove(b'%');
+    percent_encoding::utf8_percent_encode(user_id, SEGMENT).to_string()
+}
+
 /// The `spotify:user:<id>:collection` URI of an account's Liked Songs.
 ///
 /// Spotify expects the user id percent-encoded in a context URI: an account
@@ -50,11 +65,6 @@ pub fn canonical_context_uri(uri: &str) -> String {
 /// Web API answers 400 `Invalid context uri` and the collection will not play.
 /// Unreserved characters stay as they are, so an alphanumeric id is unchanged.
 pub fn liked_songs_uri(user_id: &str) -> String {
-    const USER_ID: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'_')
-        .remove(b'.')
-        .remove(b'~');
     let id = percent_encoding::utf8_percent_encode(user_id, USER_ID);
     format!("spotify:user:{id}:collection")
 }
@@ -187,6 +197,14 @@ fn is_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_user_id_in_a_path_is_encoded_once() {
+        assert_eq!(user_id_segment("jürgen"), "j%C3%BCrgen");
+        assert_eq!(user_id_segment("j%C3%BCrgen"), "j%C3%BCrgen");
+        assert_eq!(user_id_segment("a b/c?d"), "a%20b%2Fc%3Fd");
+        assert_eq!(user_id_segment("user.name-1_2~3"), "user.name-1_2~3");
+    }
 
     #[test]
     fn liked_songs_uri_percent_encodes_a_non_ascii_user_id() {
