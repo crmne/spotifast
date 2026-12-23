@@ -10,7 +10,7 @@ use egui::{
 
 use crate::app::{App, NowPlaying};
 use crate::eq::{self, EqSettings, RANGE_DB};
-use crate::model::Action;
+use crate::model::{Action, RowContext};
 use crate::player::RepeatMode;
 use crate::skin::Bitmap;
 use crate::skin::wal::{TextAlign, Wal, WalEqualizer, WalNode, WalPlaylist};
@@ -327,12 +327,13 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                         w,
                         h,
                         action,
+                        param,
                         thumb,
                         hover_thumb,
                         down_thumb,
                         vertical,
-                        ..
                     } => {
+                        let settings: EqSettings = crate::app::eq_settings(&app.settings);
                         let thumb_bmp = thumb.as_ref().and_then(|k| wal.bitmaps.get(k));
                         let (tw, th) =
                             thumb_bmp.map_or((8.0, 8.0), |b| (b.width as f32, b.height as f32));
@@ -349,6 +350,8 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                         }
                         let is_seek = action == "SEEK" || id.contains("seek");
                         let is_vol = action == "VOLUME" || id.contains("vol");
+                        let is_pan = action == "PAN" || id.contains("balance");
+                        let eq_target = eq_band_from_slider(action, param, id);
                         let value = if is_seek {
                             if duration_ms > 0 {
                                 (position_ms as f32 / duration_ms as f32).clamp(0.0, 1.0)
@@ -357,6 +360,13 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                             }
                         } else if is_vol {
                             volume
+                        } else if let Some(target) = eq_target {
+                            match target {
+                                None => eq_fraction(settings.preamp_db),
+                                Some(b) => eq_fraction(settings.bands_db[b]),
+                            }
+                        } else if is_pan {
+                            ((app.settings.balance + 1.0) * 0.5).clamp(0.0, 1.0)
                         } else {
                             0.5
                         };
@@ -368,7 +378,8 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                                 ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0)
                             }
                         });
-                        if (resp.clicked() || resp.drag_stopped() || (is_vol && resp.dragged()))
+                        let live_drag = is_vol || is_pan || eq_target.is_some();
+                        if (resp.clicked() || resp.drag_stopped() || (live_drag && resp.dragged()))
                             && let Some(frac) = pointer_frac
                         {
                             if is_seek && duration_ms > 0 {
@@ -377,14 +388,34 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                             } else if is_vol {
                                 app.actions
                                     .push(Action::SetVolume((frac * 100.0).round() as u8));
+                            } else if let Some(target) = eq_target {
+                                let next_db = eq_decibels(frac);
+                                match target {
+                                    None => app.actions.push(Action::SetEqPreamp(next_db)),
+                                    Some(b) => app.actions.push(Action::SetEqBand(b, next_db)),
+                                }
+                            } else if is_pan {
+                                app.actions
+                                    .push(Action::SetBalance((frac * 2.0 - 1.0).clamp(-1.0, 1.0)));
                             }
                         }
-                        if is_vol {
-                            let notches = wheel_notches(ui, &resp);
-                            if notches != 0 {
+                        let notches = wheel_notches(ui, &resp);
+                        if notches != 0 {
+                            if is_vol {
                                 let next =
                                     (app.settings.volume as i32 + notches * 5).clamp(0, 100) as u8;
                                 app.actions.push(Action::SetVolume(next));
+                            } else if let Some(target) = eq_target {
+                                let cur_db = match target {
+                                    None => settings.preamp_db,
+                                    Some(b) => settings.bands_db[b],
+                                };
+                                let next_db =
+                                    (cur_db + notches as f32 * 1.5).clamp(-RANGE_DB, RANGE_DB);
+                                match target {
+                                    None => app.actions.push(Action::SetEqPreamp(next_db)),
+                                    Some(b) => app.actions.push(Action::SetEqBand(b, next_db)),
+                                }
                             }
                         }
                         let shown = if resp.dragged() {
@@ -462,12 +493,12 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                             None => text,
                         };
                         let painter = ui.painter().with_clip_rect(rect);
-                        let galley = painter.layout_no_wrap(text.clone(), font.clone(), color);
+                        let galley = crate::bidi::layout_line(&painter, text, font, color);
+                        let y_pos = rect.center().y - galley.size().y / 2.0;
                         if *ticker && galley.size().x > rect.width() {
                             let gap = 28.0 * unit;
                             let span = galley.size().x + gap;
                             let offset = ((time_s * 24.0 * unit as f64) % span as f64) as f32;
-                            let y_pos = rect.center().y - galley.size().y / 2.0;
                             painter.galley(
                                 pos2(rect.left() - offset, y_pos),
                                 galley.clone(),
@@ -476,16 +507,12 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                             painter.galley(pos2(rect.left() - offset + span, y_pos), galley, color);
                             theme::repaint_after(&ctx, std::time::Duration::from_millis(50));
                         } else {
-                            let (pos, align2) = match align {
-                                TextAlign::Left => {
-                                    (pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER)
-                                }
-                                TextAlign::Center => (rect.center(), Align2::CENTER_CENTER),
-                                TextAlign::Right => {
-                                    (pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER)
-                                }
+                            let x_pos = match align {
+                                TextAlign::Left => rect.left(),
+                                TextAlign::Center => rect.center().x - galley.size().x / 2.0,
+                                TextAlign::Right => rect.right() - galley.size().x,
                             };
-                            painter.text(pos, align2, text, font, color);
+                            painter.galley(pos2(x_pos, y_pos), galley, color);
                         }
                     }
                     WalNode::EqBar { .. } => {}
@@ -931,28 +958,25 @@ fn draw_skin_playlist(
     }
 
     // 2. Build track rows (currently playing + queued tracks).
-    let mut rows: Vec<(String, u32, Option<usize>)> = Vec::new();
-    let mut queue_uris: Vec<String> = Vec::new();
+    let mut rows: Vec<(String, String, u32, Option<usize>)> = Vec::new();
     if let Some(now) = now {
         let label = if now.subtitle.is_empty() {
             now.title.clone()
         } else {
             format!("{} - {}", now.subtitle, now.title)
         };
-        rows.push((label, now.duration_ms, None));
+        rows.push((label, now.uri.clone(), now.duration_ms, None));
     }
     if let Some(queue) = app.queue.get() {
-        for item in &queue.queue {
+        for (q_idx, item) in queue.queue.iter().enumerate() {
             let uri = item.uri().to_string();
-            let q_idx = queue_uris.len();
-            queue_uris.push(uri);
             let artist = item.subtitle();
             let label = if artist.is_empty() {
                 item.name().to_string()
             } else {
                 format!("{artist} - {}", item.name())
             };
-            rows.push((label, item.duration_ms(), Some(q_idx)));
+            rows.push((label, uri, item.duration_ms(), Some(q_idx)));
         }
     }
 
@@ -995,7 +1019,7 @@ fn draw_skin_playlist(
         .id_salt(("wal-skin-playlist-scroll", skin_ptr))
         .auto_shrink([false, false])
         .show(&mut list_ui, |ui| {
-            for (idx, (label, dur_ms, queued_idx)) in rows.iter().enumerate() {
+            for (idx, (label, uri, dur_ms, queued_idx)) in rows.iter().enumerate() {
                 let (row_rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let is_current = queued_idx.is_none();
@@ -1021,10 +1045,13 @@ fn draw_skin_playlist(
                     Some(wf) => wf.prepare_text(&row_text),
                     None => row_text,
                 };
-                ui.painter().with_clip_rect(title_clip).text(
-                    pos2(row_rect.left() + 3.0 * unit, row_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    row_text,
+                let title_painter = ui.painter().with_clip_rect(title_clip);
+                crate::bidi::paint_line(
+                    &title_painter,
+                    row_rect.left() + 3.0 * unit,
+                    title_clip.right() - 2.0 * unit,
+                    row_rect.center().y,
+                    &row_text,
                     row_font.clone(),
                     color,
                 );
@@ -1038,8 +1065,9 @@ fn draw_skin_playlist(
                 if (resp.double_clicked() || resp.clicked())
                     && let Some(q_idx) = queued_idx
                 {
-                    app.actions.push(Action::PlayUris {
-                        uris: queue_uris.clone(),
+                    app.actions.push(Action::PlayFromRow {
+                        context: RowContext::Queue,
+                        uri: uri.clone(),
                         index: *q_idx as u32,
                     });
                 }
@@ -1047,7 +1075,10 @@ fn draw_skin_playlist(
         });
 
     // 4. Draw the skin's own playlist buttons and title/info text on top of the frame.
-    let total_secs: u64 = rows.iter().map(|(_, dur, _)| u64::from(*dur) / 1000).sum();
+    let total_secs: u64 = rows
+        .iter()
+        .map(|(_, _, dur, _)| u64::from(*dur) / 1000)
+        .sum();
     let pe_info = format!(
         "{} ITEMS  {:02}:{:02}",
         rows.len(),
@@ -1222,7 +1253,6 @@ fn draw_playlist_drawer(
 
     // Build track rows: currently playing + queued tracks.
     let mut rows: Vec<(String, String, u32, Option<usize>)> = Vec::new();
-    let mut queue_uris: Vec<String> = Vec::new();
     if let Some(now) = now {
         let label = if now.subtitle.is_empty() {
             now.title.clone()
@@ -1232,10 +1262,8 @@ fn draw_playlist_drawer(
         rows.push((label, now.uri.clone(), now.duration_ms, None));
     }
     if let Some(queue) = app.queue.get() {
-        for item in &queue.queue {
+        for (q_idx, item) in queue.queue.iter().enumerate() {
             let uri = item.uri().to_string();
-            let q_idx = queue_uris.len();
-            queue_uris.push(uri.clone());
             let artist = item.subtitle();
             let label = if artist.is_empty() {
                 item.name().to_string()
@@ -1262,7 +1290,7 @@ fn draw_playlist_drawer(
         .id_salt("wal-playlist-scroll")
         .auto_shrink([false, false])
         .show(&mut list_ui, |ui| {
-            for (idx, (label, _uri, dur_ms, queued_idx)) in rows.iter().enumerate() {
+            for (idx, (label, uri, dur_ms, queued_idx)) in rows.iter().enumerate() {
                 let (row_rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let is_current = queued_idx.is_none();
@@ -1285,10 +1313,14 @@ fn draw_playlist_drawer(
                     row_rect.min,
                     pos2(row_rect.right() - time_w, row_rect.bottom()),
                 );
-                ui.painter().with_clip_rect(title_clip).text(
-                    pos2(row_rect.left() + 4.0 * unit, row_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    format!("{}. {label}", idx + 1),
+                let title_painter = ui.painter().with_clip_rect(title_clip);
+                let row_text = format!("{}. {label}", idx + 1);
+                crate::bidi::paint_line(
+                    &title_painter,
+                    row_rect.left() + 4.0 * unit,
+                    title_clip.right() - 2.0 * unit,
+                    row_rect.center().y,
+                    &row_text,
                     row_font.clone(),
                     text_color,
                 );
@@ -1302,8 +1334,9 @@ fn draw_playlist_drawer(
                 if (resp.double_clicked() || resp.clicked())
                     && let Some(q_idx) = queued_idx
                 {
-                    app.actions.push(Action::PlayUris {
-                        uris: queue_uris.clone(),
+                    app.actions.push(Action::PlayFromRow {
+                        context: RowContext::Queue,
+                        uri: uri.clone(),
                         index: *q_idx as u32,
                     });
                 }
