@@ -77,7 +77,8 @@ const ROOTLIST_REFRESH: Duration = Duration::from_secs(5);
 /// matching what librespot does during playback.
 const RESTART_BEFORE_PREVIOUS: u32 = 3_000;
 
-const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
+/// How long a toast stays on screen, its fades included.
+pub(crate) const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 /// Identical errors arriving closer than this are one event, not several:
 /// a queued click can ask for playback again before the last answer lands.
 const TOAST_DEDUPE: Duration = Duration::from_secs(3);
@@ -85,8 +86,6 @@ const TOAST_DEDUPE: Duration = Duration::from_secs(3);
 /// Spotify's answer after a cooldown describes the request it turned away,
 /// not the device list read a minute earlier.
 const DEVICE_FAILURE_FRESH: Duration = Duration::from_secs(30);
-/// Match other interface animations: one frame at 60 Hz.
-const TOAST_FRAME: Duration = Duration::from_millis(16);
 const OPTIMISTIC_HOLD: Duration = Duration::from_millis(2500);
 /// How long a cover whose colour could not be read waits to be asked again,
 /// doubling after each failure, and how many times it is read in all.
@@ -15758,6 +15757,10 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        // Taken before the toasts are drawn, so the ages their next frame is
+        // planned from are never later than the ones they were drawn at: a
+        // slow frame cannot leave a fade unfinished until the next one.
+        let drawn_from = Instant::now();
         self.pixels_per_point = ctx.pixels_per_point();
         self.refresh_frame_now();
         self.apply_theme(ctx);
@@ -15817,8 +15820,18 @@ impl App {
         self.refresh_frame_now();
         self.sync_media_controls(ctx);
 
-        if !self.toasts.is_empty() {
-            ctx.request_repaint_after(TOAST_FRAME);
+        let ages = self.toasts.iter().map(|toast| {
+            drawn_from
+                .saturating_duration_since(toast.created)
+                .as_secs_f32()
+        });
+        // The mini player shows the latest toast as plain text, unfaded.
+        // A fade's frames come at the visualizers' frame rate, and none
+        // while nobody can see the window.
+        match crate::ui::toast_wake(ages, self.settings.winamp_window) {
+            Some(Duration::ZERO) => theme::visualiser_frame(ctx, self.visualiser_fps()),
+            Some(wait) => theme::repaint_after(ctx, wait),
+            None => {}
         }
         if let Some(wait) = self.next_accent_retry(Instant::now()) {
             ctx.request_repaint_after(wait);
