@@ -333,7 +333,7 @@ msgstr "Formaat"
 
 #: src/ui/player_bar.rs:1196
 msgid "lossless"
-msgstr "verliesvrij"
+msgstr "zonder kwaliteitsverlies"
 
 #: src/ui/player_bar.rs:1202
 msgid "Bit depth"
@@ -1384,7 +1384,7 @@ msgstr "Spotify Soloist"
 
 #: src/ui/settings.rs:510
 msgid "Playback lossless setup key download updates"
-msgstr "Afspelen verliesvrij instellen sleutel downloaden updates"
+msgstr "Afspelen lossless zonder kwaliteitsverlies instellen sleutel downloaden updates"
 
 #: src/ui/settings.rs:525
 msgid "Open folder"
@@ -2646,7 +2646,7 @@ msgstr "Zeer hoog"
 
 #: src/ui/soloist.rs:1009
 msgid "Lossless"
-msgstr "Verliesvrij"
+msgstr "Zonder kwaliteitsverlies"
 
 #: src/soloist/mod.rs:79
 msgid ""
