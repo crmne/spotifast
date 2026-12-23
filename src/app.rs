@@ -11859,10 +11859,15 @@ impl App {
         self.queue_shuffle_pending = None;
         if shuffle_first {
             self.shuffle_wanted = true;
-            self.shuffle_set_at = Some(Instant::now());
             self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
         }
         let shuffle = shuffle_first || self.shuffle_wanted;
+        if shuffle {
+            // Starting a plain list turns shuffle off until the request
+            // after it turns it on again. A poll answered in between must
+            // not read as the listener having turned it off.
+            self.shuffle_set_at = Some(Instant::now());
+        }
         if request.offset_uri.is_none()
             && request.offset_position.is_none()
             && request.uris.is_empty()
@@ -27414,6 +27419,42 @@ mod tests {
             | ApiRequest::ShufflePlay { play, .. } => play,
             other => panic!("not a play: {other:?}"),
         }
+    }
+
+    /// Starting a plain list turns shuffle off on the device until the
+    /// request after it. A poll answered in between must not turn it off
+    /// here, or the next song chosen would play unshuffled.
+    #[test]
+    fn a_poll_between_a_list_start_and_its_shuffle_keeps_shuffle_on() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-list-shuffle-poll");
+        let poll = |app: &mut App, shuffle_state| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("own".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    shuffle_state,
+                    ..Default::default()
+                })),
+            });
+        };
+        app.shuffle_wanted = true;
+        poll(&mut app, true);
+        app.shuffle_set_at = None;
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(1),
+            false,
+        );
+        let sent = app.backend.take_remote_play_requests();
+        assert!(matches!(sent[..], [ApiRequest::ShufflePlay { .. }]));
+        poll(&mut app, false);
+        assert!(app.shuffle_wanted, "the list is still starting");
+        app.backend.shutdown();
     }
 
     /// Soloist cannot load Liked Songs as a context (#1464): it gets the
