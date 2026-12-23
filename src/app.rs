@@ -145,8 +145,6 @@ const DEVICE_WAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const DEVICE_WAKE_RETRY: Duration = Duration::from_secs(2);
 /// Delay before checking the queue after a local change.
 const QUEUE_RECHECK: Duration = Duration::from_millis(700);
-/// How many playlists one look at the heart's checklist reads for the song.
-const SONG_PLAYLIST_READS: usize = 20;
 /// How often the playlist on screen is checked for changes made on Spotify:
 /// one read of its header, which costs no Web API quota for a playlist the
 /// playback session reads.
@@ -939,6 +937,10 @@ pub struct App {
     pub queue_tab: QueueTab,
     pub search: SearchState,
     pub playlist_pages: HashMap<String, PlaylistPage>,
+    /// Which of the account's own playlists hold each song, for the hearts.
+    pub(crate) membership: crate::playlist_membership::Membership,
+    /// When the index last looked for playlists to read.
+    membership_checked_at: Option<Instant>,
     /// One checkpoint snapshot at a time, including pages evicted while it writes.
     playlist_cache_write_in_flight: bool,
     load_generation: u64,
@@ -955,11 +957,6 @@ pub struct App {
     /// Changes whenever `hidden_songs` does, so playlist tables mark their
     /// rows again.
     pub hidden_songs_revision: u64,
-    /// The song the heart's checklist last asked about.
-    song_playlists_uri: String,
-    /// Whether playlists not read in full hold that song, by playlist ID.
-    /// None while the answer is on its way.
-    song_playlists: HashMap<String, Option<bool>>,
     hidden_songs_generation: u64,
     hidden_songs_requested: bool,
     pub track_cache: HashMap<String, Track>,
@@ -1815,6 +1812,8 @@ impl App {
                 .unwrap_or_default(),
             search: SearchState::default(),
             playlist_pages: HashMap::new(),
+            membership: Default::default(),
+            membership_checked_at: None,
             playlist_cache_write_in_flight: false,
             load_generation: 0,
             album_pages: HashMap::new(),
@@ -1824,8 +1823,6 @@ impl App {
             radio_pages: HashMap::new(),
             hidden_songs: HashMap::new(),
             hidden_songs_revision: 0,
-            song_playlists_uri: String::new(),
-            song_playlists: HashMap::new(),
             hidden_songs_generation: 0,
             hidden_songs_requested: false,
             track_cache: HashMap::new(),
@@ -2429,7 +2426,7 @@ impl App {
         }
     }
 
-    fn saved_toggle_targets(&self, uri: &str) -> Vec<String> {
+    pub(crate) fn saved_toggle_targets(&self, uri: &str) -> Vec<String> {
         let Some(key) = self.track_recordings.get(uri) else {
             return vec![uri.to_string()];
         };
@@ -4664,6 +4661,8 @@ impl App {
         self.uploaded_covers.clear();
         // Questions about the signed-out account's playlists go with it.
         self.duplicate_prompts.clear();
+        self.membership = Default::default();
+        self.membership_checked_at = None;
         if matches!(self.dialog, Some(Dialog::ConfirmPlaylistDuplicates { .. })) {
             self.dialog = None;
         }
@@ -4702,7 +4701,6 @@ impl App {
         };
         self.playlist_pages.clear();
         self.album_pages.clear();
-        self.song_playlists.clear();
         self.hidden_songs.clear();
         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
         self.hidden_songs_requested = false;
@@ -10451,6 +10449,9 @@ impl App {
                 }
                 if let Ok(playlist) = &mut result {
                     self.learn_blend_members(&playlist.blend_members);
+                    // A page read at a snapshot the playlist index has not
+                    // seen means the playlist changed since its read.
+                    self.membership.seen(&id, playlist.snapshot_id.as_deref());
                     // A header read over the streaming session lacks what
                     // the Web API gave: the account's own name, and the
                     // library list's public flag, owner name, and cover.
@@ -10704,6 +10705,8 @@ impl App {
                                 page.refresh_after_write = true;
                             }
                             self.prepare_playlist_mutation(&playlist.id);
+                            self.membership
+                                .add(&playlist.id, add_uris.iter().map(String::as_str));
                             self.backend.api(ApiRequest::AddToPlaylist {
                                 playlist_id: playlist.id,
                                 playlist_name: playlist.name,
@@ -10795,19 +10798,11 @@ impl App {
                     }
                 }
             }
-            ApiResponse::PlaylistHolds { id, uri, result } => {
-                // An edit made meanwhile knows better than this read.
-                if uri == self.song_playlists_uri && self.song_playlists.get(&id) == Some(&None) {
-                    match result {
-                        Ok(holds) => {
-                            self.song_playlists.insert(id, Some(holds));
-                        }
-                        Err(error) => {
-                            log::debug!("could not look for a song in a playlist: {error}");
-                            self.song_playlists.remove(&id);
-                        }
-                    }
-                }
+            ApiResponse::PlaylistUris { id, result } => {
+                self.membership
+                    .receive(&id, result.map_err(|error| error.to_string()));
+                // The next read may start at once.
+                self.membership_checked_at = None;
             }
             ApiResponse::PlaylistDuplicatesChecked {
                 playlist_id,
@@ -10860,6 +10855,10 @@ impl App {
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
                     page.pending_writes = page.pending_writes.saturating_sub(1);
                 }
+                match &result {
+                    Ok(snapshot) => self.membership.edit_confirmed(&id, snapshot.clone()),
+                    Err(_) => self.membership.edit_failed(&id),
+                }
                 match result {
                     Ok(snapshot) => {
                         if !message.is_empty() {
@@ -10892,7 +10891,6 @@ impl App {
                         }
                     }
                     Err(error) => {
-                        self.song_playlists.remove(&id);
                         self.toast_error(
                             // Translators: {error} is an error message.
                             gettext(self.locale, "Playlist change failed: {error}")
@@ -15029,54 +15027,6 @@ impl App {
         }
     }
 
-    /// Whether a playlist holds the song at `uri`, as last read or edited.
-    /// None when that is not known.
-    pub(crate) fn playlist_holds(&self, id: &str, uri: &str) -> Option<bool> {
-        (uri == self.song_playlists_uri)
-            .then(|| self.song_playlists.get(id).copied().flatten())
-            .flatten()
-    }
-
-    /// Looks for a song in the playlists not read in full, the one playing
-    /// first, a bounded number at a time. The playback session answers
-    /// without Web API quota; without it they stay unknown (#1583).
-    fn find_in_playlists(&mut self, uri: String) {
-        // Spotify writes a local file's link in more ways than one.
-        if !self.local_ready || self.offline || uri.starts_with(LOCAL_URI_PREFIX) {
-            return;
-        }
-        if self.song_playlists_uri != uri {
-            self.song_playlists.clear();
-            self.song_playlists_uri.clone_from(&uri);
-        }
-        let playing = self.playing_context_uri();
-        let mut unread: Vec<String> = self
-            .editable_playlists()
-            .into_iter()
-            .map(|(id, _)| id)
-            .filter(|id| {
-                !self.song_playlists.contains_key(id)
-                    && self
-                        .playlist_pages
-                        .get(id)
-                        .is_none_or(|page| !page.items.is_complete())
-            })
-            .collect();
-        unread.sort_by_key(|id| {
-            playing
-                .as_deref()
-                .and_then(|uri| uri.strip_prefix("spotify:playlist:"))
-                != Some(id.as_str())
-        });
-        for id in unread.into_iter().take(SONG_PLAYLIST_READS) {
-            self.song_playlists.insert(id.clone(), None);
-            self.backend.api(ApiRequest::PlaylistHolds {
-                id,
-                uri: uri.clone(),
-            });
-        }
-    }
-
     /// Answer from cached rows only when every selected song is found or the
     /// whole playlist is present. Skipping duplicates needs a complete answer,
     /// including songs that might be in an unloaded part of the playlist.
@@ -15326,6 +15276,8 @@ impl App {
         {
             page.refresh_after_write = true;
         }
+        self.membership
+            .remove_rows(&playlist_id, rows.iter().map(|row| row.uri.as_str()));
         self.prepare_playlist_mutation(&playlist_id);
         if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
             let before = page.items.items.len();
@@ -15463,13 +15415,9 @@ impl App {
             }
         }
 
+        self.membership
+            .add(&playlist_id, items.iter().map(|item| item.uri()));
         self.prepare_playlist_mutation(&playlist_id);
-        if items
-            .iter()
-            .any(|item| item.uri() == self.song_playlists_uri)
-        {
-            self.song_playlists.insert(playlist_id.clone(), Some(true));
-        }
         let added = items.len().try_into().unwrap_or(u32::MAX);
         let added_by = self.user_id().map(|id| UserRef {
             id: Some(id.to_string()),
@@ -16297,7 +16245,6 @@ impl App {
                 self.dialog = self.duplicate_prompts.pop_front();
                 self.add_to_playlist_now(playlist_id, playlist_name, items, position);
             }
-            Action::FindInPlaylists(uri) => self.find_in_playlists(uri),
             Action::SkipPlaylistDuplicates {
                 playlist_id,
                 playlist_name,
@@ -16340,14 +16287,6 @@ impl App {
                 uris,
                 positions,
             } => {
-                if uris.contains(&self.song_playlists_uri) {
-                    if positions.is_empty() {
-                        self.song_playlists.insert(playlist_id.clone(), Some(false));
-                    } else {
-                        // Another copy may stay.
-                        self.song_playlists.remove(&playlist_id);
-                    }
-                }
                 if let Some(rows) = self.session_rows_to_remove(&playlist_id, &uris, &positions) {
                     self.remove_playlist_rows(playlist_id, rows);
                     return;
@@ -16357,6 +16296,8 @@ impl App {
                     .get(&playlist_id)
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
+                self.membership
+                    .remove_all(&playlist_id, uris.iter().map(String::as_str));
                 self.prepare_playlist_mutation(&playlist_id);
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
                     page.local_additions
@@ -16400,6 +16341,7 @@ impl App {
                     .get(&playlist_id)
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
+                self.membership.edit_started(&playlist_id);
                 self.prepare_playlist_mutation(&playlist_id);
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
                     let base = page.items.base_offset;
@@ -17843,6 +17785,53 @@ impl App {
         })
     }
 
+    /// Reads the account's own playlists the hearts' index lacks or holds
+    /// at an older snapshot, a few at a time, while the session is up.
+    fn sync_playlist_membership(&mut self) {
+        if !self.local_ready || !self.network_reachable || self.user_id().is_none() {
+            return;
+        }
+        if self
+            .membership_checked_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+        {
+            return;
+        }
+        self.membership_checked_at = Some(Instant::now());
+        let Some(playlists) = self.library.playlists.get() else {
+            return;
+        };
+        let mut editable: Vec<(String, Option<String>)> = playlists
+            .iter()
+            .filter(|playlist| self.can_edit_playlist(playlist))
+            .map(|playlist| (playlist.id.clone(), playlist.snapshot_id.clone()))
+            .collect();
+        // The one playing is the likeliest to be asked about (#1583).
+        let context = self.playing_context_uri();
+        let playing = context
+            .as_deref()
+            .and_then(|uri| uri.strip_prefix("spotify:playlist:"));
+        editable.sort_by_key(|(id, _)| playing != Some(id.as_str()));
+        for id in self.membership.start_reads(&editable) {
+            self.backend.api(ApiRequest::PlaylistUris { id });
+        }
+    }
+
+    /// Whether `uri` is in Liked Songs or any of the account's own
+    /// playlists, which turns its heart green.
+    pub fn saved_anywhere(&self, uri: &str) -> bool {
+        self.is_saved(uri) == Some(true) || self.membership.holds_anywhere(uri)
+    }
+
+    /// Whether the account's playlist `id` holds `uri`; `None` while the
+    /// index has not read it. Spotify writes a local file's link in more
+    /// ways than one, so not finding one says nothing.
+    pub fn playlist_holds(&self, id: &str, uri: &str) -> Option<bool> {
+        self.membership
+            .holds(id, uri)
+            .filter(|holds| *holds || !uri.starts_with(LOCAL_URI_PREFIX))
+    }
+
     /// The library's playlists that take songs, as id and name pairs.
     pub fn editable_playlists(&self) -> Vec<(String, String)> {
         if self.user_id().is_none() {
@@ -17891,6 +17880,7 @@ impl App {
             self.sync_milkdrop_pane(ctx);
         }
         self.apply_actions(ctx);
+        self.sync_playlist_membership();
         self.sync_media_controls(ctx);
         self.sync_window_title(ctx);
         self.remember_geometry(ctx);
@@ -18410,6 +18400,7 @@ impl App {
         } else {
             self.scrolling.apply(ctx);
         }
+        crate::ui::widgets::hold_wheel_for_heart_menu(ctx);
         if self.lyrics_fullscreen_restoring.is_some()
             && self.lyrics_fullscreen_restoring == ctx.input(|input| input.viewport().fullscreen)
             && (!self.lyrics_restore_maximized
@@ -20836,7 +20827,7 @@ mod tests {
         }
         for (role, label) in [
             (Role::Link, None),
-            (Role::Button, Some("Save to Liked Songs")),
+            (Role::Button, Some("Add to playlist")),
             (Role::Button, Some("More")),
         ] {
             let ctx = egui::Context::default();
@@ -41404,17 +41395,16 @@ mod tests {
         assert_eq!(app.backend.take_playlist_item_requests().len(), 1);
     }
 
-    /// Opening the heart's checklist looks for the song in the playlists not
-    /// read in full, the playing one first, and checks the ones that turn
-    /// out to hold it (#1583).
+    /// The playlist playing is read first, however long the library is, and
+    /// a checklist already open takes in what the reads find (#1583).
     #[test]
-    fn the_heart_checklist_finds_the_song_in_playlists_not_read_in_full() {
+    fn an_open_heart_checklist_learns_from_the_playing_playlist_first() {
         use crate::ui::widgets::{Mark, PlaylistChecks};
 
-        let ctx = egui::Context::default();
         let mut app = headless_app();
         app.backend.set_offline(true);
         app.local_ready = true;
+        app.network_reachable = true;
         app.user = Some(User {
             id: "alice".into(),
             ..Default::default()
@@ -41442,62 +41432,23 @@ mod tests {
             ..Default::default()
         });
         let uri = item.uri().to_string();
-        let asked = |app: &App| -> Vec<String> {
-            app.backend
-                .take_playlist_add_requests()
-                .into_iter()
-                .filter_map(|request| match request {
-                    ApiRequest::PlaylistHolds { id, .. } => Some(id),
-                    _ => None,
-                })
-                .collect()
-        };
-        let mut checks = PlaylistChecks::new(&app, &item);
-        assert!(checks.has_unread());
-        app.apply(Action::FindInPlaylists(uri.clone()), &ctx);
-        let first = asked(&app);
-        assert_eq!(first.len(), 20, "a bounded number at a time");
-        assert_eq!(first[0], "playing");
-        let answer = |app: &mut App, id: &str, result| {
-            app.handle_api(ApiResponse::PlaylistHolds {
+        let mut checks = PlaylistChecks::new(&app, &item, None);
+        assert_eq!(checks.mark("playing"), Mark::Unknown);
+        app.sync_playlist_membership();
+        let answer = |app: &mut App, id: &str, uris: Vec<String>| {
+            app.handle_api(ApiResponse::PlaylistUris {
                 id: id.into(),
-                uri: uri.clone(),
-                result,
+                result: Ok((uris, None)),
             });
         };
-        answer(&mut app, "playing", Ok(true));
-        answer(&mut app, "list0", Ok(false));
-        answer(
-            &mut app,
-            "list1",
-            Err(crate::api::ApiError::Network("offline".into())),
-        );
+        answer(&mut app, "playing", vec![uri.clone()]);
+        answer(&mut app, "list0", Vec::new());
+        answer(&mut app, "list1", vec![uri]);
         checks.learn(&app);
         assert_eq!(checks.mark("playing"), Mark::Checked);
         assert_eq!(checks.mark("list0"), Mark::Unchecked);
-        assert_eq!(checks.mark("list1"), Mark::Unknown);
-        assert_eq!(checks.mark("list2"), Mark::Unknown, "no answer yet");
-        assert!(checks.changes(&app, &item).is_none(), "nothing to do yet");
-
-        // Taking it out of a playlist outranks a read made before that.
-        app.apply(
-            Action::RemoveFromPlaylist {
-                playlist_id: "list2".into(),
-                uris: vec![uri.clone()],
-                positions: Vec::new(),
-            },
-            &ctx,
-        );
-        answer(&mut app, "list2", Ok(true));
-        let mut checks = PlaylistChecks::new(&app, &item);
-        checks.learn(&app);
-        assert_eq!(checks.mark("list2"), Mark::Unchecked);
-
-        // Looking again asks only about the ones still unknown.
-        app.apply(Action::FindInPlaylists(uri.clone()), &ctx);
-        let again = asked(&app);
-        assert!(again.contains(&"list1".to_string()));
-        assert!(!again.contains(&"playing".to_string()));
+        assert_eq!(checks.mark("list1"), Mark::Unknown, "not asked for yet");
+        assert!(!checks.changed(), "nothing to do yet");
         app.backend.shutdown();
     }
 
@@ -42039,6 +41990,32 @@ mod tests {
 
         assert_eq!(app.is_saved(playing_uri), Some(true));
         assert_eq!(app.saved_toggle_targets(playing_uri), vec![saved_uri]);
+    }
+
+    #[test]
+    fn unliking_in_a_hearts_checklist_takes_out_every_saved_copy() {
+        let mut app = headless_app();
+        let recording = |uri: &str| Track {
+            uri: uri.into(),
+            external_ids: crate::api::models::ExternalIds {
+                isrc: Some("GBUM71029604".into()),
+            },
+            ..Default::default()
+        };
+        let saved_uri = "spotify:track:original";
+        let playing = recording("spotify:track:playable");
+        app.remember_track_recording(&recording(saved_uri));
+        app.set_saved_state(saved_uri.into(), true);
+        app.remember_track_recording(&playing);
+        let item = PlayableItem::Track(playing);
+
+        let mut checks = crate::ui::widgets::PlaylistChecks::new(&app, &item, None);
+        assert!(checks.liked, "liked through the other copy");
+        checks.liked = false;
+        assert!(matches!(
+            checks.done(&app, &item).as_slice(),
+            [Action::SetSavedMany { uris, saved: false }] if *uris == [saved_uri]
+        ));
     }
 
     #[test]
