@@ -240,7 +240,8 @@ final output gain, including changes made from another Spotify client. A slider
 moved in Spotifast or a skin is heard at once, and Soloist is told behind it.
 Soloist takes the volume of each audio stream it opens as its own, usually
 full, so a level it reports in the first two seconds of a song is answered
-with the level you left it at rather than kept.
+with the level you left it at rather than kept. So is a full level in the two
+seconds after a pause, when PipeWire may first tell it the stream's volume.
 
 The system mixer shows the processed output as **Spotifast** (**Spotify
 playback**) while music plays; pausing takes it away, so an app that captures
