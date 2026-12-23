@@ -49,6 +49,10 @@ defaults:
 jekyll_vitepress:
   versions:
     next: true
+    # The installer always comes from main, so a fix to it reaches people
+    # without a new release.
+    overlay:
+      - install
   seo:
     page_type: TechArticle
     image:
