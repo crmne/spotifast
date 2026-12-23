@@ -2997,7 +2997,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                         "Spotifast will reconnect automatically when your connection returns.",
                     ),
                 );
-            } else {
+            } else if !saved_playlist_rows(app, ui, id, &page, preview.as_deref()) {
                 widgets::skeleton_rows(ui, &app.palette, app.locale, 8);
             }
         }
@@ -3025,10 +3025,102 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 );
             } else {
                 widgets::error_row(ui, app, &error, Some(Page::Playlist(id.to_string())));
+                saved_playlist_rows(app, ui, id, &page, preview.as_deref());
             }
         }
     }
     app.playlist_pages.insert(id.to_string(), page);
+}
+
+/// Shows the rows saved on disk while Spotify has not yet said whether they
+/// are still the playlist's, as when it limits requests (#1075). They can be
+/// read and played, as the list of songs shown: nothing here names a place in
+/// Spotify's list, so no row can be moved or removed and no page is asked
+/// for. Returns whether there were any to show.
+fn saved_playlist_rows(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    id: &str,
+    page: &crate::model::PlaylistPage,
+    playlist: Option<&Playlist>,
+) -> bool {
+    let Some(cache) = page
+        .pending_cache
+        .as_ref()
+        .filter(|cache| !cache.items.is_empty())
+    else {
+        return false;
+    };
+    type Saved = (String, u64, u64, Arc<Vec<TableItem>>);
+    // One entry for whichever playlist is waiting: the rows are Spotify's
+    // confirmed ones a moment later.
+    let key = egui::Id::unique("saved-playlist-rows");
+    let names = app.user_names_revision;
+    let held = ui
+        .data(|data| data.get_temp::<Saved>(key))
+        .filter(|(of, generation, revision, _)| {
+            of == id && *generation == page.generation && *revision == names
+        })
+        .map(|(_, _, _, rows)| rows);
+    let items = held.unwrap_or_else(|| {
+        let (rows, _, _) = playlist_rows(
+            &cache.items,
+            0,
+            playlist.and_then(|playlist| playlist.owner.id.as_deref()),
+            playlist.map_or("", |playlist| playlist.owner_name()),
+            &app.user_names,
+        );
+        let rows = Arc::new(rows);
+        ui.data_mut(|data| {
+            data.insert_temp::<Saved>(
+                key,
+                (id.to_string(), page.generation, names, Arc::clone(&rows)),
+            );
+        });
+        rows
+    });
+    let uri = format!("spotify:playlist:{id}");
+    // Never a revision the confirmed rows use.
+    let revision = u64::MAX - page.generation;
+    let items = if app
+        .hidden_songs
+        .get(&uri)
+        .is_some_and(|songs| !songs.is_empty())
+    {
+        hidden_rows(ui, app, id, &uri, &items, revision)
+    } else {
+        items
+    };
+    table(
+        app,
+        ui,
+        Table {
+            items: &items,
+            row_offset: 0,
+            pagination: None,
+            context: RowContext::Context {
+                uri,
+                editable_playlist: None,
+            },
+            show_album: true,
+            show_cover: true,
+            show_added: items.iter().any(|(_, added_at, _)| {
+                added_at
+                    .as_deref()
+                    .is_some_and(|added| !added.starts_with("1970-01-01"))
+            }),
+            show_added_by: false,
+            show_plays: false,
+            page: Page::Playlist(id.to_string()),
+            loading: false,
+            error: None,
+            can_load_more: false,
+            filter: &page.filter,
+            items_revision: revision.wrapping_sub(app.hidden_songs_revision),
+            plays_shown_rows: true,
+        },
+    );
+    true
 }
 
 pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
@@ -4280,6 +4372,114 @@ mod tests {
             Some("spotify:track:large-2"),
             "the played index must point at the clicked song"
         );
+    }
+
+    /// While Spotify limits requests the header does not come, but the songs
+    /// saved on disk are known: they show, and play as the list shown, and
+    /// nothing about them can be edited (#1075).
+    #[test]
+    fn saved_rows_show_while_spotify_has_not_confirmed_the_playlist() {
+        for playlist_state in [
+            Loadable::Loading,
+            Loadable::Failed("Spotify is limiting requests".into()),
+        ] {
+            let mut app = test_app();
+            app.backend.set_offline(true);
+            app.network_reachable = true;
+            let items = make_large_tracks(3)
+                .into_iter()
+                .map(|(item, _, _)| crate::api::models::PlaylistItem {
+                    item: Some(item),
+                    ..Default::default()
+                })
+                .collect();
+            app.playlist_pages.insert(
+                "waiting".into(),
+                PlaylistPage {
+                    generation: 3,
+                    playlist: playlist_state,
+                    pending_cache: Some(crate::model::PlaylistCache {
+                        snapshot: "saved".into(),
+                        items,
+                        total: 60,
+                        next_offset: Some(3),
+                        appendable: true,
+                    }),
+                    ..Default::default()
+                },
+            );
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            theme::install(&ctx);
+            let frame = |app: &mut App, events| {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(900.0, 1000.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .animated(false)
+                            .show(ui, |ui| playlist(app, ui, "waiting"));
+                    },
+                );
+                output.textures_delta.clear();
+                output.platform_output.accesskit_update.unwrap()
+            };
+            frame(&mut app, vec![]);
+            let tree = frame(&mut app, vec![]);
+            let last = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label().is_some_and(|label| {
+                        label.starts_with("Play Nested metadata song 2 with a longer title,")
+                    })
+                })
+                .expect("the saved song's row")
+                .0;
+            assert!(
+                !app.actions.iter().any(|action| matches!(
+                    action,
+                    Action::LoadMore(_) | Action::LoadWindow { .. }
+                )),
+                "saved rows ask for no page"
+            );
+            app.actions.clear();
+            frame(
+                &mut app,
+                vec![egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Click,
+                        target_tree: egui::accesskit::TreeId::ROOT,
+                        target_node: last,
+                        data: None,
+                    },
+                )],
+            );
+            assert!(
+                app.actions.iter().any(|action| matches!(
+                    action,
+                    Action::PlayFromRow {
+                        context: RowContext::View {
+                            uris,
+                            context_uri,
+                            editable_playlist: None,
+                        },
+                        index: 2,
+                        ..
+                    } if uris.len() == 3 && context_uri == "spotify:playlist:waiting"
+                )),
+                "a row plays the songs shown"
+            );
+            let page = &app.playlist_pages["waiting"];
+            assert!(page.pending_cache.is_some(), "still unconfirmed");
+            assert!(page.items.items.is_empty());
+        }
     }
 
     /// A playlist that grows while songs are hidden must remark the rows:

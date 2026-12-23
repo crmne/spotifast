@@ -167,6 +167,10 @@ prefix instead of requesting the same pages again. Spotifast validates the
 cache against Spotify's playlist snapshot and reported song count before
 showing it. A cache with a mismatched count is replaced by live rows even if
 its snapshot matches, so stale cached songs cannot choose the playback order.
+The saved songs show while Spotify's answer is still on its way or
+was refused, for instance by a rate limit. You can play them, as a plain list
+of the songs shown. They cannot be moved or removed, and are not saved again,
+until Spotify confirms them.
 Successful playlist edits keep that loaded prefix and save it under Spotify's
 new snapshot after all pending writes have succeeded. Pending edits remain
 visible immediately, but are not saved as confirmed playlist rows. A failed
