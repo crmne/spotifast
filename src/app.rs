@@ -20604,6 +20604,7 @@ mod tests {
                     .map(|i| crate::lyrics::Line {
                         at_ms: Some(i * 5000),
                         text: format!("Autoscroll lyric line {i}"),
+                        words: Vec::new(),
                     })
                     .collect(),
                 synced: true,
@@ -36653,6 +36654,7 @@ mod tests {
                     .map(|i| crate::lyrics::Line {
                         at_ms: None,
                         text: format!("Untimed lyric line {i}"),
+                        words: Vec::new(),
                     })
                     .collect(),
                 synced: false,
@@ -36799,6 +36801,7 @@ mod tests {
                         .map(|i| crate::lyrics::Line {
                             at_ms: Some(i * 2500),
                             text: format!("Timed lyric line {i}"),
+                            words: Vec::new(),
                         })
                         .collect(),
                     synced: true,
