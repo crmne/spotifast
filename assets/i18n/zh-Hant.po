@@ -4270,3 +4270,11 @@ msgstr "分鐘"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "取消計時器"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "向左捲動"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "向右捲動"

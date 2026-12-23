@@ -4426,3 +4426,11 @@ msgstr "dk"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "Zamanlayıcıyı iptal et"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "Sola kaydır"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "Sağa kaydır"

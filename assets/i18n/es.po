@@ -4442,3 +4442,11 @@ msgstr "min"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "Cancelar temporizador"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "Desplazar a la izquierda"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "Desplazar a la derecha"

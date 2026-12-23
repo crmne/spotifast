@@ -4467,3 +4467,11 @@ msgstr "хв"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "Скасувати таймер"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "Прокрутити ліворуч"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "Прокрутити праворуч"

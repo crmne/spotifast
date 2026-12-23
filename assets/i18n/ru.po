@@ -4456,3 +4456,11 @@ msgstr "мин"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "Отменить таймер"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "Прокрутить влево"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "Прокрутить вправо"

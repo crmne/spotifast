@@ -4355,3 +4355,11 @@ msgstr "분"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "타이머 취소"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "왼쪽으로 스크롤"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "오른쪽으로 스크롤"

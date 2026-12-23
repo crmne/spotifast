@@ -4438,3 +4438,11 @@ msgstr "min"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "Timer annuleren"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "Naar links scrollen"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "Naar rechts scrollen"

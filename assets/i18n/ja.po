@@ -4409,3 +4409,11 @@ msgstr "分"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "タイマーをキャンセル"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "左へスクロール"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "右へスクロール"

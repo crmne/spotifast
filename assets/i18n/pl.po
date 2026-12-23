@@ -4458,3 +4458,11 @@ msgstr "min"
 #: src/ui/widgets.rs:1427
 msgid "Cancel timer"
 msgstr "Anuluj wyłącznik"
+
+#: src/ui/widgets.rs:3075
+msgid "Scroll left"
+msgstr "Przewiń w lewo"
+
+#: src/ui/widgets.rs:3082
+msgid "Scroll right"
+msgstr "Przewiń w prawo"
