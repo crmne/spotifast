@@ -762,6 +762,9 @@ pub enum Command {
         update: crate::soloist::Update,
     },
     OpenThemesFolder,
+    /// Create a folder if needed and open it in the file manager, off the UI
+    /// thread: on Linux the launcher can wait until the file manager quits.
+    OpenFolder(std::path::PathBuf),
     /// Read or change the login registration, off the UI thread: it reads
     /// and writes a file, the registry or D-Bus, and the Flatpak portal may
     /// ask the person first.
@@ -1120,6 +1123,11 @@ pub enum Event {
         palette: Result<Vec<[u8; 3]>, String>,
     },
     Error(String),
+    /// A folder from `Command::OpenFolder` could not be created or opened.
+    FolderNotOpened {
+        folder: std::path::PathBuf,
+        error: String,
+    },
     /// GitHub answered an update check, or the request failed.
     UpdateChecked {
         manual: bool,
@@ -1439,20 +1447,25 @@ impl Backend {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(cache.clone());
         }
-        if self.offline
-            && !matches!(
-                command,
-                Command::Accent { .. }
-                    | Command::ClearAudioCache
-                    | Command::Shutdown
-                    | Command::CheckForUpdates { .. }
-                    | Command::DownloadUpdate { .. }
-                    | Command::InstallUpdate { .. }
-            )
-        {
+        if self.offline && !Self::runs_offline(&command) {
             return;
         }
         let _ = self.commands.send(command);
+    }
+
+    /// Whether a command still runs while Spotify requests are off: artwork,
+    /// local work like opening a folder, updates and shutdown.
+    fn runs_offline(command: &Command) -> bool {
+        matches!(
+            command,
+            Command::Accent { .. }
+                | Command::ClearAudioCache
+                | Command::OpenFolder(_)
+                | Command::Shutdown
+                | Command::CheckForUpdates { .. }
+                | Command::DownloadUpdate { .. }
+                | Command::InstallUpdate { .. }
+        )
     }
 
     /// Construct the native dialog on the UI thread, then await and read it
@@ -2405,6 +2418,21 @@ impl Worker {
                             let _ = events.send(Event::Error(format!(
                                 "Couldn't open the themes folder: {error}"
                             )));
+                            waker.wake();
+                        }
+                    });
+                }
+                Command::OpenFolder(folder) => {
+                    let events = self.events.clone();
+                    let waker = self.waker.clone();
+                    tokio::task::spawn_blocking(move || {
+                        if let Err(error) = std::fs::create_dir_all(&folder)
+                            .and_then(|()| crate::opener::open(&folder))
+                        {
+                            let _ = events.send(Event::FolderNotOpened {
+                                folder,
+                                error: error.to_string(),
+                            });
                             waker.wake();
                         }
                     });
@@ -8720,6 +8748,16 @@ mod authorization_tests {
                 ..
             }
         )));
+    }
+
+    /// #1552: folders open on the backend, so demo mode, which keeps
+    /// Spotify requests off, must still let them through.
+    #[test]
+    fn offline_backend_still_opens_folders_but_not_spotify_requests() {
+        assert!(Backend::runs_offline(&Command::OpenFolder(
+            "/tmp/skins".into()
+        )));
+        assert!(!Backend::runs_offline(&Command::SoloistDevice(None)));
     }
 
     #[test]
