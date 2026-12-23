@@ -49,7 +49,9 @@ people updating see this choice once after sign-in on supported platforms.
 **Use the built-in player** keeps librespot, with Spotifast's EQ, visualizers,
 local files and full queue editing. The choice is remembered.
 On Linux with PipeWire, Soloist also supports Spotifast’s EQ and visualizers
-through a private audio route. [Native audio support](https://spotifast.rocks/soloist/#native-audio)
+through a private audio route. If your screen-sharing app lets you choose an
+audio stream, select **Spotifast** to share playback at the level set in the app.
+[Native audio support](https://spotifast.rocks/soloist/#native-audio)
 adds EQ and visualizers on macOS 14.2 or newer, and visualizers on Windows 11,
 including MilkDrop. Windows Soloist playback does not support audible EQ.
 The Mac route keeps Soloist at full volume after redirecting its output,
