@@ -1266,6 +1266,9 @@ pub enum Dialog {
         duplicate_check_complete: bool,
     },
     Shortcuts,
+    /// The command palette: places to go, the account's playlists, and recent
+    /// searches, filtered by what is typed into its field.
+    Palette,
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
     /// Introduce personal Spotify apps to eligible listeners once.
