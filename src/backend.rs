@@ -408,6 +408,11 @@ pub enum ApiRequest {
         offset: u32,
         request: u64,
     },
+    AlbumPlaylistTracks {
+        id: String,
+        offset: u32,
+        request: u64,
+    },
     Show {
         id: String,
     },
@@ -692,6 +697,11 @@ pub enum ApiResponse {
         result: ApiResult<Page<Track>>,
     },
     AlbumQueueTracks {
+        offset: u32,
+        request: u64,
+        result: ApiResult<Page<Track>>,
+    },
+    AlbumPlaylistTracks {
         offset: u32,
         request: u64,
         result: ApiResult<Page<Track>>,
@@ -1578,6 +1588,7 @@ impl Backend {
         if matches!(
             request,
             ApiRequest::AlbumQueueTracks { .. }
+                | ApiRequest::AlbumPlaylistTracks { .. }
                 | ApiRequest::AddToQueue { .. }
                 | ApiRequest::AddManyToQueue { .. }
         ) {
@@ -2163,7 +2174,8 @@ struct Worker {
     playlist_header_lookup: PlaylistHeaderLookup,
     /// Radios asked for before the streaming session was ready, by seed.
     radio_waiting: BTreeMap<String, u64>,
-    prerelease_waiting: Option<(String, u64)>,
+    prerelease_waiting: VecDeque<(String, u64)>,
+    prerelease_in_flight: Option<u64>,
     /// True while a playback grant or engine connection is in flight, so a
     /// second attempt does not pile up.
     engine_busy: bool,
@@ -2318,7 +2330,8 @@ impl Worker {
             episode_access_lookup: BTreeSet::new(),
             playlist_header_lookup: PlaylistHeaderLookup::default(),
             radio_waiting: BTreeMap::new(),
-            prerelease_waiting: None,
+            prerelease_waiting: VecDeque::new(),
+            prerelease_in_flight: None,
             engine_busy: false,
             audio_cache_clearing: false,
             search_tasks: Vec::new(),
@@ -3247,7 +3260,7 @@ impl Worker {
                     }
                 }
                 Command::Prerelease { uri, generation } => {
-                    self.prerelease_waiting = Some((uri, generation));
+                    self.prerelease_waiting.push_back((uri, generation));
                     self.start_prerelease();
                 }
                 Command::PrereleaseResolved {
@@ -3256,6 +3269,9 @@ impl Worker {
                     generation,
                     result,
                 } => {
+                    if self.prerelease_in_flight == Some(generation) {
+                        self.prerelease_in_flight = None;
+                    }
                     if self.signed_in && session_generation == *self.session.borrow() {
                         self.emit(Event::Prerelease {
                             uri,
@@ -3263,6 +3279,7 @@ impl Worker {
                             result,
                         });
                     }
+                    self.start_prerelease();
                 }
                 Command::Radio { seed, generation } => {
                     self.radio_waiting.insert(seed, generation);
@@ -3947,7 +3964,8 @@ impl Worker {
         self.episode_access_lookup.clear();
         self.playlist_header_lookup.clear_engine_work();
         self.radio_waiting.clear();
-        self.prerelease_waiting = None;
+        self.prerelease_waiting.clear();
+        self.prerelease_in_flight = None;
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
@@ -5137,8 +5155,10 @@ impl Worker {
         };
         let events = self.events.clone();
         let waker = self.waker.clone();
+        let playlist_items_mutation = self.api.playlist_items_mutation_lock();
         let mut cancelled = self.session.subscribe();
         tokio::spawn(async move {
+            let _playlist_items_mutation = playlist_items_mutation.lock_owned().await;
             let result = tokio::select! {
                 biased;
                 _ = cancelled.changed() => return,
@@ -5192,7 +5212,7 @@ impl Worker {
     }
 
     fn fail_waiting_prerelease(&mut self, message: &str) {
-        if let Some((uri, generation)) = self.prerelease_waiting.take() {
+        for (uri, generation) in std::mem::take(&mut self.prerelease_waiting) {
             self.emit(Event::Prerelease {
                 uri,
                 generation,
@@ -5202,7 +5222,7 @@ impl Worker {
     }
 
     fn start_prerelease(&mut self) {
-        if self.prerelease_waiting.is_none() {
+        if self.prerelease_waiting.is_empty() || self.prerelease_in_flight.is_some() {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -5221,9 +5241,10 @@ impl Worker {
             }
             return;
         };
-        let Some((uri, generation)) = self.prerelease_waiting.take() else {
+        let Some((uri, generation)) = self.prerelease_waiting.pop_front() else {
             return;
         };
+        self.prerelease_in_flight = Some(generation);
         let session_generation = *self.session.borrow();
         let mut cancelled = self.session.subscribe();
         let commands = self.commands.clone();
@@ -5713,6 +5734,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         | ApiRequest::Album { .. }
         | ApiRequest::AlbumTracks { .. }
         | ApiRequest::AlbumQueueTracks { .. }
+        | ApiRequest::AlbumPlaylistTracks { .. }
         | ApiRequest::Show { .. }
         | ApiRequest::ShowEpisodes { .. }
         | ApiRequest::HomeEpisodes { .. }
@@ -6030,6 +6052,16 @@ async fn handle(
     background_session: &tokio::sync::Semaphore,
     request: ApiRequest,
 ) -> (ApiResponse, Vec<ApiSource>) {
+    let _playlist_items_mutation = if matches!(
+        &request,
+        ApiRequest::AddToPlaylist { .. }
+            | ApiRequest::RemoveFromPlaylist { .. }
+            | ApiRequest::ReorderPlaylist { .. }
+    ) {
+        Some(api.playlist_items_mutation_lock().lock_owned().await)
+    } else {
+        None
+    };
     if let ApiRequest::MadeForYou { generation, force } = request {
         let shelves = match engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
@@ -6620,6 +6652,15 @@ async fn handle(
             offset,
             request,
         } => ApiResponse::AlbumQueueTracks {
+            result: routed!(album_tracks(&id, offset, 50)),
+            offset,
+            request,
+        },
+        ApiRequest::AlbumPlaylistTracks {
+            id,
+            offset,
+            request,
+        } => ApiResponse::AlbumPlaylistTracks {
             result: routed!(album_tracks(&id, offset, 50)),
             offset,
             request,
@@ -9224,13 +9265,35 @@ mod authorization_tests {
     }
 
     #[test]
-    fn prerelease_waits_for_restore_and_reports_a_missing_playback_grant() {
-        let (_runtime, mut worker, events) = worker("prerelease-cold-start");
+    fn prerelease_requests_wait_for_restore_without_replacing_each_other() {
+        let (runtime, mut worker, events) = worker("prerelease-cold-start");
         worker.signed_in = true;
         worker.restore_pending[CredentialSlot::Playback.index()] = true;
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 4));
-        worker.start_prerelease();
-        assert!(worker.prerelease_waiting.is_some());
+        let first = "spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL";
+        let second = "spotify:prerelease:1kRaNkRxpO16BjxJU0IQAL";
+        let (commands, receiver) = mpsc::unbounded_channel();
+        commands
+            .send(Command::Prerelease {
+                uri: first.into(),
+                generation: 4,
+            })
+            .unwrap();
+        commands
+            .send(Command::Prerelease {
+                uri: second.into(),
+                generation: 5,
+            })
+            .unwrap();
+        commands.send(Command::Shutdown).unwrap();
+        runtime.block_on(worker.run(receiver));
+        assert_eq!(
+            worker
+                .prerelease_waiting
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            [(first.into(), 4), (second.into(), 5)]
+        );
         assert!(events.try_recv().is_err());
         worker.on_credentials_restored(
             CredentialSlot::Playback,
@@ -9240,15 +9303,62 @@ mod authorization_tests {
                 warning: None,
             }),
         );
-        assert!(worker.prerelease_waiting.is_none());
-        assert!(events.try_iter().any(|event| matches!(
-            event,
-            Event::Prerelease {
+        assert!(worker.prerelease_waiting.is_empty());
+        let failures = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Prerelease {
+                    uri,
+                    generation,
+                    result: Err(_),
+                } => Some((uri, generation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(failures, [(first.into(), 4), (second.into(), 5)]);
+    }
+
+    #[test]
+    fn a_resolved_prerelease_starts_the_next_waiting_request() {
+        let (runtime, mut worker, events) = worker("prerelease-next-waiting");
+        worker.signed_in = true;
+        worker.prerelease_in_flight = Some(4);
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:1kRaNkRxpO16BjxJU0IQAL".into(), 5));
+        let session_generation = *worker.session.borrow();
+        let (commands, receiver) = mpsc::unbounded_channel();
+        commands
+            .send(Command::PrereleaseResolved {
+                session_generation,
+                uri: "spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(),
                 generation: 4,
-                result: Err(_),
-                ..
-            }
-        )));
+                result: Err("lookup failed".into()),
+            })
+            .unwrap();
+        commands.send(Command::Shutdown).unwrap();
+        runtime.block_on(worker.run(receiver));
+
+        let failures = events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Prerelease {
+                    uri,
+                    generation,
+                    result: Err(_),
+                } => Some((uri, generation)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            failures,
+            [
+                ("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 4),
+                ("spotify:prerelease:1kRaNkRxpO16BjxJU0IQAL".into(), 5),
+            ]
+        );
+        assert!(worker.prerelease_waiting.is_empty());
+        assert!(worker.prerelease_in_flight.is_none());
     }
 
     /// #1552: folders open on the backend, so demo mode, which keeps
@@ -9313,7 +9423,7 @@ mod authorization_tests {
         commands.send(Command::Shutdown).unwrap();
         runtime.block_on(worker.run(receiver));
 
-        assert!(worker.prerelease_waiting.is_none());
+        assert!(worker.prerelease_waiting.is_empty());
         assert!(!worker.waiting_for_network);
         assert!(!worker.engine_busy);
         let received = events.try_iter().collect::<Vec<_>>();
@@ -9340,9 +9450,11 @@ mod authorization_tests {
         verify(&mut worker, ApiSource::Shared, "alice");
         worker.playback_grant = Some(Credentials::with_password("alice", "grant"));
         worker.network_reachable = false;
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 5));
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 5));
         worker.start_prerelease();
-        assert!(worker.prerelease_waiting.is_some());
+        assert!(!worker.prerelease_waiting.is_empty());
         assert!(worker.waiting_for_network);
         assert!(!worker.engine_busy);
         assert!(
@@ -9359,9 +9471,11 @@ mod authorization_tests {
         verify(&mut worker, ApiSource::Shared, "alice");
         worker.pending_playback_grant = Some(Credentials::with_password("alice", "fresh-grant"));
         worker.network_reachable = false;
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 7));
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 7));
         worker.start_prerelease();
-        assert!(worker.prerelease_waiting.is_some());
+        assert!(!worker.prerelease_waiting.is_empty());
         assert!(worker.waiting_for_network);
         assert!(worker.pending_playback_grant.is_some());
         assert!(
@@ -9376,14 +9490,16 @@ mod authorization_tests {
         let (runtime, mut worker, events) = worker("prerelease-terminal-error");
         let _entered = runtime.enter();
         verify(&mut worker, ApiSource::Shared, "alice");
-        worker.prerelease_waiting = Some(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 6));
+        worker
+            .prerelease_waiting
+            .push_back(("spotify:prerelease:0kRaNkRxpO16BjxJU0IQAL".into(), 6));
         worker.on_engine_connected(
             worker.album_type_lookup.session_generation,
             None,
             Some("bad credentials".into()),
             worker.engine_attempt,
         );
-        assert!(worker.prerelease_waiting.is_none());
+        assert!(worker.prerelease_waiting.is_empty());
         assert!(events.try_iter().any(|event| matches!(
             event,
             Event::Prerelease {

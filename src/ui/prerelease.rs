@@ -63,7 +63,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
     };
     let hero = ui.with_layout(layout, |ui| {
         ui.spacing_mut().item_spacing.x = 24.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(cover_size), Sense::hover());
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::splat(cover_size), Sense::click_and_drag());
+        widgets::set_album_drag(
+            ui.ctx(),
+            &response,
+            &data.album.uri,
+            &data.album.name,
+            pick_image(&data.album.images, 640),
+        );
         widgets::paint_cover(
             ui,
             &palette,

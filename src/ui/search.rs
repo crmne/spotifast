@@ -567,6 +567,13 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
         subtitle.trim_start_matches(" • "),
         widgets::CardCover::square(playing_here),
     );
+    widgets::set_album_drag(
+        ui.ctx(),
+        &card.response,
+        &album.uri,
+        &album.name,
+        pick_image(&album.images, card_art),
+    );
     if card.play {
         if context_here {
             app.actions.push(Action::TogglePlay);

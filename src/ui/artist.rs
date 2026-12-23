@@ -197,6 +197,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
                                     subtitle.trim_start_matches(" • "),
                                     widgets::CardCover::square(playing_here),
                                 );
+                                widgets::set_album_drag(
+                                    ui.ctx(),
+                                    &card.response,
+                                    &album.uri,
+                                    &album.name,
+                                    pick_image(&album.images, card_art),
+                                );
                                 if card.play {
                                     if context_here {
                                         app.actions.push(Action::TogglePlay);
@@ -458,6 +465,7 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
         ui,
         Hero {
             images,
+            album_uri: None,
             liked: artist.as_ref().is_none_or(|a| a.images.is_empty()),
             kind: gettext(locale, "Liked Songs"),
             title: &liked_title,
@@ -553,6 +561,7 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 context_uri,
                 editable_playlist: None,
             },
+            editable_playlist_name: None,
             show_album: true,
             show_cover: true,
             show_added: true,
@@ -681,7 +690,14 @@ fn upcoming_release(
     let album_label = gettext(app.locale, "Album");
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().min(440.0), 96.0),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
+    );
+    widgets::set_album_drag(
+        ui.ctx(),
+        &response,
+        &release.uri,
+        &release.name,
+        pick_image(&release.images, app.art_px(88.0)),
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -760,6 +776,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
         ui,
         Hero {
             images,
+            album_uri: None,
             liked: false,
             kind: gettext(locale, "Artist"),
             title: &artist.name,

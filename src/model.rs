@@ -1211,6 +1211,23 @@ pub struct DragTrack {
     pub from_queue: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct DragAlbum {
+    pub uri: String,
+    pub title: String,
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum AlbumAddTarget {
+    Playlist {
+        id: String,
+        name: String,
+        position: Option<u32>,
+    },
+    LikedSongs,
+}
+
 /// Where the playing songs come from, as the queue's header names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayingFrom {
@@ -1410,6 +1427,10 @@ pub enum Action {
         playlist_id: String,
         playlist_name: String,
         items: Vec<PlayableItem>,
+    },
+    AddAlbumToTarget {
+        album: DragAlbum,
+        target: AlbumAddTarget,
     },
     /// Copy dragged songs into an open playlist at an absolute position.
     InsertInPlaylist {

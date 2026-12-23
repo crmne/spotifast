@@ -1212,6 +1212,25 @@ pub fn text(
     font: egui::FontId,
     color: Color32,
 ) -> Response {
+    text_with_sense(ui, text, font, color, Sense::hover())
+}
+
+pub fn draggable_text(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+) -> Response {
+    text_with_sense(ui, text, font, color, Sense::click_and_drag())
+}
+
+fn text_with_sense(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+    sense: Sense,
+) -> Response {
     let text = text.into();
     if crate::bidi::is_rtl(&text) {
         // Laid out here so a cut lands at the reading end, on the left.
@@ -1224,12 +1243,13 @@ pub fn text(
             1,
             Some(crate::bidi::ELLIPSIS),
         );
-        return ui.add(egui::Label::new(galley).selectable(false));
+        return ui.add(egui::Label::new(galley).selectable(false).sense(sense));
     }
     ui.add(
         egui::Label::new(egui::RichText::new(text).font(font).color(color))
             .truncate()
-            .selectable(false),
+            .selectable(false)
+            .sense(sense),
     )
 }
 
@@ -1239,6 +1259,25 @@ pub fn link(
     text: impl Into<String>,
     font: egui::FontId,
     color: Color32,
+) -> Response {
+    link_with_sense(ui, text, font, color, Sense::click())
+}
+
+pub fn draggable_link(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+) -> Response {
+    link_with_sense(ui, text, font, color, Sense::click_and_drag())
+}
+
+fn link_with_sense(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: Color32,
+    sense: Sense,
 ) -> Response {
     let text = text.into();
     let response = if crate::bidi::is_rtl(&text) {
@@ -1251,17 +1290,13 @@ pub fn link(
             1,
             Some(crate::bidi::ELLIPSIS),
         );
-        ui.add(
-            egui::Label::new(galley)
-                .selectable(false)
-                .sense(Sense::click()),
-        )
+        ui.add(egui::Label::new(galley).selectable(false).sense(sense))
     } else {
         ui.add(
             egui::Label::new(egui::RichText::new(text.clone()).font(font).color(color))
                 .truncate()
                 .selectable(false)
-                .sense(Sense::click()),
+                .sense(sense),
         )
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), &text));

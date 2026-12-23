@@ -13454,6 +13454,8 @@ mod tests {
                                     editable_playlist: (mode != "readonly")
                                         .then(|| ("pl1".into(), None)),
                                 },
+                                editable_playlist_name: (mode != "readonly")
+                                    .then_some("Demo playlist"),
                                 show_album: false,
                                 show_cover: true,
                                 show_added: false,

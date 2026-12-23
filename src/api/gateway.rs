@@ -194,6 +194,7 @@ pub struct ApiGateway {
     shared: Session,
     personal: Session,
     playlist_access: Mutex<HashMap<PlaylistId, PlaylistAccess>>,
+    playlist_items_mutation: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ApiGateway {
@@ -203,7 +204,12 @@ impl ApiGateway {
             shared: Session::new(http.clone(), activity.clone(), ApiProfile::SHARED),
             personal: Session::new(http, activity, ApiProfile::PERSONAL),
             playlist_access: Mutex::new(HashMap::new()),
+            playlist_items_mutation: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    pub(crate) fn playlist_items_mutation_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.playlist_items_mutation)
     }
 
     fn session(&self, source: ApiSource) -> &Session {
