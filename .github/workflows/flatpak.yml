@@ -50,10 +50,10 @@ jobs:
       matrix:
         include:
           # Match the native packages' declared glibc 2.39 baseline.
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             arch: x86_64
           # A native arm64 runner, so the bundle needs no emulation.
-          - os: ubuntu-26.04-arm
+          - os: ubuntu-24.04-arm
             arch: aarch64
     steps:
       - uses: actions/checkout@v7
@@ -157,10 +157,10 @@ jobs:
           test "$reported" = "spotifast $expected"
       - uses: actions/upload-artifact@v7
         with:
-          # The bundle is already compressed: upload the file as it is. Its
-          # name becomes the artifact's.
+          # Archived like the release's other files, which the release job
+          # downloads together into one folder.
+          name: flatpak-${{ matrix.arch }}
           path: ${{ env.BUNDLE }}
-          archive: false
           if-no-files-found: error
           # The release keeps its own copy of the bundle.
           retention-days: 14
