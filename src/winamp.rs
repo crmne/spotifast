@@ -53,7 +53,7 @@ fn read_preferences(path: &Path) -> HashMap<String, String> {
 }
 
 /// File extensions a skin archive may carry.
-const ARCHIVE_EXTENSIONS: [&str; 3] = ["wsz", "wmz", "zip"];
+const ARCHIVE_EXTENSIONS: [&str; 4] = ["wsz", "wal", "wmz", "zip"];
 
 /// Which player a skin is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,7 +329,7 @@ impl WinampState {
     /// Player skin is made for a screen of its day, so by default one of
     /// its pixels is one pixel of this display.
     pub fn scale(settings: &Settings, pixels_per_point: f32, skin: &Skin) -> u32 {
-        let default = if skin.wmp.is_some() {
+        let default = if skin.wmp.is_some() || skin.wal.is_some() {
             pixels_per_point
         } else {
             2.0 * pixels_per_point

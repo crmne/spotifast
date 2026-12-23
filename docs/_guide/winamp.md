@@ -8,7 +8,7 @@ seo:
 
 Open the mini player with Ctrl+M (Cmd+Shift+M on macOS), the button beside full
 screen in the player bar, or **Switch to it** in Settings. It supports classic
-Winamp 2 `.wsz` skins. Find skins at the [Winamp Skin Museum](https://skins.webamp.org).
+Winamp 2 `.wsz` and Winamp Modern `.wal` skins. Find skins at the [Winamp Skin Museum](https://skins.webamp.org).
 
 Only one player window is open at a time. Click the skin logo or Eject, or use
 the shortcut again, to return to the main window.
@@ -23,7 +23,7 @@ Watch the skins run, with MilkDrop inside, in the 0.17 film:
 
 ## Skins and window size
 
-Drop a `.wsz` file on either window to install and use it. Settings shows each
+Drop a `.wsz` or `.wal` file on either window to install and use it. Settings shows each
 installed skin as a card with a picture of it, and can open the skins folder.
 Click a card to wear that skin. The first time you scroll to them, the pictures
 are drawn in the background, one skin at a time, and kept for next time. A skin
@@ -47,8 +47,9 @@ above other windows. **D** steps through the sizes, 1x to 4x, and **A**
 toggles always-on-top.
 Spotifast remembers the window position where your desktop allows it.
 
-Skins can have transparent areas and shapes other than rectangles. Modern
-Winamp 3 and 5 skin formats are not supported; choose classic Winamp 2 skins.
+Skins can have transparent areas and shapes other than rectangles. Winamp Modern
+`.wal` skins render their Wasabi XML layouts, equalizer, playlist frame, and
+bundled fonts; custom `.maki` scripts are not executed.
 
 MilkDrop, opened from a classic skin's mini player, is a panel of the player,
 under the equalizer and the playlist. It wears the skin's generic window frame

@@ -33,6 +33,7 @@ mod equalizer;
 mod milkdrop;
 mod pixel_text;
 mod playlist;
+mod wal;
 mod wmp;
 
 pub use pixel_text::PixelText;
@@ -92,9 +93,12 @@ pub fn window_size(settings: &crate::settings::Settings, unit: f32) -> Vec2 {
 /// known; the first frame corrects it.
 pub fn initial_size(settings: &crate::settings::Settings, skin: &Skin) -> Vec2 {
     let unit = WinampState::scale(settings, 1.0, skin) as f32;
-    match &skin.wmp {
-        Some(wmp) => vec2(wmp.width as f32, wmp.height as f32) * unit,
-        None => window_size(settings, unit),
+    if let Some(wmp) = &skin.wmp {
+        vec2(wmp.width as f32, wmp.height as f32) * unit
+    } else if let Some(wal) = &skin.wal {
+        vec2(wal.width as f32, wal.height as f32) * unit
+    } else {
+        window_size(settings, unit)
     }
 }
 
@@ -449,6 +453,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     if app.winamp.skin.wmp.is_some() {
         wmp::show(app, ui);
+        return;
+    }
+    if let Some(wal_skin) = app.winamp.skin.wal.clone() {
+        wal::show(app, ui, &wal_skin);
         return;
     }
     let unit = unit(app, &ctx);

@@ -315,9 +315,12 @@ fn shrunk(bitmap: Bitmap) -> Option<Bitmap> {
 
 /// The preview of a loaded skin.
 pub fn of_skin(skin: &Skin) -> Option<Bitmap> {
-    let picture = match &skin.wmp {
-        Some(wmp) => media_player(&skin.name, wmp.clone())?,
-        None => classic(skin),
+    let picture = if let Some(wmp) = &skin.wmp {
+        media_player(&skin.name, wmp.clone())?
+    } else if let Some(wal) = &skin.wal {
+        wal.preview_bitmap()?
+    } else {
+        classic(skin)
     };
     let solid = picture
         .rgba

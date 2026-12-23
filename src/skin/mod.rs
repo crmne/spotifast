@@ -13,6 +13,7 @@ pub mod layout;
 pub mod preview;
 pub mod script;
 pub mod sprites;
+pub mod wal;
 pub mod wmp;
 pub mod zip;
 
@@ -112,6 +113,8 @@ pub struct Skin {
     /// Set when this is a Windows Media Player skin: the mini player then
     /// draws it instead of the Winamp windows.
     pub wmp: Option<Arc<wmp::Wmp>>,
+    /// Set when this is a Winamp Modern (`.wal` / Wasabi XML) skin.
+    pub wal: Option<Arc<wal::Wal>>,
 }
 
 impl Skin {
@@ -139,6 +142,27 @@ impl Skin {
             zip::ZipError::NotAnArchive => SkinError::NotAnArchive,
             other => SkinError::Archive(other),
         })?;
+        let raw_paths: Vec<&str> = archive
+            .entries()
+            .iter()
+            .filter(|entry| !entry.is_dir())
+            .map(|entry| entry.name.as_str())
+            .collect();
+        if wal::is_modern_skin(raw_paths.iter().copied()) {
+            let mut wal_files = Files::new();
+            for entry in archive.entries() {
+                if entry.is_dir() || !wal::wanted(&entry.name) {
+                    continue;
+                }
+                match archive.read(entry) {
+                    Ok(bytes) => {
+                        wal_files.insert(wal::normalize_path(&entry.name), bytes);
+                    }
+                    Err(error) => log::warn!("skin {name}: {error}"),
+                }
+            }
+            return Self::from_modern_winamp(name, wal_files);
+        }
         let names: Vec<String> = archive
             .entries()
             .iter()
@@ -243,6 +267,21 @@ impl Skin {
             vis_colors,
             regions: Regions::default(),
             wmp: Some(Arc::new(wmp)),
+            wal: None,
+        })
+    }
+
+    /// A Winamp Modern (`.wal` / Wasabi XML) skin.
+    fn from_modern_winamp(name: String, files: Files) -> Result<Self, SkinError> {
+        let wal = wal::Wal::parse(&files).ok_or(SkinError::NoView)?;
+        Ok(Self {
+            name,
+            sheets: HashMap::new(),
+            playlist: PlaylistStyle::default(),
+            vis_colors: config::DEFAULT_VIS_COLORS,
+            regions: Regions::default(),
+            wmp: None,
+            wal: Some(Arc::new(wal)),
         })
     }
 
@@ -295,6 +334,7 @@ impl Skin {
             vis_colors,
             regions,
             wmp: None,
+            wal: None,
         })
     }
 
