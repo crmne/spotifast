@@ -219,10 +219,6 @@ msgstr "{name}、フォルダ、折りたたみ"
 msgid "{name}, folder, expanded"
 msgstr "{name}、フォルダ、展開"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "クリックでビジュアライザーを切り替え"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "再生していません"
@@ -1715,15 +1711,7 @@ msgstr "中クリックで自動スクロール"
 msgid "Custom title bar"
 msgstr "カスタムタイトルバー"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "プレイヤーバーのビジュアライザー"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "再生バーのクリックでビジュアライザーを切り替える"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "ライトモードのテーマ"
 
@@ -1800,32 +1788,11 @@ msgstr ""
 "デスクトップ環境のものではなく、Spotifast独自のタイトルバーとウインドウボタン"
 "を表示します。"
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"このコンピューターで再生中の曲の動きを、プレイヤーバーの操作ボタンの背後に表"
-"示します。"
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"再生バーの空いている部分をクリックしてビジュアライザーを切り替えられるように"
-"します。"
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "フレームレート"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"プレイヤーバーとミニプレイヤーのビジュアライザーを描画する頻度です。レートを"
-"下げるとリソースの使用量が減ります。MilkDrop には専用の設定があります。"
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "スペクトラム"
 
@@ -4321,3 +4288,54 @@ msgstr ""
 "この PC または仮想マシンにはありません。グラフィックドライバーをインストール"
 "するか、仮想マシンの GPU アクセラレーションを有効にしてください。詳しくは "
 "{url} を開きますか？"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "ビジュアライザーはこのコンピューターで再生中の音楽だけを表示します"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "クリックでビジュアライザーを切り替え"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "リピートはオフです。クリックですべてをリピート。"
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "すべてをリピート中。クリックでこの曲をリピート。"
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "この曲をリピート中。クリックでリピートをオフ。"
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "プレイヤーバーのビジュアライザー"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "再生バーのクリックでビジュアライザーを切り替える"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"プレイヤーバーの操作ボタンの背後に曲の動きを表示します。表示されるのはこのコ"
+"ンピューターで再生中の音楽だけで、スピーカーやほかのデバイスの音楽は表示され"
+"ません。"
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"再生バーの空いている部分をクリックしてビジュアライザーを切り替えられるように"
+"します。"
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"プレイヤーバーとミニプレイヤーのビジュアライザーを描画する頻度です。レートを"
+"下げるとリソースの使用量が減ります。MilkDrop には専用の設定があります。"

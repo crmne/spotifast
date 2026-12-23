@@ -228,10 +228,6 @@ msgstr "{name}, папка, свёрнута"
 msgid "{name}, folder, expanded"
 msgstr "{name}, папка, развёрнута"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Нажмите, чтобы сменить визуализатор"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "Ничего не играет"
@@ -1737,15 +1733,7 @@ msgstr "Автопрокрутка средней кнопкой"
 msgid "Custom title bar"
 msgstr "Собственный заголовок окна"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Визуализатор в панели плеера"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Нажатие на панель воспроизведения меняет визуализацию"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Тема для светлого режима"
 
@@ -1824,32 +1812,11 @@ msgstr ""
 "Рисовать собственную строку заголовка и кнопки окна Spotifast вместо "
 "элементов окружения рабочего стола."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Показывает движение трека за кнопками панели плеера, пока он играет на этом "
-"компьютере."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Разрешить переключение визуализации нажатием на пустое место панели "
-"воспроизведения."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Частота кадров"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Как часто рисуют визуализации панели плеера и мини-плеера. Низкая частота "
-"расходует меньше ресурсов. У MilkDrop своя частота."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Спектр"
 
@@ -4366,3 +4333,54 @@ msgstr ""
 "или эта виртуальная машина его не предоставляет. Установите графический "
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr ""
+"Визуализатор показывает только музыку, которая играет на этом компьютере"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Нажмите, чтобы сменить визуализатор"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Повтор выключен. Нажмите, чтобы повторять всё."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Повторяется всё. Нажмите, чтобы повторять этот трек."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Повторяется этот трек. Нажмите, чтобы выключить повтор."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Визуализатор в панели плеера"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Нажатие на панель воспроизведения меняет визуализацию"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Показывает движение трека за кнопками панели плеера. Только музыку, которая "
+"играет на этом компьютере, а не на колонке или другом устройстве."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Разрешить переключение визуализации нажатием на пустое место панели "
+"воспроизведения."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Как часто рисуют визуализации панели плеера и мини-плеера. Низкая частота "
+"расходует меньше ресурсов. У MilkDrop своя частота."

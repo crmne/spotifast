@@ -223,10 +223,6 @@ msgstr "{name}, cartella, compressa"
 msgid "{name}, folder, expanded"
 msgstr "{name}, cartella, espansa"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Fai clic per cambiare il visualizzatore"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "Nessun brano in riproduzione"
@@ -1734,15 +1730,7 @@ msgstr "Scorrimento automatico con clic centrale"
 msgid "Custom title bar"
 msgstr "Barra del titolo personalizzata"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Visualizzatore nella barra del lettore"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Fai clic sulla barra di riproduzione per cambiare visualizzatore"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Tema per la modalità chiara"
 
@@ -1823,32 +1811,11 @@ msgstr ""
 "Disegna la barra del titolo e i pulsanti della finestra di Spotifast al "
 "posto di quelli del desktop."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Mostra il brano in movimento dietro i controlli della barra del lettore "
-"mentre suona qui."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Consenti ai clic sullo spazio vuoto della barra di riproduzione di cambiare "
-"visualizzatore."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Frequenza fotogrammi"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Quanto spesso disegnano i visualizzatori della barra del lettore e del mini "
-"player. Valori più bassi consumano meno risorse. MilkDrop ha la sua."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Spettro"
 
@@ -4353,3 +4320,54 @@ msgstr ""
 "questo PC o macchina virtuale non lo fornisce. Installa il driver grafico, "
 "oppure attiva l’accelerazione GPU della macchina virtuale. Aprire {url} per "
 "saperne di più?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Il visualizzatore mostra solo la musica che suona su questo computer"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Fai clic per cambiare il visualizzatore"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "La ripetizione è disattivata. Fai clic per ripetere tutto."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Ripetizione di tutto. Fai clic per ripetere questo brano."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Ripetizione di questo brano. Fai clic per disattivare la ripetizione."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Visualizzatore nella barra del lettore"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Fai clic sulla barra di riproduzione per cambiare visualizzatore"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Mostra il brano in movimento dietro i controlli della barra del lettore. "
+"Solo la musica che suona su questo computer, non su un altoparlante o un "
+"altro dispositivo."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Consenti ai clic sullo spazio vuoto della barra di riproduzione di cambiare "
+"visualizzatore."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Quanto spesso disegnano i visualizzatori della barra del lettore e del mini "
+"player. Valori più bassi consumano meno risorse. MilkDrop ha la sua."

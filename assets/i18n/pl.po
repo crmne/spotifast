@@ -228,10 +228,6 @@ msgstr "{name}, folder, zwinięty"
 msgid "{name}, folder, expanded"
 msgstr "{name}, folder, rozwinięty"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Kliknij, aby zmienić wizualizację"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "Nic nie jest odtwarzane"
@@ -1736,15 +1732,7 @@ msgstr "Autoprzewijanie środkowym przyciskiem"
 msgid "Custom title bar"
 msgstr "Własny pasek tytułu"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Wizualizacja na pasku odtwarzacza"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Kliknij pasek odtwarzania, aby zmienić wizualizację"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Motyw trybu jasnego"
 
@@ -1824,32 +1812,11 @@ msgstr ""
 "Rysuj własny pasek tytułu i przyciski okna Spotifast zamiast tych ze "
 "środowiska graficznego."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Pokazuje ruch utworu za przyciskami paska odtwarzacza, gdy gra na tym "
-"komputerze."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Zezwalaj na przełączanie wizualizacji kliknięciem pustego miejsca na pasku "
-"odtwarzania."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Liczba klatek na sekundę"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Jak często rysują wizualizacje paska odtwarzacza i miniodtwarzacza. Niższe "
-"wartości zużywają mniej zasobów. MilkDrop ma własne ustawienie."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Widmo"
 
@@ -4368,3 +4335,53 @@ msgstr ""
 "komputer lub ta maszyna wirtualna go nie zapewnia. Zainstaluj sterownik "
 "graficzny albo włącz akcelerację GPU maszyny wirtualnej. Otworzyć {url}, aby "
 "dowiedzieć się więcej?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Wizualizacja pokazuje tylko muzykę odtwarzaną na tym komputerze"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Kliknij, aby zmienić wizualizację"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Powtarzanie jest wyłączone. Kliknij, aby powtarzać wszystko."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Powtarzanie wszystkiego. Kliknij, aby powtarzać ten utwór."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Powtarzanie tego utworu. Kliknij, aby wyłączyć powtarzanie."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Wizualizacja na pasku odtwarzacza"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Kliknij pasek odtwarzania, aby zmienić wizualizację"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Pokazuje ruch utworu za przyciskami paska odtwarzacza. Tylko muzykę "
+"odtwarzaną na tym komputerze, nie na głośniku ani innym urządzeniu."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Zezwalaj na przełączanie wizualizacji kliknięciem pustego miejsca na pasku "
+"odtwarzania."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Jak często rysują wizualizacje paska odtwarzacza i miniodtwarzacza. Niższe "
+"wartości zużywają mniej zasobów. MilkDrop ma własne ustawienie."

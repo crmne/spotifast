@@ -219,10 +219,6 @@ msgstr "{name}，資料夾，已收合"
 msgid "{name}, folder, expanded"
 msgstr "{name}，資料夾，已展開"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "點按以切換視覺效果"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "未在播放"
@@ -1676,15 +1672,7 @@ msgstr "中鍵自動捲動"
 msgid "Custom title bar"
 msgstr "自訂標題列"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "播放列視覺效果"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "點擊播放列切換視覺化效果"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "淺色模式主題"
 
@@ -1755,28 +1743,11 @@ msgid ""
 "Draw Spotifast's own title bar and window buttons instead of the desktop's."
 msgstr "使用 Spotifast 自己的標題列和視窗按鈕，而不是桌面環境提供的。"
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr "歌曲在本機播放時，在播放列控制項後方顯示它的律動。"
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr "允許點擊播放列的空白區域來切換視覺化效果。"
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "影格速率"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"播放列和迷你播放器視覺化效果的繪製頻率。影格速率越低，使用的資源越少。"
-"MilkDrop 有獨立的設定。"
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "頻譜"
 
@@ -4182,3 +4153,51 @@ msgstr ""
 "Spotifast 需要支援 OpenGL 2.0 或更新版本的顯示卡驅動程式，而這台電腦或虛擬機"
 "器沒有提供。請安裝顯示卡驅動程式，或為虛擬機器開啟 GPU 加速。要開啟 {url} 了"
 "解更多嗎？"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "視覺效果只顯示在這部電腦上播放的音樂"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "點按以切換視覺效果"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "重複播放已關閉。點按以重複播放全部。"
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "正在重複播放全部。點按以單曲循環。"
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "正在單曲循環。點按以關閉重複播放。"
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "播放列視覺效果"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "點擊播放列切換視覺化效果"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"在播放列控制項後方顯示歌曲的律動。只顯示在這部電腦上播放的音樂，不顯示喇叭或"
+"其他裝置上的音樂。"
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr "允許點擊播放列的空白區域來切換視覺化效果。"
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"播放列和迷你播放器視覺化效果的繪製頻率。影格速率越低，使用的資源越少。"
+"MilkDrop 有獨立的設定。"

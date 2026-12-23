@@ -223,10 +223,6 @@ msgstr "{name}, klasör, daraltılmış"
 msgid "{name}, folder, expanded"
 msgstr "{name}, klasör, genişletilmiş"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Görselleştiriciyi değiştirmek için tıklayın"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "Hiçbir şey çalmıyor"
@@ -1725,15 +1721,7 @@ msgstr "Orta tıklamayla otomatik kaydırma"
 msgid "Custom title bar"
 msgstr "Özel başlık çubuğu"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Çalar çubuğu görselleştiricisi"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Görselleştiriciyi değiştirmek için oynatma çubuğuna tıkla"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Açık mod teması"
 
@@ -1811,33 +1799,11 @@ msgstr ""
 "Masaüstü ortamının başlık çubuğu ve pencere düğmeleri yerine Spotifast'in "
 "kendi başlık çubuğunu ve pencere düğmelerini çizer."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Şarkı burada çalarken çalar çubuğu kontrollerinin arkasında hareket eden "
-"dalga formunu gösterir."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Oynatma çubuğundaki boş alana tıklayarak görselleştiriciyi değiştirmeye izin "
-"ver."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Kare hızı"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Çalar çubuğu ve mini çalar görselleştiricilerinin ne sıklıkla çizildiği. "
-"Daha düşük kare hızları daha az kaynak kullanır. MilkDrop'un kendi ayarı "
-"vardır."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Spektrum"
 
@@ -4337,3 +4303,55 @@ msgstr ""
 "ihtiyaç duyar ve bu bilgisayar ya da sanal makine bunu sağlamıyor. Grafik "
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Görselleştirici yalnızca bu bilgisayarda çalan müziği gösterir"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Görselleştiriciyi değiştirmek için tıklayın"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Tekrarlama kapalı. Tümünü tekrarlamak için tıklayın."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Tümü tekrarlanıyor. Bu şarkıyı tekrarlamak için tıklayın."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Bu şarkı tekrarlanıyor. Tekrarlamayı kapatmak için tıklayın."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Çalar çubuğu görselleştiricisi"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Görselleştiriciyi değiştirmek için oynatma çubuğuna tıkla"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Çalar çubuğu kontrollerinin arkasında şarkının hareketini gösterir. Yalnızca "
+"bu bilgisayarda çalan müziği gösterir; hoparlörde veya başka bir cihazda "
+"çalanı göstermez."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Oynatma çubuğundaki boş alana tıklayarak görselleştiriciyi değiştirmeye izin "
+"ver."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Çalar çubuğu ve mini çalar görselleştiricilerinin ne sıklıkla çizildiği. "
+"Daha düşük kare hızları daha az kaynak kullanır. MilkDrop'un kendi ayarı "
+"vardır."

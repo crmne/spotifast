@@ -223,10 +223,6 @@ msgstr "{name}, Ordner, eingeklappt"
 msgid "{name}, folder, expanded"
 msgstr "{name}, Ordner, ausgeklappt"
 
-#: src/ui/player_bar.rs:82
-msgid "Click to change the visualizer"
-msgstr "Klicken, um den Visualizer zu wechseln"
-
 #: src/ui/player_bar.rs:441 src/ui/lyrics.rs:220 src/ui/lyrics.rs:958
 msgid "Nothing playing"
 msgstr "Keine Wiedergabe"
@@ -1738,15 +1734,7 @@ msgstr "Autoscroll per Mittelklick"
 msgid "Custom title bar"
 msgstr "Eigene Titelleiste"
 
-#: src/ui/settings.rs:1211
-msgid "Player bar visualizer"
-msgstr "Visualizer in der Wiedergabeleiste"
-
-#: src/ui/settings.rs:1212
-msgid "Click player bar to change visualizer"
-msgstr "Klick auf die Wiedergabeleiste ändert die Visualisierung"
-
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1217
 msgid "Light mode theme"
 msgstr "Design im hellen Modus"
 
@@ -1829,32 +1817,11 @@ msgstr ""
 "Eigene Titelleiste und Fensterschaltflächen von Spotifast statt der "
 "Standardelemente des Desktops zeichnen."
 
-#: src/ui/settings.rs:1312
-msgid ""
-"Show the song moving behind the player bar's controls while it plays here."
-msgstr ""
-"Zeigt den Song in Bewegung hinter den Steuerelementen der Wiedergabeleiste, "
-"während er hier läuft."
-
-#: src/ui/settings.rs:1317
-msgid "Allow clicks on empty player bar space to cycle the visualizer."
-msgstr ""
-"Klicks auf freie Bereiche der Wiedergabeleiste wechseln die Visualisierung."
-
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1316 src/ui/settings.rs:2106
 msgid "Frame rate"
 msgstr "Bildrate"
 
-#: src/ui/settings.rs:1323
-msgid ""
-"How often the player bar and mini player visualizers draw. Lower rates use "
-"fewer resources. MilkDrop has its own."
-msgstr ""
-"Wie oft die Visualisierungen der Wiedergabeleiste und des Mini-Players "
-"zeichnen. Niedrigere Raten brauchen weniger Ressourcen. MilkDrop hat eine "
-"eigene."
-
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1468
 msgid "Spectrum"
 msgstr "Spektrum"
 
@@ -4374,3 +4341,54 @@ msgstr ""
 "PC oder diese virtuelle Maschine bietet keinen. Installiere den "
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
+
+#: src/ui/player_bar.rs:88
+msgid "The visualiser shows only music playing on this computer"
+msgstr "Der Visualizer zeigt nur Musik, die auf diesem Computer läuft"
+
+#: src/ui/player_bar.rs:91
+msgid "Click to change the visualiser"
+msgstr "Klicken, um den Visualizer zu wechseln"
+
+#: src/ui/player_bar.rs:855
+msgid "Repeat is off. Click to repeat all."
+msgstr "Wiederholen ist aus. Klicken, um alles zu wiederholen."
+
+#: src/ui/player_bar.rs:861
+msgid "Repeating all. Click to repeat this song."
+msgstr "Alles wird wiederholt. Klicken, um diesen Titel zu wiederholen."
+
+#: src/ui/player_bar.rs:867
+msgid "Repeating this song. Click to turn repeat off."
+msgstr "Dieser Titel wird wiederholt. Klicken, um Wiederholen auszuschalten."
+
+#: src/ui/settings.rs:1205
+msgid "Player bar visualiser"
+msgstr "Visualizer in der Wiedergabeleiste"
+
+#: src/ui/settings.rs:1206
+msgid "Click player bar to change visualiser"
+msgstr "Klick auf die Wiedergabeleiste ändert die Visualisierung"
+
+#: src/ui/settings.rs:1306
+msgid ""
+"Show the song moving behind the player bar's controls. It shows only music "
+"playing on this computer, not on a speaker or another device."
+msgstr ""
+"Zeigt den Song in Bewegung hinter den Steuerelementen der Wiedergabeleiste. "
+"Nur Musik, die auf diesem Computer läuft, nicht auf einem Lautsprecher oder "
+"einem anderen Gerät."
+
+#: src/ui/settings.rs:1311
+msgid "Allow clicks on empty player bar space to cycle the visualiser."
+msgstr ""
+"Klicks auf freie Bereiche der Wiedergabeleiste wechseln die Visualisierung."
+
+#: src/ui/settings.rs:1317
+msgid ""
+"How often the player bar and mini player visualisers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Wie oft die Visualisierungen der Wiedergabeleiste und des Mini-Players "
+"zeichnen. Niedrigere Raten brauchen weniger Ressourcen. MilkDrop hat eine "
+"eigene."
