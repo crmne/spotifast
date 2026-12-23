@@ -75,7 +75,7 @@ msgstr "Dossier"
 msgid "Playlist • {owner}"
 msgstr "Playlist • {owner}"
 
-#: src/ui/sidebar.rs:1063 src/i18n.rs:269 src/i18n.rs:272 src/ui/keys.rs:395
+#: src/ui/sidebar.rs:1063 src/i18n.rs:276 src/i18n.rs:279 src/ui/keys.rs:395
 #: src/ui/palette.rs:123 src/ui/topbar.rs:321
 msgid "Home"
 msgstr "Accueil"
@@ -182,7 +182,7 @@ msgid "Pin to top"
 msgstr "Épingler en haut"
 
 #. Translators: Keep {count} exactly as written. It becomes the number of liked songs.
-#: src/i18n.rs:190
+#: src/i18n.rs:196
 #, rust-format
 msgid "Playlist • {count} song"
 msgid_plural "Playlist • {count} songs"
@@ -192,7 +192,7 @@ msgstr[1] "Playlist • {count} titres"
 #. Translators: Keep {count} exactly as written. It becomes a number of songs.
 #. Translators: Keep {count} exactly as written. It becomes the number of selected songs.
 #. Translators: {count} is a number of songs.
-#: src/i18n.rs:201 src/ui/widgets.rs:807 src/ui/collection.rs:4088
+#: src/i18n.rs:207 src/ui/widgets.rs:807 src/ui/collection.rs:4088
 #, rust-format
 msgid "{count} song"
 msgid_plural "{count} songs"
@@ -200,7 +200,7 @@ msgstr[0] "{count} titre"
 msgstr[1] "{count} titres"
 
 #. Translators: Keep {count} exactly as written. It becomes a number of playlists.
-#: src/i18n.rs:212
+#: src/i18n.rs:218
 #, rust-format
 msgid "{count} playlist"
 msgid_plural "{count} playlists"
@@ -208,19 +208,19 @@ msgstr[0] "{count} playlist"
 msgstr[1] "{count} playlists"
 
 #. Translators: Keep {count} exactly as written. It becomes the number of playlists a folder holds.
-#: src/i18n.rs:223
+#: src/i18n.rs:229
 #, rust-format
 msgid "Folder • {count} playlist"
 msgid_plural "Folder • {count} playlists"
 msgstr[0] "Dossier • {count} playlist"
 msgstr[1] "Dossier • {count} playlists"
 
-#: src/i18n.rs:233
+#: src/i18n.rs:239
 #, rust-format
 msgid "{name}, folder, collapsed"
 msgstr "{name}, dossier, réduit"
 
-#: src/i18n.rs:235
+#: src/i18n.rs:241
 #, rust-format
 msgid "{name}, folder, expanded"
 msgstr "{name}, dossier, développé"
