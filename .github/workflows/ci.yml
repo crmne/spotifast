@@ -257,6 +257,13 @@ jobs:
           bash packaging/macos/bundle.sh target/debug/spotifast "$app" "$version"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           "$app/Contents/MacOS/$executable" --version
+          # The bundle promises macOS 11, so a symbol it lacks must be weak
+          # or not used at all, or the app dies as it launches (#1595).
+          nm -m "$app/Contents/MacOS/$executable" > "$RUNNER_TEMP/spotifast-symbols.txt"
+          grep -q 'weak external _OBJC_CLASS_$_CATapDescription' "$RUNNER_TEMP/spotifast-symbols.txt"
+          if grep -E '\(undefined\) external .*(CATapDescription|bad_function_call|basic_(ifstream|stringbuf|[io]?stringstream))' "$RUNNER_TEMP/spotifast-symbols.txt"; then
+            exit 1
+          fi
           # A missing job must reach our error handler, not die during launch.
           set +e
           "$app/Contents/MacOS/$executable" --apply-update "$RUNNER_TEMP/spotifast-missing-job.json" 2> "$RUNNER_TEMP/spotifast-helper-check.log"
