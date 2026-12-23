@@ -4392,3 +4392,7 @@ msgstr ""
 #: src/ui/dialogs.rs:156
 msgid "Skip duplicates"
 msgstr "Пропустити дублікати"
+
+#: src/ui/collection.rs:3631
+msgid "Private Playlist"
+msgstr "Приватний плейліст"

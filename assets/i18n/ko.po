@@ -4282,3 +4282,7 @@ msgstr ""
 #: src/ui/dialogs.rs:156
 msgid "Skip duplicates"
 msgstr "중복 건너뛰기"
+
+#: src/ui/collection.rs:3631
+msgid "Private Playlist"
+msgstr "비공개 플레이리스트"

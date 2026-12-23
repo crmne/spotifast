@@ -4191,3 +4191,7 @@ msgstr ""
 #: src/ui/dialogs.rs:156
 msgid "Skip duplicates"
 msgstr "跳过重复项"
+
+#: src/ui/collection.rs:3631
+msgid "Private Playlist"
+msgstr "私密歌单"

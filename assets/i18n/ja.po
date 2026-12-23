@@ -4336,3 +4336,7 @@ msgstr ""
 #: src/ui/dialogs.rs:156
 msgid "Skip duplicates"
 msgstr "重複をスキップ"
+
+#: src/ui/collection.rs:3631
+msgid "Private Playlist"
+msgstr "非公開プレイリスト"
