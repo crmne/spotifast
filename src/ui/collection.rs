@@ -1414,8 +1414,18 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
 
     fn prefetch(&mut self, rows: &fastframe_ui::TablePrefetch) {
         let view = self.view;
-        // The first row on screen the loaded windows do not cover.
-        if let Some(row) = rows
+        if view.finite.is_some() && view.table.page == Page::LikedSongs {
+            // The rows on screen first, then the ones about to be, so a
+            // scroll through the list seldom meets a row still loading.
+            let wants = |row: &usize| self.app.wants_liked_row(*row as u32);
+            self.missing = rows
+                .visible
+                .clone()
+                .find(wants)
+                .or_else(|| rows.rows.clone().find(wants))
+                .map(|row| row as u32);
+        } else if let Some(row) = rows
+            // The first row on screen the loaded windows do not cover.
             .visible
             .clone()
             .find(|&row| (view.item_index)(row).is_none() && !view.unavailable(row))
@@ -1687,12 +1697,9 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let item_index = |row: usize| -> Option<usize> {
         if let Some(page) = finite {
             let local = row.checked_sub(table.row_offset as usize)?;
-            if local >= page.loaded_count {
-                return None;
-            }
             match page.positions {
                 Some(positions) => positions.binary_search(&local).ok(),
-                None => (local < table.items.len()).then_some(local),
+                None => (local < page.loaded_count.min(table.items.len())).then_some(local),
             }
         } else {
             entry.visible.get(row).copied()
@@ -3441,43 +3448,75 @@ fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
     )
 }
 
-/// A page that only adds songs after the loaded ones adds their rows to the
-/// cached rows, rather than every row being made again for each page.
-fn extend_liked_rows(app: &mut App, revision: u64, names: u64) -> Option<Arc<Vec<TableItem>>> {
+/// Liked Songs' rows and where each one shows in the list: the songs from the
+/// top, then the pages further down that were scrolled to.
+fn liked_rows(app: &mut App) -> (Arc<Vec<TableItem>>, Arc<Vec<usize>>) {
+    let page = Page::LikedSongs;
+    let revision = app.library.liked.revision;
+    let names = app.user_names_revision;
+    if let Some(items) = table_items_hit(app, &page, revision, revision, names)
+        && let Some(positions) = app.table_rows[&page].playlist_positions.clone()
+    {
+        return (items, positions);
+    }
+    if let Some(rows) = extend_liked_rows(app, revision, names) {
+        return rows;
+    }
+    let liked = &app.library.liked;
+    let from_top = liked.items.len();
+    let rows = liked.loaded().map(liked_row).collect();
+    let positions: Arc<Vec<usize>> = Arc::new(
+        (0..from_top)
+            .chain(liked.windows.iter().flat_map(|(start, items)| {
+                let start = *start as usize;
+                start..start + items.len()
+            }))
+            .collect(),
+    );
+    let items = remember_table_items(app, page.clone(), revision, revision, names, rows);
+    if let Some(cached) = app.table_rows.get_mut(&page) {
+        cached.playlist_positions = Some(Arc::clone(&positions));
+        cached.playlist_raw_count = from_top;
+    }
+    (items, positions)
+}
+
+/// The rows of Liked Songs that are loaded, and the place each has in it.
+type LikedRows = (Arc<Vec<TableItem>>, Arc<Vec<usize>>);
+
+/// A page that only adds songs after the ones from the top adds their rows to
+/// the cached rows, rather than every row being made again for each page.
+fn extend_liked_rows(app: &mut App, revision: u64, names: u64) -> Option<LikedRows> {
     let cached = app.table_rows.get(&Page::LikedSongs)?;
     if cached.user_names_revision != names || !app.liked_view_extends(cached.items_revision) {
         return None;
     }
+    let held = cached.playlist_raw_count;
+    let from_top = app.library.liked.items.len();
     let rows: Vec<TableItem> = app
         .library
         .liked
         .items
-        .get(cached.items.len()..)?
+        .get(held..)?
         .iter()
         .map(liked_row)
         .collect();
     let cached = app.table_rows.get_mut(&Page::LikedSongs)?;
-    Arc::make_mut(&mut cached.items).extend(rows);
+    let positions = cached.playlist_positions.as_mut()?;
+    Arc::make_mut(positions).splice(held..held, held..from_top);
+    let positions = Arc::clone(positions);
+    Arc::make_mut(&mut cached.items).splice(held..held, rows);
+    cached.playlist_raw_count = from_top;
     cached.generation = revision;
     cached.items_revision = revision;
     let items = Arc::clone(&cached.items);
     app.retain_table_rows(&Page::LikedSongs);
-    Some(items)
+    Some((items, positions))
 }
 
 pub fn liked(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let revision = app.library.liked.revision;
-    let names = app.user_names_revision;
-    let items =
-        if let Some(items) = table_items_hit(app, &Page::LikedSongs, revision, revision, names) {
-            items
-        } else if let Some(items) = extend_liked_rows(app, revision, names) {
-            items
-        } else {
-            let rows = app.library.liked.items.iter().map(liked_row).collect();
-            remember_table_items(app, Page::LikedSongs, revision, revision, names, rows)
-        };
+    let (items, positions) = liked_rows(app);
     if items.is_empty() && !app.network_reachable {
         widgets::empty_state(
             ui,
@@ -3574,6 +3613,14 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
     };
     let loading = app.library.liked.loading;
     let error = app.library.liked.error.clone();
+    let from_top = app.library.liked.items.len();
+    // The rows a whole list ends at, should Spotify have left some out of
+    // its count.
+    let slots = if app.library.liked.is_complete() {
+        from_top as u32
+    } else {
+        total
+    };
     let can_load_more = app.library.liked.can_load_more();
     let _ = &palette;
     table(
@@ -3582,7 +3629,11 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         Table {
             items: &items,
             row_offset: 0,
-            pagination: None,
+            pagination: app.library.liked.total.map(|_| TablePagination {
+                total: slots,
+                loaded_count: from_top,
+                positions: Some(&positions),
+            }),
             context,
             show_album: true,
             show_cover: true,

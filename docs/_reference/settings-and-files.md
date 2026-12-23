@@ -284,7 +284,8 @@ that section directly. Loaded windows stay in memory while the page is retained;
 returning to one does not download it again. Unavailable entries keep their row
 positions. Playlist edits and refreshes invalidate other cached windows because
 their server positions may have changed. Only contiguous playlist prefixes are
-saved on disk.
+saved on disk. Liked Songs works the same way: songs read further
+down stay in memory, and the saved file holds the songs from the top.
 
 Since 0.10.0, large playlist pages no longer show a **Go to song**
 control; drag the scrollbar to reach a distant song instead. Filtering or

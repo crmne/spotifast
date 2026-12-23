@@ -378,6 +378,8 @@ page through the existing session or Web API read path, without fetching all
 preceding tracks. These reads run one at a time per list and retain the existing
 rate-limit handling. Unloaded
 rows are placeholders until their page arrives; scrolling never starts playback.
+Liked Songs does the same, one page of 50 songs through the Web API
+for each place you stop at.
 
 ## When Spotify pushes back
 

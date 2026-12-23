@@ -2448,7 +2448,7 @@ impl App {
     /// song once, so marking every copy marks the one row.
     fn context_row_holds(&self, context_uri: &str, position: u32, uri: &str) -> Option<bool> {
         if context_uri.ends_with(":collection") {
-            let row = self.library.liked.items.get(position as usize);
+            let row = self.library.liked.at(position);
             return Some(row.is_some_and(|row| row.track.uri == uri));
         }
         let id = context_uri.strip_prefix("spotify:playlist:")?;
@@ -4866,8 +4866,7 @@ impl App {
         } else if context_uri.ends_with(":collection") {
             self.library
                 .liked
-                .items
-                .iter()
+                .loaded()
                 .find(|item| item.track.uri == uri)
                 .map(|item| item.track.clone())
         } else {
@@ -7770,11 +7769,7 @@ impl App {
                 if !self.liked_songs.cache_checked {
                     self.ensure_liked_songs();
                 } else if let Some(offset) = self.liked_songs.request_offset() {
-                    self.backend.api(ApiRequest::SavedTracks {
-                        offset,
-                        generation: self.liked_songs.generation,
-                    });
-                    self.library.liked.loading = true;
+                    self.request_liked_page(offset);
                 }
             }
             Page::Albums => {
@@ -7944,6 +7939,13 @@ impl App {
 
     fn load_window(&mut self, page: Page, position: u32) {
         match page {
+            Page::LikedSongs => {
+                if self.network_reachable
+                    && let Some(offset) = self.liked_songs.request_window(position)
+                {
+                    self.request_liked_page(offset);
+                }
+            }
             Page::Playlist(id) => {
                 self.report_lagging_snapshot(&id);
                 let Some(page) = self.playlist_pages.get_mut(&id) else {
@@ -7985,8 +7987,30 @@ impl App {
         }
     }
 
+    fn request_liked_page(&mut self, offset: u32) {
+        self.backend.api(ApiRequest::SavedTracks {
+            offset,
+            generation: self.liked_songs.generation,
+        });
+        self.library.liked.loading = true;
+    }
+
     fn retry_window(&mut self, page: Page) {
         match &page {
+            Page::LikedSongs => {
+                if self.library.liked.error.is_none()
+                    || self.library.liked.loading
+                    || !self.network_reachable
+                {
+                    return;
+                }
+                self.library.liked.error = None;
+                match self.liked_songs.retry(jiff::Timestamp::now().as_second()) {
+                    Some(offset) => self.request_liked_page(offset),
+                    None => self.refresh_liked_songs(),
+                }
+                return;
+            }
             Page::Playlist(id) => {
                 let Some(playlist) = self.playlist_pages.get_mut(id) else {
                     return;
@@ -10235,6 +10259,9 @@ impl App {
                 if !more {
                     self.sync_liked_songs();
                     self.checkpoint_liked_songs(false);
+                    if self.liked_songs.take_moved() && self.network_reachable {
+                        self.refresh_liked_songs();
+                    }
                     self.replay_liked_play();
                 }
                 if succeeded && (more || self.table_sorts.contains_key(&Page::LikedSongs)) {
@@ -13485,7 +13512,7 @@ impl App {
             .album_pages
             .values()
             .flat_map(|page| &page.tracks.items)
-            .chain(self.library.liked.items.iter().map(|saved| &saved.track))
+            .chain(self.library.liked.loaded().map(|saved| &saved.track))
             .chain(
                 self.search
                     .results
@@ -17007,7 +17034,13 @@ impl App {
         self.load_more(Page::LikedSongs);
     }
 
-    /// Whether Liked Songs at `revision` is a prefix of the rows shown now.
+    /// Whether the Liked Songs row at `position` has to be read from Spotify.
+    pub(crate) fn wants_liked_row(&self, position: u32) -> bool {
+        self.liked_songs.wants_row(position)
+    }
+
+    /// Whether Liked Songs at `revision` is the rows shown now but for pages
+    /// appended to its items.
     pub(crate) fn liked_view_extends(&self, revision: u64) -> bool {
         self.liked_songs.view_extends(&self.library.liked, revision)
     }
@@ -17039,8 +17072,7 @@ impl App {
             .or_else(|| {
                 self.library
                     .liked
-                    .items
-                    .iter()
+                    .loaded()
                     .find(|item| item.track.uri == uri)
                     .map(|item| item.track.clone())
             })
@@ -43157,6 +43189,87 @@ mod tests {
             assert_eq!(shown, expected, "after page {page}");
         }
         assert_eq!(app.library.liked.items.len(), 299);
+        app.backend.shutdown();
+    }
+
+    /// Reaching the end of the loaded songs does not end the page: the list
+    /// is as tall as the whole library, and the rows on screen are read
+    /// wherever they are (#1597).
+    #[test]
+    fn scrolling_liked_songs_past_the_loaded_rows_reads_the_rows_on_screen() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        app.liked_songs.cache_checked = true;
+        app.liked_songs.generation = 1;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let answer = |app: &mut App, offset| {
+            app.handle_api(ApiResponse::SavedTracks {
+                offset,
+                generation: 1,
+                account_id: Some("alice".into()),
+                result: Ok(liked_page(offset, 5_000)),
+            });
+        };
+        answer(&mut app, 0);
+        let frame = |app: &mut App, scroll: f32| {
+            let mut height = 0.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    height = egui::ScrollArea::vertical()
+                        .vertical_scroll_offset(scroll)
+                        .show(ui, |ui| crate::ui::collection::liked(app, ui))
+                        .content_size
+                        .y;
+                },
+            );
+            output.textures_delta.clear();
+            let asked: Vec<u32> = app
+                .actions
+                .drain(..)
+                .filter_map(|action| match action {
+                    Action::LoadWindow {
+                        page: Page::LikedSongs,
+                        position,
+                    } => Some(position),
+                    Action::LoadMore(_) => panic!("the list reads the rows on screen"),
+                    _ => None,
+                })
+                .collect();
+            (height, asked)
+        };
+        let (height, asked) = frame(&mut app, 0.0);
+        assert!(height > 5_000.0 * crate::theme::ROW_HEIGHT);
+        assert!(asked.is_empty(), "the first songs are here");
+        let far = 3_020.0 * crate::theme::ROW_HEIGHT;
+        frame(&mut app, far);
+        let (_, asked) = frame(&mut app, far);
+        let [position] = asked[..] else {
+            panic!("one row is asked for: {asked:?}");
+        };
+        assert!((2_990..3_050).contains(&position), "{position}");
+        app.load_window(Page::LikedSongs, position);
+        assert!(app.library.liked.loading);
+        answer(&mut app, position / 50 * 50);
+        let (after, _) = frame(&mut app, far);
+        assert_eq!(after, height, "the page keeps its height");
+        let context = crate::link::liked_songs_uri("alice");
+        assert_eq!(
+            app.context_row_holds(&context, position, &format!("spotify:track:{position}")),
+            Some(true)
+        );
+        assert_eq!(app.library.liked.items.len(), 50);
         app.backend.shutdown();
     }
 

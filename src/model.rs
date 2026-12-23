@@ -356,7 +356,46 @@ impl<T> PagedList<T> {
         self.window_request = None;
     }
 
-    fn join_windows(&mut self) {
+    /// The loaded row at `position`, in the items or in a parked window.
+    pub fn at(&self, position: u32) -> Option<&T> {
+        let within = |start: u32, items: &'_ Vec<T>| {
+            position
+                .checked_sub(start)
+                .is_some_and(|index| (index as usize) < items.len())
+        };
+        if within(self.base_offset, &self.items) {
+            return self.items.get((position - self.base_offset) as usize);
+        }
+        let (start, items) = self.windows.range(..=position).next_back()?;
+        items.get((position - start) as usize)
+    }
+
+    /// Every loaded row, the parked windows' after the items.
+    pub fn loaded(&self) -> impl Iterator<Item = &T> {
+        self.items.iter().chain(self.windows.values().flatten())
+    }
+
+    /// Parks a page beside the items instead of moving them to it, for a
+    /// list whose items stay the rows from the top. The page wins over rows
+    /// already parked there.
+    pub fn park(&mut self, offset: u32, items: Vec<T>) {
+        if items.is_empty() {
+            return;
+        }
+        let mut parked = Self {
+            items,
+            base_offset: offset,
+            windows: std::mem::take(&mut self.windows),
+            ..Default::default()
+        };
+        parked.join_windows();
+        self.windows = parked.windows;
+        self.windows.insert(parked.base_offset, parked.items);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Merges the windows that reach the items into them.
+    pub fn join_windows(&mut self) {
         // The incoming page wins overlaps; retain cached rows on either side.
         loop {
             let end = self.base_offset.saturating_add(self.items.len() as u32);
