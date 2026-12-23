@@ -172,7 +172,18 @@ High, Very high or Lossless; **Spotify's default** writes neither), and
 restarts Soloist about half a second after the last one, and the song it was
 playing carries on. If Spotify cannot hand that song back, as when it came
 from a plain list of songs, Spotifast starts it again from where it had got
-to. Lossless needs an
+to.
+
+Spotify is moving these choices from Soloist's data folder to its own
+servers, where the device menu in Spotify's apps sets them, and Soloist then
+ignores the keys. So Spotifast also stores a change of **Audio quality** or
+**Normalize volume** there, for its own Soloist device only, once Soloist and
+the playback session are both connected (**Spotify access** in Settings
+authorizes that session). It stores each choice once, so a later one made in a
+Spotify app stays until you change Spotifast's again. A song Soloist has in its
+cache can keep the quality it was saved in.
+
+Lossless needs an
 account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.

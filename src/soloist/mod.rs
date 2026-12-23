@@ -222,7 +222,7 @@ impl Drop for Handle {
     }
 }
 
-fn account_dir(dirs: &AppDirs, account: &str) -> PathBuf {
+pub(crate) fn account_dir(dirs: &AppDirs, account: &str) -> PathBuf {
     dirs.state
         .join("soloist")
         .join("accounts")

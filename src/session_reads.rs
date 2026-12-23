@@ -585,6 +585,53 @@ async fn write_collection(
     Ok(())
 }
 
+/// Stores playback settings, such as the audio quality, for a Connect device,
+/// as the device menu in Spotify's apps does (#1630).
+pub async fn store_device_settings(
+    session: &Session,
+    http: &reqwest::Client,
+    settings: &serde_json::Value,
+) -> anyhow::Result<()> {
+    // Not sent by SpClient: this service answers 404 to the query it adds.
+    let endpoint = format!(
+        "{}/playback-settings/spotify.playbacksettings.PlaybackSettingsService/WriteDeviceValue",
+        session.spclient().base_url().await?
+    );
+    let login = session.login5().auth_token().await?;
+    let client_token = session.spclient().client_token().await?;
+    write_device_settings(
+        http,
+        &endpoint,
+        &login.access_token,
+        &client_token,
+        settings,
+    )
+    .await
+}
+
+async fn write_device_settings(
+    http: &reqwest::Client,
+    endpoint: &str,
+    bearer: &str,
+    client_token: &str,
+    settings: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let response = http
+        .post(endpoint)
+        .bearer_auth(bearer)
+        .header("client-token", client_token)
+        .json(settings)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "HTTP {}",
+        response.status().as_u16()
+    );
+    Ok(())
+}
+
 /// One playlist row picked for removal: its song, its position among the
 /// rows the app holds when known, and how many copies of the song sit
 /// before it there when loaded from the start.
@@ -4511,5 +4558,41 @@ mod tests {
         assert_eq!(friends[0].album_uri, None);
         assert_eq!(friends[1].context_name.as_deref(), Some("Mix"));
         assert!(friends_from_json(&serde_json::json!({})).is_empty());
+    }
+
+    /// The request spotatui found the service to take: a JSON body, both
+    /// tokens, and nothing added to the address (#1630).
+    #[tokio::test]
+    async fn device_settings_are_sent_as_the_service_takes_them() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let settings = serde_json::json!({"device_descriptor": {"device_id": "own"}});
+        for (status, stored) in [("200 OK", true), ("404 Not Found", false)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}/write", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"}}") {
+                    let mut chunk = [0; 1024];
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    assert_ne!(read, 0);
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                let answer =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                String::from_utf8(request).unwrap()
+            });
+            let http = crate::http::build_collection_client(&Default::default()).unwrap();
+            let result =
+                write_device_settings(&http, &endpoint, "bearer", "client", &settings).await;
+            assert_eq!(result.is_ok(), stored, "{result:?}");
+            let request = server.await.unwrap();
+            assert!(request.starts_with("POST /write HTTP/1.1\r\n"), "{request}");
+            assert!(request.contains("authorization: Bearer bearer\r\n"));
+            assert!(request.contains("client-token: client\r\n"));
+            assert!(request.contains("content-type: application/json\r\n"));
+            assert!(request.ends_with(&settings.to_string()));
+        }
     }
 }

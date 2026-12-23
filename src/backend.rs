@@ -2049,6 +2049,12 @@ struct Worker {
     /// The Soloist key entered this session, kept for later starts in case
     /// the credential store could not save it (#1473). Signing out drops it.
     soloist_session_key: Option<String>,
+    /// What the running Soloist was started with, for the settings Spotify
+    /// keeps for its device.
+    soloist_prefs: crate::soloist::quality::Prefs,
+    /// The running Soloist's Connect id, once it is known.
+    soloist_device: Option<String>,
+    soloist_settings_task: Option<tokio::task::AbortHandle>,
     dirs: AppDirs,
     credentials: CredentialStore,
     web_tokens: [Option<Arc<WebTokens>>; 2],
@@ -2188,6 +2194,9 @@ impl Worker {
             soloist: None,
             soloist_generation: 0,
             soloist_session_key: None,
+            soloist_prefs: crate::soloist::quality::Prefs::default(),
+            soloist_device: None,
+            soloist_settings_task: None,
             #[cfg(not(test))]
             credentials: CredentialStore::new(dirs.clone()),
             #[cfg(test)]
@@ -2455,6 +2464,7 @@ impl Worker {
                         let notify = Arc::new(move |update| {
                             let _ = commands.send(Command::SoloistUpdate { generation, update });
                         });
+                        self.soloist_prefs = prefs;
                         self.soloist =
                             Some(crate::soloist::Handle::start(crate::soloist::Config {
                                 dirs: self.dirs.clone(),
@@ -2472,7 +2482,12 @@ impl Worker {
                 }
                 Command::SoloistDevice(device) => {
                     if let Some(soloist) = &self.soloist {
+                        let id = device.as_ref().and_then(|device| device.id.clone());
                         soloist.client.bind(device);
+                        if self.soloist_device != id {
+                            self.soloist_device = id;
+                            self.store_soloist_settings();
+                        }
                     }
                 }
                 Command::SoloistUpdate { generation, update } => {
@@ -3229,9 +3244,74 @@ impl Worker {
 
     async fn stop_soloist(&mut self) {
         self.soloist_generation += 1;
+        self.soloist_device = None;
+        if let Some(task) = self.soloist_settings_task.take() {
+            task.abort();
+        }
         if let Some(soloist) = self.soloist.take() {
             soloist.stop().await;
         }
+    }
+
+    /// Stores a changed audio quality or volume normalization with Spotify,
+    /// for the accounts whose Soloist no longer reads them from its
+    /// preference file (#1630). Called when Soloist's device and when the
+    /// playback session is there, as it needs both.
+    fn store_soloist_settings(&mut self) {
+        const ATTEMPTS: u32 = 3;
+        if let Some(task) = self.soloist_settings_task.take() {
+            task.abort();
+        }
+        let (Some(soloist), Some(device), Some(engine)) =
+            (&self.soloist, self.soloist_device.clone(), &self.engine)
+        else {
+            return;
+        };
+        if engine.session().username() != soloist.account {
+            return;
+        }
+        let data = crate::soloist::account_dir(&self.dirs, &soloist.account);
+        let prefs = self.soloist_prefs;
+        let engine = Arc::clone(engine);
+        let proxy = self.engine_config.proxy.clone();
+        let task = tokio::spawn(async move {
+            let changed = tokio::task::spawn_blocking(move || {
+                crate::soloist::quality::DeviceSettings::changed(&data, &device, &prefs)
+            });
+            let Ok(Some(settings)) = changed.await else {
+                return;
+            };
+            let http = match crate::http::build_collection_client(&proxy) {
+                Ok(http) => http,
+                Err(error) => {
+                    log::warn!("Couldn't store Soloist's playback settings: {error}");
+                    return;
+                }
+            };
+            let request = settings.request();
+            for attempt in 1..=ATTEMPTS {
+                let write = session_reads::store_device_settings(engine.session(), &http, &request);
+                match tokio::time::timeout(RADIO_TIMEOUT, write).await {
+                    Ok(Ok(())) => {
+                        log::info!("Stored Soloist's playback settings with Spotify");
+                        if let Ok(Err(error)) =
+                            tokio::task::spawn_blocking(move || settings.stored()).await
+                        {
+                            log::warn!("Couldn't note Soloist's stored settings: {error}");
+                        }
+                        return;
+                    }
+                    Ok(Err(error)) => {
+                        log::warn!("Couldn't store Soloist's playback settings: {error:#}")
+                    }
+                    Err(_) => log::warn!("Storing Soloist's playback settings timed out"),
+                }
+                if attempt < ATTEMPTS {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                }
+            }
+        });
+        self.soloist_settings_task = Some(task.abort_handle());
     }
 
     // ---- Web API sign-in --------------------------------------------------
@@ -4433,6 +4513,7 @@ impl Worker {
                 self.start_playlist_header_lookup();
                 self.start_radio();
                 self.start_prerelease();
+                self.store_soloist_settings();
             }
             None => {
                 if !self.network_reachable {

@@ -89,6 +89,11 @@ Spotifast uses separate credentials for Web API access and local playback:
    to disk or logged. If the feed fails, the session's older
    `presence-view/v1/buddylist` stands in.
 
+   A changed Soloist audio quality or volume normalization is stored through
+   this session too, with one request to Spotify's private
+   `PlaybackSettingsService` naming Spotifast's own Soloist device
+   ([details](/soloist/#playback-and-current-limits)).
+
 When Soloist plays, **Settings → Spotify Soloist → Spotify access** keeps this separate
 connection available. **Authorize** opens the existing browser approval without
 switching playback to the built-in player. Once connected, missing Made for you,
