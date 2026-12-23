@@ -1116,6 +1116,7 @@ pub enum Event {
         from: String,
         device: String,
     },
+    LocalHistory(crate::player::LocalHistory),
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
@@ -3771,6 +3772,9 @@ impl Worker {
                 EngineEvent::RemoteTakeover { from, device } => {
                     let _ = events.send(Event::RemoteTakeover { from, device });
                     waker.wake();
+                }
+                EngineEvent::LocalHistory(history) => {
+                    let _ = events.send(Event::LocalHistory(history));
                 }
                 EngineEvent::RemoteChanged => {
                     let _ = events.send(Event::RemoteChanged);

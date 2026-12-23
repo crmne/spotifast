@@ -629,6 +629,7 @@ pub struct App {
     transferring_to: Option<String>,
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
+    local_history: crate::player::LocalHistory,
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
@@ -1487,6 +1488,7 @@ impl App {
             local_transfer_sequence: None,
             transferring_to: None,
             local_ready: false,
+            local_history: Default::default(),
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
@@ -3423,6 +3425,7 @@ impl App {
                     self.follow_takeover(&from, &device);
                     self.remote_pushed_at.get_or_insert_with(Instant::now);
                 }
+                Event::LocalHistory(history) => self.local_history = history,
                 Event::RemoteChanged => {
                     self.remote_pushed_at.get_or_insert_with(Instant::now);
                 }
@@ -4308,6 +4311,7 @@ impl App {
         self.play_sent = None;
         self.gone_device_check = None;
         self.remote_plays_pending = 0;
+        self.local_history = Default::default();
         // A held Liked Songs play belongs to the signed-out account.
         self.liked_play_wait = None;
         self.pending_remote_volume = None;
@@ -12355,6 +12359,36 @@ impl App {
         true
     }
 
+    /// Only preview a step the engine's own history can account for.
+    /// After three seconds Previous restarts the current song.
+    fn local_previous(&self) -> Option<String> {
+        if self.target() != Target::Local || self.local.position_now() >= RESTART_BEFORE_PREVIOUS {
+            return None;
+        }
+        let history = &self.local_history;
+        if self.local.track.as_ref()?.uri != history.track {
+            return None;
+        }
+        let shown = self.current_track_uri()?;
+        if shown == history.track {
+            return history.previous.last().cloned();
+        }
+        let index = history.previous.iter().rposition(|uri| uri == &shown)?;
+        history.previous.get(index.checked_sub(1)?).cloned()
+    }
+
+    /// Whether the song shown is one an earlier Previous on this computer
+    /// stepped back to, from the engine's history, ahead of the engine.
+    fn previewing_local_previous(&self) -> bool {
+        if self.target() != Target::Local {
+            return false;
+        }
+        let (Some(track), Some(shown)) = (&self.local.track, self.current_track_uri()) else {
+            return false;
+        };
+        track.uri != shown && self.local_history.previous.contains(&shown)
+    }
+
     fn toggle_play(&mut self) {
         // A press now replaces a play waiting for the device list.
         self.play_sent = None;
@@ -14262,14 +14296,21 @@ impl App {
             Action::Previous => {
                 self.drop_held_play();
                 self.resume_load = None;
-                // Next names its expected destination so the row moves before
-                // the engine does. Previous has no forward queue row to name;
-                // discard that expectation or a quick Next, Previous leaves
-                // the row marker stuck on the skipped-to song.
-                self.intent_track = None;
+                let previous = self.local_previous();
+                // A quick Next then Previous must also discard Next's marker.
+                // A press past the start of the history keeps the song an
+                // earlier press already shows.
+                if !self.previewing_local_previous() {
+                    self.intent_track = None;
+                }
                 self.queue_start_pending = Some(self.target());
                 match self.target() {
-                    Target::Local => self.backend.player(PlayerCommand::Previous),
+                    Target::Local => {
+                        if let Some(uri) = previous {
+                            self.expect_track(uri, 0);
+                        }
+                        self.backend.player(PlayerCommand::Previous);
+                    }
                     Target::Remote(device_id) => self.remote(RemoteAction::Previous, device_id),
                 }
             }
@@ -23318,6 +23359,69 @@ mod tests {
             Some("spotify:track:a"),
             "Previous restores the engine's current row instead of holding Next's marker"
         );
+    }
+
+    #[test]
+    fn previous_on_this_computer_shows_where_it_goes_at_once() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.local_device_id = Some("this-computer".into());
+        app.local.connected = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:c".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.local.position_ms = 1_000;
+        let song = |id: &str| Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        app.track_cache.insert("a".into(), song("a"));
+        app.track_cache.insert("b".into(), song("b"));
+        app.local_history = crate::player::LocalHistory {
+            track: "spotify:track:c".into(),
+            previous: vec!["spotify:track:a".into(), "spotify:track:b".into()],
+        };
+
+        app.apply(Action::Previous, &ctx);
+        let commands = app.backend.take_player_commands();
+        assert!(commands.contains(&PlayerCommand::Previous), "{commands:?}");
+        app.refresh_frame_now();
+        let shown = app.now_playing().expect("a song shown");
+        assert_eq!(
+            shown.uri, "spotify:track:b",
+            "the song before shows at once"
+        );
+        assert_eq!(shown.position_ms, 0);
+
+        app.apply(Action::Previous, &ctx);
+        app.refresh_frame_now();
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:a",
+            "a second quick Previous steps back from the song shown"
+        );
+
+        app.apply(Action::Previous, &ctx);
+        app.refresh_frame_now();
+        assert_eq!(
+            app.now_playing().unwrap().uri,
+            "spotify:track:a",
+            "a press past the start of the history keeps the song shown"
+        );
+
+        app.intent_track = None;
+        app.local.position_ms = 60_000;
+        app.refresh_frame_now();
+        app.apply(Action::Previous, &ctx);
+        assert!(app.intent_track.is_none());
+        app.backend.shutdown();
     }
 
     /// A track is removed from Next up as soon as it starts.
