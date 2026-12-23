@@ -450,6 +450,20 @@ pub fn child_props(existing: &str) -> String {
     )
 }
 
+/// The same for a Soloist that plays through libpulse, which it does where it
+/// finds no PipeWire client.conf in the usual places, as on NixOS: it reads
+/// neither `--pipewire-device` nor `PIPEWIRE_PROPS`, and `PULSE_SINK` names
+/// its sink (#1347). The stream keeps its class: pipewire-pulse finds a
+/// client's own stream by it.
+#[cfg(target_os = "linux")]
+pub fn pulse_props(existing: &str) -> String {
+    format!(
+        "{existing} channelmix.lock-volumes=true node.dont-fallback=true node.dont-move=true node.linger=true"
+    )
+    .trim_start()
+    .to_owned()
+}
+
 #[cfg(all(
     test,
     any(
@@ -3413,6 +3427,44 @@ mod pipewire {
                 "internal source visible in Pulse playback: {pulse}"
             );
 
+            private.finish().await;
+        }
+
+        /// A Soloist on libpulse reads only the environment (#1347). It has to
+        /// reach the private input too, and its stream's own volume must not
+        /// be applied before the equalizer.
+        #[tokio::test]
+        #[ignore = "requires private PipeWire with WirePlumber, pipewire-pulse, pacat and SOLOIST_AUDIO_TEST_OUTPUT"]
+        async fn a_pulse_client_takes_the_route_from_its_environment() {
+            use tokio::io::AsyncWriteExt;
+            let mut private = Private::open().await;
+            private.source.kill().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut source = tokio::process::Command::new("pacat");
+            source
+                .args(["--playback", "--raw", "--format=float32le"])
+                .args(["--rate=48000", "--channels=2", "--volume=32768"])
+                .env("PULSE_SINK", &private.bridge.name)
+                .env("PULSE_PROP", pulse_props(""))
+                .stdin(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            private.source = source.spawn().unwrap();
+            private.bridge.child(private.source.id().unwrap());
+            let mut stdin = private.source.stdin.take().unwrap();
+            private.feed = tokio::spawn(async move {
+                let tone = tone(48_000, 48_000);
+                while stdin.write_all(&tone).await.is_ok() {}
+            });
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let peak = private
+                .bridge
+                .config
+                .tap
+                .window(512, 0)
+                .iter()
+                .fold(0.0, |peak: f32, sample| peak.max(sample.abs()));
+            assert!((peak - 0.1).abs() < 0.01, "a full-level tone: {peak}");
+            assert!(!private.bridge.failed(), "{:?}", private.bridge.fault());
             private.finish().await;
         }
 

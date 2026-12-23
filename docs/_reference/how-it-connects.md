@@ -949,10 +949,11 @@ key and pairing data. Soloist's own streaming traffic is not routed by
 Spotifast's proxy settings.
 
 On Linux with PipeWire as the audio server, the managed child is given a
-private input through `--pipewire-device`. A PipeWire with no sink or sound
-card, running beside PulseAudio, carries no route, and the child is started
-with `PIPEWIRE_REMOTE` naming a remote that doesn't exist, so it plays through
-PulseAudio. Native PipeWire streams apply the existing equalizer and
+private input through `--pipewire-device`, and through `PULSE_SINK` for a
+Soloist that plays through pipewire-pulse instead. A PipeWire with no sink or
+sound card, running beside PulseAudio, carries no route, and the child is
+started with `PIPEWIRE_REMOTE` naming a remote that doesn't exist, so it plays
+through PulseAudio. Native PipeWire streams apply the existing equalizer and
 feed the visualizers before volume, then play through the default output.
 Only that child's stream is held at unity gain; its documented volume events
 set the final processed gain. The child's internal PipeWire stream class

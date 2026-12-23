@@ -614,9 +614,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     let mut command = tokio::process::Command::new(build.path(root));
     #[cfg(target_os = "linux")]
     if let Some(bridge) = &bridge {
-        command.args(["--pipewire-device", &bridge.name]);
-        let props = std::env::var("PIPEWIRE_PROPS").unwrap_or_default();
-        command.env("PIPEWIRE_PROPS", audio::child_props(&props));
+        play_into(&mut command, &bridge.name);
     }
     #[cfg(target_os = "linux")]
     if server.hides_from_child() {
@@ -935,6 +933,18 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     result
 }
 
+/// Points Soloist's stream at the private `sink`, whether it plays through
+/// PipeWire itself or through pipewire-pulse.
+#[cfg(target_os = "linux")]
+fn play_into(command: &mut tokio::process::Command, sink: &str) {
+    let set = |name| std::env::var(name).unwrap_or_default();
+    command
+        .args(["--pipewire-device", sink])
+        .env("PIPEWIRE_PROPS", audio::child_props(&set("PIPEWIRE_PROPS")))
+        .env("PULSE_SINK", sink)
+        .env("PULSE_PROP", audio::pulse_props(&set("PULSE_PROP")));
+}
+
 /// Says so if the realtime limit may be what ended Soloist: one of its audio
 /// threads ran 200 ms without sleeping, and the kernel stopped it.
 fn note_limit(exit: &std::process::ExitStatus) {
@@ -1199,6 +1209,38 @@ fn exited(system: &mut sysinfo::System, pid: sysinfo::Pid) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Soloist on libpulse reads neither `--pipewire-device` nor
+    /// `PIPEWIRE_PROPS`, and played past the equalizer (#1347).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soloist_is_sent_to_the_private_sink_through_pulse_too() {
+        let mut command = tokio::process::Command::new("soloist");
+        let env = |command: &tokio::process::Command, name: &str| {
+            command
+                .as_std()
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value?.to_str().map(str::to_owned))
+        };
+        assert_eq!(env(&command, "PULSE_SINK"), None, "no route, no sink");
+        play_into(&mut command, "spotifast.soloist.1234");
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert_eq!(args, ["--pipewire-device", "spotifast.soloist.1234"]);
+        assert_eq!(
+            env(&command, "PULSE_SINK").as_deref(),
+            Some("spotifast.soloist.1234")
+        );
+        for name in ["PIPEWIRE_PROPS", "PULSE_PROP"] {
+            let props = env(&command, name).expect(name).replace(' ', "");
+            assert!(props.contains("channelmix.lock-volumes=true"), "{props}");
+        }
+        assert_eq!(
+            audio::pulse_props("media.role=Music"),
+            format!("media.role=Music {}", audio::pulse_props("")),
+            "the user's own come first, so ours win"
+        );
+    }
 
     fn key(account: &str, value: &str) -> Key {
         Key {
