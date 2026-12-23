@@ -1853,6 +1853,14 @@ mod pipewire {
                 "filter.smart" => "true", "filter.smart.targetable" => "true",
                 "filter.smart.target" => format!(r#"{{"node.name":"{name}.output"}}"#),
                 "node.hidden" => "true",
+                // Spotify's stream is 44.1 kHz, and so is the bridge's
+                // audio. PipeWire reads a node's suggested graph rate from
+                // this property, and wants it as a fraction, 1/44100. The
+                // suggestion holds only where the rate is among those the
+                // daemon allows and switching to it would not interrupt a
+                // device: a graph already running at 48 kHz may stay at
+                // 48 kHz.
+                "node.rate" => format!("1/{RATE}"),
                 "audio.position" => "[ FL FR ]",
             },
         )?;
@@ -1861,6 +1869,9 @@ mod pipewire {
             // This is ordinary playback, not the stream of a smart filter:
             // WirePlumber must not chain it through other private inputs.
             "node.name" => format!("{name}.output"), "node.group" => name,
+            // The input's suggested rate, asked of this node too: it is
+            // the one that joins the graph holding the device.
+            "node.rate" => format!("1/{RATE}"),
             "audio.position" => "[ FL FR ]",
         };
         if let Some(target) = output_target {
@@ -3594,6 +3605,10 @@ mod pipewire {
                 input["info"]["props"]["media.class"], "Audio/Sink",
                 "Soloist only selects sink devices, even though pw-play also accepts streams"
             );
+            assert_eq!(
+                input["info"]["props"]["node.rate"], "1/44100",
+                "the route suggests its own 44.1 kHz to the graph, as a fraction"
+            );
             let mut source = tokio::process::Command::new("pw-play")
                 .args([
                     "--target",
@@ -3630,6 +3645,16 @@ mod pipewire {
                 .unwrap();
             let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
             let nodes = graph.as_array().unwrap();
+            let route_output = nodes
+                .iter()
+                .find(|node| {
+                    node["info"]["props"]["node.name"] == format!("{}.output", bridge.name)
+                })
+                .expect("private output registered");
+            assert_eq!(
+                route_output["info"]["props"]["node.rate"], "1/44100",
+                "the output suggests the route's rate where it joins the graph"
+            );
             let other_output = nodes
                 .iter()
                 .find(|node| node["info"]["props"]["node.name"] == format!("{}.output", other.name))
