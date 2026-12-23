@@ -132,6 +132,13 @@ having an outage and to try again in a moment, instead of blaming the device
 you chose. Otherwise the hint still asks you to choose a device. A rate limit
 on the track change itself shows no device hint.
 
+When Play gets "Device not found" for a device you chose, Spotifast first
+checks Spotify's device list. If the device has left it, for example a phone
+whose Spotify app closed while Spotifast waited in the tray, Spotifast forgets
+it and plays on this computer when its player is ready and no other device
+is active. A device still on the list keeps your choice, and the message
+shows. A Sonos still found on the network keeps your choice too.
+
 Repeating the same failure shows one message only while the newest toast
 carries it and is under three seconds old; the same error more than three
 seconds apart can appear separately.
