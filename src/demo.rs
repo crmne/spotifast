@@ -1571,7 +1571,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     crate::app::local_file_key(DEMO_LOCAL_FOUND),
                     "/home/you/Music/Kitchen Demo.mp3".into(),
                 );
-                app.local_files = Some(("/home/you/Music".into(), std::sync::Arc::new(uris)));
+                app.local_files =
+                    Some(("/home/you/Music".into(), std::sync::Arc::new(uris.into())));
             }
             "rtl" => {
                 if let Some(page) = app.playlist_pages.get_mut("pl1") {

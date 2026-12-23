@@ -976,12 +976,8 @@ pub struct App {
     intent_track: Option<TrackIntent>,
     /// The row the current song was started from, while it still plays.
     played_row: Option<PlayedRow>,
-    /// The songs found in the local files folder, as the `spotify:local:`
-    /// URIs a playlist lists them by; `None` until the folder is read.
-    pub local_files: Option<(
-        std::path::PathBuf,
-        std::sync::Arc<HashMap<String, std::path::PathBuf>>,
-    )>,
+    /// The songs found in the local files folder; `None` until it is read.
+    pub local_files: Option<(std::path::PathBuf, std::sync::Arc<LocalFiles>)>,
     /// Requested shuffle mode, applied to every context until changed.
     shuffle_wanted: bool,
     /// The repeat mode saved by the last run, which the first local load
@@ -13601,11 +13597,7 @@ impl App {
     /// when the folder holds it (#1002).
     pub fn can_queue(&self, uri: &str) -> bool {
         !uri.starts_with(LOCAL_URI_PREFIX)
-            || (self.queue_locally_reorderable()
-                && self
-                    .local_files
-                    .as_ref()
-                    .is_some_and(|(_, uris)| uris.contains_key(&local_file_key(uri))))
+            || (self.queue_locally_reorderable() && self.local_file(uri).is_some())
     }
 
     /// The file in the local files folder that `uri` plays from.
@@ -13614,9 +13606,7 @@ impl App {
             return None;
         }
         let (_, files) = self.local_files.as_ref()?;
-        files
-            .get(&local_file_key(uri))
-            .map(std::path::PathBuf::as_path)
+        files.get(uri)
     }
 
     /// The cover embedded in the local file `uri` plays from, unless it
@@ -13637,11 +13627,7 @@ impl App {
     /// Whether `item` can start playback here: a local file only when the
     /// local files folder holds it.
     pub fn row_playable(&self, item: &PlayableItem) -> bool {
-        crate::ui::widgets::row_playable(item)
-            || self
-                .local_files
-                .as_ref()
-                .is_some_and(|(_, uris)| uris.contains_key(&local_file_key(item.uri())))
+        crate::ui::widgets::row_playable(item) || self.local_file(item.uri()).is_some()
     }
 
     /// The rows to remove through Spotify's playlist service instead of the Web
@@ -17146,6 +17132,53 @@ fn engine_queues(uri: &str) -> bool {
     ["spotify:track:", "spotify:episode:", LOCAL_URI_PREFIX]
         .iter()
         .any(|prefix| uri.starts_with(prefix))
+}
+
+/// The files in the local files folder, found by the `spotify:local:` URI a
+/// playlist lists each by.
+#[derive(Default)]
+pub struct LocalFiles {
+    exact: HashMap<String, std::path::PathBuf>,
+    /// The player's own lookup, so a song shows as playable exactly when the
+    /// player would find a file for it, small differences included (#1116).
+    player: librespot_playback::local_file::LocalFileLookup,
+}
+
+impl LocalFiles {
+    pub fn get(&self, uri: &str) -> Option<&std::path::Path> {
+        if let Some(path) = self.exact.get(&local_file_key(uri)) {
+            return Some(path);
+        }
+        self.player
+            .get(&librespot_core::SpotifyUri::from_uri(uri).ok()?)
+    }
+
+    pub fn len(&self) -> usize {
+        self.exact.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exact.is_empty()
+    }
+}
+
+impl From<librespot_playback::local_file::LocalFileLookup> for LocalFiles {
+    fn from(player: librespot_playback::local_file::LocalFileLookup) -> Self {
+        let exact = player
+            .iter()
+            .map(|(uri, path)| (uri.to_uri(), path.to_path_buf()))
+            .collect();
+        Self { exact, player }
+    }
+}
+
+impl From<HashMap<String, std::path::PathBuf>> for LocalFiles {
+    fn from(exact: HashMap<String, std::path::PathBuf>) -> Self {
+        Self {
+            exact,
+            ..Self::default()
+        }
+    }
 }
 
 /// A `spotify:local:` URI as the player keys it, parsed and written back as
@@ -25321,10 +25354,13 @@ mod tests {
         app.settings.local_files_folder = Some("/music".into());
         app.local_files = Some((
             "/music".into(),
-            Arc::new(HashMap::from([
-                (local_file_key(HELD), "/music/Home.mp3".into()),
-                (local_file_key(ALSO_HELD), "/music/Away.mp3".into()),
-            ])),
+            Arc::new(
+                HashMap::from([
+                    (local_file_key(HELD), "/music/Home.mp3".into()),
+                    (local_file_key(ALSO_HELD), "/music/Away.mp3".into()),
+                ])
+                .into(),
+            ),
         ));
         assert!(app.can_queue(HELD));
         assert!(!app.can_queue(MISSING));
@@ -37295,10 +37331,10 @@ mod tests {
         assert!(!app.row_playable(&held));
         let folder = std::path::PathBuf::from("/music");
         app.settings.local_files_folder = Some("/music".into());
-        let uris = Arc::new(HashMap::from([(
+        let uris = Arc::new(LocalFiles::from(HashMap::from([(
             local_file_key("spotify:local:The+Artist:An+Album:A+Song:215"),
             std::path::PathBuf::from("/music/A Song.mp3"),
-        )]));
+        )])));
         // A scan of a folder since replaced is ignored.
         app.handle_backend_events(vec![Event::LocalFiles {
             folder: "/elsewhere".into(),
@@ -37307,7 +37343,7 @@ mod tests {
         assert!(app.local_files.is_none());
         app.handle_backend_events(vec![Event::LocalFiles { folder, uris }]);
         assert!(app.row_playable(&held));
-        // The player matches the parts as the file's tags spell them.
+        // Only the player's own lookup, empty here, can take another spelling.
         assert!(!app.row_playable(&spelled));
         assert!(!app.row_playable(&missing));
         // Spotify's own songs are untouched.
@@ -37330,7 +37366,7 @@ mod tests {
         app.settings.local_files_folder = Some("/music".into());
         app.local_files = Some((
             "/music".into(),
-            Arc::new(HashMap::from([(local_file_key(uri), file.clone())])),
+            Arc::new(HashMap::from([(local_file_key(uri), file.clone())]).into()),
         ));
         let url = crate::local_tags::art_url(&file);
         assert_eq!(app.item_image(&local_track(uri), 64), Some(url.clone()));
