@@ -17,6 +17,12 @@ registration serve everyone, so each listener makes their own and gets a
 code. Spotify requires Premium on the account that registers, so a Free
 account can't do this step itself. The sign-in screen shows these same steps.
 
+With a Free account, you can browse and search with the Client ID of someone
+who has Premium, such as a family member. They register Spotifast with the
+steps below, then add your name and the email address of your Spotify account
+under **User Management** in the registration's settings. Spotify lets five
+accounts at most use one registration.
+
 ### Register Spotifast with Spotify {#make-a-spotify-app}
 
 1. Open the [Spotify developer dashboard](https://developer.spotify.com/dashboard)
@@ -47,7 +53,8 @@ sees your Spotify password.
   again from Spotify's developer dashboard. Spotifast asks Spotify before
   opening the browser.
 - If it says Spotify didn't let the account use the Client ID, sign in with
-  the Spotify account that registered it, and check that it has Premium.
+  the Spotify account that registered it or one added under **User
+  Management**, and check that the account that registered it has Premium.
 
 Spotifast remembers your sign-in using your computer's protected storage,
 so you normally do not need to sign in each time you open the app. It keeps

@@ -102,7 +102,8 @@ If none of that fits, the Download page has
    click **Create app**, Spotify's name for this registration, with the
    redirect URI `http://127.0.0.1:8989/login` and **Web API** ticked. It takes
    about two minutes and gives you a Client ID. Spotify requires Premium on the
-   account that registers, so a Free account can't do this step itself.
+   account that registers, so a Free account can't do this step itself and
+   needs a Client ID from someone with Premium who adds the account to theirs.
    [Getting started](https://spotifast.rocks/getting-started/#make-a-spotify-app)
    has the steps.
 2. Paste the Client ID into Spotifast and choose **Sign in with Spotify**.
