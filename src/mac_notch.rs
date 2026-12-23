@@ -8,8 +8,8 @@ use objc2::rc::Retained;
 use objc2::{MainThreadOnly, define_class, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSApplication, NSBackingStoreType,
-    NSBezierPath, NSButton, NSColor, NSEvent, NSFont, NSImage, NSImageView, NSScreen, NSTextField,
-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSVisualEffectBlendingMode,
+    NSBezierPath, NSButton, NSColor, NSEvent, NSFont, NSImage, NSImageView, NSPanel, NSScreen,
+    NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
@@ -502,6 +502,13 @@ define_class!(
     pub struct SpotifastCardView;
 
     impl SpotifastCardView {
+        /// A press acts at once: the widget only shows while another app has
+        /// the keyboard, so every press on it is a first one.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -521,6 +528,13 @@ define_class!(
     pub struct SpotifastCanvasView;
 
     impl SpotifastCanvasView {
+        /// A press acts at once: the widget only shows while another app has
+        /// the keyboard, so every press on it is a first one.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -542,6 +556,28 @@ define_class!(
         }
     }
 );
+
+define_class!(
+    #[unsafe(super(NSButton))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SpotifastNotchButton"]
+    pub struct SpotifastNotchButton;
+
+    impl SpotifastNotchButton {
+        /// A press acts at once: the widget only shows while another app has
+        /// the keyboard, so every press on it is a first one.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+    }
+);
+
+fn notch_button(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSButton> {
+    let button: Retained<SpotifastNotchButton> =
+        unsafe { objc2::msg_send![mtm.alloc::<SpotifastNotchButton>(), initWithFrame: frame] };
+    button.into_super()
+}
 
 struct NotchFrames {
     collapsed_window: NSRect,
@@ -785,16 +821,21 @@ pub fn init() {
         return;
     };
 
-    let window = unsafe {
-        let win = NSWindow::initWithContentRect_styleMask_backing_defer(
+    // A press on an ordinary window activates its app, which brings Spotifast
+    // to the front and hides this overlay before the button acts (#1531). A
+    // nonactivating panel takes the press and leaves the other app in front.
+    let window: Retained<NSWindow> = unsafe {
+        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
             frames.collapsed_window,
-            NSWindowStyleMask::Borderless,
+            NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
             NSBackingStoreType::Buffered,
             false,
         );
-        win.setReleasedWhenClosed(false);
-        win
+        panel.setReleasedWhenClosed(false);
+        // Panels hide while their app is inactive, which is when this shows.
+        panel.setHidesOnDeactivate(false);
+        panel.into_super()
     };
 
     window.setLevel(25); // Status window level above menus
@@ -951,8 +992,8 @@ pub fn init() {
     card_view.addSubview(&duration_field);
 
     // 8. Like / Save Button (Row 3, Leftmost)
-    let like_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let like_button = notch_button(
+        mtm,
         NSRect::new(NSPoint::new(16.0, 97.0), NSSize::new(30.0, 36.0)),
     );
     update_like_button_ui(&like_button, &icons, false);
@@ -967,8 +1008,8 @@ pub fn init() {
     let center_x = card_w / 2.0;
 
     // 9. Shuffle Button (Row 3, Center group)
-    let shuffle_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let shuffle_button = notch_button(
+        mtm,
         NSRect::new(
             NSPoint::new(center_x - 108.0, 97.0),
             NSSize::new(30.0, 36.0),
@@ -984,8 +1025,8 @@ pub fn init() {
     card_view.addSubview(&shuffle_button);
 
     // 10. Previous Button (Row 3, Center group)
-    let prev_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let prev_button = notch_button(
+        mtm,
         NSRect::new(NSPoint::new(center_x - 62.0, 97.0), NSSize::new(30.0, 36.0)),
     );
     setup_svg_button(&prev_button, &icons.skip_back, "Previous");
@@ -998,8 +1039,8 @@ pub fn init() {
     card_view.addSubview(&prev_button);
 
     // 11. Play / Pause Button (Row 3, Center)
-    let play_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let play_button = notch_button(
+        mtm,
         NSRect::new(NSPoint::new(center_x - 18.0, 97.0), NSSize::new(36.0, 36.0)),
     );
     update_play_button_ui(&play_button, &icons, false);
@@ -1012,8 +1053,8 @@ pub fn init() {
     card_view.addSubview(&play_button);
 
     // 12. Next Button (Row 3, Center group)
-    let next_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let next_button = notch_button(
+        mtm,
         NSRect::new(NSPoint::new(center_x + 32.0, 97.0), NSSize::new(30.0, 36.0)),
     );
     setup_svg_button(&next_button, &icons.skip_forward, "Next");
@@ -1026,8 +1067,8 @@ pub fn init() {
     card_view.addSubview(&next_button);
 
     // 13. Repeat Button (Row 3, Center group)
-    let repeat_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let repeat_button = notch_button(
+        mtm,
         NSRect::new(NSPoint::new(center_x + 78.0, 97.0), NSSize::new(30.0, 36.0)),
     );
     update_repeat_button_ui(&repeat_button, &icons, crate::player::RepeatMode::Off);
@@ -1041,8 +1082,8 @@ pub fn init() {
 
     // 14. Device / Connect Button (Row 3, Rightmost)
     let device_x = (card_w - 46.0).max(120.0);
-    let device_button = NSButton::initWithFrame(
-        mtm.alloc(),
+    let device_button = notch_button(
+        mtm,
         NSRect::new(NSPoint::new(device_x, 97.0), NSSize::new(30.0, 36.0)),
     );
     update_device_button_ui(&device_button, &icons, false);
