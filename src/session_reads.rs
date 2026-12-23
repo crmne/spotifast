@@ -2282,8 +2282,6 @@ fn iso8601(timestamp_ms: i64) -> Option<String> {
 #[cfg(test)]
 mod tests {
 
-    /// A duplicate check names the asked songs the list holds, once each and
-    /// in the order asked; a song the list lacks is not one.
     /// A scan ends with the last row, goes on after a short window, and
     /// fails on an empty window short of the end rather than miss rows.
     #[test]
@@ -2295,6 +2293,8 @@ mod tests {
         assert!(scan_done(0, 1000, 1500).is_err());
     }
 
+    /// A duplicate check names the asked songs the list holds, once each and
+    /// in the order asked; a song the list lacks is not one.
     #[test]
     fn duplicates_are_the_asked_songs_the_list_holds() {
         let present: Vec<String> = ["spotify:track:a", "spotify:track:b", "spotify:track:a"]

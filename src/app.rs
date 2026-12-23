@@ -19111,6 +19111,8 @@ mod tests {
             "the current answer is taken"
         );
     }
+
+    /// Following, unfollowing or editing a playlist reads the library's
     /// playlists again from the top, while the list shown stays. A later
     /// page asked for before that belongs to the old list: taking it made
     /// that page the whole list, and the pages it led on to ran beside the
