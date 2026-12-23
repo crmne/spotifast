@@ -272,6 +272,14 @@ struct GoneDeviceCheck {
     error: crate::api::ApiError,
 }
 
+/// The id of the device `state` says is playing.
+fn playing_device(state: &PlaybackState) -> Option<&str> {
+    state
+        .is_playing
+        .then(|| state.device.as_ref()?.id.as_deref())
+        .flatten()
+}
+
 /// A switch Spotify refused with 404, tried again while its device list still
 /// has the device.
 struct WakingDevice {
@@ -282,6 +290,8 @@ struct WakingDevice {
     retry_at: Option<Instant>,
     /// Device lists in a row that no longer had it.
     missing: u8,
+    /// Where music was playing when the wait began, if anywhere.
+    playing_on: Option<String>,
     error: crate::api::ApiError,
 }
 
@@ -3524,6 +3534,7 @@ impl App {
                 }
                 Event::Local(state) => self.handle_local(*state),
                 Event::RemoteTakeover { from, device } => {
+                    self.stop_waking_for(&device);
                     self.follow_takeover(&from, &device);
                     self.remote_pushed_at.get_or_insert_with(Instant::now);
                 }
@@ -9595,6 +9606,16 @@ impl App {
                             .remote
                             .as_ref()
                             .map(|remote| remote.state.shuffle_state);
+                        // Not where it already played when the wait began: a
+                        // poll from before the switch says no more than that.
+                        if let Some(device) = state.as_ref().and_then(playing_device)
+                            && self
+                                .waking_device
+                                .as_ref()
+                                .is_some_and(|waking| waking.playing_on.as_deref() != Some(device))
+                        {
+                            self.stop_waking_for(device);
+                        }
                         if self.takeover_after_poll.is_none_or(|before| seq > before) {
                             self.check_takeover(state.as_ref());
                         }
@@ -13639,11 +13660,39 @@ impl App {
             play,
             since,
             retry_at: Some(now + DEVICE_WAKE_RETRY),
-            missing: waking.map_or(0, |waking| waking.missing),
+            missing: waking.as_ref().map_or(0, |waking| waking.missing),
+            playing_on: match waking {
+                Some(waking) => waking.playing_on,
+                None => self
+                    .remote
+                    .as_ref()
+                    .and_then(|remote| playing_device(&remote.state))
+                    .map(str::to_owned),
+            },
             error,
         });
         self.devices_fetched_at = None;
         self.refresh_devices();
+    }
+
+    /// Music started on a third device while a chosen one was being woken: the
+    /// listener moved on, and another try would pull it back from there.
+    fn stop_waking_for(&mut self, device: &str) {
+        if self
+            .waking_device
+            .as_ref()
+            .is_none_or(|waking| waking.id == device || device.is_empty())
+        {
+            return;
+        }
+        self.waking_device = None;
+        self.switch_retry = None;
+        // The answer to a try still on its way is not news.
+        self.transferring_to = None;
+        self.deferred_takeover = None;
+        self.takeover_origin = Some(device.to_owned());
+        self.selected_device = Some(device.to_owned());
+        self.queue_recheck_at = Some(Instant::now());
     }
 
     fn switch_failed(&mut self, error: &crate::api::ApiError) {
@@ -35242,6 +35291,69 @@ mod tests {
         app.handle_api(switch_answer("echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert!(app.toasts.is_empty());
+    }
+
+    /// Music started on a phone while an Echo is being woken stays there, seen
+    /// in a push or in a poll. Where it already played does not end the wait.
+    #[test]
+    fn music_started_elsewhere_ends_the_wait_for_a_waking_device() {
+        let playing = |device: &str| PlaybackState {
+            is_playing: true,
+            device: Some(Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let poll = |app: &mut App, device: &str| {
+            app.remote_poll_seq += 1;
+            let seq = app.remote_poll_seq;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq,
+                result: Ok(Some(playing(device))),
+            });
+        };
+        let waking = || {
+            let mut app = headless_app();
+            app.auth = AuthStatus::Connected {
+                username: "alice".into(),
+            };
+            app.local_ready = false;
+            app.remote = Some(RemoteSnapshot {
+                state: playing("tv"),
+                received_at: Instant::now(),
+            });
+            app.transfer_remote("echo".into(), true);
+            app.handle_api(switch_answer("echo", Some(404)));
+            app.backend.take_transfer_requests();
+            assert!(app.waking_device.is_some());
+            app
+        };
+        let ended = |app: &mut App| {
+            assert!(app.waking_device.is_none());
+            assert_eq!(app.selected_device.as_deref(), Some("phone"));
+            app.handle_api(switch_answer("echo", Some(404)));
+            app.retry_waking_device(&egui::Context::default());
+            assert!(app.backend.take_transfer_requests().is_empty());
+            assert!(app.toasts.is_empty());
+        };
+
+        let mut app = waking();
+        app.stop_waking_for("echo");
+        assert!(app.waking_device.is_some(), "the device itself woke");
+        app.stop_waking_for("phone");
+        ended(&mut app);
+
+        let mut app = waking();
+        poll(&mut app, "tv");
+        assert!(app.waking_device.is_some(), "it played there all along");
+        retry_now(&mut app);
+        app.handle_api(switch_answer("echo", Some(404)));
+        app.backend.take_transfer_requests();
+        poll(&mut app, "tv");
+        assert!(app.waking_device.is_some(), "after another try too");
+        poll(&mut app, "phone");
+        ended(&mut app);
     }
 
     /// A song on another device is polled again a second after it should
