@@ -1,3 +1,17 @@
+<h2 align="center"> Features I'm planning to add </h2> 
+
+- Some sort of lyric plugin file so you can pull lyrics from anywhere you want
+- Lucid background styling with cover art from the current song
+- Accent color as a dynamic color
+- TV mode viewing with Lucid styling
+- Add Lucid styling to Fullscreen lyric page
+- setting for things to not be rounded
+
+<h2 align="center">Added Features</h2> 
+
+- cloud saved local files show up and are clickable
+  
+<h1 align="center"> Original Fork </h1>
 <p align="center">
   <img src="docs/assets/images/logo.svg" alt="Spotifast logo" width="88" height="88">
 </p>

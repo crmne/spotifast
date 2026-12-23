@@ -219,6 +219,11 @@ Spotify loads it as a context of its own and continues with similar songs
 when it ends, as local playback does. With Shuffle Play, Spotifast turns
 shuffle on first. With Autoplay off, or a song resumed partway through, the
 play keeps the Spotify playback request, and the song stops at its end.
+A single `spotify:episode:` URI (such as a cloud-uploaded file clicked in
+Liked Songs) also goes through Soloist's `play` command when starting from
+the beginning, whether **Autoplay** is on or off. It starts without the
+Liked Songs context (no auto-advance), and Soloist still rejects
+`add-to-queue` for `spotify:episode:` URIs.
 
 Lyrics also keep their existing sources. Spotify's own lyrics are tried when
 the separate librespot session is signed in, even while Soloist plays. Soloist
