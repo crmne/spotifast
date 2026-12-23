@@ -4356,3 +4356,17 @@ msgstr "Yinelenenleri atla"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "Gizli çalma listesi"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Bu bölüm yalnızca podcast abonelerine özeldir."
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Yalnızca abonelere • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "Yalnızca podcast abonelerine özel"

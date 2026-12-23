@@ -4329,3 +4329,17 @@ msgstr "Hoppa över dubbletter"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "Privat spellista"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Det här avsnittet är bara för poddens prenumeranter."
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Bara för prenumeranter • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "Bara för poddens prenumeranter"

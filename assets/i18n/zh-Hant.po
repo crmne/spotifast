@@ -4201,3 +4201,17 @@ msgstr "略過重複項"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "私人播放清單"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "此單集僅限該 Podcast 的訂閱者收聽。"
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "僅限訂閱者 • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "僅限 Podcast 訂閱者"

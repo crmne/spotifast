@@ -4340,3 +4340,17 @@ msgstr "重複をスキップ"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "非公開プレイリスト"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "このエピソードはポッドキャストの購読者限定です。"
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "購読者限定 • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "ポッドキャストの購読者限定"

@@ -4385,3 +4385,17 @@ msgstr "Пропустить повторы"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "Закрытый плейлист"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Этот выпуск доступен только подписчикам подкаста."
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Только для подписчиков • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "Только для подписчиков подкаста"

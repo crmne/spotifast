@@ -4368,3 +4368,17 @@ msgstr "Duplicaten overslaan"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "Privéplaylist"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Deze aflevering is alleen voor abonnees van de podcast."
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Alleen voor abonnees • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "Alleen voor abonnees van de podcast"

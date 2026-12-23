@@ -4372,3 +4372,17 @@ msgstr "Omitir duplicados"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "Playlist privada"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Este episodio es solo para los suscriptores del pódcast."
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Solo para suscriptores • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "Solo para los suscriptores del pódcast"

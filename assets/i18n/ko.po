@@ -4286,3 +4286,17 @@ msgstr "중복 건너뛰기"
 #: src/ui/collection.rs:3631
 msgid "Private Playlist"
 msgstr "비공개 플레이리스트"
+
+#: src/app.rs:13774
+msgid "This episode is only for the podcast's subscribers."
+msgstr "이 에피소드는 팟캐스트 구독자 전용입니다."
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:693
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "구독자 전용 • {show}"
+
+#: src/ui/show.rs:379
+msgid "Only for the podcast's subscribers"
+msgstr "팟캐스트 구독자 전용"
