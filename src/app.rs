@@ -184,6 +184,9 @@ struct PendingRemoteVolume {
     percent: u8,
     device_id: Option<String>,
     request: u64,
+    /// Whether this is the level the listener let go at, not one a drag
+    /// passed on its way.
+    settle: bool,
     /// Polls already sent when the write completed still describe the past.
     /// None while the write is waiting for Spotify.
     after_poll: Option<u64>,
@@ -11215,6 +11218,7 @@ impl App {
                         return;
                     }
                 }
+                let mut drag_step = false;
                 if let RemoteAction::Volume { request } = action {
                     let Some(pending) = &mut self.pending_remote_volume else {
                         return;
@@ -11224,6 +11228,7 @@ impl App {
                         return;
                     }
                     if result.is_ok() {
+                        drag_step = !pending.settle;
                         pending.after_poll = Some(self.remote_poll_seq);
                         pending.written_at = Some(Instant::now());
                         // The level a drag reached meanwhile goes next.
@@ -11264,7 +11269,11 @@ impl App {
                     }
                     Err(error) => self.remote_failed(action, &error),
                 }
-                self.poll_remote_soon();
+                // A drag sends several levels a second. The recheck planned
+                // above reads playback once it pauses, not after each step.
+                if !drag_step {
+                    self.poll_remote_soon();
+                }
             }
             ApiResponse::Transferred { device_id, result } => match result {
                 // Soloist cannot carry on a plain list it no longer knows:
@@ -13105,11 +13114,11 @@ impl App {
                 }
             }
             Target::Remote(_) if !settle && !self.previews_remote_volume(percent) => {}
-            Target::Remote(device_id) => self.send_remote_volume(percent, device_id),
+            Target::Remote(device_id) => self.send_remote_volume(percent, device_id, settle),
         }
     }
 
-    fn send_remote_volume(&mut self, percent: u8, device_id: Option<String>) {
+    fn send_remote_volume(&mut self, percent: u8, device_id: Option<String>, settle: bool) {
         let now = Instant::now();
         self.queued_remote_volume = None;
         self.remote_volume_sent_at = Some(now);
@@ -13129,6 +13138,7 @@ impl App {
             percent,
             device_id: device_id.clone(),
             request: self.remote_volume_request,
+            settle,
             after_poll: None,
             written_at: None,
             mismatches: 0,
@@ -13149,11 +13159,11 @@ impl App {
     /// Sends the level a drag left waiting, if it is still for the device
     /// playing now.
     fn send_queued_remote_volume(&mut self) {
-        let Some((percent, device_id, _)) = self.queued_remote_volume.take() else {
+        let Some((percent, device_id, settle)) = self.queued_remote_volume.take() else {
             return;
         };
         if self.target() == Target::Remote(device_id.clone()) && self.can_set_volume() {
-            self.send_remote_volume(percent, device_id);
+            self.send_remote_volume(percent, device_id, settle);
         }
     }
 
@@ -13212,13 +13222,21 @@ impl App {
     /// Whether the playing device takes volume over the playback session's
     /// Connect link, as a restricted one does, rather than the Web API.
     /// Spotify reports such a device as restricted, or without an id.
+    /// Right after a switch, the last report is still about the device
+    /// playback left, which says nothing about the one volume goes to.
     fn remote_volume_over_connect(&self) -> bool {
+        let Target::Remote(target) = self.target() else {
+            return false;
+        };
         self.local_ready
+            && !self.targets_own_soloist()
             && self
                 .remote
                 .as_ref()
                 .and_then(|remote| remote.state.device.as_ref())
-                .is_some_and(|device| device.is_restricted || device.id.is_none())
+                .is_some_and(|device| {
+                    device.id.is_none() || (device.is_restricted && device.id == target)
+                })
     }
 
     /// Whether a volume write to another device still waits for Spotify.
@@ -40675,6 +40693,44 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Reading playback after every step would spend the Web API requests
+    /// that writing over Connect saves.
+    #[test]
+    fn a_volume_drag_reads_playback_once_it_pauses() {
+        let mut app = connect_volume_app();
+        app.remote_poll_wanted = false;
+        app.remote_recheck_at = None;
+        app.set_volume(41, false);
+        let step = app.remote_volume_request;
+        answer_remote_volume(&mut app, step, Ok(()));
+        assert!(!app.remote_poll_wanted);
+        assert!(app.remote_recheck_at.is_some());
+        app.set_volume(45, true);
+        let release = app.remote_volume_request;
+        answer_remote_volume(&mut app, release, Ok(()));
+        assert!(app.remote_poll_wanted);
+        app.backend.shutdown();
+    }
+
+    /// The Sonos playback just left does not lend its pace to the phone
+    /// chosen instead, whose volume goes through the Web API.
+    #[test]
+    fn a_volume_drag_after_leaving_a_sonos_waits_for_the_release() {
+        let mut app = connect_volume_app();
+        app.selected_device = Some("phone".into());
+        app.devices.push(Device {
+            id: Some("phone".into()),
+            volume_percent: Some(30),
+            supports_volume: Some(true),
+            ..Default::default()
+        });
+        assert_eq!(app.target(), Target::Remote(Some("phone".into())));
+        let request = app.remote_volume_request;
+        app.set_volume(41, false);
+        assert_eq!(app.remote_volume_request, request);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn a_volume_drag_on_a_web_api_device_waits_for_the_release() {
         let mut app = connect_volume_app();
@@ -41272,6 +41328,7 @@ mod tests {
             percent: 20,
             device_id: Some("sonos".into()),
             request: 1,
+            settle: true,
             after_poll: None,
             mismatches: 0,
             written_at: None,
