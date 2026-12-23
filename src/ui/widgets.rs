@@ -2130,10 +2130,8 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
     let now = jiff::Timestamp::now();
     let label = util::format_relative_date(locale, added, now);
     line.text(&label, theme::regular(12.0), palette.secondary);
-    if util::is_relative_date(added, now) {
-        line.ui()
-            .ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
+    if let Some(wait) = util::relative_date_refresh_after(added, now) {
+        line.ui().ctx().request_repaint_after(wait);
     }
 }
 
@@ -2355,10 +2353,9 @@ pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             app.palette.secondary,
         );
         // Relative labels cross a boundary while the table is idle, so
-        // keep the visible value in step with the clock.
-        if util::is_relative_date(added, now) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
+        // wake at the next boundary rather than every second.
+        if let Some(wait) = util::relative_date_refresh_after(added, now) {
+            ui.ctx().request_repaint_after(wait);
         }
     }
 }
