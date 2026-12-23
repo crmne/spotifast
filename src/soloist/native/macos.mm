@@ -245,7 +245,14 @@ int run(uint32_t pid, void *context, Control control, Process process, Event eve
 }
 extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control control, Process process, Event event) {
     @autoreleasepool {
-        if (@available(macOS 14.2, *)) return run(pid, context, control, process, event);
-        return static_cast<int>(kAudioHardwareUnsupportedOperationError);
+        // Not @available: with macOS 11 as the target it calls
+        // __isPlatformVersionAtLeast, and link-time optimisation leaves the
+        // release without a copy of that, so the app would not link.
+        if (![NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:{14, 2, 0}])
+            return static_cast<int>(kAudioHardwareUnsupportedOperationError);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+        return run(pid, context, control, process, event);
+#pragma clang diagnostic pop
     }
 }

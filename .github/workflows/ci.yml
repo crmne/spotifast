@@ -264,6 +264,15 @@ jobs:
           if grep -E '\(undefined\) external .*(CATapDescription|bad_function_call|basic_(ifstream|stringbuf|[io]?stringstream))' "$RUNNER_TEMP/spotifast-symbols.txt"; then
             exit 1
           fi
+          # @available in our Objective-C++ calls a function the release's
+          # link-time optimisation leaves out. This debug build still links,
+          # so look for the call itself.
+          clang++ -std=c++17 -fobjc-arc -mmacosx-version-min=11.0 \
+            -c src/soloist/native/macos.mm -o "$RUNNER_TEMP/spotifast-native.o"
+          nm -u "$RUNNER_TEMP/spotifast-native.o" > "$RUNNER_TEMP/spotifast-native-undefined.txt"
+          if grep -E '__is(Platform|OS)VersionAtLeast' "$RUNNER_TEMP/spotifast-native-undefined.txt"; then
+            exit 1
+          fi
           # A missing job must reach our error handler, not die during launch.
           set +e
           "$app/Contents/MacOS/$executable" --apply-update "$RUNNER_TEMP/spotifast-missing-job.json" 2> "$RUNNER_TEMP/spotifast-helper-check.log"
