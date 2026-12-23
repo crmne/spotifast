@@ -586,21 +586,22 @@ async fn write_collection(
 }
 
 /// One playlist row picked for removal: its song, its position among the
-/// rows the app holds, and how many copies of the song sit before it there.
+/// rows the app holds when known, and how many copies of the song sit
+/// before it there when loaded from the start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemovedRow {
     pub uri: String,
-    pub position: u32,
-    pub copy: u32,
+    pub position: Option<u32>,
+    pub copy: Option<u32>,
 }
 
-/// Removes exactly the picked rows, so the other copies of a song a list
-/// holds more than once stay, with their dates (#937). The Web API removes
-/// by URI, every copy at once, and ignores positions; the playlist service
-/// Spotify's own clients edit removes by index. The indices come from the
-/// list as it stands now, and the change is based on that revision, so a
-/// list edited meanwhile refuses it rather than losing another row. Returns
-/// the new snapshot when Spotify reports it.
+/// Removes `rows` through Spotify's playlist service instead of the Web API:
+/// for one copy of a repeated song (#937), where the Web API would remove
+/// every copy, and for `spotify:local:` files (#1535), which the Web API
+/// rejects with "Invalid base62 id". The indices come from the list as it
+/// stands now, and the change is based on that revision, so a list edited
+/// meanwhile refuses it rather than losing another row. Returns the new
+/// snapshot when Spotify reports it.
 pub async fn remove_playlist_rows(
     session: &Session,
     id: &str,
@@ -660,29 +661,94 @@ async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, 
     Ok((revision.unwrap_or_default(), uris))
 }
 
+/// Whether two playlist row URIs name the same item. Local files compare by
+/// decoded fields as well as literally, because the Web API and playlist
+/// service can spell spaces differently (`%20` vs `+`).
+pub(crate) fn same_playlist_uri(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (local_uri_parts(a), local_uri_parts(b)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct LocalUriParts {
+    artist: Vec<u8>,
+    album: Vec<u8>,
+    track: Vec<u8>,
+    duration: std::time::Duration,
+}
+
+fn local_uri_parts(uri: &str) -> Option<LocalUriParts> {
+    if !uri.starts_with("spotify:local:") {
+        return None;
+    }
+    let SpotifyUri::Local {
+        artist,
+        album_title,
+        track_title,
+        duration,
+    } = SpotifyUri::from_uri(uri).ok()?
+    else {
+        return None;
+    };
+    let decode = |part: &str| {
+        let spaced = part.replace('+', " ");
+        percent_encoding::percent_decode_str(&spaced).collect::<Vec<u8>>()
+    };
+    Some(LocalUriParts {
+        artist: decode(&artist),
+        album: decode(&album_title),
+        track: decode(&track_title),
+        duration,
+    })
+}
+
 /// Where each picked row sits in `uris`, the list as Spotify holds it: at
 /// its own position when that row holds its song, as when every row before
 /// it is one both sources count, or else the same copy of the song counted
-/// from the start. `None` when a row is not there any more, so nothing is
-/// removed on a guess. Highest index first, so each removal leaves the
-/// indices of the next ones in place.
+/// from the start when that copy number is known. A row without a position
+/// matches every copy of its URI. `None` when a row is not there any more,
+/// so nothing is removed on a guess. Highest index first, so each removal
+/// leaves the indices of the next ones in place.
 fn removal_indices(uris: &[String], rows: &[RemovedRow]) -> Option<Vec<(u32, String)>> {
-    let mut indices = rows
-        .iter()
-        .map(|row| {
-            let at = row.position as usize;
-            let index = if uris.get(at) == Some(&row.uri) {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut indices = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(position) = row.position {
+            let at = position as usize;
+            let index = if uris
+                .get(at)
+                .is_some_and(|uri| same_playlist_uri(uri, &row.uri))
+            {
                 at
             } else {
+                let copy = row.copy? as usize;
                 uris.iter()
                     .enumerate()
-                    .filter(|(_, uri)| **uri == row.uri)
-                    .nth(row.copy as usize)?
+                    .filter(|(_, uri)| same_playlist_uri(uri, &row.uri))
+                    .nth(copy)?
                     .0
             };
-            Some((u32::try_from(index).ok()?, row.uri.clone()))
-        })
-        .collect::<Option<Vec<_>>>()?;
+            indices.push((u32::try_from(index).ok()?, uris[index].clone()));
+        } else {
+            let mut matched = false;
+            for (index, uri) in uris.iter().enumerate() {
+                if same_playlist_uri(uri, &row.uri) {
+                    indices.push((u32::try_from(index).ok()?, uri.clone()));
+                    matched = true;
+                }
+            }
+            if !matched {
+                return None;
+            }
+        }
+    }
     indices.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
     indices.dedup_by_key(|(index, _)| *index);
     Some(indices)
@@ -2233,8 +2299,8 @@ mod tests {
     fn removed(uri: &str, position: u32, copy: u32) -> RemovedRow {
         RemovedRow {
             uri: uri.into(),
-            position,
-            copy,
+            position: Some(position),
+            copy: Some(copy),
         }
     }
 
@@ -2266,6 +2332,72 @@ mod tests {
             removal_indices(&list, &[removed("b", 1, 0), removed("d", 5, 0)]),
             None
         );
+        assert_eq!(removal_indices(&list, &[]), None);
+    }
+
+    /// Local files match across `%20` / `+` spelling differences, emit
+    /// Spotify's own URI string, and support both windowed and URI-only
+    /// removals (#1535).
+    #[test]
+    fn removal_matches_local_files_and_unpositioned_rows() {
+        let session_local = "spotify:local:The+Artist:An+Album:A+Song:215";
+        let web_local = "spotify:local:The%20Artist:An%20Album:A%20Song:215";
+        let literal_plus = "spotify:local:The%2BArtist:An+Album:A+Song:215";
+        let list = vec![
+            TRACK.to_string(),
+            session_local.to_string(),
+            literal_plus.to_string(),
+            session_local.to_string(),
+        ];
+
+        // Exact position with different space encoding emits the session's URI.
+        assert_eq!(
+            removal_indices(&list, &[removed(web_local, 1, 0)]),
+            Some(vec![(1, session_local.to_string())])
+        );
+        // `%2B` (literal '+') must not match '+' (space).
+        assert_eq!(removal_indices(&list, &[removed(literal_plus, 1, 1)]), None);
+        // Distinct non-UTF-8 byte sequences must not collapse together.
+        assert!(!same_playlist_uri(
+            "spotify:local:%FE:Album:Song:10",
+            "spotify:local:%FF:Album:Song:10",
+        ));
+        // A distant window has a position without a copy count: accept an exact
+        // match and refuse a shifted list.
+        let windowed = RemovedRow {
+            uri: web_local.into(),
+            position: Some(3),
+            copy: None,
+        };
+        assert_eq!(
+            removal_indices(&list, &[windowed]),
+            Some(vec![(3, session_local.to_string())])
+        );
+        let shifted = RemovedRow {
+            uri: web_local.into(),
+            position: Some(2),
+            copy: None,
+        };
+        assert_eq!(removal_indices(&list, &[shifted]), None);
+        // Without a position, every matching copy is removed highest first.
+        let by_uri = RemovedRow {
+            uri: web_local.into(),
+            position: None,
+            copy: None,
+        };
+        assert_eq!(
+            removal_indices(&list, &[by_uri]),
+            Some(vec![
+                (3, session_local.to_string()),
+                (1, session_local.to_string()),
+            ])
+        );
+        let missing = RemovedRow {
+            uri: "spotify:local:No:Match:Here:10".into(),
+            position: None,
+            copy: None,
+        };
+        assert_eq!(removal_indices(&list, &[missing]), None);
     }
 
     #[test]

@@ -12829,68 +12829,152 @@ impl App {
                 .is_some_and(|(_, uris)| uris.contains_key(&local_file_key(item.uri())))
     }
 
-    /// The picked rows to remove one by one, when the removal includes a
-    /// song the loaded rows hold more than once: by URI, Spotify would
-    /// remove every copy (#937). Only rows whose positions are exact count:
-    /// the rows load from the start and each position holds its song.
-    fn repeated_rows_to_remove(
+    /// The rows to remove through Spotify's playlist service instead of the Web
+    /// API: when the removal includes a song the loaded rows hold more than
+    /// once (by URI, the Web API would remove every copy, #937) or a
+    /// `spotify:local:` file (which the Web API rejects with "Invalid base62
+    /// id", #1535).
+    fn session_rows_to_remove(
         &self,
         playlist_id: &str,
         uris: &[String],
         positions: &[u32],
     ) -> Option<Vec<crate::session_reads::RemovedRow>> {
-        let items = &self.playlist_pages.get(playlist_id)?.items;
-        if positions.is_empty() || positions.len() != uris.len() || items.base_offset != 0 {
+        if uris.is_empty() {
             return None;
         }
+        let has_local = uris.iter().any(|uri| uri.starts_with(LOCAL_URI_PREFIX));
+        let items = self.playlist_pages.get(playlist_id).map(|page| &page.items);
         let holds = |row: &crate::api::models::PlaylistItem, uri: &str| {
             row.playable().is_some_and(|item| item.uri() == uri)
         };
+        let exact_rows = items.and_then(|items| {
+            if positions.is_empty() || positions.len() != uris.len() {
+                return None;
+            }
+            uris.iter()
+                .zip(positions)
+                .map(|(uri, &position)| {
+                    let local_index = position.checked_sub(items.base_offset)? as usize;
+                    let row = items.items.get(local_index)?;
+                    holds(row, uri).then(|| crate::session_reads::RemovedRow {
+                        uri: uri.clone(),
+                        position: Some(position),
+                        copy: (items.base_offset == 0).then(|| {
+                            items.items[..local_index]
+                                .iter()
+                                .filter(|row| {
+                                    row.playable().is_some_and(|item| {
+                                        crate::session_reads::same_playlist_uri(item.uri(), uri)
+                                    })
+                                })
+                                .count() as u32
+                        }),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        if has_local {
+            if let Some(rows) = exact_rows {
+                return Some(rows);
+            }
+            if !positions.is_empty() && positions.len() == uris.len() {
+                return Some(
+                    uris.iter()
+                        .zip(positions)
+                        .map(|(uri, &position)| crate::session_reads::RemovedRow {
+                            uri: uri.clone(),
+                            position: Some(position),
+                            copy: None,
+                        })
+                        .collect(),
+                );
+            }
+            if positions.is_empty() {
+                return Some(
+                    uris.iter()
+                        .map(|uri| crate::session_reads::RemovedRow {
+                            uri: uri.clone(),
+                            position: None,
+                            copy: None,
+                        })
+                        .collect(),
+                );
+            }
+            return None;
+        }
+        let items = items.filter(|items| items.base_offset == 0)?;
         let repeated = uris
             .iter()
             .any(|uri| items.items.iter().filter(|row| holds(row, uri)).count() > 1);
         if !repeated {
             return None;
         }
-        uris.iter()
-            .zip(positions)
-            .map(|(uri, &position)| {
-                let row = items.items.get(position as usize)?;
-                holds(row, uri).then(|| crate::session_reads::RemovedRow {
-                    uri: uri.clone(),
-                    position,
-                    copy: items.items[..position as usize]
-                        .iter()
-                        .filter(|row| holds(row, uri))
-                        .count() as u32,
-                })
-            })
-            .collect()
+        exact_rows
     }
 
-    /// Removes exactly `rows` from the screen now and from Spotify through
-    /// the session; the answer is the usual playlist change.
+    /// Removes `rows` from the screen now and from Spotify through the
+    /// session; the answer is the usual playlist change.
     fn remove_playlist_rows(
         &mut self,
         playlist_id: String,
         mut rows: Vec<crate::session_reads::RemovedRow>,
     ) {
-        rows.sort_by_key(|row| std::cmp::Reverse(row.position));
-        rows.dedup_by_key(|row| row.position);
+        let by_position = rows.iter().all(|row| row.position.is_some());
+        if by_position {
+            rows.sort_by_key(|row| std::cmp::Reverse(row.position));
+            rows.dedup_by_key(|row| row.position);
+        } else {
+            let mut seen = HashSet::new();
+            rows.retain(|row| seen.insert(row.uri.clone()));
+        }
+        // An unpositioned removal deletes every copy of the URI, including any
+        // before a partial window's `base_offset`, so reload the window once
+        // Spotify confirms the write.
+        if !by_position
+            && let Some(page) = self.playlist_pages.get_mut(&playlist_id)
+            && page.items.base_offset > 0
+        {
+            page.refresh_after_write = true;
+        }
         self.prepare_playlist_mutation(&playlist_id);
         if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
-            for row in &rows {
-                if (row.position as usize) < page.items.items.len() {
-                    page.items.items.remove(row.position as usize);
+            let before = page.items.items.len();
+            if by_position {
+                let base = page.items.base_offset;
+                for row in &rows {
+                    if let Some(index) = row.position.and_then(|pos| pos.checked_sub(base))
+                        && page.items.items.get(index as usize).is_some_and(|item| {
+                            item.playable().is_some_and(|playable| {
+                                crate::session_reads::same_playlist_uri(&row.uri, playable.uri())
+                            })
+                        })
+                    {
+                        page.items.items.remove(index as usize);
+                    }
                 }
+                page.items.revision = page.items.revision.wrapping_add(1);
+            } else {
+                page.items.retain(|item| {
+                    item.playable().is_none_or(|playable| {
+                        !rows.iter().any(|row| {
+                            crate::session_reads::same_playlist_uri(&row.uri, playable.uri())
+                        })
+                    })
+                });
             }
-            page.items.revision = page.items.revision.wrapping_add(1);
-            let removed = rows.len() as u32;
+            let removed = (before - page.items.items.len()) as u32;
             let items = &page.items.items;
             page.local_additions.retain(|uri| {
-                items
+                !rows
                     .iter()
-                    .any(|row| row.playable().is_some_and(|item| item.uri() == uri))
+                    .any(|row| crate::session_reads::same_playlist_uri(&row.uri, uri))
+                    || (by_position
+                        && items.iter().any(|row| {
+                            row.playable().is_some_and(|item| {
+                                crate::session_reads::same_playlist_uri(item.uri(), uri)
+                            })
+                        }))
             });
             page.items.total = page.items.total.map(|total| total.saturating_sub(removed));
             page.items.next_offset = page
@@ -13765,7 +13849,7 @@ impl App {
                 uris,
                 positions,
             } => {
-                if let Some(rows) = self.repeated_rows_to_remove(&playlist_id, &uris, &positions) {
+                if let Some(rows) = self.session_rows_to_remove(&playlist_id, &uris, &positions) {
                     self.remove_playlist_rows(playlist_id, rows);
                     return;
                 }
@@ -34363,8 +34447,234 @@ mod tests {
                 "edit".to_string(),
                 vec![crate::session_reads::RemovedRow {
                     uri: "spotify:track:twice".into(),
-                    position: 2,
-                    copy: 1,
+                    position: Some(2),
+                    copy: Some(1),
+                }]
+            )]
+        );
+    }
+
+    /// Removing a `spotify:local:` file routes through the session's playlist
+    /// service rather than the Web API, which rejects local URIs with "Invalid
+    /// base62 id" (#1535).
+    #[test]
+    fn removing_a_local_file_from_a_playlist_uses_the_session() {
+        let local = "spotify:local:Artist:Album:Song:180";
+        let track = "spotify:track:keep";
+        let other = "spotify:track:also";
+        let ctx = egui::Context::default();
+
+        // Single local file in a playlist loaded from the start.
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, local, other]);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![local.into()],
+                positions: vec![1],
+            },
+            &ctx,
+        );
+        assert_eq!(row_uris(&app), [track, other]);
+        assert_eq!(app.playlist_pages["edit"].items.total, Some(2));
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: local.into(),
+                    position: Some(1),
+                    copy: Some(0),
+                }]
+            )]
+        );
+
+        // Mixed selection containing a local file and a regular track.
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, local, other]);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![track.into(), local.into()],
+                positions: vec![0, 1],
+            },
+            &ctx,
+        );
+        assert_eq!(row_uris(&app), [other]);
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![
+                    crate::session_reads::RemovedRow {
+                        uri: local.into(),
+                        position: Some(1),
+                        copy: Some(0),
+                    },
+                    crate::session_reads::RemovedRow {
+                        uri: track.into(),
+                        position: Some(0),
+                        copy: Some(0),
+                    },
+                ]
+            )]
+        );
+
+        // Distant scrollbar window (`base_offset > 0`): removes the right local
+        // row, leaves `copy` unset so shifted lists are never guessed, and
+        // preserves unrelated `local_additions` outside the loaded window.
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, local, other]);
+        let page = app.playlist_pages.get_mut("edit").unwrap();
+        page.items.base_offset = 100;
+        page.items.total = Some(103);
+        page.local_additions
+            .insert("spotify:track:elsewhere".into());
+        page.local_additions.insert(local.into());
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![local.into()],
+                positions: vec![101],
+            },
+            &ctx,
+        );
+        assert_eq!(row_uris(&app), [track, other]);
+        assert_eq!(app.playlist_pages["edit"].items.total, Some(102));
+        assert!(
+            app.playlist_pages["edit"]
+                .local_additions
+                .contains("spotify:track:elsewhere")
+        );
+        assert!(!app.playlist_pages["edit"].local_additions.contains(local));
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: local.into(),
+                    position: Some(101),
+                    copy: None,
+                }]
+            )]
+        );
+
+        // Removal without positions (such as from the playlist checklist) still
+        // stays off the Web API and matches `%20` vs `+` optimistically.
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let spaced_local = "spotify:local:The+Artist:An+Album:A+Song:215";
+        let encoded_local = "spotify:local:The%20Artist:An%20Album:A%20Song:215";
+        playlist_with_rows(&mut app, &[track, spaced_local, other]);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![encoded_local.into()],
+                positions: vec![],
+            },
+            &ctx,
+        );
+        assert_eq!(row_uris(&app), [track, other]);
+        assert!(!app.playlist_pages["edit"].refresh_after_write);
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: encoded_local.into(),
+                    position: None,
+                    copy: None,
+                }]
+            )]
+        );
+
+        // Unpositioned local removal on a partial window (`base_offset > 0`)
+        // schedules a reload after confirmation so window offsets stay exact.
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, local, other]);
+        let page = app.playlist_pages.get_mut("edit").unwrap();
+        page.items.base_offset = 100;
+        page.items.total = Some(103);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![local.into()],
+                positions: vec![],
+            },
+            &ctx,
+        );
+        assert!(app.playlist_pages["edit"].refresh_after_write);
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: local.into(),
+                    position: None,
+                    copy: None,
+                }]
+            )]
+        );
+
+        // A positioned local removal that cannot be verified locally keeps its
+        // position so the session refuses instead of deleting every copy, and
+        // does not optimistically delete the mismatched row at that index.
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, local, other]);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![local.into()],
+                positions: vec![0],
+            },
+            &ctx,
+        );
+        assert_eq!(row_uris(&app), [track, local, other]);
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: local.into(),
+                    position: Some(0),
+                    copy: None,
+                }]
+            )]
+        );
+    }
+
+    /// The session matches both spellings of a local file, so the copy number
+    /// sent to it has to count both too.
+    #[test]
+    fn local_file_copies_count_every_spelling() {
+        let track = "spotify:track:a";
+        let spaced = "spotify:local:The+Artist:An+Album:A+Song:215";
+        let encoded = "spotify:local:The%20Artist:An%20Album:A%20Song:215";
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[track, spaced, encoded]);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![encoded.into()],
+                positions: vec![2],
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(row_uris(&app), [track, spaced]);
+        assert_eq!(
+            app.backend.take_playlist_row_removals(),
+            [(
+                "edit".to_string(),
+                vec![crate::session_reads::RemovedRow {
+                    uri: encoded.into(),
+                    position: Some(2),
+                    copy: Some(1),
                 }]
             )]
         );
@@ -34395,6 +34705,29 @@ mod tests {
             assert_eq!(row_uris(&app), left);
             assert!(app.backend.take_playlist_row_removals().is_empty());
         }
+    }
+
+    /// A repeated song in a window that does not start at the first row keeps
+    /// the Web API's removal by URI, which needs no local playback.
+    #[test]
+    fn removing_a_repeated_song_from_a_later_window_still_removes_by_uri() {
+        let once = "spotify:track:once";
+        let twice = "spotify:track:twice";
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &[once, twice, twice]);
+        let page = app.playlist_pages.get_mut("edit").unwrap();
+        page.items.base_offset = 100;
+        page.items.total = Some(103);
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: "edit".into(),
+                uris: vec![twice.into()],
+                positions: vec![101],
+            },
+            &egui::Context::default(),
+        );
+        assert!(app.backend.take_playlist_row_removals().is_empty());
     }
 
     #[test]
