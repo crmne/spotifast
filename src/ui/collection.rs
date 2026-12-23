@@ -1707,7 +1707,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 widgets::title_cell(ui, cell.id, app, &track_row, &look, trimmed, !added_shown);
             }
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
-            column::ADDED_BY => widgets::added_by_cell(ui, app, &palette, &track_row, trimmed),
+            column::ADDED_BY => widgets::added_by_cell(ui, cell.id, app, &track_row, trimmed),
             column::ADDED => widgets::added_cell(ui, app, &track_row, full),
             column::PLAYS => widgets::plays_cell(ui, app, &track_row, full),
             // Centred in the cell, drawn without a Ui (`Button::show_at`):
@@ -3144,7 +3144,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
         return;
     };
     let preview = super::loading_preview(ui.ctx(), id, &page.playlist, || {
-        app.known_playlist(id).cloned()
+        app.known_playlist(id)
+            .cloned()
+            .or_else(|| app.profile_playlist(id))
     });
     let user_id = app.user_id().unwrap_or("").to_string();
     match &page.playlist {
@@ -3192,7 +3194,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             let owner_id = playlist.owner.id.as_deref();
             let others = other_adders(owner_id, &page.contributors, &user_id);
             let made_together = playlist.collaborative || !others.is_empty();
-            let mut byline = vec![(owner_name(app, playlist).to_string(), None)];
+            let mut byline = vec![(owner_name(app, playlist).to_string(), owner_page(playlist))];
             if let Some(saves) = playlist.shown_saves() {
                 byline.push((saves_text(app.locale, saves), None));
             }
@@ -3660,9 +3662,20 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
     app.album_pages.insert(id.to_string(), page);
 }
 
+/// The owner's profile, under the encoded id pages keep.
+fn owner_page(playlist: &Playlist) -> Option<Page> {
+    let id = playlist.owner.id.as_deref()?;
+    crate::link::user_id(id).map(Page::User)
+}
+
 fn playlist_loading_hero(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist) {
     let images = hero_images(&playlist.images, None, false, HeroArt::of(app));
-    let mut byline = vec![(owner_name(app, playlist).to_string(), None)];
+    let mut byline = Vec::new();
+    // A playlist known only from a profile card has no owner yet; naming
+    // Spotify for it would be wrong until the page is read.
+    if playlist.owner.id.is_some() || playlist.owner.display_name.is_some() {
+        byline.push((owner_name(app, playlist).to_string(), owner_page(playlist)));
+    }
     let count = playlist.track_total();
     if count > 0 {
         byline.push((song_count(app.locale, count), None));
@@ -4295,6 +4308,26 @@ mod tests {
         assert_eq!(owner_name(&app, &playlist), "Alice");
         playlist.owner.display_name = Some("Alice Smith".into());
         assert_eq!(owner_name(&app, &playlist), "Alice Smith");
+    }
+
+    /// Spotify names a playlist's owner by the raw account id; the owner's
+    /// profile opens under the encoded id pages keep.
+    #[test]
+    fn a_playlist_owner_opens_under_the_encoded_id() {
+        use crate::api::models::Owner;
+        let owned = |id: Option<&str>| Playlist {
+            owner: Owner {
+                id: id.map(str::to_owned),
+                ..Default::default()
+            },
+            ..Playlist::default()
+        };
+        let zoe = Some(Page::User("zo%C3%A9".into()));
+        assert_eq!(owner_page(&owned(Some("zoé"))), zoe);
+        assert_eq!(owner_page(&owned(Some("zo%C3%A9"))), zoe, "once only");
+        let alice = Some(Page::User("alice".into()));
+        assert_eq!(owner_page(&owned(Some("alice"))), alice);
+        assert_eq!(owner_page(&owned(None)), None);
     }
 
     /// Hovering an album's year, shows the whole date it

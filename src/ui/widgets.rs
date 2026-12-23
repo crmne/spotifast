@@ -2132,7 +2132,7 @@ fn track_row_contents(
             pos2(x, rect.top()),
             pos2(x + cols.added_by - 12.0, rect.bottom()),
         );
-        added_by_cell(ui, app, &palette, &row, cell);
+        added_by_cell(ui, ids.scope.with("added-by"), app, &row, cell);
         x += cols.added_by;
     }
     // Date added.
@@ -2677,35 +2677,64 @@ fn album_link(
     Some(response)
 }
 
-/// The cell naming who added the song.
-pub(crate) fn added_by_cell(ui: &Ui, app: &App, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
-    if let Some(adder) = row.added_by {
-        let rtl = crate::bidi::is_rtl(adder);
-        let room = adder_avatar_size(cell, adder);
-        let picture = adder_avatar(app, row.added_by_id).filter(|_| room.is_some());
-        let (left, right) = adder_text_span(cell, rtl, room);
-        if room.is_some() {
-            paint_cover(
-                ui,
-                palette,
-                picture,
-                adder_avatar_rect(cell, rtl, ADDER_AVATAR),
-                ADDER_AVATAR / 2.0,
-                Icon::User,
-                Some(app.backend.art()),
-            );
-        }
-        let clipped = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
-        crate::bidi::paint_line(
-            &clipped,
-            left,
-            right,
-            cell.center().y,
-            adder,
-            theme::regular(13.0),
-            palette.secondary,
+/// The cell naming who added the song: their picture and their name, a link
+/// to their profile when Spotify said who it is, drawn into `ui` itself as
+/// the album cell is.
+pub(crate) fn added_by_cell(
+    ui: &mut Ui,
+    id: egui::Id,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    cell: Rect,
+) {
+    let Some(adder) = row.added_by else {
+        return;
+    };
+    let palette = app.palette;
+    let rtl = crate::bidi::is_rtl(adder);
+    let room = adder_avatar_size(cell, adder);
+    let (mut left, right) = adder_text_span(cell, rtl, room);
+    if room.is_some() {
+        paint_cover(
+            ui,
+            &palette,
+            adder_avatar(app, row.added_by_id),
+            adder_avatar_rect(cell, rtl, ADDER_AVATAR),
+            ADDER_AVATAR / 2.0,
+            Icon::User,
+            Some(app.backend.art()),
         );
     }
+    let font = theme::regular(13.0);
+    if rtl {
+        // A line starts at its left edge, and this name ends at the right.
+        let name = crate::bidi::layout(
+            ui.painter(),
+            adder,
+            font.clone(),
+            palette.secondary,
+            right - left,
+            1,
+            Some(crate::bidi::ELLIPSIS),
+        );
+        left = left.max(right - name.size().x.ceil() - 1.0);
+    }
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(cell.intersect(clip));
+    let spacing = ui.spacing().item_spacing.x;
+    let span = Rect::from_x_y_ranges(left..=right, cell.y_range());
+    let mut line = Line::new(ui, id, span, spacing);
+    match row.added_by_id.and_then(crate::link::user_id) {
+        Some(user) => {
+            if line.link(adder, font, palette.secondary).clicked() {
+                app.actions.push(Action::Open(Page::User(user)));
+            }
+        }
+        None => {
+            line.text(adder, font, palette.secondary);
+        }
+    }
+    ui.set_clip_rect(clip);
 }
 
 /// The date-added cell.
@@ -3419,7 +3448,7 @@ fn keyboard_within(ui: &Ui, area: Rect) -> bool {
 /// over each edge with more beyond it glides the shelf a page that way. The
 /// cards also scroll when dragged, as on a touch screen, and with a sideways
 /// wheel, a trackpad, or Shift and the wheel.
-fn shelf_cards(
+pub(super) fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
     locale: Locale,

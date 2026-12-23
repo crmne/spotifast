@@ -83,6 +83,15 @@ Spotifast uses separate credentials for Web API access and local playback:
    account cannot play, and the album page greys them out: the Web API's album
    songs, asked for without a market, never say.
 
+   Opening a profile reads Spotify's profile view and up to 50 public playlists
+   over the same account's playback session. When the profile permits it, the
+   session also asks for its public followers and following. The signed-in
+   listener's monthly top artists and tracks use the Web API's short-term
+   ranking. Without playback access, the listener's profile uses the Web API
+   account details and public playlists owned by that account. On another
+   person's profile, the Web API library says whether the listener follows
+   them, and the Follow button writes to it.
+
    The **Listening activity** panel also needs this session. While the panel
    is open, and only then, the session reads Spotify's private
    `listening-activity/v1/feed` every 15 seconds through librespot's

@@ -4430,6 +4430,76 @@ msgstr ""
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
 
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} herkese açık çalma listesi"
+msgstr[1] "{count} herkese açık çalma listesi"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} takip edilen"
+msgstr[1] "{count} takip edilen"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Seni takip ediyor"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Profili Spotify’da düzenle"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Herkese açık çalma listeleri"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Takipçiler"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Takip edilenler"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Bu profili görmek için Spotify’a bağlanın."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Yalnızca sen görebilirsin"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Bu ayın en çok dinlenen sanatçıları"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Bu ayın en çok dinlenen şarkıları"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify bu listeyi gösteremedi."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Gösterilecek herkese açık liste yok."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profiller"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Herhangi bir yere git"
 
