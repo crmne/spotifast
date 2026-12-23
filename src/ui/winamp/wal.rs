@@ -136,7 +136,15 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
     let repeat = now.as_ref().map(|n| n.repeat).unwrap_or_default();
     let duration_ms = now.as_ref().map_or(0, |n| n.duration_ms);
     let position_ms = now.as_ref().map_or(0, |n| n.position_ms);
-    let volume = (app.settings.volume as f32 / 100.0).clamp(0.0, 1.0);
+    let volume_percent = app
+        .volume_preview
+        .map(|f| (f.clamp(0.0, 1.0) * 100.0).round() as u8)
+        .unwrap_or_else(|| {
+            now.as_ref()
+                .map(|n| n.volume_percent)
+                .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume))
+        });
+    let volume = (f32::from(volume_percent) / 100.0).clamp(0.0, 1.0);
     let time_s = ui.input(|i| i.time);
 
     egui::CentralPanel::default()
@@ -200,25 +208,44 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                                     Id::unique(("wal-vol-knob", skin_ptr, index)),
                                     Sense::click_and_drag(),
                                 );
+                                if resp.hovered()
+                                    || resp.dragged()
+                                    || resp.is_pointer_button_down_on()
+                                {
+                                    interacted = true;
+                                }
+                                let mut shown_vol = volume;
                                 if resp.dragged() {
                                     interacted = true;
                                     let delta =
-                                        (-resp.drag_delta().y + resp.drag_delta().x) * 0.008;
-                                    let next =
-                                        ((volume + delta).clamp(0.0, 1.0) * 100.0).round() as u8;
-                                    if u16::from(next) != app.settings.volume {
-                                        app.actions.push(Action::SetVolume(next));
+                                        (-resp.drag_delta().y + resp.drag_delta().x) * 0.006;
+                                    let next_frac = (shown_vol + delta).clamp(0.0, 1.0);
+                                    shown_vol = next_frac;
+                                    app.volume_preview = Some(next_frac);
+                                    app.actions.push(Action::PreviewVolume(
+                                        (next_frac * 100.0).round() as u8,
+                                    ));
+                                }
+                                if resp.drag_stopped() {
+                                    interacted = true;
+                                    if let Some(frac) = app.volume_preview.take() {
+                                        shown_vol = frac.clamp(0.0, 1.0);
+                                        app.actions.push(Action::SetVolume(
+                                            (shown_vol * 100.0).round() as u8,
+                                        ));
                                     }
                                 }
                                 let notches = wheel_notches(ui, &resp);
                                 if notches != 0 {
                                     interacted = true;
-                                    let next = (app.settings.volume as i32 + notches * 5)
+                                    let next = (i32::from(volume_percent) + notches * 5)
                                         .clamp(0, 100)
                                         as u8;
+                                    shown_vol = f32::from(next) / 100.0;
+                                    app.volume_preview = None;
                                     app.actions.push(Action::SetVolume(next));
                                 }
-                                ((volume * (frames.saturating_sub(1)) as f32).round() as u32)
+                                ((shown_vol * (frames.saturating_sub(1)) as f32).round() as u32)
                                     .min(frames - 1)
                             } else if *autoplay && frames > 1 {
                                 let ms = (time_s * 1000.0) as u64;
@@ -386,8 +413,14 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                                 app.actions
                                     .push(Action::Seek((frac * duration_ms as f32).round() as u32));
                             } else if is_vol {
-                                app.actions
-                                    .push(Action::SetVolume((frac * 100.0).round() as u8));
+                                let pct = (frac * 100.0).round() as u8;
+                                if resp.dragged() && !resp.drag_stopped() {
+                                    app.volume_preview = Some(frac);
+                                    app.actions.push(Action::PreviewVolume(pct));
+                                } else {
+                                    app.volume_preview = None;
+                                    app.actions.push(Action::SetVolume(pct));
+                                }
                             } else if let Some(target) = eq_target {
                                 let next_db = eq_decibels(frac);
                                 match target {
@@ -403,7 +436,8 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                         if notches != 0 {
                             if is_vol {
                                 let next =
-                                    (app.settings.volume as i32 + notches * 5).clamp(0, 100) as u8;
+                                    (i32::from(volume_percent) + notches * 5).clamp(0, 100) as u8;
+                                app.volume_preview = None;
                                 app.actions.push(Action::SetVolume(next));
                             } else if let Some(target) = eq_target {
                                 let cur_db = match target {
