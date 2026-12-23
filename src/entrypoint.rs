@@ -1385,6 +1385,7 @@ impl Shell {
         // unplugged since) comes back onto one.
         if !std::mem::replace(&mut self.recovery_checked, true) {
             fastframe_shell::window::recover_offscreen(ctx, frame);
+            self.app.leave_restored_full_screen(ctx);
         }
         self.read_screen_hz(ctx, frame);
         let app = &mut *self.app;
