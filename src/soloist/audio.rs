@@ -498,10 +498,7 @@ mod tests {
         assert_eq!(volume.route_percent(), Some(40));
     }
 
-    /// The route is rebuilt under Soloist's running stream, which must wait
-    /// for it rather than be destroyed or fall back to a speaker.
-    /// Only a PipeWire that plays audio carries the route, and only one that
-    /// runs without playing any is kept from Soloist (#1217).
+    /// Soloist reports `buffering` before it is the active device (#1573).
     #[cfg(target_os = "linux")]
     #[test]
     fn playback_resumes_when_soloist_becomes_active_after_its_status() {
@@ -523,6 +520,8 @@ mod tests {
         assert!(!playing(&state));
     }
 
+    /// Only a PipeWire that plays audio carries the route, and only one that
+    /// runs without playing any is kept from Soloist (#1217).
     #[cfg(target_os = "linux")]
     #[test]
     fn soloist_is_routed_through_pipewire_only_when_it_plays_audio() {
@@ -534,6 +533,8 @@ mod tests {
         assert!(!Server::Absent.hides_from_child());
     }
 
+    /// The route is rebuilt under Soloist's running stream, which must wait
+    /// for it rather than be destroyed or fall back to a speaker.
     #[cfg(target_os = "linux")]
     #[test]
     fn soloist_s_stream_waits_for_a_rebuilt_route_and_keeps_the_user_s_props() {

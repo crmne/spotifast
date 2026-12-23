@@ -243,12 +243,13 @@ full, so a level it reports in the first two seconds of a song is answered
 with the level you left it at rather than kept.
 
 The system mixer shows the processed output as **Spotifast** (**Spotify
-playback**). Choose that stream if your screen-sharing app lets you select an
-app's audio. PipeWire's PulseAudio compatibility layer lists only the
-processed stream for app capture. A tool that explicitly targets the private
-processing sink can still hear audio before EQ and volume. The desktop's
-output volume can also apply after a capture, so use Spotifast's volume to
-set the level you share.
+playback**) while music plays; pausing takes it away, so an app that captures
+audio never waits for a silent stream. Choose that stream if your
+screen-sharing app lets you select an app's audio. PipeWire's PulseAudio
+compatibility layer lists only the processed stream for app capture. A tool
+that explicitly targets the private processing sink can still hear audio before
+EQ and volume. The desktop's output volume can also apply after a capture, so
+use Spotifast's volume to set the level you share.
 
 The route holds about 60 ms of audio, or two graph cycles if those are longer,
 so a late wake-up in Soloist doesn't become a dropout. When that margin runs
