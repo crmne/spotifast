@@ -3511,7 +3511,7 @@ dependencies = [
 [[package]]
 name = "librespot-audio"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "aes 0.8.4",
  "bytes",
@@ -3530,7 +3530,7 @@ dependencies = [
 [[package]]
 name = "librespot-connect"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "futures-util",
  "librespot-core",
@@ -3549,7 +3549,7 @@ dependencies = [
 [[package]]
 name = "librespot-core"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -3607,7 +3607,7 @@ dependencies = [
 [[package]]
 name = "librespot-metadata"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3624,7 +3624,7 @@ dependencies = [
 [[package]]
 name = "librespot-oauth"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "log",
  "oauth2",
@@ -3638,7 +3638,7 @@ dependencies = [
 [[package]]
 name = "librespot-playback"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -3659,7 +3659,7 @@ dependencies = [
 [[package]]
 name = "librespot-protocol"
 version = "0.8.0"
-source = "git+https://github.com/crmne/librespot?rev=46053103d75932e3fa66250d794d4dd827e67c93#46053103d75932e3fa66250d794d4dd827e67c93"
+source = "git+https://github.com/crmne/librespot?rev=87687cb663a940ed6ae2974a2d8a4466ff7cdf6b#87687cb663a940ed6ae2974a2d8a4466ff7cdf6b"
 dependencies = [
  "protobuf",
  "protobuf-codegen",
