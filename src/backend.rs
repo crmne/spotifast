@@ -6656,15 +6656,15 @@ where
     send(play).await
 }
 
-/// Whether a session signed in as `username` answers for the Web API's
-/// account. Local playback is approved separately, and another account's
-/// view of a playlist is not this one's.
 /// Whether a request is a bulk playlist page while bulk reads are paused
 /// after a session timeout, so it skips every session route.
 fn stalled_bulk_page(request: &ApiRequest, paused: bool) -> bool {
     paused && matches!(request, ApiRequest::PlaylistItems { bulk: true, .. })
 }
 
+/// Whether a session signed in as `username` answers for the Web API's
+/// account. Local playback is approved separately, and another account's
+/// view of a playlist is not this one's.
 fn same_account(username: &str, account: Option<&AccountId>) -> bool {
     account.is_some_and(|account| account.as_str() == username)
 }

@@ -3248,9 +3248,8 @@ mod tests {
         );
     }
 
-    /// Cached queue details belong to the market they were read for: a
-    /// sign-in elsewhere starts over instead of reusing what another
-    /// account may play.
+    /// A song that cannot play today may tomorrow, so its details are read
+    /// again rather than remembered.
     #[test]
     fn songs_that_cannot_play_yet_are_not_kept() {
         let song = |is_playable| {
@@ -3264,6 +3263,9 @@ mod tests {
         assert!(!lasting(&song(Some(false))), "read again once released");
     }
 
+    /// Cached queue details belong to the market they were read for: a
+    /// sign-in elsewhere starts over instead of reusing what another
+    /// account may play.
     #[test]
     fn queue_details_start_over_in_another_market() {
         let mut cache = None;
