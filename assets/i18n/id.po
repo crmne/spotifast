@@ -4381,3 +4381,7 @@ msgstr ""
 "atau mesin virtual ini tidak menyediakannya. Pasang driver grafis, atau "
 "aktifkan akselerasi GPU untuk mesin virtual. Buka {url} untuk membaca lebih "
 "lanjut?"
+
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Pilih sampul"

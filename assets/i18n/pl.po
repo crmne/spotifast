@@ -4462,6 +4462,10 @@ msgstr ""
 "graficzny albo włącz akcelerację GPU maszyny wirtualnej. Otworzyć {url}, aby "
 "dowiedzieć się więcej?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Wybierz okładkę"
+
 #~ msgid "Go to anything"
 #~ msgstr "Przejdź do dowolnego miejsca"
 
