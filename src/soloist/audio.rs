@@ -3200,6 +3200,10 @@ mod pipewire {
             feed: tokio::task::JoinHandle<()>,
         }
         impl Private {
+            const SOURCE_PROPS: &str = r#"media.title = "Soloist test tone" media.class = Stream/Output/Audio
+                    channelmix.lock-volumes = false node.dont-fallback = false
+                    node.dont-move = false node.linger = false # end of user properties"#;
+
             async fn open() -> Self {
                 use std::process::Stdio;
                 use tokio::io::AsyncWriteExt;
@@ -3246,7 +3250,7 @@ mod pipewire {
                         "1024",
                         "-",
                     ])
-                    .env("PIPEWIRE_PROPS", child_props(""))
+                    .env("PIPEWIRE_PROPS", child_props(Self::SOURCE_PROPS))
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -3281,7 +3285,7 @@ mod pipewire {
                         "soloist::audio::pipewire::tests::irregular_source",
                     ])
                     .env("SOLOIST_STAND_IN_TARGET", &bridge.name)
-                    .env("PIPEWIRE_PROPS", child_props(""))
+                    .env("PIPEWIRE_PROPS", child_props(Self::SOURCE_PROPS))
                     .env("PIPEWIRE_CONFIG_NAME", "client-nort.conf")
                     .stdout(std::process::Stdio::null())
                     .kill_on_drop(true);
@@ -3349,6 +3353,65 @@ mod pipewire {
             assert!(!private.bridge.routed());
             private.bridge.update(&json!({"status":"playing"}));
             private.wait_routed().await;
+            private.finish().await;
+        }
+
+        #[tokio::test]
+        #[ignore = "requires private PipeWire with WirePlumber, pipewire-pulse, pw-dump, pactl and SOLOIST_AUDIO_TEST_OUTPUT"]
+        async fn only_processed_playback_is_listed_by_pulse() {
+            let private = Private::open().await;
+
+            let graph = tokio::process::Command::new("pw-dump")
+                .output()
+                .await
+                .unwrap();
+            assert!(graph.status.success());
+            let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+            let source = graph
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| {
+                    node["type"] == "PipeWire:Interface:Node"
+                        && node["info"]["props"]["target.object"] == private.bridge.name
+                })
+                .expect("the native playback node targets this test's bridge");
+            let props = &source["info"]["props"];
+            let source_serial = props["object.serial"].as_u64().unwrap();
+            assert_eq!(props["media.title"], "Soloist test tone");
+            assert_eq!(props["media.class"], "Stream/Output/Audio/Internal");
+            for key in [
+                "channelmix.lock-volumes",
+                "node.dont-fallback",
+                "node.dont-move",
+                "node.linger",
+            ] {
+                assert_eq!(props[key], true, "{key}");
+            }
+
+            let pulse = tokio::process::Command::new("pactl")
+                .args(["--format=json", "list", "sink-inputs"])
+                .output()
+                .await
+                .unwrap();
+            assert!(pulse.status.success());
+            let pulse: serde_json::Value = serde_json::from_slice(&pulse.stdout).unwrap();
+            let streams = pulse.as_array().unwrap();
+            let output_name = format!("{}.output", private.bridge.name);
+            assert!(
+                streams
+                    .iter()
+                    .any(|stream| stream["properties"]["node.name"] == output_name),
+                "processed output missing from Pulse playback: {pulse}"
+            );
+            // pipewire-pulse uses the object serial as its stream index
+            assert!(
+                streams
+                    .iter()
+                    .all(|stream| stream["index"] != source_serial),
+                "internal source visible in Pulse playback: {pulse}"
+            );
+
             private.finish().await;
         }
 
