@@ -2626,10 +2626,14 @@ impl App {
                     .remote_started_at
                     .is_some_and(|started| started >= intent.at)
         });
+        if !now.playing || !accepted {
+            // Nothing runs yet. A clock kept from here would count the time
+            // spent waiting or paused as played once the song goes on.
+            self.shown_clock = None;
+            return;
+        }
         let mut position_ms = f64::from(now.position_ms);
-        if now.playing
-            && accepted
-            && let Some(clock) = &self.shown_clock
+        if let Some(clock) = &self.shown_clock
             && clock.uri == now.uri
             && (seek_at.is_none() || seek_at == clock.seek_at)
             && (intent_at.is_none() || intent_at == clock.intent_at)
@@ -23078,9 +23082,13 @@ mod tests {
             shown.position_ms
         );
         assert!(shown.playing && shown.loading);
+        // The wait before that, however long since the last frame, counts
+        // for nothing: the clock starts from the acceptance.
+        app.remote_started_at = Some(Instant::now());
+        assert_eq!(app.shown_clock, None);
         app.refresh_frame_now();
-        let eased = app.now_playing().unwrap().position_ms;
-        assert!(eased < 1_500, "the shown clock eases forward: {eased}");
+        let started = app.now_playing().unwrap().position_ms;
+        assert!(started < 100, "{started}");
     }
 
     /// A late report from another device eases the shown clock rather than
