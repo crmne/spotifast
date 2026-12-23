@@ -114,6 +114,16 @@ const ASSUMED_CONTEXT_HOLD: Duration = Duration::from_secs(8);
 const PLAYBACK_HOLD: Duration = Duration::from_secs(6);
 /// Delay before checking playback again after a command.
 const REMOTE_RECHECK: Duration = Duration::from_millis(1200);
+/// The most the shown clock of a song on another device runs faster or
+/// slower than real time while it eases onto the device's own clock.
+const CLOCK_EASE_MAX: f64 = 0.25;
+/// The least it eases by, so a small gap closes instead of lingering.
+const CLOCK_EASE_MIN: f64 = 0.05;
+/// How long the shown clock takes to close a gap with the device's clock.
+const CLOCK_EASE_SPAN_MS: f64 = 3_000.0;
+/// A gap with the device's clock wider than this is real: the shown clock
+/// jumps to it rather than eases.
+const CLOCK_JUMP_MS: f64 = 2_000.0;
 /// Least time between polls that Spotify's pushes ask for. Turning another
 /// device's volume knob pushes several changes a second; this answers the
 /// first at once and folds the rest into one poll a second later.
@@ -236,6 +246,41 @@ struct TrackIntent {
     confirmation: TrackConfirmation,
     /// The song a slow speaker may still report while a new play starts.
     previous_remote: Option<String>,
+}
+
+/// The position last shown for a song on another device, which the next
+/// frame eases onto the device's reports: see `App::ease_remote_clock`.
+#[derive(Clone, Debug, PartialEq)]
+struct ShownClock {
+    uri: String,
+    /// Kept to a fraction of a millisecond; the bar shows it rounded.
+    position_ms: f64,
+    at: Instant,
+    /// The seek and the song request this clock last saw. A new one moved
+    /// playback on purpose, and the clock jumps with it.
+    seek_at: Option<Instant>,
+    intent_at: Option<Instant>,
+}
+
+/// Where the shown clock stands at `now`, given where the device's latest
+/// report puts the song (`target_ms`). The clock keeps running and closes
+/// a gap by running up to a quarter faster or slower, in about three
+/// seconds, so a late report never makes it freeze, leap ahead or step
+/// back. A gap over two seconds is real, and the clock jumps to it.
+/// Works in fractions of a millisecond: a frame lasts about 16 ms, and
+/// whole milliseconds would round each frame's step away.
+fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> f64 {
+    let elapsed = now.saturating_duration_since(clock.at).as_secs_f64() * 1_000.0;
+    let predicted = clock.position_ms + elapsed;
+    let gap = f64::from(target_ms) - predicted;
+    if gap.abs() > CLOCK_JUMP_MS {
+        return f64::from(target_ms);
+    }
+    let span = gap.abs() / CLOCK_EASE_SPAN_MS;
+    let rate = span.clamp(CLOCK_EASE_MIN, CLOCK_EASE_MAX);
+    let step = (elapsed * rate).min(gap.abs());
+    let shown = predicted + step.copysign(gap);
+    shown.clamp(0.0, f64::from(u32::MAX))
 }
 
 /// The row a song was started from, so a list holding that song more than
@@ -605,6 +650,11 @@ pub struct App {
     remote_end_polled_at: Option<Instant>,
     /// When another device last accepted a command or a switch from here.
     remote_command_at: Option<Instant>,
+    /// When another device last accepted a song to play (Play, Next or
+    /// Previous): the shown clock of that song runs from here.
+    remote_started_at: Option<Instant>,
+    /// The position last shown for a song on another device.
+    shown_clock: Option<ShownClock>,
     /// Serial of the newest playback poll sent; older answers are stale.
     remote_poll_seq: u64,
     /// The restorable session (sorts, recents, resume point) changed and
@@ -1442,6 +1492,8 @@ impl App {
             remote_poll_pending: false,
             remote_end_polled_at: None,
             remote_command_at: None,
+            remote_started_at: None,
+            shown_clock: None,
             remote_poll_seq: 0,
             session_dirty: false,
             last_session_save: Instant::now(),
@@ -2543,10 +2595,60 @@ impl App {
     }
 
     fn refresh_frame_now(&mut self) {
-        self.frame_now = self
+        let mut now = self
             .requested_track_preview()
             .or_else(|| self.now_playing_live())
             .or_else(|| self.resume_preview());
+        match &mut now {
+            Some(now) => self.ease_remote_clock(now),
+            None => self.shown_clock = None,
+        }
+        self.frame_now = now;
+    }
+
+    /// Eases the position shown for a song on another device onto the
+    /// device's reports, which arrive late and in steps. This computer's
+    /// player reports every move as it happens, so its clock shows as is.
+    fn ease_remote_clock(&mut self, now: &mut NowPlaying) {
+        if now.local || now.resuming {
+            self.shown_clock = None;
+            return;
+        }
+        let at = Instant::now();
+        let seek_at = self.pending_remote_position.map(|(_, sought)| sought);
+        let intent = self.intent_track.as_ref();
+        let intent_at = intent.map(|intent| intent.at);
+        // A song asked of the device stays at its start until the device
+        // has accepted it.
+        let accepted = intent.is_none_or(|intent| {
+            intent.uri != now.uri
+                || self
+                    .remote_started_at
+                    .is_some_and(|started| started >= intent.at)
+        });
+        let mut position_ms = f64::from(now.position_ms);
+        if now.playing
+            && accepted
+            && let Some(clock) = &self.shown_clock
+            && clock.uri == now.uri
+            && (seek_at.is_none() || seek_at == clock.seek_at)
+            && (intent_at.is_none() || intent_at == clock.intent_at)
+        {
+            position_ms = eased_position(clock, now.position_ms, at);
+            if now.duration_ms > 0 {
+                position_ms = position_ms.min(f64::from(now.duration_ms));
+            }
+            // Only the bar rounds: the clock keeps the fraction, so short
+            // frames neither stall the easing nor fall behind real time.
+            now.position_ms = position_ms.round() as u32;
+        }
+        self.shown_clock = Some(ShownClock {
+            uri: now.uri.clone(),
+            position_ms,
+            at,
+            seek_at,
+            intent_at,
+        });
     }
 
     /// Keep the player bar on the same requested song as the playlist marker
@@ -2563,6 +2665,21 @@ impl App {
             Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
             _ => self.queued_play.is_some() || actual.as_ref().is_some_and(|now| now.playing),
         };
+        // Another device reports its new song a moment late. Its clock runs
+        // from when it accepted the song, so the bar moves meanwhile.
+        if now.playing
+            && matches!(intent.confirmation, TrackConfirmation::Remote { .. })
+            && let Some(started) = self.remote_started_at
+            && started >= intent.at
+        {
+            let elapsed = started.elapsed().as_millis() as u64;
+            let position = u64::from(intent.position_ms) + elapsed;
+            now.position_ms = if now.duration_ms > 0 {
+                position.min(u64::from(now.duration_ms)) as u32
+            } else {
+                position.min(u64::from(u32::MAX)) as u32
+            };
+        }
         now.loading = true;
         now.resuming = false;
         if let Some(actual) = actual {
@@ -2666,7 +2783,17 @@ impl App {
             _ => remote.state.is_playing,
         };
         let position = match self.pending_remote_position {
-            Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => position,
+            // A seek, or Previous back to the start, runs from where it
+            // was asked while the device answers, as this computer's does.
+            Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
+                if playing {
+                    let elapsed = at.elapsed().as_millis() as u32;
+                    let limit = item.duration_ms().max(position);
+                    position.saturating_add(elapsed).min(limit)
+                } else {
+                    position
+                }
+            }
             _ => {
                 let base = remote.state.progress_ms.unwrap_or(0);
                 if remote.state.is_playing {
@@ -10604,6 +10731,12 @@ impl App {
                     Ok(()) => {
                         self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
                         self.remote_command_at = Some(Instant::now());
+                        if matches!(
+                            action,
+                            RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
+                        ) {
+                            self.remote_started_at = Some(Instant::now());
+                        }
                         if action == RemoteAction::Shuffle {
                             self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
                             if let Some(pending) = &mut self.queue_shuffle_pending {
@@ -22853,6 +22986,156 @@ mod tests {
             app.intent_track.is_none(),
             "the second fresh report settles playback"
         );
+    }
+
+    /// The shown clock eases onto another device's clock: slower while
+    /// ahead and faster while behind, never backwards. It closes a small
+    /// gap without overshooting and jumps over a real one.
+    #[test]
+    fn the_shown_clock_eases_onto_the_devices_clock() {
+        let start = Instant::now();
+        let clock = ShownClock {
+            uri: "spotify:track:a".into(),
+            position_ms: 10_000.0,
+            at: start,
+            seek_at: None,
+            intent_at: None,
+        };
+        let later = start + Duration::from_secs(1);
+        let shown = |target| eased_position(&clock, target, later).round() as u32;
+        let ahead = shown(10_400);
+        assert!((10_750..11_000).contains(&ahead), "{ahead}");
+        let behind = shown(11_600);
+        assert!((11_001..=11_250).contains(&behind), "{behind}");
+        assert_eq!(shown(11_020), 11_020);
+        assert_eq!(shown(14_000), 14_000);
+        assert_eq!(shown(5_000), 5_000);
+    }
+
+    /// At 60 frames a second each frame's correction is under a
+    /// millisecond. The shown clock still closes a gap with a device
+    /// 100 ms ahead within a few seconds, and never falls behind real time.
+    #[test]
+    fn the_shown_clock_closes_a_small_gap_at_sixty_frames_a_second() {
+        let start = Instant::now();
+        let mut clock = ShownClock {
+            uri: "spotify:track:a".into(),
+            position_ms: 10_000.0,
+            at: start,
+            seek_at: None,
+            intent_at: None,
+        };
+        let mut gap = f64::MAX;
+        for frame in 1..=240_u64 {
+            let now = start + Duration::from_micros(16_667 * frame);
+            let real = 10_000.0 + now.duration_since(start).as_secs_f64() * 1_000.0;
+            let device = (real + 100.0).round() as u32;
+            let shown = eased_position(&clock, device, now);
+            assert!(shown >= real - 1.0, "frame {frame}: {shown} < {real}");
+            gap = f64::from(device) - shown;
+            clock.position_ms = shown;
+            clock.at = now;
+        }
+        assert!(gap.abs() < 2.0, "after four seconds the gap is {gap} ms");
+    }
+
+    /// A song asked of another device stays at its start until the device
+    /// accepts it, then runs on Spotifast's own clock while the device's
+    /// report is on its way.
+    #[test]
+    fn a_song_asked_of_another_device_runs_from_its_acceptance() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.backend.set_offline(true);
+        app.selected_device = Some("phone".into());
+        app.track_cache.insert(
+            "wanted".into(),
+            Track {
+                id: Some("wanted".into()),
+                uri: "spotify:track:wanted".into(),
+                name: "Wanted".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.expect_track("spotify:track:wanted".into(), 0);
+        let asked = Instant::now() - Duration::from_secs(2);
+        app.intent_track.as_mut().unwrap().at = asked;
+        app.optimistic_playing = Some((true, asked));
+        app.refresh_frame_now();
+        assert_eq!(app.now_playing().unwrap().position_ms, 0, "not accepted");
+
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+        assert!(app.remote_started_at.is_some_and(|at| at >= asked));
+        app.remote_started_at = Some(asked + Duration::from_millis(500));
+        let shown = app.requested_track_preview().unwrap();
+        assert!(
+            (1_500..2_500).contains(&shown.position_ms),
+            "{}",
+            shown.position_ms
+        );
+        assert!(shown.playing && shown.loading);
+        app.refresh_frame_now();
+        let eased = app.now_playing().unwrap().position_ms;
+        assert!(eased < 1_500, "the shown clock eases forward: {eased}");
+    }
+
+    /// A late report from another device eases the shown clock rather than
+    /// stepping it back, and a seek still lands at once. This computer's
+    /// own clock shows as it is.
+    #[test]
+    fn a_late_remote_report_eases_the_shown_clock() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.backend.set_offline(true);
+        app.selected_device = Some("phone".into());
+        let snapshot = |progress_ms| RemoteSnapshot {
+            state: PlaybackState {
+                item: Some(PlayableItem::Track(Track {
+                    id: Some("a".into()),
+                    uri: "spotify:track:a".into(),
+                    name: "A".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                })),
+                progress_ms: Some(progress_ms),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        };
+        app.remote = Some(snapshot(10_000));
+        app.refresh_frame_now();
+        let first = app.now_playing().unwrap().position_ms;
+        assert!((10_000..10_100).contains(&first), "{first}");
+
+        // A quarter second on, the device says it is half a second behind.
+        app.shown_clock.as_mut().unwrap().at -= Duration::from_millis(250);
+        app.remote = Some(snapshot(first - 250));
+        app.refresh_frame_now();
+        let eased = app.now_playing().unwrap().position_ms;
+        assert!(eased > first, "never back: {first} then {eased}");
+        assert!(eased < first + 250, "slower while ahead: {eased}");
+
+        app.seek(9_000);
+        app.refresh_frame_now();
+        let sought = app.now_playing().unwrap().position_ms;
+        assert!((9_000..9_100).contains(&sought), "seek: {sought}");
+
+        app.local_ready = true;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:local".into(),
+            title: "Local".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.refresh_frame_now();
+        assert!(app.now_playing().unwrap().local);
+        assert_eq!(app.shown_clock, None, "local shows as is");
     }
 
     /// Going back cancels Next's speculative destination, even when both

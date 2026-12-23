@@ -565,6 +565,12 @@ save another copy of the credential.
 The receiver then signs in and appears in Spotify's device list. Spotifast
 uses the Web API for subsequent control requests.
 
+When a device accepts a song, the playback clock advances while the first
+position report is on its way. During playback, small differences between
+the two clocks close gradually, at up to 25% above or below normal speed.
+A seek or a difference of more than two seconds moves the clock straight
+to the new position. This needs no extra requests.
+
 ### Restricted devices and Sonos
 
 When a song starts on a restricted device or one Spotify reports without
