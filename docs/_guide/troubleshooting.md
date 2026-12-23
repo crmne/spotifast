@@ -190,7 +190,8 @@ Either of these fixes it:
   then install the new one.
 - **Run Spotifast on the other graphics card.** In Windows, open
   **Settings → System → Display → Graphics**, add `spotifast.exe` (the
-  installer puts it in `%LOCALAPPDATA%\Programs\Spotifast`), and choose
-  **High performance**. Quit Spotifast from the tray icon, then start it
-  again. The `OpenGL renderer:` line now names the other card. That card uses
-  more battery.
+  installer puts it in `%LOCALAPPDATA%\Programs\Spotifast`; for a portable
+  copy, pick the one in its folder), and choose **High performance**, then
+  **Save** if Windows shows that button. Quit Spotifast from the tray icon,
+  then start it again. The `OpenGL renderer:` line now names the other card.
+  That card uses more battery.
