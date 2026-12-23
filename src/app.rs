@@ -630,6 +630,9 @@ pub struct App {
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
     local_history: crate::player::LocalHistory,
+    /// Where in `local_history` a quick Previous has stepped back to. The
+    /// song alone does not say: it can be in the history more than once.
+    previous_step: Option<usize>,
     pub local_playback: LocalPlayback,
     pub soloist_status: crate::soloist::Status,
     pub soloist_audio: bool,
@@ -1489,6 +1492,7 @@ impl App {
             transferring_to: None,
             local_ready: false,
             local_history: Default::default(),
+            previous_step: None,
             local_playback: LocalPlayback::Unavailable,
             soloist_status: crate::soloist::Status::Off,
             soloist_audio: false,
@@ -2503,6 +2507,7 @@ impl App {
                 mismatches: 0,
             },
         };
+        self.previous_step = None;
         self.intent_track = Some(TrackIntent {
             uri,
             position_ms,
@@ -12429,34 +12434,40 @@ impl App {
         true
     }
 
+    /// The step an earlier Previous on this computer shows ahead of the
+    /// engine, while it still does.
+    fn previewed_step(&self) -> Option<usize> {
+        let step = self.previous_step?;
+        let shown = &self.intent_track.as_ref()?.uri;
+        (self.local_history.previous.get(step) == Some(shown)).then_some(step)
+    }
+
     /// Only preview a step the engine's own history can account for.
     /// After three seconds Previous restarts the current song.
-    fn local_previous(&self) -> Option<String> {
+    fn local_previous(&self) -> Option<usize> {
         if self.target() != Target::Local || self.local.position_now() >= RESTART_BEFORE_PREVIOUS {
             return None;
         }
+        if let Some(step) = self.previewed_step() {
+            return step.checked_sub(1);
+        }
         let history = &self.local_history;
-        if self.local.track.as_ref()?.uri != history.track {
+        if self.current_track_uri()? != history.track {
             return None;
         }
-        let shown = self.current_track_uri()?;
-        if shown == history.track {
-            return history.previous.last().cloned();
-        }
-        let index = history.previous.iter().rposition(|uri| uri == &shown)?;
-        history.previous.get(index.checked_sub(1)?).cloned()
+        history.previous.len().checked_sub(1)
     }
 
     /// Whether the song shown is one an earlier Previous on this computer
-    /// stepped back to, from the engine's history, ahead of the engine.
+    /// stepped back to, whether or not the engine has reached it.
     fn previewing_local_previous(&self) -> bool {
-        if self.target() != Target::Local {
-            return false;
-        }
-        let (Some(track), Some(shown)) = (&self.local.track, self.current_track_uri()) else {
-            return false;
-        };
-        track.uri != shown && self.local_history.previous.contains(&shown)
+        self.target() == Target::Local
+            && (self.previewed_step().is_some()
+                || self.previous_step.is_some()
+                    && self
+                        .intent_track
+                        .as_ref()
+                        .is_some_and(|intent| intent.uri == self.local_history.track))
     }
 
     fn toggle_play(&mut self) {
@@ -14372,12 +14383,15 @@ impl App {
                 // earlier press already shows.
                 if !self.previewing_local_previous() {
                     self.intent_track = None;
+                    self.previous_step = None;
                 }
                 self.queue_start_pending = Some(self.target());
                 match self.target() {
                     Target::Local => {
-                        if let Some(uri) = previous {
+                        if let Some(step) = previous {
+                            let uri = self.local_history.previous[step].clone();
                             self.expect_track(uri, 0);
+                            self.previous_step = Some(step);
                         }
                         self.backend.player(PlayerCommand::Previous);
                     }
@@ -23492,6 +23506,43 @@ mod tests {
         app.refresh_frame_now();
         app.apply(Action::Previous, &ctx);
         assert!(app.intent_track.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A song can be in the history twice. Each quick Previous steps back
+    /// one place, also when the engine catches up between two presses.
+    #[test]
+    fn quick_previous_steps_through_a_repeated_song() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.local.connected = true;
+        app.local.playback = Playback::Playing;
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:c".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        });
+        let history = |track: &str, previous: &[&str]| crate::player::LocalHistory {
+            track: format!("spotify:track:{track}"),
+            previous: previous
+                .iter()
+                .map(|id| format!("spotify:track:{id}"))
+                .collect(),
+        };
+        app.local_history = history("c", &["b", "a", "d", "a"]);
+        let shown = |app: &App| app.current_track_uri().unwrap();
+        for expected in ["a", "d", "a"] {
+            app.apply(Action::Previous, &ctx);
+            assert_eq!(shown(&app), format!("spotify:track:{expected}"));
+        }
+        // The engine reaches the song shown; its own report is still due.
+        app.local_history = history("a", &["b"]);
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(shown(&app), "spotify:track:b");
+        app.local_history = history("b", &[]);
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(shown(&app), "spotify:track:b", "the oldest song stays");
         app.backend.shutdown();
     }
 
