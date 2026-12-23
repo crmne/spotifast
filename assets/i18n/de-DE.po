@@ -4467,6 +4467,19 @@ msgstr ""
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
 
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Songtext synchronisieren"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "MilkDrop-Hintergrund ein/aus (V)"
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Nur MilkDrop anzeigen"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Zu allem springen"
 

@@ -4432,6 +4432,19 @@ msgstr ""
 "este PC ou máquina virtual não oferece um. Instale o driver gráfico ou ative "
 "a aceleração por GPU da máquina virtual. Abrir {url} para saber mais?"
 
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Sincronizar letra"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "Ativar ou desativar o fundo do MilkDrop (V)"
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Mostrar só o MilkDrop"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Ir para qualquer lugar"
 

@@ -4381,3 +4381,15 @@ msgstr ""
 "atau mesin virtual ini tidak menyediakannya. Pasang driver grafis, atau "
 "aktifkan akselerasi GPU untuk mesin virtual. Buka {url} untuk membaca lebih "
 "lanjut?"
+
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Sinkronkan lirik"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "Tampilkan atau sembunyikan latar MilkDrop (V)"
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Hanya tampilkan MilkDrop"

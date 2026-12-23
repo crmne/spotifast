@@ -3,7 +3,7 @@
 use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, vec2};
 
 use crate::app::{App, NowPlaying};
-use crate::i18n::{gettext, pgettext};
+use crate::i18n::gettext;
 use crate::model::{Action, Loadable, LyricsPosition, Page};
 use crate::theme::{self, Icon};
 
@@ -55,19 +55,21 @@ fn lyrics_position(
 }
 
 /// Target vertical coordinate to centre for untimed lyrics at `position_ms`
-/// within `duration_ms`, clamped to the reachable scroll range. Returns `None`
+/// within `duration_ms`, clamped to the reachable scroll range, which ends
+/// `end_room` below the last line. Returns `None`
 /// when the lyrics already fit inside the viewport or duration is zero.
 fn unsynced_scroll_center(
     content_top: f32,
     content_height: f32,
     viewport_height: f32,
+    end_room: f32,
     position_ms: u32,
     duration_ms: u32,
 ) -> Option<f32> {
     if duration_ms == 0 {
         return None;
     }
-    let total_height = content_height + UNSYNCED_END_ROOM;
+    let total_height = content_height + end_room;
     if total_height <= viewport_height {
         return None;
     }
@@ -82,6 +84,7 @@ fn unsynced_scroll_center(
 fn show_unsynced_position(
     ui: &egui::Ui,
     viewport_height: f32,
+    end_room: f32,
     position_ms: u32,
     duration_ms: u32,
     animation: Option<egui::style::ScrollAnimation>,
@@ -91,6 +94,7 @@ fn show_unsynced_position(
         content.top(),
         content.height(),
         viewport_height,
+        end_room,
         position_ms,
         duration_ms,
     ) else {
@@ -143,6 +147,19 @@ fn end_room(viewport: f32, synced: bool, line_height: f32, content_below: Option
 
 /// How long a line takes to light up or fade.
 const LIGHT_UP_SECONDS: f32 = 0.22;
+
+/// A music note's row, in multiples of the line's font size.
+const MUSIC_NOTE_HEIGHT: f32 = 1.2;
+
+/// A timed line with no words is the band playing on, which Spotify marks
+/// with a music note. It is the icon rather than a "\u{266a}" in the text,
+/// because the interface fonts may have no such glyph. Its size stays put
+/// while it lights up, so the icon is drawn at one size only.
+fn music_note(ui: &mut egui::Ui, size: f32, color: Color32, sense: Sense) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size * MUSIC_NOTE_HEIGHT), sense);
+    theme::paint_icon(ui, Icon::Music, rect, size * 0.9, color);
+    response
+}
 
 fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -301,6 +318,23 @@ struct Filling {
     bright: Color32,
 }
 
+/// How a sung line's words are laid out: `text` is the line's own, or the
+/// line broken into rows of its own, which differs in white space only.
+struct Words<'a> {
+    text: &'a str,
+    font: egui::FontId,
+    wrap_width: f32,
+}
+
+/// Where `text` goes on after its first `letters` characters that are not
+/// white space, and the white space behind them.
+fn after_letters(text: &str, letters: usize) -> usize {
+    text.char_indices()
+        .filter(|(_, character)| !character.is_whitespace())
+        .nth(letters)
+        .map_or(text.len(), |(at, _)| at)
+}
+
 /// The line laid out word by word, each word taking `bright` as the song
 /// reaches it and `quiet` before, so the line fills as it is sung, the way
 /// Spotify's does. `until_ms` is when the next line starts, which ends the
@@ -312,28 +346,31 @@ fn sung_galley(
     line: &crate::lyrics::Line,
     until_ms: Option<u32>,
     position_ms: u32,
-    font: egui::FontId,
-    wrap_width: f32,
+    words: Words,
     colours: Filling,
 ) -> Option<std::sync::Arc<egui::Galley>> {
     if line.words.is_empty() || crate::bidi::is_rtl(&line.text) {
         return None;
     }
     let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = wrap_width;
+    job.wrap.max_width = words.wrap_width;
     job.wrap.break_anywhere = false;
     let reduced = crate::motion::reduced(painter.ctx());
     let mut starts = 0;
+    let mut rest = words.text;
     for (index, word) in line.words.iter().enumerate() {
         let until = line.word_end(index).min(line.text.len()).max(starts);
         let at = word.at_ms;
         let next = word_until(line, index, until_ms, reduced);
-        let piece = line.text.get(starts..until)?;
+        let letters = line.text.get(starts..until)?;
+        let letters = letters.chars().filter(|c| !c.is_whitespace()).count();
+        let (piece, left) = rest.split_at(after_letters(rest, letters));
+        rest = left;
         job.append(
             piece,
             0.0,
             egui::TextFormat {
-                font_id: font.clone(),
+                font_id: words.font.clone(),
                 color: blend(
                     colours.quiet,
                     colours.bright,
@@ -344,12 +381,12 @@ fn sung_galley(
         );
         starts = until;
     }
-    if starts < line.text.len() {
+    if !rest.is_empty() {
         job.append(
-            &line.text[starts..],
+            rest,
             0.0,
             egui::TextFormat {
-                font_id: font.clone(),
+                font_id: words.font,
                 color: colours.bright,
                 ..Default::default()
             },
@@ -418,24 +455,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::SetLyricsFullscreen(true));
                 }
-                let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-                if loaded
-                    && !app.lyrics_following
-                    && theme::pill_button(
-                        ui,
-                        &palette,
-                        &pgettext(app.locale, "lyrics", "Follow"),
-                        false,
-                    )
-                    .clicked()
-                {
-                    app.lyrics_following = true;
-                    app.lyrics_line_shown = None;
-                }
             });
         });
         ui.add_space(8.0);
+        let room = ui.available_rect_before_wrap();
         contents(app, ui);
+        sync_button(app, ui, room, &palette);
     });
     let current_width = response.response.rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0
@@ -530,7 +555,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
 
     let active = lyrics.active_line(now.position_ms);
     let position = lyrics_position(lyrics.synced, active, now.position_ms, now.duration_ms);
-    let follow = app.lyrics_following && app.lyrics_line_shown != Some(position);
+    let gesture = scroll_gesture(ui, ui.available_rect_before_wrap());
+    let following = app.lyrics_following && !gesture;
+    let follow = following && app.lyrics_line_shown != Some(position);
     // The line being sung is bold and in the accent colour; every other
     // line is quiet, regular text, the same before and after it has been
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
@@ -542,6 +569,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]),
         egui::Vec2b::new(false, true),
         |ui| {
+            let top = ui.cursor().top();
             // Before the first line there is nothing to highlight, so the
             // panel sits at the top rather than wherever it was left.
             if follow && lyrics.synced && active.is_none() {
@@ -558,6 +586,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             let mut sung_height = 0.0;
             let mut last_bottom = 0.0;
             for (index, line) in lyrics.lines.iter().enumerate() {
+                snap_to_pixel(ui, top);
                 let is_active = active == Some(index);
                 let lit = ui.ctx().animate_bool_with_time(
                     egui::Id::unique("lyric-line").with(index),
@@ -570,12 +599,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     theme::regular(LINE_SIZE)
                 };
-                // A timed line with no words is the band playing on.
-                let text = if line.text.is_empty() && lyrics.synced {
-                    "\u{266a}"
-                } else {
-                    line.text.as_str()
-                };
+                let text = line.text.as_str();
                 let sense = if lyrics.synced {
                     Sense::click()
                 } else {
@@ -587,14 +611,19 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     line,
                     next_at,
                     now.position_ms,
-                    font.clone(),
-                    ui.available_width(),
+                    Words {
+                        text,
+                        font: font.clone(),
+                        wrap_width: ui.available_width(),
+                    },
                     Filling {
                         quiet,
                         bright: color,
                     },
                 );
-                let response = if let Some(galley) = sung {
+                let response = if text.is_empty() && lyrics.synced {
+                    music_note(ui, LINE_SIZE, color, sense)
+                } else if let Some(galley) = sung {
                     ui.add(egui::Label::new(galley).sense(sense))
                 } else if crate::bidi::is_rtl(text) {
                     let galley = crate::bidi::layout(
@@ -639,6 +668,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 show_unsynced_position(
                     ui,
                     ui.clip_rect().height(),
+                    UNSYNCED_END_ROOM,
                     now.position_ms,
                     now.duration_ms,
                     None,
@@ -656,53 +686,221 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     );
     crate::autoscroll::lyrics(ui, scroll.id);
     repaint_while_filling(ui.ctx(), app, &now, &lyrics, active, sung_in_view);
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
-    if ui.rect_contains_pointer(scroll.inner_rect)
-        && ui.input(|input| input.smooth_scroll_delta.y != 0.0)
-    {
-        app.lyrics_following = false;
+    if scrolled_by_hand(ui, &scroll, gesture) && app.lyrics_following {
+        app.actions.push(Action::PauseLyricsFollow);
     }
-    app.lyrics_line_shown = Some(position);
+    // A scroll that moved nothing leaves the line for the next quiet frame
+    // to scroll to, and a Sync lyrics click resets it after drawing.
+    if !gesture
+        && !app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::FollowLyrics))
+    {
+        app.actions.push(Action::LyricsLineShown {
+            position,
+            fullscreen: false,
+        });
+    }
 }
 
-pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
+/// Moves the cursor down to the next whole pixel below `top`, the top of
+/// the scrolled lines. egui puts that top on a whole pixel and then nudges
+/// it by up to 1/64 point, and snaps each line of text to a pixel on its
+/// own. A line that sat half a pixel off the grid flipped between two
+/// pixels with that nudge as the panel scrolled, and wiggled against its
+/// neighbours. A line on a whole pixel moves with the others.
+fn snap_to_pixel(ui: &mut egui::Ui, top: f32) {
+    let pixels_per_point = ui.pixels_per_point();
+    let at = ui.cursor().top() - top;
+    // The hundredth of a pixel absorbs float error, so a line already on
+    // the grid stays where it is.
+    let snapped = (at * pixels_per_point - 0.01).ceil() / pixels_per_point;
+    ui.add_space((snapped - at).max(0.0));
+}
+
+/// How long full screen lyrics keep their controls, the player bar and the
+/// scroll bar, after the last input.
+const CONTROLS_LINGER_SECONDS: f64 = 3.0;
+/// How long the player bar takes to slide away or back.
+const CONTROLS_SLIDE_SECONDS: f32 = 0.3;
+
+fn controls_id() -> egui::Id {
+    egui::Id::unique("fullscreen-lyrics-last-input")
+}
+
+/// How much of full screen lyrics' controls shows: 1 while there has been
+/// input in the last three seconds, the pointer rests on the player bar, or
+/// a menu or popup is open; 0 once they have gone. In between they are
+/// sliding or fading. `typed` is [`typed`], read before the shortcuts took
+/// their keys.
+pub fn fullscreen_controls(app: &App, ctx: &egui::Context, typed: bool) -> f32 {
+    let open = egui::Popup::is_any_open(ctx) || app.show_devices;
+    controls_shown(ctx, open, typed)
+}
+
+/// Whether this frame carries a key or typed text. A shortcut takes its key
+/// out of the frame, so this is read before the shortcuts run. Media and
+/// volume keys do not count: they work the music through the system's media
+/// controls, and pressing one is not reaching for the window.
+pub fn typed(ctx: &egui::Context) -> bool {
+    ctx.input(|input| {
+        input.events.iter().any(|event| match event {
+            egui::Event::Key { key, .. } => !media_key(*key),
+            egui::Event::Text(_) => true,
+            _ => false,
+        })
+    })
+}
+
+/// The keys that play, skip and set the volume. Windows hands them to the
+/// focused window as well as to the media controls.
+fn media_key(key: egui::Key) -> bool {
+    use egui::Key;
+    matches!(
+        key,
+        Key::MediaPlayPause
+            | Key::MediaTrackNext
+            | Key::MediaTrackPrevious
+            | Key::MediaStop
+            | Key::AudioVolumeMute
+            | Key::AudioVolumeDown
+            | Key::AudioVolumeUp
+    )
+}
+
+/// [`fullscreen_controls`], where `open` says a menu or the device list
+/// holds the controls.
+fn controls_shown(ctx: &egui::Context, open: bool, typed: bool) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let moved = ctx.input(|input| {
+        input.pointer.delta() != egui::Vec2::ZERO
+            || input.pointer.any_down()
+            || input.pointer.any_released()
+            || input.smooth_scroll_delta != egui::Vec2::ZERO
+    });
+    let input = typed || moved;
+    let viewport = ctx.viewport_rect();
+    let bar = Rect::from_min_max(
+        pos2(
+            viewport.left(),
+            viewport.bottom() - theme::PLAYER_BAR_HEIGHT,
+        ),
+        viewport.max,
+    );
+    let over_bar = ctx
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pointer| bar.contains(pointer));
+    // The last input and whether the controls showed on the last frame.
+    let previous = ctx.data(|data| data.get_temp::<(f64, bool)>(controls_id()));
+    // The pointer holds the bar only once it is there to hold: resting where
+    // a hidden bar would be does not bring it back.
+    let was_shown = previous.is_none_or(|(_, shown)| shown);
+    let held = (was_shown && over_bar) || open;
+    let last = match previous {
+        Some((last, _)) if !input && !held => last,
+        _ => now,
+    };
+    let left = CONTROLS_LINGER_SECONDS - (now - last);
+    let shown = left > 0.0;
+    ctx.data_mut(|data| data.insert_temp(controls_id(), (last, shown)));
+    if shown {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    ctx.animate_bool_with_time(
+        controls_id().with("shown"),
+        shown,
+        crate::motion::seconds(ctx, CONTROLS_SLIDE_SECONDS),
+    )
+}
+
+/// How deep full screen lyric lines fade by the view's edges, for words
+/// `size` points tall.
+fn edge_fade(size: f32) -> f32 {
+    size * 2.0
+}
+
+/// The room above the first line of full screen lyrics, and the least room
+/// below the last, in a view `height` points tall with words `size` points
+/// tall. Timed lyrics leave room for the first line to sit where a sung line
+/// sits; the room the last line needs to rise to it is `end_room`'s. Either
+/// way the first and last lines stay clear of the edge fades: untimed lyrics
+/// have no lit line that shows whole through them.
+fn room_around_lyrics(synced: bool, height: f32, size: f32) -> (f32, f32) {
+    let fade = edge_fade(size);
+    if synced {
+        ((height * SUNG_LINE_AT - size).max(fade), fade)
+    } else {
+        (fade, fade)
+    }
+}
+
+/// Forget the last input once full screen lyrics close, so they open with
+/// their controls showing.
+pub fn forget_fullscreen_controls(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<(f64, bool)>(controls_id()));
+}
+
+/// Whether full screen lyrics' controls have started to go. The pointer
+/// hides from then on, as in a video player: the system's pointer cannot
+/// fade, and a drawn one never matches its size.
+pub fn fullscreen_controls_idle(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<(f64, bool)>(controls_id()))
+        .is_some_and(|(_, shown)| !shown)
+}
+
+/// Full screen lyrics over the whole window. The player bar comes and goes
+/// over the bottom of it, so the room the layout uses stops above the bar
+/// and never moves; `controls` is how much of the bar and the scroll bar
+/// shows (see [`fullscreen_controls`]).
+pub fn fullscreen(app: &mut App, ui: &mut egui::Ui, controls: f32) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(theme::Palette::dark().window))
         .show(ui, |ui| {
-            let rect = ui.max_rect();
+            // The whole window, edges included, is the view's own.
+            let rect = ui.ctx().viewport_rect().union(ui.max_rect());
             background(app, ui, rect);
-            // The empty space is the backdrop's switch, as the player bar's
-            // is its visualizer's. Everything drawn after this takes its own
-            // clicks, and a drag is no click.
-            #[cfg(feature = "milkdrop")]
-            if ui
-                .interact(rect, ui.scope_id().with("lyrics-backdrop"), Sense::click())
-                .clicked()
-            {
-                app.actions.push(Action::ToggleLyricsMilkdrop);
-            }
+            let room = Rect::from_min_max(
+                rect.min,
+                pos2(rect.right(), rect.bottom() - theme::PLAYER_BAR_HEIGHT),
+            );
             let top = theme::titlebar_inset(ui.ctx()) + 24.0;
-            if app.now_playing().is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
-                with_cover(app, ui, rect, top);
+            if app.now_playing().is_some() && room.width() >= COVER_BESIDE_MIN_WIDTH {
+                with_cover(app, ui, room, top, controls);
+                sync_button(app, ui, room, &theme::Palette::dark());
                 return;
             }
-            let width = fullscreen_content_width(rect.width());
+            let width = fullscreen_content_width(room.width());
             let region = Rect::from_min_max(
-                pos2(rect.center().x - width / 2.0, rect.top() + top),
-                pos2(rect.center().x + width / 2.0, rect.bottom()),
+                pos2(room.center().x - width / 2.0, room.top() + top),
+                pos2(room.center().x + width / 2.0, room.bottom()),
             );
             let mut content = ui.new_child(UiBuilder::new().max_rect(region));
-            fullscreen_header(app, &mut content);
+            fullscreen_header(app, &mut content, controls);
             content.add_space(20.0);
             track_heading(app, &mut content);
             content.add_space(16.0);
-            fullscreen_contents(app, &mut content);
+            fullscreen_contents(app, &mut content, room.right(), controls);
+            sync_button(app, ui, room, &theme::Palette::dark());
         });
 }
 
-/// The widest the lyrics get beside the cover, so lines stay easy to read.
-const LYRICS_BESIDE_WIDTH: f32 = 640.0;
+/// The key of the large cover in full screen, for [`widgets::playing_cover`].
+const COVER_KEY: &str = "fullscreen-lyrics";
+
+/// Whether the large cover sits beside the lyrics: when there are `words`,
+/// except that while the last song's cover `stands_in` for the new one's it
+/// keeps the place it `held`.
+fn cover_beside(words: bool, held: Option<bool>, stands_in: bool) -> bool {
+    match held {
+        Some(held) if stands_in => held,
+        _ => words,
+    }
+}
+
+/// The widest the lyrics get beside the cover, so lines stay easy to read:
+/// at the largest size, about forty characters.
+const LYRICS_BESIDE_WIDTH: f32 = 960.0;
 
 /// The narrowest window that shows the cover beside the lyrics; narrower
 /// ones keep a single column with a small cover in the heading.
@@ -711,13 +909,13 @@ const COVER_BESIDE_MIN_WIDTH: f32 = 900.0;
 /// Full screen with the cover large: beside the lyrics when there are
 /// words to follow, and alone in the middle when there are none, a calm
 /// view of what is playing.
-fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
+fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32, controls: f32) {
     let outer = Rect::from_min_max(
         pos2(rect.left() + 48.0, rect.top() + top),
         pos2(rect.right() - 48.0, rect.bottom() - 40.0),
     );
     let mut header = ui.new_child(UiBuilder::new().max_rect(outer));
-    fullscreen_header(app, &mut header);
+    fullscreen_header(app, &mut header, controls);
     let below = Rect::from_min_max(
         pos2(outer.left(), header.min_rect().bottom() + 24.0),
         outer.max,
@@ -726,6 +924,22 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
     // stays in the middle, so a song that turns out to have none never
     // moves at all.
     let words = matches!(&app.lyrics, Loadable::Loaded(Some(lyrics)) if !lyrics.instrumental);
+    // On a change of song the last song's cover stands in until the new
+    // one's is made. It keeps the last song's place meanwhile, so the cover
+    // moves only once the new song's own is there.
+    let url = app
+        .now_playing()
+        .and_then(|now| now.art_url.or(now.art_small));
+    let stands_in =
+        widgets::playing_cover_stands_in(ui, app.backend.art(), COVER_KEY, url.as_deref());
+    let held_id = egui::Id::unique("fullscreen-lyrics-cover-beside");
+    let held = ui.ctx().data(|data| data.get_temp::<bool>(held_id));
+    let words = cover_beside(words, held, stands_in);
+    ui.ctx().data_mut(|data| data.insert_temp(held_id, words));
+    // The cover keeps to the middle of what shows: as the player bar slides
+    // away it glides down by half the bar, and back as the bar returns. The
+    // lyrics keep their place.
+    let glide = theme::PLAYER_BAR_HEIGHT * (1.0 - controls.clamp(0.0, 1.0)) / 2.0;
     // The queue docks right while its flag is on, in both arrangements.
     // Without it the room below is untouched, preserving the stock layout.
     let gap = 64.0;
@@ -747,7 +961,7 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             pos2(below.right(), below.bottom()),
         );
         let mut queue_ui = ui.new_child(UiBuilder::new().max_rect(queue_rect));
-        super::queue::fullscreen_column(app, &mut queue_ui);
+        super::queue::fullscreen_column(app, &mut queue_ui, controls);
     }
     if words {
         if app.show_queue_panel {
@@ -755,10 +969,10 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             let room = lyrics_end - below.left();
             let side = (room * 0.42).min(below.height() - 90.0).clamp(160.0, 520.0);
             let column = Rect::from_min_size(
-                pos2(below.left(), below.center().y - (side + 90.0) / 2.0),
+                pos2(below.left(), below.center().y + glide - (side + 90.0) / 2.0),
                 vec2(side, side + 90.0),
             );
-            big_cover(app, ui, column, Align::Min);
+            big_cover(app, ui, column, Align::Min, stands_in);
             let lyrics_avail = lyrics_end - column.right() - gap;
             let lyrics_width = lyrics_avail.clamp(80.0, LYRICS_BESIDE_WIDTH);
             // Centre the block between the cover and the queue when there is
@@ -769,7 +983,7 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
                 pos2(lyrics_x + lyrics_width, below.bottom()),
             );
             let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
-            fullscreen_contents(app, &mut content);
+            fullscreen_contents(app, &mut content, lyrics_end, controls);
         } else {
             // The cover and the lyrics are one group, centred in the window.
             let side = (below.width() * 0.38)
@@ -778,16 +992,16 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             let lyrics_width = (below.width() - side - gap).min(LYRICS_BESIDE_WIDTH);
             let left = below.center().x - (side + gap + lyrics_width) / 2.0;
             let column = Rect::from_min_size(
-                pos2(left, below.center().y - (side + 90.0) / 2.0),
+                pos2(left, below.center().y + glide - (side + 90.0) / 2.0),
                 vec2(side, side + 90.0),
             );
-            big_cover(app, ui, column, Align::Min);
+            big_cover(app, ui, column, Align::Min, stands_in);
             let lyrics = Rect::from_min_max(
                 pos2(column.right() + gap, below.top()),
                 pos2(column.right() + gap + lyrics_width, below.bottom()),
             );
             let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
-            fullscreen_contents(app, &mut content);
+            fullscreen_contents(app, &mut content, rect.right(), controls);
         }
     } else {
         let span = Rect::from_min_max(
@@ -800,12 +1014,19 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
         let side = (span.height() - 140.0)
             .min(span.width() * 0.5)
             .clamp(min_side, 560.0);
-        let column = Rect::from_center_size(span.center(), vec2(side, side + 90.0));
-        big_cover(app, ui, column, Align::Center);
+        let column =
+            Rect::from_center_size(span.center() + vec2(0.0, glide), vec2(side, side + 90.0));
+        big_cover(app, ui, column, Align::Center, stands_in);
         // Why there are no words, quietly, under the song, or that they
-        // are still being fetched.
+        // are still being fetched. It fades with the player bar, leaving
+        // the song alone; a failure keeps its Try again in view.
+        let fade = if matches!(app.lyrics, Loadable::Failed(_)) {
+            1.0
+        } else {
+            controls.clamp(0.0, 1.0)
+        };
         let (heading, detail) = match &app.lyrics {
-            Loadable::Loaded(Some(_)) => (
+            Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => (
                 gettext(app.locale, "Instrumental"),
                 gettext(app.locale, "No timed lyrics for this track."),
             ),
@@ -823,7 +1044,9 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
                 .into(),
                 Default::default(),
             ),
-            Loadable::NotLoaded | Loadable::Loading => {
+            // Words held back while the last song's cover stands in are
+            // still on their way to the view.
+            Loadable::NotLoaded | Loadable::Loading | Loadable::Loaded(Some(_)) => {
                 (gettext(app.locale, "Loading…"), Default::default())
             }
         };
@@ -832,7 +1055,7 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             egui::Align2::CENTER_TOP,
             heading,
             theme::semibold(13.0),
-            Color32::from_gray(200),
+            Color32::from_gray(200).gamma_multiply(fade),
         );
         if matches!(app.lyrics, Loadable::Failed(_)) {
             let retry = Rect::from_center_size(
@@ -855,14 +1078,15 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
             egui::Align2::CENTER_TOP,
             detail,
             theme::regular(13.0),
-            Color32::from_gray(170),
+            Color32::from_gray(170).gamma_multiply(fade),
         );
     }
 }
 
 /// The playing song's cover filling the top of `column`, with its title and
-/// artists beneath, aligned to its left edge or centred.
-fn big_cover(app: &mut App, ui: &mut egui::Ui, column: Rect, align: Align) {
+/// artists beneath, aligned to its left edge or centred. `stands_in` says
+/// `column` was placed for the last song's cover standing in for this one's.
+fn big_cover(app: &mut App, ui: &mut egui::Ui, column: Rect, align: Align, stands_in: bool) {
     let Some(now) = app.now_playing() else {
         return;
     };
@@ -878,17 +1102,17 @@ fn big_cover(app: &mut App, ui: &mut egui::Ui, column: Rect, align: Align) {
         }
         .as_shape(cover, radius),
     );
+    let url = now.art_url.as_deref().or(now.art_small.as_deref());
     widgets::playing_cover(
         ui,
         &theme::Palette::dark(),
         app.backend.art(),
-        "fullscreen-lyrics",
-        now.art_url.as_deref().or(now.art_small.as_deref()),
+        COVER_KEY,
+        url,
         cover,
         radius,
     );
-    let art = now.art_url.is_some() || now.art_small.is_some();
-    cover_opens_immersive(app, ui, cover, art);
+    widgets::settle_playing_cover(ui, app.backend.art(), url, stands_in);
     let words = Rect::from_min_max(pos2(column.left(), cover.bottom() + 18.0), column.max);
     let mut text = ui.new_child(
         UiBuilder::new()
@@ -1111,21 +1335,6 @@ pub fn immersive_click(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-/// The cover is the way into immersive mode, if there is MilkDrop to go to.
-fn cover_opens_immersive(app: &mut App, ui: &egui::Ui, cover: Rect, art: bool) {
-    #[cfg(feature = "milkdrop")]
-    if art
-        && ui
-            .interact(cover, ui.scope_id().with("lyrics-cover"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-    {
-        app.actions.push(Action::EnterImmersive);
-    }
-    #[cfg(not(feature = "milkdrop"))]
-    let _ = (app, ui, cover, art);
-}
-
 fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     theme::apply_local(ui, &theme::Palette::dark());
     #[cfg(feature = "milkdrop")]
@@ -1215,43 +1424,120 @@ fn cover_uv(view: egui::Vec2, image: egui::Vec2) -> Rect {
     Rect::from_center_size(pos2(0.5, 0.5), size)
 }
 
-fn fullscreen_header(app: &mut App, ui: &mut egui::Ui) {
+/// The view's title and its buttons. The title and the button that leaves
+/// full screen fade with the player bar (`controls`, see
+/// [`fullscreen_controls`]), so only the words stay once the controls have
+/// gone.
+fn fullscreen_header(app: &mut App, ui: &mut egui::Ui, controls: f32) {
     let palette = theme::Palette::dark();
+    let faded = palette.text.gamma_multiply(controls.clamp(0.0, 1.0));
     ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            gettext(app.locale, "Lyrics"),
-            theme::bold(18.0),
-            palette.text,
-        );
+        theme::text(ui, gettext(app.locale, "Lyrics"), theme::bold(18.0), faded);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if theme::icon_button(
                 ui,
                 Icon::Shrink,
                 18.0,
-                palette.text,
-                palette.text,
+                faded,
+                faded,
                 &gettext(app.locale, "Leave full screen (Esc)"),
             )
             .clicked()
             {
                 app.actions.push(Action::SetLyricsFullscreen(false));
             }
-            let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-            if loaded
-                && !app.lyrics_following
-                && theme::pill_button(
+            #[cfg(feature = "milkdrop")]
+            let lit = if app.milkdrop_behind_lyrics() {
+                palette.accent.gamma_multiply(controls.clamp(0.0, 1.0))
+            } else {
+                faded
+            };
+            #[cfg(feature = "milkdrop")]
+            if app.visualizers_available()
+                && theme::icon_button(
                     ui,
-                    &palette,
-                    &pgettext(app.locale, "lyrics", "Follow"),
-                    false,
+                    Icon::AudioLines,
+                    18.0,
+                    lit,
+                    lit,
+                    &gettext(app.locale, "Toggle MilkDrop background (V)"),
                 )
                 .clicked()
             {
-                app.actions.push(Action::FollowLyrics);
+                app.actions.push(Action::ToggleLyricsMilkdrop);
             }
         });
     });
+}
+
+/// Sync lyrics picks timed lyrics back up after scrolling by hand. Untimed
+/// lyrics have no playing line to return to, so they get no button.
+fn sync_button(app: &mut App, ui: &mut egui::Ui, room: Rect, palette: &theme::Palette) {
+    if app.lyrics_following
+        || !matches!(
+            &app.lyrics,
+            Loadable::Loaded(Some(lyrics)) if lyrics.synced && !lyrics.instrumental
+        )
+    {
+        return;
+    }
+    let mut button = ui.new_child(
+        UiBuilder::new()
+            .max_rect(room.shrink2(vec2(0.0, 8.0)))
+            .layout(Layout::bottom_up(Align::Center)),
+    );
+    if theme::pill_button(
+        &mut button,
+        palette,
+        &gettext(app.locale, "Sync lyrics"),
+        true,
+    )
+    .clicked()
+    {
+        app.actions.push(Action::FollowLyrics);
+    }
+}
+
+fn scroll_gesture(ui: &egui::Ui, viewport: Rect) -> bool {
+    ui.rect_contains_pointer(viewport)
+        && ui.input(|input| {
+            input.smooth_scroll_delta.y != 0.0
+                || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
+        })
+}
+
+/// A press beside the words lands on the scrollbar or its clearance. A
+/// press on the scrollbar's track moves the view before the pointer moves.
+fn pressed_beside_text(ui: &egui::Ui, viewport: Rect, text_right: f32) -> bool {
+    ui.rect_contains_pointer(viewport)
+        && ui.input(|input| {
+            input.pointer.primary_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| pos.x > text_right)
+        })
+}
+
+/// `area`, laid out at `offset` when there is one.
+fn starting_at(area: egui::ScrollArea, offset: Option<egui::Vec2>) -> egui::ScrollArea {
+    match offset {
+        Some(offset) => area.scroll_offset(offset),
+        None => area,
+    }
+}
+
+fn scrolled_by_hand(
+    ui: &egui::Ui,
+    scroll: &egui::scroll_area::ScrollAreaOutput<()>,
+    gesture: bool,
+) -> bool {
+    let offset = scroll.state.clamped_offset().y;
+    let previous = ui.data_mut(|data| {
+        let last = data.get_temp_mut_or_default::<f32>(scroll.id.with("last-offset"));
+        std::mem::replace(last, offset)
+    });
+    gesture && (offset - previous).abs() > f32::EPSILON
 }
 
 /// The narrow full-screen heading: the cover at 52 points with its title and
@@ -1270,8 +1556,6 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
                 rect,
                 4.0,
             );
-            let art = now.art_url.is_some() || now.art_small.is_some();
-            cover_opens_immersive(app, ui, rect, art);
             ui.vertical(|ui| {
                 clickable_track_text(
                     app,
@@ -1286,7 +1570,10 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
+/// The words in `ui`'s column. Their scroll area runs on to `scroll_right`,
+/// so its bar sits at the window's edge, or the queue's, rather than in the
+/// space beside the words; it shows as much as the player bar does.
+fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui, scroll_right: f32, controls: f32) {
     let palette = theme::Palette::dark();
     let Some(now) = app.now_playing() else {
         widgets::empty_state(
@@ -1319,7 +1606,10 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             }
             return;
         }
+        // Saying there are no words fades with the player bar, as the
+        // cover's note does.
         Loadable::Loaded(None) => {
+            ui.multiply_opacity(controls.clamp(0.0, 1.0));
             widgets::empty_state(
                 ui,
                 &palette,
@@ -1330,6 +1620,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             return;
         }
         Loadable::Loaded(Some(lyrics)) if lyrics.instrumental => {
+            ui.multiply_opacity(controls.clamp(0.0, 1.0));
             widgets::empty_state(
                 ui,
                 &palette,
@@ -1344,28 +1635,86 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
 
     let active = lyrics.active_line(now.position_ms);
     let position = lyrics_position(lyrics.synced, active, now.position_ms, now.duration_ms);
-    // A Follow click resets the remembered position after drawing. Other frames
-    // record the shown position before any line-click action restores following.
-    if !app
-        .actions
-        .iter()
-        .any(|action| matches!(action, Action::FollowLyrics))
-    {
-        app.actions.push(Action::LyricsLineShown(position));
+    let column_rect = ui.available_rect_before_wrap();
+    let viewport = Rect::from_min_max(
+        column_rect.min,
+        pos2(scroll_right.max(column_rect.right()), column_rect.bottom()),
+    );
+    // Keep the text clear of the scrollbar even when it expands on hover.
+    // The full viewport still takes scroll input all the way to its edge.
+    let scroll = ui.spacing().scroll;
+    let scrollbar_gutter =
+        scroll.bar_width.max(scroll.floating_width) + scroll.bar_outer_margin + 6.0;
+    let scrollbar_right = viewport.right().min(ui.clip_rect().right());
+    let text_right = column_rect.right().min(scrollbar_right - scrollbar_gutter);
+    let column = text_right - column_rect.left();
+    if column <= 0.0 {
+        return;
     }
-    let viewport = ui.available_rect_before_wrap();
-    let manual_scroll = ui.rect_contains_pointer(viewport)
-        && ui.input(|input| {
-            input.smooth_scroll_delta.y != 0.0
-                || (input.pointer.primary_down() && input.pointer.delta().y != 0.0)
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(viewport));
+    let ui = &mut ui;
+    let manual_scroll =
+        scroll_gesture(ui, viewport) || pressed_beside_text(ui, viewport, text_right);
+    let layout = vec2(column, viewport.height());
+    let layout_changed = !manual_scroll
+        && ui.data_mut(|data| {
+            let previous = data.get_temp_mut_or_insert_with(
+                ui.make_persistent_id("fullscreen-lyrics-layout"),
+                || layout,
+            );
+            std::mem::replace(previous, layout) != layout
         });
+    // A Follow click resets the remembered line after drawing. Other frames
+    // record the shown line before any line-click action restores following,
+    // except a scroll that moved nothing: the next quiet frame scrolls to it.
+    if !manual_scroll
+        && !app
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::FollowLyrics))
+    {
+        app.actions.push(Action::LyricsLineShown {
+            position,
+            fullscreen: true,
+        });
+    }
     let following = app.lyrics_following && !manual_scroll;
-    let follow = following && app.lyrics_line_shown != Some(position);
+    // The same song line can move by several rows when the queue changes
+    // the wrap width. Reposition it before presenting the new layout: the
+    // line being sung stays where it was last drawn, even part way through
+    // a scroll, and the next pass lets it glide to where it belongs. Its
+    // middle is kept, as that is what rests at the sung position, so a
+    // line that rewraps onto fewer rows does not hop.
+    let realign = following && layout_changed;
+    let sung_id = ui.make_persistent_id(("fullscreen-lyrics-sung", &now.uri));
+    let refollow_id = ui.make_persistent_id("fullscreen-lyrics-refollow");
+    // Only a line already on show has a place to keep; entering full
+    // screen forgets the shown line, so an old place is never reused.
+    let anchor = ui
+        .data(|data| data.get_temp::<(usize, f32)>(sung_id))
+        .filter(|(line, _)| {
+            realign && active == Some(*line) && app.lyrics_line_shown == Some(position)
+        })
+        .map(|(_, middle)| middle);
+    let refollow = ui
+        .data_mut(|data| data.remove_temp::<bool>(refollow_id))
+        .unwrap_or(false);
+    let follow = following
+        && anchor.is_none()
+        && (realign || refollow || app.lyrics_line_shown != Some(position));
+    let mut sung = None;
+    // The offset the lines are laid out at this pass. egui may clamp the
+    // offset it hands back to content that got shorter, so realigning
+    // works from this one.
+    let mut laid_out_at = 0.0;
+    // The offset a realignment on the pass before keeps.
+    let realigned_id = ui.make_persistent_id(("fullscreen-lyrics-realigned", &now.uri));
+    let realigned = ui.data_mut(|data| data.remove_temp::<egui::Vec2>(realigned_id));
     let animation = crate::motion::scroll(ui.ctx(), 0.45);
-    let size = (ui.available_width() * 0.046).clamp(28.0, 42.0);
+    let size = (column * 0.046).clamp(28.0, 44.0);
     // The line being sung takes the theme's accent, though the view is
-    // always dark, and grows; each line wraps
-    // for its full size all along, so growing can't rewrap its words.
+    // always dark, and grows; each line keeps the rows it takes at its full
+    // size all along, so growing can't rewrap its words.
     // A line takes 300 ms to light up or fade.
     // A moving picture asks more of the quiet lines than a still one.
     let quiet = palette
@@ -1375,12 +1724,21 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
         } else {
             0.42
         });
-    ui.spacing_mut().scroll.fade.strength = 0.0;
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.fade.strength = 0.0;
+    // The bar shows with the player bar, still lighting up under the pointer.
+    scroll.dormant_handle_opacity = scroll.active_handle_opacity * controls;
+    scroll.active_handle_opacity *= controls;
+    scroll.interact_handle_opacity *= controls;
     let mut sung_in_view = false;
-    egui::ScrollArea::vertical()
+    let output = starting_at(egui::ScrollArea::vertical(), realigned)
         .id_salt(("fullscreen-lyrics-scroll", &now.uri))
         .auto_shrink([false, false])
-        .show(ui, |ui| {
+        .animated(!realign)
+        .show_viewport(ui, |ui, shown| {
+            laid_out_at = shown.top();
+            ui.set_max_width(column);
+            let top = ui.cursor().top();
             // Before the first line there is nothing to highlight, so the
             // panel sits at the top rather than wherever it was left.
             if follow && lyrics.synced && active.is_none() {
@@ -1391,12 +1749,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     animation,
                 );
             }
-            // Room for the first line to sit where a sung line sits.
-            let padding = if lyrics.synced {
-                (viewport.height() * SUNG_LINE_AT - size).max(12.0)
-            } else {
-                12.0
-            };
+            let (padding, below) = room_around_lyrics(lyrics.synced, viewport.height(), size);
             ui.add_space(padding);
             // Where the line being sung and the last line end, for the room
             // the last line needs below it.
@@ -1404,6 +1757,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             let mut sung_height = 0.0;
             let mut last_bottom = 0.0;
             for (index, line) in lyrics.lines.iter().enumerate() {
+                snap_to_pixel(ui, top);
                 let is_active = active == Some(index);
                 let lit = ui.ctx().animate_bool_with_time(
                     egui::Id::unique("lyric-line").with(("fullscreen", &now.uri, index)),
@@ -1423,42 +1777,51 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 // On its way between quiet and sung, a line is the nearer
                 // size's letters scaled, never a size of its own.
                 let (drawn, scale) = drawn_from(grown);
-                let wrap = ui.available_width() / SUNG_LINE_GROWTH * drawn;
                 let font = theme::bold(size * drawn);
-                // A timed line with no words is the band playing on.
-                let text = if line.text.is_empty() && lyrics.synced {
-                    "\u{266a}"
-                } else {
-                    line.text.as_str()
-                };
+                let full = theme::bold(size * SUNG_LINE_GROWTH);
                 // Untimed words have nowhere to jump to, but a click on them
                 // is still on a line, so it must not reach the backdrop.
                 let sense = Sense::click();
+                let note = line.text.is_empty() && lyrics.synced;
                 let next_at = lyrics.lines.get(index + 1).and_then(|line| line.at_ms);
-                let galley = sung_galley(
-                    ui.painter(),
-                    line,
-                    next_at,
-                    now.position_ms,
-                    font.clone(),
-                    wrap,
-                    Filling {
-                        quiet,
-                        bright: color,
-                    },
-                )
-                .unwrap_or_else(|| {
-                    crate::bidi::layout(ui.painter(), text, font, color, wrap, usize::MAX, None)
+                let galley = (!note).then(|| {
+                    let rows = crate::bidi::rows_of(ui.painter(), &line.text, full, column);
+                    let galley = sung_galley(
+                        ui.painter(),
+                        line,
+                        next_at,
+                        now.position_ms,
+                        Words {
+                            text: &rows,
+                            font: font.clone(),
+                            wrap_width: f32::INFINITY,
+                        },
+                        Filling {
+                            quiet,
+                            bright: color,
+                        },
+                    )
+                    .unwrap_or_else(|| {
+                        crate::bidi::layout_rows(ui.painter(), &line.text, rows, font, color)
+                    });
+                    scaled(galley, scale)
                 });
-                let galley = scaled(galley, scale);
-                let center = ui.cursor().top() + galley.size().y * 0.5;
-                let edge = ((center - viewport.top()).min(viewport.bottom() - center)
-                    / (size * 2.0))
-                    .clamp(0.0, 1.0);
+                let height = galley
+                    .as_ref()
+                    .map_or(size * MUSIC_NOTE_HEIGHT, |galley| galley.size().y);
+                let line_rect =
+                    Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+                // The line being sung stays whole: in a short window it can
+                // sit nearer the top than the fade reaches.
+                let edge = widgets::edge_opacity(line_rect, viewport, edge_fade(size));
+                let opacity = edge.max(lit);
                 let response = ui
                     .scope(|ui| {
-                        ui.multiply_opacity(edge * edge * (3.0 - 2.0 * edge));
-                        ui.add(egui::Label::new(galley).sense(sense))
+                        ui.multiply_opacity(opacity);
+                        match galley {
+                            Some(galley) => ui.add(egui::Label::new(galley).sense(sense)),
+                            None => music_note(ui, size, color, sense),
+                        }
                     })
                     .inner;
                 let rect = response.rect;
@@ -1475,8 +1838,11 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::Seek(at_ms));
                     app.actions.push(Action::FollowLyrics);
                 }
-                if is_active && follow {
-                    show_sung_line(ui, rect, Some(animation));
+                if is_active {
+                    sung = Some(rect);
+                    if follow {
+                        show_sung_line(ui, rect, Some(animation));
+                    }
                 }
                 ui.add_space(FULLSCREEN_LINE_GAP);
             }
@@ -1486,23 +1852,45 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 show_unsynced_position(
                     ui,
                     viewport.height(),
+                    UNSYNCED_END_ROOM.max(below),
                     now.position_ms,
                     now.duration_ms,
                     Some(animation),
                 );
             }
             // Room for the last line to rise to where a sung line sits, only
-            // as far as the line being sung still has to rise.
-            ui.add_space(end_room(
-                viewport.height(),
-                lyrics.synced,
-                sung_height,
-                content_below_sung_line(sung_center, last_bottom, FULLSCREEN_LINE_GAP),
-            ));
+            // as far as the line being sung still has to rise, and never
+            // less than keeps the last line clear of the bottom fade.
+            ui.add_space(
+                end_room(
+                    viewport.height(),
+                    lyrics.synced,
+                    sung_height,
+                    content_below_sung_line(sung_center, last_bottom, FULLSCREEN_LINE_GAP),
+                )
+                .max(below),
+            );
         });
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
-    if manual_scroll && app.lyrics_following {
+    if let (Some(line), Some(rect)) = (active, sung) {
+        ui.data_mut(|data| data.insert_temp(sung_id, (line, rect.center().y)));
+    }
+    if realign {
+        // Keep the new offset and cancel any line-scroll animation that
+        // started at the old width. The scroll area lays out at that offset
+        // on the next pass, before egui presents this frame.
+        let mut offset = output.state.clamped_offset();
+        if let Some(was) = anchor {
+            if let Some(rect) = sung {
+                let most = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                offset.y = (laid_out_at + rect.center().y - was).clamp(0.0, most);
+            }
+            ui.data_mut(|data| data.insert_temp(refollow_id, true));
+        }
+        egui::scroll_area::State::default().store(ui.ctx(), output.id);
+        ui.data_mut(|data| data.insert_temp(realigned_id, offset));
+        ui.ctx().request_discard("the lyrics column changed size");
+    }
+    if scrolled_by_hand(ui, &output, manual_scroll) && app.lyrics_following {
         app.actions.push(Action::PauseLyricsFollow);
     }
     if now.playing
@@ -1523,7 +1911,111 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fullscreen_content_width, preferred_backdrop_art};
+    use super::{
+        edge_fade, fullscreen_content_width, preferred_backdrop_art, room_around_lyrics,
+        snap_to_pixel, widgets::edge_opacity,
+    };
+    use egui::{Rect, pos2};
+
+    /// Scrolls eight lines of `size` points, laid out as a lyrics view lays
+    /// them out, a seventh of a point at a time, and checks that the gaps
+    /// between the drawn lines never change.
+    fn lines_scroll_as_one(padding: f32, gaps: &[f32], size: f32) {
+        for scale in [1.25_f32, 1.5, 1.75] {
+            for &gap in gaps {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(scale);
+                let mut first = None;
+                for step in 0..40 {
+                    let mut tops = Vec::new();
+                    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        let area =
+                            egui::ScrollArea::vertical().vertical_scroll_offset(step as f32 / 7.0);
+                        area.show(ui, |ui| {
+                            let top = ui.cursor().top();
+                            ui.add_space(padding);
+                            for _ in 0..8 {
+                                snap_to_pixel(ui, top);
+                                let line = egui::RichText::new("Your missing signal").size(size);
+                                tops.push(ui.label(line).rect.top());
+                                ui.add_space(gap);
+                            }
+                        });
+                    });
+                    output.textures_delta.clear();
+                    let gaps: Vec<f32> = tops
+                        .windows(2)
+                        .map(|pair| (pair[1] * scale).round() - (pair[0] * scale).round())
+                        .collect();
+                    let first = first.get_or_insert_with(|| gaps.clone());
+                    assert_eq!(*first, gaps, "scale {scale}, gap {gap}, step {step}");
+                }
+            }
+        }
+    }
+
+    /// egui snaps the scrolled lines' top to a pixel and then nudges it by a
+    /// hair, so a line half a pixel off the grid flipped between two pixels
+    /// as the side panel scrolled. Every line starts on a whole pixel below
+    /// the top, so the gaps between the drawn lines never change.
+    #[test]
+    fn side_lines_scroll_as_one() {
+        lines_scroll_as_one(12.0, &[1.0, 2.0, 10.0 / 3.0], 14.0);
+    }
+
+    /// Full screen lyrics scroll their bigger lines the same way, below
+    /// room that follows the window's height.
+    #[test]
+    fn fullscreen_lines_scroll_as_one() {
+        let (padding, _) = room_around_lyrics(true, 701.3, 37.7);
+        lines_scroll_as_one(padding, &[27.0, 27.0 + 1.0 / 3.0], 37.7);
+        lines_scroll_as_one(room_around_lyrics(false, 701.3, 37.7).0, &[27.0], 37.7);
+    }
+
+    /// A sentence wrapped over two lines is gone by the time its top line
+    /// reaches the top of the view, so the clip never cuts it in half.
+    #[test]
+    fn a_line_is_gone_before_the_view_cuts_it() {
+        let view = Rect::from_min_max(pos2(0.0, 100.0), pos2(600.0, 700.0));
+        let line = |top: f32| Rect::from_min_size(pos2(0.0, top), egui::vec2(600.0, 110.0));
+        assert_eq!(edge_opacity(line(100.0), view, 80.0), 0.0, "at the top");
+        assert_eq!(edge_opacity(line(590.0), view, 80.0), 0.0, "at the bottom");
+        assert!(edge_opacity(line(140.0), view, 80.0) < 1.0, "fading");
+        assert_eq!(edge_opacity(line(300.0), view, 80.0), 1.0, "in the middle");
+    }
+
+    /// Untimed lyrics have no lit line to show whole, so their first line
+    /// starts below the top fade and their last ends above the bottom one.
+    /// So does the first line of timed lyrics in a short window.
+    #[test]
+    fn the_first_and_last_lines_start_clear_of_the_fades() {
+        let view = Rect::from_min_max(pos2(0.0, 100.0), pos2(960.0, 1000.0));
+        let short = Rect::from_min_max(pos2(0.0, 100.0), pos2(960.0, 400.0));
+        let line = |top: f32| Rect::from_min_size(pos2(0.0, top), egui::vec2(960.0, 60.0));
+        for size in [28.0, 44.0] {
+            let fade = edge_fade(size);
+            let (above, below) = room_around_lyrics(false, view.height(), size);
+            let first = line(view.top() + above);
+            let last = line(view.bottom() - below - 60.0);
+            assert_eq!(edge_opacity(first, view, fade), 1.0, "first, {size}");
+            assert_eq!(edge_opacity(last, view, fade), 1.0, "last, {size}");
+            let (above, _) = room_around_lyrics(true, short.height(), size);
+            let timed = line(short.top() + above);
+            assert_eq!(edge_opacity(timed, short, fade), 1.0, "timed, {size}");
+        }
+    }
+
+    /// A line wrapped over so many rows that it cannot clear the fade at
+    /// both ends still shows whole once it is in the middle of the view.
+    #[test]
+    fn a_line_too_tall_for_the_fades_still_shows_whole() {
+        let view = Rect::from_min_max(pos2(0.0, 100.0), pos2(600.0, 700.0));
+        let tall = |top: f32| Rect::from_min_size(pos2(0.0, top), egui::vec2(600.0, 500.0));
+        assert_eq!(edge_opacity(tall(150.0), view, 80.0), 1.0, "in the middle");
+        assert_eq!(edge_opacity(tall(100.0), view, 80.0), 0.0, "at the top");
+        let taller = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(600.0, 900.0));
+        assert_eq!(edge_opacity(taller, view, 80.0), 1.0, "never gone");
+    }
 
     /// The room past the last line is only what the centre of the line being
     /// sung still needs to reach its place: none when the lines below already
@@ -1734,6 +2226,54 @@ mod tests {
         assert_eq!(super::next_fill(&lines[1], None, 41_000, false), None);
     }
 
+    /// A sung line broken into rows of its own keeps each word's colour: the
+    /// rows differ from the line in white space only.
+    #[test]
+    fn a_line_on_rows_of_its_own_fills_the_same_words() {
+        let ctx = egui::Context::default();
+        let lines = crate::lyrics::parse_lrc("[00:10]<00:10>one <00:12>two <00:14> <00:15>three");
+        let filled = |ui: &egui::Ui, text: &str, position| {
+            let galley = super::sung_galley(
+                ui.painter(),
+                &lines[0],
+                Some(20_000),
+                position,
+                super::Words {
+                    text,
+                    font: egui::FontId::proportional(20.0),
+                    wrap_width: f32::INFINITY,
+                },
+                super::Filling {
+                    quiet: egui::Color32::BLACK,
+                    bright: egui::Color32::WHITE,
+                },
+            )
+            .expect("a line timed word by word");
+            // Letter by letter: words of one colour share a section.
+            let mut letters = Vec::new();
+            for section in &galley.job.sections {
+                let range = section.byte_range.start.0..section.byte_range.end.0;
+                let text = galley.job.text[range].chars();
+                letters.extend(
+                    text.filter(|letter| !letter.is_whitespace())
+                        .map(|letter| (letter, section.format.color)),
+                );
+            }
+            letters
+        };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for position in [9_000, 11_000, 13_000, 16_000, 30_000] {
+                let whole = filled(ui, &lines[0].text, position);
+                let letters: String = whole.iter().map(|(letter, _)| letter).collect();
+                assert_eq!(letters, "onetwothree");
+                assert_eq!(filled(ui, "one\ntwo\nthree", position), whole, "{position}");
+            }
+            let midway = filled(ui, "one\ntwo\nthree", 13_000);
+            assert_ne!(midway[0].1, midway[10].1, "only the first word is sung");
+        });
+        output.textures_delta.clear();
+    }
+
     /// With less motion asked for, a word lights up whole as it is reached,
     /// so the line needs one frame a word.
     #[test]
@@ -1805,32 +2345,242 @@ mod tests {
         let top = 12.0;
         let height = 2000.0;
         let viewport = 600.0;
-        let max_offset = height + super::UNSYNCED_END_ROOM - viewport;
+        let room = super::UNSYNCED_END_ROOM;
+        let max_offset = height + room - viewport;
 
         // Start of track clamps to offset 0 (centre of first viewport).
         assert_eq!(
-            super::unsynced_scroll_center(top, height, viewport, 0, 200_000),
+            super::unsynced_scroll_center(top, height, viewport, room, 0, 200_000),
             Some(top + viewport * 0.5)
         );
         // Middle of track centres the estimated reading point.
         assert_eq!(
-            super::unsynced_scroll_center(top, height, viewport, 100_000, 200_000),
+            super::unsynced_scroll_center(top, height, viewport, room, 100_000, 200_000),
             Some(top + height * 0.5)
         );
         // End of track clamps to max_offset instead of overshooting past it.
         assert_eq!(
-            super::unsynced_scroll_center(top, height, viewport, 200_000, 200_000),
+            super::unsynced_scroll_center(top, height, viewport, room, 200_000, 200_000),
             Some(top + max_offset + viewport * 0.5)
         );
         // Short lyrics that already fit in the viewport need no scroll.
         assert_eq!(
-            super::unsynced_scroll_center(top, 300.0, viewport, 100_000, 200_000),
+            super::unsynced_scroll_center(top, 300.0, viewport, room, 100_000, 200_000),
             None
         );
         // Unknown duration needs no scroll.
         assert_eq!(
-            super::unsynced_scroll_center(top, height, viewport, 0, 0),
+            super::unsynced_scroll_center(top, height, viewport, room, 0, 0),
             None
         );
+    }
+
+    /// A change of song moves the large cover together with the new song's
+    /// own cover, never the last song's while it stands in.
+    #[test]
+    fn the_last_songs_cover_keeps_its_place_while_it_stands_in() {
+        use super::cover_beside;
+
+        // #given a song with words, then one without
+        assert!(cover_beside(false, Some(true), true), "last cover stays");
+        assert!(!cover_beside(false, Some(true), false), "new one centres");
+        // #given a song without words, then one with
+        assert!(!cover_beside(true, Some(false), true), "last cover stays");
+        assert!(cover_beside(true, Some(false), false), "new one moves");
+        // #then the first frame follows the words
+        assert!(cover_beside(true, None, true));
+        assert!(!cover_beside(false, None, true));
+    }
+
+    /// A held seek key keeps full screen lyrics' player bar up, though its
+    /// shortcut takes the key out of the frame before the bar looks.
+    #[test]
+    fn a_held_seek_key_keeps_the_player_bar() {
+        use crate::app::{App, AppOptions};
+
+        let root =
+            std::env::temp_dir().join(format!("spotifast-held-seek-test-{}", std::process::id()));
+        let dirs = crate::paths::AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            dirs,
+            crate::settings::Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        crate::demo::populate(&mut app);
+        app.lyrics_fullscreen = Some(false);
+        let seek = |repeat| egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        // A whole frame at `time` with no pointer over the bar, answering
+        // whether the bar shows.
+        let frame = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            ctx.data(|data| data.get_temp::<(f64, bool)>(super::controls_id()))
+                .is_some_and(|(_, shown)| shown)
+        };
+        // #given the seek key goes down
+        assert!(frame(&mut app, 0.0, vec![seek(false)]));
+        // #when it is held for longer than the bar lingers #then it stays
+        for step in 1_u8..=10 {
+            let time = f64::from(step) * 0.5;
+            assert!(frame(&mut app, time, vec![seek(true)]), "at {time} s");
+        }
+        // #when the key is let go #then the bar goes three seconds later
+        assert!(!frame(&mut app, 8.6, Vec::new()));
+        app.backend.shutdown();
+    }
+
+    /// One frame at `time` of a window 800 points wide and `height` high,
+    /// answering how much of the full screen controls shows.
+    fn controls_at(
+        ctx: &egui::Context,
+        time: f64,
+        height: f32,
+        events: Vec<egui::Event>,
+        open: bool,
+    ) -> f32 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                pos2(0.0, 0.0),
+                egui::vec2(800.0, height),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut shown = f32::NAN;
+        let mut output = ctx.run_ui(input, |ui| {
+            let typed = super::typed(ui.ctx());
+            shown = super::controls_shown(ui.ctx(), open, typed);
+        });
+        output.textures_delta.clear();
+        shown
+    }
+
+    #[test]
+    fn the_fullscreen_pointer_hides_as_the_controls_start_to_go() {
+        let ctx = egui::Context::default();
+        let at = |time, events| controls_at(&ctx, time, 600.0, events, false);
+        let moved = |to| vec![egui::Event::PointerMoved(to)];
+        // #given full screen lyrics just opened #then the pointer shows
+        at(0.0, moved(pos2(400.0, 300.0)));
+        assert!(!super::fullscreen_controls_idle(&ctx));
+        // egui follows input with two immediate frames, and an immediate
+        // frame advances an animation by the real gap, which would finish the
+        // whole slide at once. Two quiet frames let it settle.
+        at(1.0, Vec::new());
+        at(2.0, Vec::new());
+        // #when three quiet seconds pass #then it hides while the bar still shows
+        at(3.1, Vec::new());
+        assert!(at(3.2, Vec::new()) > 0.0);
+        assert!(super::fullscreen_controls_idle(&ctx));
+        // #when the pointer moves #then it is back at once
+        at(3.3, moved(pos2(410.0, 300.0)));
+        assert!(!super::fullscreen_controls_idle(&ctx));
+    }
+
+    #[test]
+    fn the_player_bar_goes_after_three_quiet_seconds_and_comes_back_with_input() {
+        let ctx = egui::Context::default();
+        let at = |time, events, open| controls_at(&ctx, time, 600.0, events, open);
+        let key = || vec![egui::Event::Text("a".into())];
+        // #given full screen lyrics just opened
+        assert_eq!(at(0.0, Vec::new(), false), 1.0);
+        assert_eq!(at(2.9, Vec::new(), false), 1.0);
+        // #when nothing happens for three seconds #then the bar slides away
+        at(3.1, Vec::new(), false);
+        assert_eq!(at(3.6, Vec::new(), false), 0.0);
+        // #when a key is pressed #then it slides back for three seconds
+        at(4.0, key(), false);
+        assert_eq!(at(4.5, Vec::new(), false), 1.0);
+        assert_eq!(at(6.9, Vec::new(), false), 1.0);
+        // #when a menu stays open #then the bar stays with it
+        assert_eq!(at(8.0, Vec::new(), true), 1.0);
+        assert_eq!(at(10.9, Vec::new(), false), 1.0);
+        at(11.1, Vec::new(), false);
+        assert_eq!(at(11.6, Vec::new(), false), 0.0);
+    }
+
+    #[test]
+    fn media_keys_leave_the_player_bar_away() {
+        use egui::Key;
+
+        let ctx = egui::Context::default();
+        let at = |time, events| controls_at(&ctx, time, 600.0, events, false);
+        let press = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        // #given the bar has slid away
+        at(0.0, Vec::new());
+        at(3.1, Vec::new());
+        assert_eq!(at(3.6, Vec::new()), 0.0);
+        // #when a media or volume key is pressed #then it stays away
+        for (time, key) in [
+            (4.0, Key::MediaPlayPause),
+            (5.0, Key::MediaTrackNext),
+            (6.0, Key::MediaTrackPrevious),
+            (7.0, Key::MediaStop),
+            (8.0, Key::AudioVolumeMute),
+            (9.0, Key::AudioVolumeDown),
+            (10.0, Key::AudioVolumeUp),
+        ] {
+            at(time, press(key));
+            assert_eq!(at(time + 0.5, Vec::new()), 0.0, "{key:?}");
+        }
+        // #when any other key is pressed #then the bar comes back
+        at(11.0, press(Key::G));
+        assert_eq!(at(11.5, Vec::new()), 1.0);
+    }
+
+    #[test]
+    fn the_pointer_holds_the_bar_only_where_it_shows() {
+        let ctx = egui::Context::default();
+        let at = |time, height, events| controls_at(&ctx, time, height, events, false);
+        let moved = |to| vec![egui::Event::PointerMoved(to)];
+        let middle = pos2(400.0, 300.0);
+        // #given the pointer comes to rest on the bar while it shows
+        at(0.0, 600.0, moved(middle));
+        at(0.1, 600.0, moved(pos2(400.0, 580.0)));
+        // #then the bar stays, also on the frame its three seconds run out
+        assert_eq!(at(3.1, 600.0, Vec::new()), 1.0);
+        assert_eq!(at(9.0, 600.0, Vec::new()), 1.0);
+        // #given the pointer leaves and the bar slides away
+        at(9.1, 600.0, moved(middle));
+        at(12.2, 600.0, Vec::new());
+        assert_eq!(at(12.7, 600.0, Vec::new()), 0.0);
+        // #when the window shrinks until the bar's place is under the pointer
+        // #then the bar stays away
+        assert_eq!(at(13.0, 320.0, Vec::new()), 0.0);
+        assert_eq!(at(20.0, 320.0, Vec::new()), 0.0);
     }
 }

@@ -1579,7 +1579,12 @@ pub enum Action {
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),
-    LyricsLineShown(LyricsPosition),
+    /// The lyrics view that drew this position, full screen or the panel, has
+    /// it in place.
+    LyricsLineShown {
+        position: LyricsPosition,
+        fullscreen: bool,
+    },
     FollowLyrics,
     PauseLyricsFollow,
     RetryLyrics,
