@@ -37,6 +37,25 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // its caret.
     let editing_text = ctx.text_edit_focused();
     let songs_picked = app.picked_rows(app.page()).is_some();
+    // The step the Left and Right arrows seek by, and the song the number
+    // keys jump through. Up and Down only turn the volume when no control
+    // has the focus: a focused song row, slider or button keeps them, as
+    // it did. Left and Right seek everywhere except on the player bar's
+    // sliders, which adjust with them while focused, as they did before.
+    let seek_step_ms = app.settings.seek_step_ms();
+    let duration_ms = app.now_playing().map(|now| now.duration_ms).unwrap_or(0);
+    let volume_arrows =
+        ctx.memory(|memory| memory.focused().is_none()) && !egui::Popup::is_any_open(ctx);
+    // The player bar's sliders own the horizontal arrows while focused.
+    // `consume_key` does not consult egui's focus lock filter, so the
+    // global seek has to step aside itself, or it would steal the key
+    // from the slider: the volume slider's accessibility test caught
+    // this, with the volume not moving at all while focused.
+    let slider_focused = ctx.memory(|memory| {
+        memory.focused().is_some_and(|id| {
+            id == egui::Id::unique("volume-slider") || id == egui::Id::unique("seek-slider")
+        })
+    });
     let mut actions = Vec::new();
     ctx.input_mut(|input| {
         // With songs picked, Shift+Q is the song list's: it queues them.
@@ -139,8 +158,54 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 Key::Questionmark,
                 Action::ShowDialog(Dialog::Shortcuts),
             );
-            key(Modifiers::SHIFT, Key::ArrowLeft, Action::SeekBy(-10_000));
-            key(Modifiers::SHIFT, Key::ArrowRight, Action::SeekBy(10_000));
+            key(
+                Modifiers::SHIFT,
+                Key::ArrowLeft,
+                Action::SeekBy(-seek_step_ms),
+            );
+            key(
+                Modifiers::SHIFT,
+                Key::ArrowRight,
+                Action::SeekBy(seek_step_ms),
+            );
+            // A focused player bar slider keeps the plain arrows for
+            // itself; see `slider_focused` above.
+            if !slider_focused {
+                key(
+                    Modifiers::NONE,
+                    Key::ArrowLeft,
+                    Action::SeekBy(-seek_step_ms),
+                );
+                key(
+                    Modifiers::NONE,
+                    Key::ArrowRight,
+                    Action::SeekBy(seek_step_ms),
+                );
+            }
+            if volume_arrows {
+                key(Modifiers::NONE, Key::ArrowUp, Action::VolumeBy(5));
+                key(Modifiers::NONE, Key::ArrowDown, Action::VolumeBy(-5));
+            }
+            // Number keys jump through the song like YouTube: 1 is 10% in,
+            // 9 is 90% in, 0 is the start. With no song, or a song with no
+            // known length, there is nowhere to jump.
+            if duration_ms > 0 {
+                for (digit_key, tenths) in [
+                    (Key::Num1, 1u64),
+                    (Key::Num2, 2),
+                    (Key::Num3, 3),
+                    (Key::Num4, 4),
+                    (Key::Num5, 5),
+                    (Key::Num6, 6),
+                    (Key::Num7, 7),
+                    (Key::Num8, 8),
+                    (Key::Num9, 9),
+                    (Key::Num0, 0),
+                ] {
+                    let target = (u64::from(duration_ms) * tenths / 10) as u32;
+                    key(Modifiers::NONE, digit_key, Action::Seek(target));
+                }
+            }
             key(Modifiers::NONE, Key::M, Action::ToggleMute);
             key(Modifiers::NONE, Key::S, Action::ToggleShuffle);
             key(Modifiers::NONE, Key::R, Action::CycleRepeat);
@@ -283,12 +348,24 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             gettext(locale, "Play or pause"),
         ),
         (
+            keys("1-9  /  0"),
+            gettext(locale, "Jump to 10% to 90% of the song, or to the start"),
+        ),
+        (
+            keys("←  /  →"),
+            gettext(locale, "Seek back or forward by the step in Settings"),
+        ),
+        (
+            keys("↑  /  ↓"),
+            gettext(locale, "Volume up or down when nothing has focus"),
+        ),
+        (
             keys(platform_shortcut("Ctrl+←  /  Ctrl+→", "Cmd+←  /  Cmd+→")),
             gettext(locale, "Previous or next"),
         ),
         (
             keys("Shift+←  /  Shift+→"),
-            gettext(locale, "Seek 10 seconds"),
+            gettext(locale, "Seek back or forward by the step in Settings"),
         ),
         (
             keys(platform_shortcut("Ctrl+↑  /  Ctrl+↓", "Cmd+↑  /  Cmd+↓")),
@@ -603,8 +680,8 @@ mod tests {
                 Modifiers::NONE,
                 Action::ShowDialog(Dialog::Shortcuts),
             ),
-            (Key::ArrowLeft, Modifiers::SHIFT, Action::SeekBy(-10_000)),
-            (Key::ArrowRight, Modifiers::SHIFT, Action::SeekBy(10_000)),
+            (Key::ArrowLeft, Modifiers::SHIFT, Action::SeekBy(-5_000)),
+            (Key::ArrowRight, Modifiers::SHIFT, Action::SeekBy(5_000)),
             (
                 Key::B,
                 Modifiers::NONE,
@@ -631,6 +708,191 @@ mod tests {
         app.dialog = None;
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Plain Left and Right seek by the configured step, Shift uses the
+    /// same step, the number keys jump through the song, and Up and Down
+    /// only turn the volume when no widget has the focus. A focused
+    /// player bar slider keeps the plain arrows for itself.
+    #[test]
+    fn seek_volume_and_number_keys() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-seek-keys-test-{}", std::process::id()));
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            dirs,
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        crate::demo::populate(&mut app);
+        let duration_ms = app.now_playing().map(|now| now.duration_ms).unwrap_or(0);
+        assert!(
+            duration_ms > 0,
+            "the demo song has a length to jump through"
+        );
+        let ctx = egui::Context::default();
+        let row = egui::Id::unique("seek-keys-test-row");
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            app.actions.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    handle(app, ui.ctx());
+                    let _ = ui.interact(
+                        egui::Rect::from_min_size(egui::pos2(0.0, 100.0), egui::vec2(200.0, 28.0)),
+                        row,
+                        egui::Sense::click(),
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            format!("{:?}", app.actions)
+        };
+        let press = |key: Key, modifiers: Modifiers| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]
+        };
+
+        // The default step is 5 seconds, plain and shifted alike.
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowLeft, Modifiers::NONE)),
+            format!("{:?}", [Action::SeekBy(-5_000)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowRight, Modifiers::NONE)),
+            format!("{:?}", [Action::SeekBy(5_000)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowLeft, Modifiers::SHIFT)),
+            format!("{:?}", [Action::SeekBy(-5_000)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowRight, Modifiers::SHIFT)),
+            format!("{:?}", [Action::SeekBy(5_000)])
+        );
+
+        // A longer step in Settings moves both the same way.
+        app.settings.seek_step_seconds = 15;
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowLeft, Modifiers::NONE)),
+            format!("{:?}", [Action::SeekBy(-15_000)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowRight, Modifiers::SHIFT)),
+            format!("{:?}", [Action::SeekBy(15_000)])
+        );
+
+        // Number keys jump to that share of the song.
+        let at = |tenths: u64| Action::Seek((u64::from(duration_ms) * tenths / 10) as u32);
+        assert_eq!(
+            frame(&mut app, press(Key::Num5, Modifiers::NONE)),
+            format!("{:?}", [at(5)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::Num9, Modifiers::NONE)),
+            format!("{:?}", [at(9)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::Num0, Modifiers::NONE)),
+            format!("{:?}", [Action::Seek(0)])
+        );
+
+        // Up and Down turn the volume while nothing has the focus.
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowUp, Modifiers::NONE)),
+            format!("{:?}", [Action::VolumeBy(5)])
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowDown, Modifiers::NONE)),
+            format!("{:?}", [Action::VolumeBy(-5)])
+        );
+
+        // With a widget focused, Up and Down are left to that widget,
+        // while Left and Right still seek.
+        ctx.memory_mut(|memory| memory.request_focus(row));
+        frame(&mut app, vec![]);
+        assert!(ctx.memory(|memory| memory.has_focus(row)));
+        assert_eq!(frame(&mut app, press(Key::ArrowUp, Modifiers::NONE)), "[]");
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowDown, Modifiers::NONE)),
+            "[]"
+        );
+        assert_eq!(
+            frame(&mut app, press(Key::ArrowLeft, Modifiers::NONE)),
+            format!("{:?}", [Action::SeekBy(-15_000)])
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(row));
+
+        // A focused player bar slider keeps the plain arrows for itself,
+        // so they seek nothing while it has the focus. The slider is not
+        // drawn in this harness, so unfocused ids are dropped at the end
+        // of a frame: press the arrow in the same frame as the focus.
+        for slider in [
+            egui::Id::unique("volume-slider"),
+            egui::Id::unique("seek-slider"),
+        ] {
+            ctx.memory_mut(|memory| memory.request_focus(slider));
+            assert_eq!(
+                frame(&mut app, press(Key::ArrowLeft, Modifiers::NONE)),
+                "[]",
+                "a focused slider keeps Left for itself"
+            );
+            ctx.memory_mut(|memory| memory.request_focus(slider));
+            assert_eq!(
+                frame(&mut app, press(Key::ArrowRight, Modifiers::NONE)),
+                "[]",
+                "a focused slider keeps Right for itself"
+            );
+            ctx.memory_mut(|memory| memory.surrender_focus(slider));
+        }
+
+        // With no song playing, the number keys have nowhere to jump.
+        let bare_root = std::env::temp_dir().join(format!(
+            "spotifast-seek-keys-bare-test-{}",
+            std::process::id()
+        ));
+        let bare_dirs = AppDirs {
+            config: bare_root.join("config"),
+            state: bare_root.join("state"),
+            cache: bare_root.join("cache"),
+        };
+        let mut bare = App::new(
+            &crate::backend::Waker::default(),
+            bare_dirs,
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        assert!(bare.now_playing().is_none());
+        assert_eq!(frame(&mut bare, press(Key::Num5, Modifiers::NONE)), "[]");
+        assert_eq!(frame(&mut bare, press(Key::Num0, Modifiers::NONE)), "[]");
+
+        app.backend.shutdown();
+        bare.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(bare_root);
     }
 
     #[test]
