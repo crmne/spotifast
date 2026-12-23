@@ -429,7 +429,7 @@ pub fn show<R>(
             kind: Kind::Ordinary,
             id: output.id,
             layer,
-            rect: output.inner_rect.intersect(clip),
+            rect: area_rect(ui, output.inner_rect, clip),
             max,
             input: Input::read(ui.ctx()),
             offset: output.state.clamped_offset(),
@@ -441,6 +441,29 @@ pub fn show<R>(
         });
     }
     output
+}
+
+/// Shrink `inner_rect` along the layout's main axis to the space `ScrollArea`
+/// actually consumed. `egui::ScrollArea::show` captures `inner_rect` before
+/// `end` applies `auto_shrink`, which otherwise leaves a horizontal shelf's
+/// `inner_rect` tall enough to cover every shelf below it (#1538).
+fn area_rect(ui: &Ui, inner_rect: Rect, clip: Rect) -> Rect {
+    let mut rect = inner_rect;
+    let layout = ui.layout();
+    if !layout.main_wrap() {
+        let cursor = ui.cursor();
+        let spacing = ui.spacing().item_spacing;
+        match layout.main_dir() {
+            egui::Direction::TopDown => {
+                rect.max.y = (cursor.min.y - spacing.y).max(rect.min.y);
+            }
+            egui::Direction::LeftToRight => {
+                rect.max.x = (cursor.min.x - spacing.x).max(rect.min.x);
+            }
+            egui::Direction::BottomUp | egui::Direction::RightToLeft => {}
+        }
+    }
+    rect.intersect(clip)
 }
 
 /// Reading elsewhere stops automatic lyric following only after a scrollable
