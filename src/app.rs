@@ -11745,8 +11745,7 @@ impl App {
             self.load_more(Page::LikedSongs);
         }
         if !self.library.liked.loading {
-            // Nothing is coming: `start_play` says why instead of playing a
-            // shorter list.
+            // Nothing more is coming: `start_play` plays what there is.
             return false;
         }
         if let Some(context) = request.context_uri.clone() {
@@ -11770,26 +11769,30 @@ impl App {
         }
     }
 
-    /// Refuses a Soloist Liked Songs play whose whole list is not loaded.
-    /// Sending what loaded would silently shorten the library.
+    /// Why the rest of Liked Songs could not be loaded, if known.
+    fn liked_songs_shortfall(&self) -> Option<String> {
+        self.library.liked.error.clone().or_else(|| {
+            (!self.network_reachable).then(|| {
+                gettext(self.locale, "You're offline. Reconnect to load more songs.").into_owned()
+            })
+        })
+    }
+
+    /// Refuses a Soloist Liked Songs play with no song loaded to list.
     fn refuse_liked_songs_play(&mut self) {
         self.queue_start_pending = None;
         self.clear_play_pending();
         self.assumed_context = None;
-        let message = match self.library.liked.error.clone() {
-            Some(error) => error,
-            None if !self.network_reachable => {
-                gettext(self.locale, "You're offline. Reconnect to load more songs.").into_owned()
-            }
-            None => gettext(self.locale, "Nothing here yet.").into_owned(),
-        };
+        self.intent_track = None;
+        let message = self
+            .liked_songs_shortfall()
+            .unwrap_or_else(|| gettext(self.locale, "Nothing here yet.").into_owned());
         self.toast(message);
     }
 
     /// Starts the Liked Songs play held by `wait_for_liked_songs` once every
     /// page has loaded, loading the next page as each arrives. If loading
-    /// cannot finish, `start_play` is told and refuses instead of playing a
-    /// shorter list.
+    /// cannot finish, `start_play` plays what did load and says why.
     fn replay_liked_play(&mut self) {
         self.clear_stalled_offline_liked_loading();
         if self.liked_play_wait.is_none() {
@@ -12003,14 +12006,15 @@ impl App {
                 self.note_playback_choice(device_id.as_deref());
                 // Soloist cannot load Liked Songs as a context: Spotify
                 // answers its lookup of the collection with 404, and it
-                // stops. Hand it the loaded songs as a list instead, only
-                // when every page has loaded.
+                // stops. Hand it the loaded songs as a list instead: all of
+                // them, unless the rest could not be loaded, which is said.
                 if self.targets_own_soloist()
                     && plays_liked_songs(&request)
+                    && !self.library.liked.items.is_empty()
                     && !self.library.liked.is_complete()
+                    && let Some(reason) = self.liked_songs_shortfall()
                 {
-                    self.refuse_liked_songs_play();
-                    return;
+                    self.toast(reason);
                 }
                 let request = if self.targets_own_soloist() && plays_liked_songs(&request) {
                     let liked = &self.library.liked;
@@ -27766,9 +27770,10 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// A page error mid-pagination does not play the loaded prefix alone.
+    /// A page error mid-pagination plays the songs that did load, and says
+    /// what went wrong.
     #[test]
-    fn soloist_liked_songs_error_mid_pages_refuses_truncated_list() {
+    fn soloist_liked_songs_error_mid_pages_plays_what_loaded() {
         let (ctx, mut app) = listening_on_soloist("soloist-liked-page-error");
         app.network_reachable = true;
         let liked = crate::link::liked_songs_uri("listener");
@@ -27793,8 +27798,9 @@ mod tests {
         });
         assert!(app.liked_play_wait.is_none());
         assert!(!app.library.liked.loading);
-        assert!(!app.any_play_pending());
-        assert!(app.backend.take_remote_play_requests().is_empty());
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent_play(&sent[0]).uris.len(), 50);
         assert!(
             app.toasts
                 .iter()
@@ -27805,10 +27811,10 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Offline with only a partial Liked Songs cache, Soloist is not sent
-    /// the cached prefix as if it were the whole library.
+    /// Without a way to load the rest of a partial Liked Songs cache,
+    /// Soloist plays the cached songs, and the listener is told.
     #[test]
-    fn soloist_liked_songs_offline_partial_cache_refuses_truncated_list() {
+    fn soloist_liked_songs_offline_partial_cache_plays_what_loaded() {
         const TOTAL: u32 = 600;
         let mut seed = crate::liked::LikedSongs::default();
         seed.start_refresh(1);
@@ -27823,8 +27829,9 @@ mod tests {
         assert!(app.liked_play_wait.is_none());
         assert!(!app.library.liked.loading);
         assert_eq!(app.library.liked.items.len(), 50);
-        assert!(!app.any_play_pending());
-        assert!(app.backend.take_remote_play_requests().is_empty());
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent_play(&sent[0]).uris.len(), 50);
         assert!(
             app.toasts
                 .iter()
@@ -27835,8 +27842,8 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Connectivity dropping while a refresh still needs pages ends the
-    /// waiting play with the offline message and clears loading instead of
+    /// Connectivity dropping while a refresh still needs pages starts the
+    /// waiting play with the songs loaded and clears loading instead of
     /// leaving it stuck. A later play can then load the whole library.
     #[test]
     fn soloist_liked_songs_offline_during_refresh_does_not_stay_loading() {
@@ -27863,8 +27870,9 @@ mod tests {
         assert!(app.liked_play_wait.is_none());
         assert!(!app.library.liked.loading);
         assert!(!app.liked_songs.refreshing());
-        assert!(!app.any_play_pending());
-        assert!(app.backend.take_remote_play_requests().is_empty());
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent_play(&sent[0]).uris.len(), 500);
         assert!(
             app.toasts
                 .iter()

@@ -204,8 +204,8 @@ the starting song. Spotify then reports no context for that play, and the
 list stops at its end. Liked Songs started before every page has loaded,
 from the sidebar or Home, loads the remaining pages and starts once they
 have arrived, unless you pause, skip or choose a device first. If loading
-cannot finish, such as offline or when a page fails, Spotifast does not
-play a shorter list: it says why instead. Sorted or filtered Liked Songs
+cannot finish, such as offline or when a page fails, Spotifast plays the
+songs it has and says why the rest are missing. Sorted or filtered Liked Songs
 views still play their shown rows as a plain list, capped at 500 songs from
 the chosen row.
 When none can be loaded, Spotifast says why instead of playing.
