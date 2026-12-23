@@ -559,7 +559,8 @@ time Settings opens, so turning Spotifast off there (System Settings on macOS,
 Task Manager's Startup apps on Windows, your desktop's autostart settings on
 Linux) shows here too.
 
-- **In the tray** needs **Keep music playing when the window closes**: without
+- **In the tray** needs **Close button behaviour** set to **Minimize to
+  Tray**: without
   it nothing could bring a hidden window back, so the window opens instead and
   the row says so. The window also opens when no panel shows the tray icon
   within 30 seconds of logging in.

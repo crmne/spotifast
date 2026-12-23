@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-14 16:41+0100\n"
+"POT-Creation-Date: 2026-12-18 08:50+0000\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Traditional Chinese\n"
@@ -355,7 +355,7 @@ msgstr "解碼為"
 msgid "Output"
 msgstr "輸出"
 
-#: src/ui/player_bar.rs:1234 src/ui/settings.rs:1471
+#: src/ui/player_bar.rs:1234 src/ui/settings.rs:1508
 msgid "Off"
 msgstr "關閉"
 
@@ -372,7 +372,8 @@ msgid "Recent"
 msgstr "最近播放"
 
 #: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:167
-#: src/ui/friends.rs:65 src/ui/mod.rs:706 src/window.rs:35
+#: src/ui/friends.rs:65 src/ui/settings.rs:761 src/ui/mod.rs:706
+#: src/window.rs:35
 msgid "Close"
 msgstr "關閉"
 
@@ -1280,7 +1281,7 @@ msgid "Preset name"
 msgstr "預設名稱"
 
 #. Translators: a search keyword for saving equalizer presets.
-#: src/ui/settings.rs:101 src/ui/settings.rs:2273
+#: src/ui/settings.rs:101 src/ui/settings.rs:2310
 msgid "Save preset"
 msgstr "儲存預設"
 
@@ -1484,104 +1485,110 @@ msgid "Gapless playback"
 msgstr "無間斷播放"
 
 #: src/ui/settings.rs:759
-msgid "Keep music playing when the window closes"
-msgstr "關閉視窗後繼續播放音樂"
+msgid "Close button behaviour"
+msgstr ""
 
 #: src/ui/settings.rs:760
+msgid "Minimize to Tray"
+msgstr ""
+
+#: src/ui/settings.rs:765
+msgid ""
+"Minimize to Tray hides the window and keeps music playing. Close quits "
+"Spotifast."
+msgstr ""
+
+#: src/ui/settings.rs:769
+msgid ""
+"Minimize to Tray hides the window to the menu bar and keeps music playing. "
+"Close quits Spotifast."
+msgstr ""
+
+#: src/ui/settings.rs:773
 msgid "Audio cache"
 msgstr "音訊快取"
 
-#: src/ui/settings.rs:761
+#: src/ui/settings.rs:774
 msgid "Apply and restart playback"
 msgstr "套用並重新啟動播放"
 
-#: src/ui/settings.rs:762
+#: src/ui/settings.rs:775
 msgid "Restart local playback to apply these settings."
 msgstr "重新啟動本機播放以套用這些設定。"
 
-#: src/ui/settings.rs:763
+#: src/ui/settings.rs:776
 msgid "Show in Dock"
 msgstr "在 Dock 中顯示"
 
-#: src/ui/settings.rs:764
+#: src/ui/settings.rs:777
 msgid "Start with your computer"
 msgstr "隨電腦啟動"
 
 #. Translators: {status} is a playback state such as Ready or Not set up.
-#: src/ui/settings.rs:778
+#: src/ui/settings.rs:791
 #, rust-format
 msgid "Status: {status}"
 msgstr "狀態：{status}"
 
-#: src/ui/settings.rs:782
+#: src/ui/settings.rs:795
 msgid "Device name"
 msgstr "裝置名稱"
 
-#: src/ui/settings.rs:783
+#: src/ui/settings.rs:796
 msgid "How this computer appears in Spotify Connect."
 msgstr "這台電腦在 Spotify Connect 中顯示的名稱。"
 
-#: src/ui/settings.rs:786 src/ui/soloist.rs:856 src/ui/soloist.rs:1031
+#: src/ui/settings.rs:799 src/ui/soloist.rs:856 src/ui/soloist.rs:1031
 msgid "Audio quality"
 msgstr "音訊品質"
 
-#: src/ui/settings.rs:787
+#: src/ui/settings.rs:800
 msgid "Higher bitrates use more data and cache space."
 msgstr "位元率越高，會使用越多數據流量和快取空間。"
 
-#: src/ui/settings.rs:791
+#: src/ui/settings.rs:804
 msgid "Keep loud and quiet tracks at a similar level."
 msgstr "讓大聲和小聲的歌曲維持相近的音量。"
 
-#: src/ui/settings.rs:795
+#: src/ui/settings.rs:808
 msgid "Keep playing similar songs when your music ends."
 msgstr "你的音樂播完後，繼續播放類似的歌曲。"
 
-#: src/ui/settings.rs:799
+#: src/ui/settings.rs:812
 msgid "Play tracks without silence between them."
 msgstr "歌曲之間不插入靜音。"
 
-#: src/ui/settings.rs:806
-msgid ""
-"Spotifast hides to the system tray. Quit from the tray menu or with Ctrl+Q."
-msgstr "Spotifast 會隱藏到系統匣。可從系統匣選單或按 Ctrl+Q 結束。"
-
-#: src/ui/settings.rs:811
-msgid ""
-"Spotifast hides to the menu bar. Quit from its menu-bar icon or with Cmd+Q."
-msgstr "Spotifast 會隱藏到選單列。可從選單列圖像或按 Cmd+Q 結束。"
-
-#: src/ui/settings.rs:817
+#: src/ui/settings.rs:816
 msgid "Output buffer"
 msgstr "輸出緩衝區"
 
-#: src/ui/settings.rs:820
+#: src/ui/settings.rs:819
 msgid ""
 "More buffering can prevent clicks on busy computers. Less buffering makes "
 "controls respond sooner."
 msgstr "加大緩衝區可避免忙碌的電腦出現爆音，縮小緩衝區則能讓控制項更快回應。"
 
-#: src/ui/settings.rs:826
+#: src/ui/settings.rs:825
 msgid "Save downloaded audio for later playback."
 msgstr "儲存已下載的音訊，以便稍後播放。"
 
-#: src/ui/settings.rs:829
+#: src/ui/settings.rs:828
 msgid "Playback settings applied"
 msgstr "已套用播放設定"
 
-#: src/ui/settings.rs:831 src/ui/settings.rs:1078
+#: src/ui/settings.rs:830 src/ui/settings.rs:1065
 msgid "MacBook notch widget"
 msgstr "MacBook瀏海小工具"
 
-#: src/ui/settings.rs:834
+#: src/ui/settings.rs:833
 msgid "Show interactive Now Playing widget when hovering over the notch."
 msgstr "懸停於瀏海區域時顯示互動式「正在播放」小工具。"
 
-#: src/ui/settings.rs:838
+#: src/ui/settings.rs:837
 msgid "Local files"
 msgstr "本機檔案"
 
-#: src/ui/settings.rs:843
+#: src/ui/settings.rs:842
 msgid ""
 "When off, Spotifast lives in the menu bar and leaves Cmd+Tab. Open it from "
 "its menu-bar icon."
@@ -1589,160 +1596,160 @@ msgstr ""
 "關閉後，Spotifast 只會留在選單列，也不會出現在 Cmd+Tab 中。請從選單列圖像打開"
 "它。"
 
-#: src/ui/settings.rs:849
+#: src/ui/settings.rs:848
 msgid "Tray icon"
 msgstr "系統匣圖示"
 
-#: src/ui/settings.rs:850
+#: src/ui/settings.rs:849
 msgid "White or black can match your panel or taskbar."
 msgstr "白色或黑色可與面板或工作列搭配。"
 
-#: src/ui/settings.rs:871
+#: src/ui/settings.rs:870
 msgid "Reconnect"
 msgstr "重新連線"
 
-#: src/ui/settings.rs:903
+#: src/ui/settings.rs:902
 msgid "Normal · 96 kbps"
 msgstr "標準 · 96 kbps"
 
-#: src/ui/settings.rs:904
+#: src/ui/settings.rs:903
 msgid "High · 160 kbps"
 msgstr "高 · 160 kbps"
 
-#: src/ui/settings.rs:905
+#: src/ui/settings.rs:904
 msgid "Very high · 320 kbps"
 msgstr "極高 · 320 kbps"
 
-#: src/ui/settings.rs:1010
+#: src/ui/settings.rs:997
 msgctxt "tray icon"
 msgid "Colour"
 msgstr "彩色"
 
-#: src/ui/settings.rs:1011
+#: src/ui/settings.rs:998
 msgctxt "tray icon"
 msgid "White"
 msgstr "白色"
 
-#: src/ui/settings.rs:1012
+#: src/ui/settings.rs:999
 msgctxt "tray icon"
 msgid "Black"
 msgstr "黑色"
 
-#: src/ui/settings.rs:1103
+#: src/ui/settings.rs:1090
 msgid "Choose folder"
 msgstr "選擇資料夾"
 
-#: src/ui/settings.rs:1104 src/ui/dialogs.rs:100
+#: src/ui/settings.rs:1091 src/ui/dialogs.rs:100
 msgid "Remove"
 msgstr "移除"
 
-#: src/ui/settings.rs:1194
+#: src/ui/settings.rs:1231
 msgid "Playback settings applied."
 msgstr "已套用播放設定。"
 
-#: src/ui/settings.rs:1201
+#: src/ui/settings.rs:1238
 msgid "Appearance"
 msgstr "外觀"
 
-#: src/ui/settings.rs:1202
+#: src/ui/settings.rs:1239
 msgid "Theme"
 msgstr "主題"
 
-#: src/ui/settings.rs:1203
+#: src/ui/settings.rs:1240
 msgid "How to make a theme"
 msgstr "如何製作主題"
 
-#: src/ui/settings.rs:1204
+#: src/ui/settings.rs:1241
 msgid "Open themes folder"
 msgstr "開啟主題資料夾"
 
-#: src/ui/settings.rs:1205
+#: src/ui/settings.rs:1242
 msgid "Colour from album art"
 msgstr "使用專輯封面顏色"
 
-#: src/ui/settings.rs:1206
+#: src/ui/settings.rs:1243
 msgid "Compact library sidebar"
 msgstr "精簡的音樂庫側邊欄"
 
-#: src/ui/settings.rs:1207
+#: src/ui/settings.rs:1244
 msgid "Compact track list"
 msgstr "精簡的歌曲清單"
 
-#: src/ui/settings.rs:1208
+#: src/ui/settings.rs:1245
 msgid "Middle-click autoscroll"
 msgstr "中鍵自動捲動"
 
-#: src/ui/settings.rs:1209
+#: src/ui/settings.rs:1246
 msgid "Custom title bar"
 msgstr "自訂標題列"
 
-#: src/ui/settings.rs:1211
+#: src/ui/settings.rs:1248
 msgid "Player bar visualizer"
 msgstr "播放列視覺效果"
 
-#: src/ui/settings.rs:1212
+#: src/ui/settings.rs:1249
 msgid "Click player bar to change visualizer"
 msgstr "點擊播放列切換視覺化效果"
 
-#: src/ui/settings.rs:1221
+#: src/ui/settings.rs:1258
 msgid "Light mode theme"
 msgstr "淺色模式主題"
 
-#: src/ui/settings.rs:1224
+#: src/ui/settings.rs:1261
 msgid ""
 "Used while your computer is in light mode. Only light themes are listed."
 msgstr "電腦處於淺色模式時使用。僅列出淺色主題。"
 
-#: src/ui/settings.rs:1228
+#: src/ui/settings.rs:1265
 msgid "Dark mode theme"
 msgstr "深色模式主題"
 
-#: src/ui/settings.rs:1231
+#: src/ui/settings.rs:1268
 msgid "Used while your computer is in dark mode. Only dark themes are listed."
 msgstr "電腦處於深色模式時使用。僅列出深色主題。"
 
-#: src/ui/settings.rs:1248
+#: src/ui/settings.rs:1285
 msgid "Follow system uses your Omarchy colours."
 msgstr "「跟隨系統」會使用你的 Omarchy 色彩。"
 
-#: src/ui/settings.rs:1252
+#: src/ui/settings.rs:1289
 msgid "Follow system uses your desktop's light or dark appearance."
 msgstr "「跟隨系統」會使用桌面的淺色或深色外觀。"
 
-#: src/ui/settings.rs:1257 src/ui/settings.rs:2802
+#: src/ui/settings.rs:1294 src/ui/settings.rs:2839
 msgid "Language"
 msgstr "語言"
 
-#: src/ui/settings.rs:1260
+#: src/ui/settings.rs:1297
 msgid ""
 "System follows your computer's language. Untranslated text stays in English."
 msgstr "「系統」會跟隨電腦的語言。未翻譯的文字會以英文顯示。"
 
-#: src/ui/settings.rs:1267
+#: src/ui/settings.rs:1304
 msgid "Use the current cover's colour on pages and the player bar."
 msgstr "在頁面和播放列中使用目前封面的顏色。"
 
-#: src/ui/settings.rs:1272
+#: src/ui/settings.rs:1309
 msgid "Show names without covers in the sidebar."
 msgstr "在側邊欄中只顯示名稱，不顯示封面。"
 
-#: src/ui/settings.rs:1276
+#: src/ui/settings.rs:1313
 msgid "Show each track on one line without a cover."
 msgstr "每首歌曲顯示為一行，不顯示封面。"
 
-#: src/ui/settings.rs:1279
+#: src/ui/settings.rs:1316
 msgid "Interface zoom"
 msgstr "介面縮放"
 
-#: src/ui/settings.rs:1283
+#: src/ui/settings.rs:1320
 msgid "Ctrl+Plus and Ctrl+Minus work anywhere; Ctrl+0 resets."
 msgstr "Ctrl+加號和 Ctrl+減號隨處可用，Ctrl+0 可重設。"
 
-#: src/ui/settings.rs:1287
+#: src/ui/settings.rs:1324
 msgid "Cmd+Plus and Cmd+Minus work anywhere; Cmd+0 resets."
 msgstr "Cmd+加號和 Cmd+減號隨處可用，Cmd+0 可重設。"
 
-#: src/ui/settings.rs:1296
+#: src/ui/settings.rs:1333
 msgid ""
 "Middle-click a list, then move the pointer to scroll it. Off by default, "
 "because a middle click usually pastes on Linux."
@@ -1750,25 +1757,25 @@ msgstr ""
 "在清單上按一下滑鼠中鍵，然後移動指標即可捲動。預設為關閉，因為在 Linux 上按中"
 "鍵通常會貼上。"
 
-#: src/ui/settings.rs:1304
+#: src/ui/settings.rs:1341
 msgid ""
 "Draw Spotifast's own title bar and window buttons instead of the desktop's."
 msgstr "使用 Spotifast 自己的標題列和視窗按鈕，而不是桌面環境提供的。"
 
-#: src/ui/settings.rs:1312
+#: src/ui/settings.rs:1349
 msgid ""
 "Show the song moving behind the player bar's controls while it plays here."
 msgstr "歌曲在本機播放時，在播放列控制項後方顯示它的律動。"
 
-#: src/ui/settings.rs:1317
+#: src/ui/settings.rs:1354
 msgid "Allow clicks on empty player bar space to cycle the visualizer."
 msgstr "允許點擊播放列的空白區域來切換視覺化效果。"
 
-#: src/ui/settings.rs:1320 src/ui/settings.rs:2110
+#: src/ui/settings.rs:1357 src/ui/settings.rs:2147
 msgid "Frame rate"
 msgstr "影格速率"
 
-#: src/ui/settings.rs:1323
+#: src/ui/settings.rs:1360
 msgid ""
 "How often the player bar and mini player visualizers draw. Lower rates use "
 "fewer resources. MilkDrop has its own."
@@ -1776,32 +1783,32 @@ msgstr ""
 "播放列和迷你播放器視覺化效果的繪製頻率。影格速率越低，使用的資源越少。"
 "MilkDrop 有獨立的設定。"
 
-#: src/ui/settings.rs:1472
+#: src/ui/settings.rs:1509
 msgid "Spectrum"
 msgstr "頻譜"
 
-#: src/ui/settings.rs:1473
+#: src/ui/settings.rs:1510
 msgid "Waveform"
 msgstr "波形"
 
-#: src/ui/settings.rs:1668
+#: src/ui/settings.rs:1705
 msgid "Proxy"
 msgstr "Proxy"
 
-#: src/ui/settings.rs:1670
+#: src/ui/settings.rs:1707
 msgid "Mode, host, port, username and password"
 msgstr "模式、主機、連接埠、使用者名稱和密碼"
 
-#: src/ui/settings.rs:1673
+#: src/ui/settings.rs:1710
 msgid "Off, System, HTTP or SOCKS5 proxy for network requests."
 msgstr "網路要求的 Proxy：關閉、系統、HTTP 或 SOCKS5。"
 
-#: src/ui/settings.rs:1683
+#: src/ui/settings.rs:1720
 msgctxt "proxy"
 msgid "Mode"
 msgstr "模式"
 
-#: src/ui/settings.rs:1686
+#: src/ui/settings.rs:1723
 msgid ""
 "Off ignores environment variables. System uses them, and the OS proxy on "
 "macOS and Windows."
@@ -1809,47 +1816,47 @@ msgstr ""
 "「關閉」會忽略環境變數。「系統」會使用環境變數，在 macOS 和 Windows 上還會使"
 "用作業系統的 Proxy。"
 
-#: src/ui/settings.rs:1738 src/ui/login.rs:609
+#: src/ui/settings.rs:1775 src/ui/login.rs:609
 msgid "Apply settings"
 msgstr "套用設定"
 
-#: src/ui/settings.rs:1750
+#: src/ui/settings.rs:1787
 msgid "Not using a proxy."
 msgstr "未使用 Proxy。"
 
-#: src/ui/settings.rs:1751
+#: src/ui/settings.rs:1788
 msgid "Using the system proxy."
 msgstr "正在使用系統 Proxy。"
 
-#: src/ui/settings.rs:1763 src/ui/keys.rs:386
+#: src/ui/settings.rs:1800 src/ui/keys.rs:386
 msgid "Mini player"
 msgstr "迷你播放器"
 
-#: src/ui/settings.rs:1764 src/ui/winamp/mod.rs:874 src/ui/winamp/mod.rs:1022
+#: src/ui/settings.rs:1801 src/ui/winamp/mod.rs:874 src/ui/winamp/mod.rs:1022
 msgid "Always on top"
 msgstr "最上層顯示"
 
-#: src/ui/settings.rs:1765
+#: src/ui/settings.rs:1802
 msgid "Show the mini player in taskbar"
 msgstr "在工作列中顯示迷你播放器"
 
-#: src/ui/settings.rs:1766
+#: src/ui/settings.rs:1803
 msgid "Random skin"
 msgstr "隨機面板"
 
-#: src/ui/settings.rs:1767
+#: src/ui/settings.rs:1804
 msgid "Winamp"
 msgstr "Winamp"
 
-#: src/ui/settings.rs:1768
+#: src/ui/settings.rs:1805
 msgid "Windows Media Player"
 msgstr "Windows Media Player"
 
-#: src/ui/settings.rs:1780
+#: src/ui/settings.rs:1817
 msgid "Show the mini player"
 msgstr "顯示迷你播放器"
 
-#: src/ui/settings.rs:1784
+#: src/ui/settings.rs:1821
 msgid ""
 "Use a Winamp or Windows Media Player skin. Press Ctrl+M to return. Drop a "
 "skin on either window to add it."
@@ -1857,7 +1864,7 @@ msgstr ""
 "使用 Winamp 或 Windows Media Player 面板。按 Ctrl+M 返回。將面板拖曳到任一視"
 "窗上即可新增。"
 
-#: src/ui/settings.rs:1788
+#: src/ui/settings.rs:1825
 msgid ""
 "Use a Winamp or Windows Media Player skin. Press Cmd+Shift+M to return. Drop "
 "a skin on either window to add it."
@@ -1865,73 +1872,73 @@ msgstr ""
 "使用 Winamp 或 Windows Media Player 面板。按 Cmd+Shift+M 返回。將面板拖曳到任"
 "一視窗上即可新增。"
 
-#: src/ui/settings.rs:1799 src/ui/settings.rs:1886
+#: src/ui/settings.rs:1836 src/ui/settings.rs:1923
 msgid "Classic .wsz skins. Find more at the Winamp Skin Museum."
 msgstr "經典 .wsz 面板。更多面板可在 Winamp Skin Museum 找到。"
 
-#: src/ui/settings.rs:1810 src/ui/settings.rs:1939
+#: src/ui/settings.rs:1847 src/ui/settings.rs:1976
 msgid ""
 "Windows Media Player .wmz skins. Find more in the Internet Archive's "
 "collection."
 msgstr ""
 "Windows Media Player .wmz 面板。可在 Internet Archive 的收藏中找到更多。"
 
-#: src/ui/settings.rs:1817
+#: src/ui/settings.rs:1854
 msgid "Pick another skin each time the mini player opens."
 msgstr "每次開啟迷你播放器時換一個面板。"
 
-#: src/ui/settings.rs:1820 src/ui/winamp/mod.rs:861
+#: src/ui/settings.rs:1857 src/ui/winamp/mod.rs:861
 msgid "Size"
 msgstr "大小"
 
-#: src/ui/settings.rs:1821
+#: src/ui/settings.rs:1858
 msgid "Whole-number scaling keeps skin pixels sharp."
 msgstr "以整數倍縮放可讓面板像素保持清晰。"
 
-#: src/ui/settings.rs:1826
+#: src/ui/settings.rs:1863
 msgid "Keep the mini player above everything else."
 msgstr "讓迷你播放器顯示在所有其他視窗之上。"
 
-#: src/ui/settings.rs:1832 src/ui/winamp/mod.rs:884
+#: src/ui/settings.rs:1869 src/ui/winamp/mod.rs:884
 msgid "Show in taskbar"
 msgstr "在工作列中顯示"
 
-#: src/ui/settings.rs:1835
+#: src/ui/settings.rs:1872
 msgid ""
 "Keep a taskbar button for the mini player. The tray icon stays available "
 "when hidden."
 msgstr "在工作列中保留迷你播放器的按鈕。隱藏後仍可使用系統匣圖示。"
 
-#: src/ui/settings.rs:1840
+#: src/ui/settings.rs:1877
 msgid "Skins folder"
 msgstr "面板資料夾"
 
-#: src/ui/settings.rs:1843
+#: src/ui/settings.rs:1880
 msgid "Winamp and Windows Media Player skins are both kept here."
 msgstr "Winamp 和 Windows Media Player 面板都保存在這裡。"
 
-#: src/ui/settings.rs:1851
+#: src/ui/settings.rs:1888
 msgid "Switch to it"
 msgstr "切換至此面板"
 
-#: src/ui/settings.rs:1895
+#: src/ui/settings.rs:1932
 msgid "Skin Museum"
 msgstr "Skin Museum"
 
-#: src/ui/settings.rs:1947
+#: src/ui/settings.rs:1984
 msgid "Windows Media Player Skins Collection"
 msgstr "Windows Media Player 面板合集"
 
-#: src/ui/settings.rs:1970
+#: src/ui/settings.rs:2007
 #, rust-format
 msgid "Installed skins are in {folder}. None of this kind yet."
 msgstr "已安裝的面板位於 {folder}。目前還沒有這一類面板。"
 
-#: src/ui/settings.rs:2059
+#: src/ui/settings.rs:2096
 msgid "MilkDrop window"
 msgstr "MilkDrop 視窗"
 
-#: src/ui/settings.rs:2067
+#: src/ui/settings.rs:2104
 msgid ""
 "A projectM visualiser for local playback. Open it here, from the top bar, "
 "with Ctrl+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
@@ -1940,7 +1947,7 @@ msgstr ""
 "用於本機播放的 projectM 視覺效果。可從這裡、頂端列、按 Ctrl+Shift+K 或透過迷"
 "你播放器的 V 選單開啟。按 ? 或 F1 查看快捷鍵。"
 
-#: src/ui/settings.rs:2071
+#: src/ui/settings.rs:2108
 msgid ""
 "A projectM visualiser for local playback. Open it here, from the top bar, "
 "with Cmd+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
@@ -1949,12 +1956,12 @@ msgstr ""
 "用於本機播放的 projectM 視覺效果。可從這裡、頂端列、按 Cmd+Shift+K 或透過迷你"
 "播放器的 V 選單開啟。按 ? 或 F1 查看快捷鍵。"
 
-#: src/ui/settings.rs:2077 src/ui/settings.rs:2256
+#: src/ui/settings.rs:2114 src/ui/settings.rs:2293
 msgid "Presets"
 msgstr "預設集"
 
 #. Translators: {folder} is the path of the MilkDrop presets folder.
-#: src/ui/settings.rs:2082
+#: src/ui/settings.rs:2119
 #, rust-format
 msgid ""
 "None yet in {folder}. Add .milk files here. Spotifast downloads presets when "
@@ -1964,7 +1971,7 @@ msgstr ""
 "料夾是空的，Spotifast 會下載預設集。"
 
 #. Translators: {folder} is the path of the MilkDrop presets folder.
-#: src/ui/settings.rs:2088
+#: src/ui/settings.rs:2125
 #, rust-format
 msgid ""
 "One preset in {folder}. Add .milk files here. Spotifast downloads presets "
@@ -1974,7 +1981,7 @@ msgstr ""
 "料夾是空的，Spotifast 會下載預設集。"
 
 #. Translators: {count} is the number of presets, {folder} the path of the MilkDrop presets folder.
-#: src/ui/settings.rs:2094
+#: src/ui/settings.rs:2131
 #, rust-format
 msgid ""
 "{count} preset in {folder}. Add .milk files here. Spotifast downloads "
@@ -1986,20 +1993,20 @@ msgstr[0] ""
 "{folder} 中有 {count} 個預設集。請將 .milk 檔案加入這裡。第一次開啟 MilkDrop "
 "時若資料夾是空的，Spotifast 會下載預設集。"
 
-#: src/ui/settings.rs:2103
+#: src/ui/settings.rs:2140
 msgid "Time per preset"
 msgstr "每個預設集的時間"
 
-#: src/ui/settings.rs:2106
+#: src/ui/settings.rs:2143
 msgid "How long each preset plays before the next fades in."
 msgstr "每個預設集播放多久後再淡入下一個。"
 
-#: src/ui/settings.rs:2114
+#: src/ui/settings.rs:2151
 msgid "Lower rates use fewer resources. Uncapped draws as fast as possible."
 msgstr "影格速率越低，使用的資源越少。「不限制」會盡可能快速繪製。"
 
 #. Translators: {hz} is the screen's refresh rate in hertz.
-#: src/ui/settings.rs:2119
+#: src/ui/settings.rs:2156
 #, rust-format
 msgid ""
 "Your screen refreshes at {hz} Hz. Higher rates do not add visible frames. "
@@ -2008,228 +2015,226 @@ msgstr ""
 "你的螢幕更新頻率為 {hz} Hz，更高的速率不會增加可見的影格。「不限制」會盡可能"
 "快速繪製。"
 
-#: src/ui/settings.rs:2126
+#: src/ui/settings.rs:2163
 msgid "Resolution"
 msgstr "解析度"
 
-#: src/ui/settings.rs:2129
+#: src/ui/settings.rs:2166
 msgid "Half and Quarter use fewer resources and scale the image back up."
 msgstr "「一半」和「四分之一」使用較少資源，並會將畫面放大顯示。"
 
 #. Translators: search keywords for the MilkDrop preset download buttons.
-#: src/ui/settings.rs:2136
+#: src/ui/settings.rs:2173
 msgid "Get presets"
 msgstr "取得預設集"
 
-#: src/ui/settings.rs:2174
+#: src/ui/settings.rs:2211
 msgid "Fetching..."
 msgstr "正在取得..."
 
 #. Translators: {pack} is the name of a MilkDrop preset pack.
-#: src/ui/settings.rs:2177
+#: src/ui/settings.rs:2214
 #, rust-format
 msgid "Get {pack}"
 msgstr "取得 {pack}"
 
-#: src/ui/settings.rs:2228
+#: src/ui/settings.rs:2265
 msgctxt "resolution"
 msgid "Full"
 msgstr "完整"
 
-#: src/ui/settings.rs:2229
+#: src/ui/settings.rs:2266
 msgctxt "resolution"
 msgid "Half"
 msgstr "一半"
 
-#: src/ui/settings.rs:2230
+#: src/ui/settings.rs:2267
 msgctxt "resolution"
 msgid "Quarter"
 msgstr "四分之一"
 
-#: src/ui/settings.rs:2244
+#: src/ui/settings.rs:2281
 msgid "Equalizer"
 msgstr "等化器"
 
-#: src/ui/settings.rs:2250
+#: src/ui/settings.rs:2287
 msgid ""
 "A ten-band equalizer for playback on this computer. It does not affect other "
 "devices."
 msgstr "用於這台電腦播放的十段等化器，不會影響其他裝置。"
 
 #. Translators: a search keyword for the equalizer's preamplifier slider.
-#: src/ui/settings.rs:2258
+#: src/ui/settings.rs:2295
 msgid "Preamp"
 msgstr "前級放大"
 
 #. Translators: a search keyword for the equalizer's frequency band sliders.
-#: src/ui/settings.rs:2260
+#: src/ui/settings.rs:2297
 msgid "Bands"
 msgstr "頻段"
 
 #. Translators: short label under the equalizer's preamplifier slider.
-#: src/ui/settings.rs:2342
+#: src/ui/settings.rs:2379
 msgctxt "equalizer"
 msgid "Pre"
 msgstr "前級"
 
-#: src/ui/settings.rs:2359
+#: src/ui/settings.rs:2396
 msgid "Storage"
 msgstr "儲存空間"
 
-#: src/ui/settings.rs:2362
+#: src/ui/settings.rs:2399
 msgid "Artwork cache"
 msgstr "封面圖片快取"
 
 #. Translators: {folder} is the path of a cache folder.
-#: src/ui/settings.rs:2364 src/ui/settings.rs:2370
+#: src/ui/settings.rs:2401 src/ui/settings.rs:2407
 #, rust-format
 msgid "Stored in {folder}"
 msgstr "儲存於 {folder}"
 
-#: src/ui/settings.rs:2377
+#: src/ui/settings.rs:2414
 msgid "Play history"
 msgstr "播放紀錄"
 
 #. Translators: {file} is the path of the play history file.
-#: src/ui/settings.rs:2381
+#: src/ui/settings.rs:2418
 #, rust-format
 msgid "Tracks played here are stored in {file}. This file is never uploaded."
 msgstr "在這裡播放的歌曲會儲存在 {file}。這個檔案永遠不會上傳。"
 
-#: src/ui/settings.rs:2386
+#: src/ui/settings.rs:2423
 msgid "Sign-in"
 msgstr "登入"
 
-#: src/ui/settings.rs:2389
+#: src/ui/settings.rs:2426
 msgid "Sign-ins are saved in the system credential store when available."
 msgstr "登入資訊會在可用時儲存在系統的認證存放區中。"
 
-#: src/ui/settings.rs:2398 src/ui/settings.rs:2506
+#: src/ui/settings.rs:2435 src/ui/settings.rs:2543
 msgid "Checking…"
 msgstr "正在檢查…"
 
-#: src/ui/settings.rs:2400 src/ui/collection.rs:1253 src/ui/collection.rs:1285
+#: src/ui/settings.rs:2437 src/ui/collection.rs:1253 src/ui/collection.rs:1285
 msgid "Unavailable"
 msgstr "無法使用"
 
-#: src/ui/settings.rs:2410
+#: src/ui/settings.rs:2447
 msgid "Clear artwork"
 msgstr "清除封面圖片"
 
-#: src/ui/settings.rs:2420
+#: src/ui/settings.rs:2457
 msgid "Clearing…"
 msgstr "正在清除…"
 
-#: src/ui/settings.rs:2422
+#: src/ui/settings.rs:2459
 msgid "Clear audio"
 msgstr "清除音訊"
 
-#: src/ui/settings.rs:2439
+#: src/ui/settings.rs:2476
 msgid "Clear history"
 msgstr "清除紀錄"
 
-#: src/ui/settings.rs:2451
+#: src/ui/settings.rs:2488
 msgid "Updates"
 msgstr "更新"
 
-#: src/ui/settings.rs:2452
+#: src/ui/settings.rs:2489
 msgid "Automatic update checks"
 msgstr "自動檢查更新"
 
-#: src/ui/settings.rs:2453
+#: src/ui/settings.rs:2490
 msgid "Update automatically"
 msgstr "自動更新"
 
-#: src/ui/settings.rs:2459
+#: src/ui/settings.rs:2496
 msgid "Checks GitHub once a day. No personal data is sent."
 msgstr "每天檢查一次 GitHub，不會傳送任何個人資料。"
 
-#: src/ui/settings.rs:2466
+#: src/ui/settings.rs:2503
 msgid ""
 "Downloads new releases in the background and installs them the next time "
 "Spotifast starts."
 msgstr "在背景下載新版本，並在下次啟動 Spotifast 時安裝。"
 
-#: src/ui/settings.rs:2500 src/ui/show.rs:42
+#: src/ui/settings.rs:2537 src/ui/show.rs:42
 msgid "About"
 msgstr "關於"
 
-#: src/ui/settings.rs:2503
+#: src/ui/settings.rs:2540
 msgid ""
 "Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
 msgstr "使用 Rust、egui、fastframe 和 librespot 打造。與 Spotify 無關。"
 
-#: src/ui/settings.rs:2505
+#: src/ui/settings.rs:2542
 msgid "Check for updates"
 msgstr "檢查更新"
 
-#: src/ui/settings.rs:2507 src/ui/dialogs.rs:157 src/ui/keys.rs:418
+#: src/ui/settings.rs:2544 src/ui/dialogs.rs:157 src/ui/keys.rs:418
 #: src/ui/topbar.rs:517
 msgid "Keyboard shortcuts"
 msgstr "鍵盤快捷鍵"
 
-#: src/ui/settings.rs:2508 src/ui/update.rs:67
+#: src/ui/settings.rs:2545 src/ui/update.rs:67
 msgid "Release notes"
 msgstr "版本資訊"
 
-#: src/ui/settings.rs:2509
+#: src/ui/settings.rs:2546
 msgid "Source code"
 msgstr "原始碼"
 
 #. Translators: {query} is the text typed into the settings search field.
-#: src/ui/settings.rs:2599
+#: src/ui/settings.rs:2636
 #, rust-format
 msgid "No settings for “{query}”"
 msgstr "沒有與「{query}」相關的設定"
 
-#: src/ui/settings.rs:2600
+#: src/ui/settings.rs:2637
 msgid "Try fewer words, or check the spelling."
 msgstr "請減少字詞，或檢查拼字。"
 
-#: src/ui/settings.rs:2621
+#: src/ui/settings.rs:2658
 msgctxt "start with your computer"
 msgid "Off"
 msgstr "關閉"
 
-#: src/ui/settings.rs:2622
+#: src/ui/settings.rs:2659
 msgid "With the window"
 msgstr "開啟視窗"
 
-#: src/ui/settings.rs:2626
+#: src/ui/settings.rs:2663
 msgid "In the menu bar"
 msgstr "在選單列中"
 
-#: src/ui/settings.rs:2628
+#: src/ui/settings.rs:2665
 msgid "In the tray"
 msgstr "在系統匣中"
 
-#: src/ui/settings.rs:2647
+#: src/ui/settings.rs:2684
 msgid "Allow Spotifast in System Settings, General, Login Items."
 msgstr "請在「系統設定」>「一般」>「登入項目」中允許 Spotifast。"
 
-#: src/ui/settings.rs:2653
+#: src/ui/settings.rs:2690
 msgid ""
-"Starting in the menu bar needs Keep music playing when the window closes. "
+"Starting in the menu bar needs Close button behaviour set to Minimize to "
+"Tray. Until then, the window opens."
+msgstr ""
+
+#: src/ui/settings.rs:2695
+msgid ""
+"Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
 msgstr ""
-"要在選單列中啟動，需要開啟「關閉視窗後繼續播放音樂」。在此之前會開啟視窗。"
 
-#: src/ui/settings.rs:2658
-msgid ""
-"Starting in the tray needs Keep music playing when the window closes. Until "
-"then, the window opens."
-msgstr ""
-"要在系統匣中啟動，需要開啟「關閉視窗後繼續播放音樂」。在此之前會開啟視窗。"
-
-#: src/ui/settings.rs:2664
+#: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."
 msgstr "登入時開啟 Spotifast，顯示視窗或留在選單列中。"
 
-#: src/ui/settings.rs:2669
+#: src/ui/settings.rs:2706
 msgid "Open Spotifast when you log in, with its window or in the tray."
 msgstr "登入時開啟 Spotifast，顯示視窗或留在系統匣中。"
 
-#: src/ui/settings.rs:2775
+#: src/ui/settings.rs:2812
 msgctxt "language"
 msgid "System"
 msgstr "系統"
@@ -4182,3 +4187,28 @@ msgstr ""
 "Spotifast 需要支援 OpenGL 2.0 或更新版本的顯示卡驅動程式，而這台電腦或虛擬機"
 "器沒有提供。請安裝顯示卡驅動程式，或為虛擬機器開啟 GPU 加速。要開啟 {url} 了"
 "解更多嗎？"
+
+#~ msgid "Keep music playing when the window closes"
+#~ msgstr "關閉視窗後繼續播放音樂"
+
+#~ msgid ""
+#~ "Spotifast hides to the system tray. Quit from the tray menu or with "
+#~ "Ctrl+Q."
+#~ msgstr "Spotifast 會隱藏到系統匣。可從系統匣選單或按 Ctrl+Q 結束。"
+
+#~ msgid ""
+#~ "Spotifast hides to the menu bar. Quit from its menu-bar icon or with "
+#~ "Cmd+Q."
+#~ msgstr "Spotifast 會隱藏到選單列。可從選單列圖像或按 Cmd+Q 結束。"
+
+#~ msgid ""
+#~ "Starting in the menu bar needs Keep music playing when the window closes. "
+#~ "Until then, the window opens."
+#~ msgstr ""
+#~ "要在選單列中啟動，需要開啟「關閉視窗後繼續播放音樂」。在此之前會開啟視窗。"
+
+#~ msgid ""
+#~ "Starting in the tray needs Keep music playing when the window closes. "
+#~ "Until then, the window opens."
+#~ msgstr ""
+#~ "要在系統匣中啟動，需要開啟「關閉視窗後繼續播放音樂」。在此之前會開啟視窗。"

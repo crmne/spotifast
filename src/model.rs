@@ -1524,7 +1524,8 @@ pub enum Action {
     /// Roll the equalizer window up to its title bar, or down again.
     ToggleWinampEqShade,
     /// Close the window the way its close button does: into the tray when
-    /// that is on, out of the app otherwise.
+    /// Close button behaviour is Minimize to Tray, out of the app when it is
+    /// Close.
     CloseWindow,
     /// Roll the main window up to its title bar, or down again.
     ToggleWinampShade,

@@ -1624,6 +1624,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "settings-updates" => {
                 app.winamp.demo_settings_filter = Some("Update automatically".into());
             }
+            // Settings filtered down to the close button behaviour row.
+            "settings-close-button" => {
+                app.winamp.demo_settings_filter = Some("hides".into());
+            }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
             "update-aur" | "update-homebrew" | "update-apt" | "update-copr" | "update-nixos"
@@ -7736,7 +7740,7 @@ mod tests {
         let painted = view_frame(&ctx, &mut app, vec![], crate::ui::settings::show);
         assert!(painted.iter().any(|(text, _)| {
             text.starts_with(&format!(
-                "{starting_in_tray} needs Keep music playing when the window closes."
+                "{starting_in_tray} needs Close button behaviour set to Minimize to Tray."
             ))
         }));
 
@@ -7746,6 +7750,48 @@ mod tests {
             !painted.iter().any(|(text, _)| text == in_tray),
             "nothing to offer where nothing can be registered"
         );
+    }
+
+    /// The close button offers Close and Minimize to Tray, backed by
+    /// keep_playing_in_background: picking one changes the setting.
+    #[test]
+    fn close_button_behaviour_offers_close_or_minimize_to_tray_and_applies_the_pick() {
+        let (ctx, mut app) = accessible_app("close-button-behaviour");
+        app.backend.shutdown();
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("settings-filter"),
+                "Close button".to_string(),
+            )
+        });
+        for _ in 0..3 {
+            view_frame(&ctx, &mut app, vec![], crate::ui::settings::show);
+        }
+        let painted = view_frame(&ctx, &mut app, vec![], crate::ui::settings::show);
+        sidebar_text(&painted, "Close button behaviour");
+        sidebar_text(&painted, "Minimize to Tray");
+        let close = sidebar_text(&painted, "Close").center();
+        app.actions.clear();
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(close, egui::PointerButton::Primary),
+            crate::ui::settings::show,
+        );
+        assert!(!app.settings.keep_playing_in_background);
+        assert!(matches!(app.actions.as_slice(), [Action::SettingsChanged]));
+        app.actions.clear();
+
+        let painted = view_frame(&ctx, &mut app, vec![], crate::ui::settings::show);
+        let tray = sidebar_text(&painted, "Minimize to Tray").center();
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(tray, egui::PointerButton::Primary),
+            crate::ui::settings::show,
+        );
+        assert!(app.settings.keep_playing_in_background);
+        assert!(matches!(app.actions.as_slice(), [Action::SettingsChanged]));
     }
 
     /// Follow system offers a light and a dark theme, each listing only the
@@ -9855,7 +9901,7 @@ mod tests {
                 );
             }
             for title in [
-                "Keep music playing when the window closes",
+                "Close button behaviour",
                 "Start with your computer",
                 "Automatic update checks",
                 "Update automatically",
