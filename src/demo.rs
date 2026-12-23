@@ -1694,6 +1694,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "personal-app" => app.dialog = Some(Dialog::PersonalAppIntro),
             "slow-banner" => app.slow_banner = true,
             "audio-key-banner" => app.audio_key_banner = true,
+            "quota-banner" => app.backend.activity().note_quota(crate::api::QuotaPause {
+                until: jiff::Timestamp::now().as_second() + 3 * 60 * 60,
+                known: true,
+            }),
             "many-devices" => {
                 app.show_devices = true;
                 app.devices.extend((0..40).map(|index| Device {

@@ -288,18 +288,23 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
                 ui.add(egui::Label::new(galley).selectable(false));
             });
             // Spotify answers every request with the quota error until it
-            // resets, and says nothing of when.
+            // resets, and usually says when that is.
             if app.sign_in_quota_exhausted && !app.is_connected() {
                 ui.add_space(6.0);
-                wrapped(
-                    ui,
-                    gettext(
+                let text = match app.quota_ends_at() {
+                    Some(time) => gettext(
+                        locale,
+                        // Translators: {time} is a time of day, such as 16:04.
+                        "Spotify has paused your Client ID until about {time}: its request limit is used up. Spotifast opens by itself then. Music already playing on Soloist or your phone keeps playing.",
+                    )
+                    .replace("{time}", &time)
+                    .into(),
+                    None => gettext(
                         locale,
                         "Spotify has paused your Client ID: its Development Mode quota is used up. Spotifast keeps trying and opens by itself once Spotify resets it. Music already playing on Soloist or your phone keeps playing.",
                     ),
-                    theme::regular(12.5),
-                    palette.danger,
-                );
+                };
+                wrapped(ui, text, theme::regular(12.5), palette.danger);
             }
         }
         status => {

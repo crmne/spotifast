@@ -2271,6 +2271,23 @@ impl App {
     /// A running child is not usable until its Connect device has been
     /// verified against the signed-in account. Never fall through to the
     /// built-in player while the chosen player is starting or needs help.
+    /// Whether the Client ID's quota is used up, so that what needs the Web
+    /// API fails until Spotify resets it.
+    pub fn quota_paused(&self) -> bool {
+        self.backend.activity().quota_pause().is_some()
+    }
+
+    /// The local time of day the quota frees up, when Spotify named it.
+    pub fn quota_ends_at(&self) -> Option<String> {
+        let pause = self.backend.activity().quota_pause()?;
+        let at = jiff::Timestamp::from_second(pause.until).ok()?;
+        pause.known.then(|| {
+            at.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%H:%M")
+                .to_string()
+        })
+    }
+
     pub fn soloist_waiting(&self) -> bool {
         self.settings.soloist_enabled
             && !(matches!(self.soloist_status, crate::soloist::Status::Ready { .. })
@@ -15925,6 +15942,12 @@ impl App {
     pub fn toast_error(&mut self, message: impl Into<String>) {
         let message = message.into();
         log::warn!("{message}");
+        // The banner says it once for all of them, with the time it ends.
+        if self.quota_paused()
+            && message.contains(&crate::api::ApiError::QuotaExhausted.to_string())
+        {
+            return;
+        }
         if self.toasts.last().is_some_and(|toast| {
             toast.kind == ToastKind::Error
                 && toast.message == message
@@ -26718,6 +26741,33 @@ mod tests {
             username: "listener".into(),
         });
         assert!(!app.sign_in_quota_exhausted);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_used_up_quota_is_one_banner_and_not_an_error_each_time() {
+        let mut app = test_app("quota-banner");
+        let error = crate::api::ApiError::QuotaExhausted;
+        assert!(!app.quota_paused());
+        app.toast_error(format!("Couldn't list devices: {error}"));
+        assert_eq!(app.toasts.len(), 1, "without the banner it is still said");
+        app.toasts.clear();
+        let now = jiff::Timestamp::now().as_second();
+        app.backend.activity().note_quota(crate::api::QuotaPause {
+            until: now + 60,
+            known: false,
+        });
+        assert!(app.quota_paused());
+        assert_eq!(app.quota_ends_at(), None, "a guess is not shown");
+        app.backend.activity().note_quota(crate::api::QuotaPause {
+            until: now + 7200,
+            known: true,
+        });
+        assert_eq!(app.quota_ends_at().unwrap().len(), 5);
+        app.toast_error(format!("Couldn't list devices: {error}"));
+        assert!(app.toasts.is_empty());
+        app.toast_error("Something else");
+        assert_eq!(app.toasts.len(), 1);
         app.backend.shutdown();
     }
 

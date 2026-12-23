@@ -220,6 +220,36 @@ impl Client {
             _ => None,
         }
     }
+    /// Starts what the Web API would have started, once its quota is used up,
+    /// with the commands Soloist documents for programs on this computer.
+    /// They name one thing to play, so a song chosen in a list plays without
+    /// the rest of the list. `None` leaves the Web API's refusal standing.
+    pub async fn dispatch_without_quota(&self, request: &ApiRequest) -> Option<ApiResponse> {
+        let (port, device) = {
+            let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+            (state.port?, state.device.clone()?.id?)
+        };
+        let commands = commands_without_quota(request, &device)?;
+        let result = async {
+            let _guard = self.serial.lock().await;
+            for command in commands {
+                self.rpc_unlocked(port, command, None).await?;
+            }
+            Ok(())
+        }
+        .await
+        .map_err(failure);
+        Some(match request {
+            ApiRequest::Transfer { device_id, .. } => ApiResponse::Transferred {
+                device_id: device_id.clone(),
+                result,
+            },
+            _ => ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result,
+            },
+        })
+    }
     async fn rpc(&self, port: u16, body: Value, response_type: Option<&str>) -> Result<Value> {
         let _guard = self.serial.lock().await;
         self.rpc_unlocked(port, body, response_type).await
@@ -283,6 +313,56 @@ fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
             .is_none_or(|offset| offset == uri)
         && play.offset_position.is_none_or(|position| position == 0))
     .then_some(uri)
+}
+
+/// The one URI that stands for a play: the song it starts at, or the whole
+/// album or playlist when it names none. A run of a mixed list has to end
+/// where it ends, which Soloist's own `play` cannot do.
+fn start_uri(play: &crate::api::PlayRequest) -> Option<&str> {
+    if play.ends_the_list {
+        return None;
+    }
+    let uri = match (play.offset_uri.as_deref(), play.context_uri.as_deref()) {
+        (Some(song), _) => song,
+        (None, Some(context)) if play.offset_position.unwrap_or(0) == 0 => context,
+        (None, Some(_)) => return None,
+        (None, None) => play
+            .uris
+            .get(play.offset_position.unwrap_or(0) as usize)?
+            .as_str(),
+    };
+    matches!(
+        crate::util::uri_kind(uri),
+        Some("track" | "album" | "playlist" | "episode")
+    )
+    .then_some(uri)
+}
+
+fn commands_without_quota(request: &ApiRequest, device: &str) -> Option<Vec<Value>> {
+    match request {
+        ApiRequest::Remote {
+            action: RemoteAction::Play,
+            device_id,
+            play: Some(play),
+            ..
+        } if device_id.as_deref() == Some(device) => {
+            Some(vec![json!({"command":"play", "uri":start_uri(play)?})])
+        }
+        ApiRequest::ShufflePlay { device_id, play } if device_id.as_deref() == Some(device) => {
+            Some(vec![
+                json!({"command":"set_shuffle", "enabled":true}),
+                json!({"command":"play", "uri":start_uri(play)?}),
+            ])
+        }
+        ApiRequest::Transfer { device_id, play } if device_id == device => {
+            let mut commands = vec![json!({"command":"activate"})];
+            if *play {
+                commands.push(json!({"command":"play"}));
+            }
+            Some(commands)
+        }
+        _ => None,
+    }
 }
 
 /// Shuffle Play of one song: shuffle on first, so what Autoplay adds after
@@ -479,6 +559,62 @@ fn playback(state: &Value, mut device: Device, delay_ms: u32) -> Result<Playback
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// With the quota used up, Soloist starts what one documented command
+    /// can name, and nothing that would play the wrong thing.
+    #[test]
+    fn soloist_starts_what_it_can_name_without_the_quota() {
+        use crate::api::PlayRequest;
+        let play = |play: PlayRequest| ApiRequest::Remote {
+            action: RemoteAction::Play,
+            device_id: Some("soloist".into()),
+            play: Some(play),
+            position_ms: 0,
+            percent: 0,
+            flag: false,
+            repeat: String::new(),
+        };
+        let uri = |request: &ApiRequest| {
+            commands_without_quota(request, "soloist")
+                .map(|commands| commands[0]["uri"].as_str().unwrap().to_owned())
+        };
+        let playlist = || PlayRequest::context("spotify:playlist:list");
+        assert_eq!(uri(&play(playlist())).unwrap(), "spotify:playlist:list");
+        assert_eq!(
+            uri(&play(playlist().starting_at_uri("spotify:track:two"))).unwrap(),
+            "spotify:track:two"
+        );
+        assert_eq!(
+            uri(&play(playlist().starting_at_index(3))),
+            None,
+            "the third song is not known here"
+        );
+        let songs =
+            || PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()]);
+        assert_eq!(
+            uri(&play(songs().starting_at_index(1))).unwrap(),
+            "spotify:track:b"
+        );
+        let mut run = songs();
+        run.ends_the_list = true;
+        assert_eq!(uri(&play(run)), None, "a mixed list's run has to end");
+        assert_eq!(
+            uri(&play(PlayRequest::context("spotify:user:me:collection"))),
+            None
+        );
+        assert_eq!(commands_without_quota(&play(playlist()), "phone"), None);
+        assert_eq!(
+            commands_without_quota(
+                &ApiRequest::Transfer {
+                    device_id: "soloist".into(),
+                    play: true
+                },
+                "soloist"
+            )
+            .unwrap(),
+            vec![json!({"command":"activate"}), json!({"command":"play"})]
+        );
+    }
+
     /// A moving position is ahead of what is heard by our queue's delay.
     #[test]
     fn a_playing_position_is_held_back_by_the_route_s_delay() {

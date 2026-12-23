@@ -853,6 +853,15 @@ pub enum Command {
         attempt: u64,
         error: ApiError,
     },
+    /// Internal: Spotify will not say whose grant this is until its quota
+    /// frees up, and the account it last named stands in.
+    WebRemembered {
+        source: ApiSource,
+        token: Box<crate::auth::StoredToken>,
+        user: Box<User>,
+        lease: CredentialLease,
+        attempt: u64,
+    },
     /// Internal: a Web API browser flow or verification ended (success or not).
     SignInEnded {
         source: ApiSource,
@@ -1948,6 +1957,9 @@ struct Worker {
     /// network returns.
     pending_playback_grant: Option<Credentials>,
     restore_pending: [bool; 3],
+    /// The personal grant's account is the remembered one, still to be
+    /// confirmed by Spotify.
+    opened_from_memory: bool,
     restoring_proxy: bool,
     waiting_for_proxy: VecDeque<Command>,
     spotify_restore_started: bool,
@@ -2086,6 +2098,7 @@ impl Worker {
             playback_grant: None,
             pending_playback_grant: None,
             restore_pending: [false; 3],
+            opened_from_memory: false,
             restoring_proxy: false,
             waiting_for_proxy: VecDeque::new(),
             spotify_restore_started: false,
@@ -2742,6 +2755,8 @@ impl Worker {
                         && self.authorizing_source == Some(source)
                         && self.authorization_attempt == attempt
                     {
+                        // A new sign-in may be another account's.
+                        self.forget_verified_account(source);
                         self.on_web_signed_in(source, *token);
                     } else if self.authorization_attempt == attempt {
                         self.finish_authorization(source);
@@ -2756,6 +2771,19 @@ impl Worker {
                 } => {
                     if lease.current() {
                         self.on_web_verified(source, *token, *user);
+                    } else if self.authorization_attempt == attempt {
+                        self.finish_authorization(source);
+                    }
+                }
+                Command::WebRemembered {
+                    source,
+                    token,
+                    user,
+                    lease,
+                    attempt,
+                } => {
+                    if lease.current() {
+                        self.on_web_remembered(source, *token, *user);
                     } else if self.authorization_attempt == attempt {
                         self.finish_authorization(source);
                     }
@@ -3272,7 +3300,23 @@ impl Worker {
         })
     }
 
+    fn forget_verified_account(&mut self, source: ApiSource) {
+        if source == ApiSource::Personal {
+            self.opened_from_memory = false;
+            let _ = std::fs::remove_file(self.dirs.verified_account_file());
+        }
+    }
+
     fn on_web_signed_in(&mut self, source: ApiSource, token: crate::auth::StoredToken) {
+        let remembered = (source == ApiSource::Personal)
+            .then(|| {
+                crate::account_cache::VerifiedAccount::load(
+                    &self.dirs.verified_account_file(),
+                    &token.client_id,
+                )
+            })
+            .flatten();
+        self.opened_from_memory = false;
         let lease = self.credentials.lease(web_slot(source));
         let tokens = WebTokens::new(
             self.http.clone(),
@@ -3292,6 +3336,7 @@ impl Worker {
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(2);
             let mut quota_told = false;
+            let mut remembered = remembered;
             let error = loop {
                 if !lease.current() {
                     let _ = commands.send(Command::SignInEnded { source, attempt });
@@ -3311,15 +3356,30 @@ impl Worker {
                     Err(error @ ApiError::SignInExpired { .. }) => break error,
                     Err(error) if error.status().is_some_and(|status| status < 500) => break error,
                     Err(error) => {
-                        if matches!(error, ApiError::QuotaExhausted)
-                            && !std::mem::replace(&mut quota_told, true)
-                        {
-                            let _ = events.send(Event::SignInQuotaExhausted);
+                        // The client waits for as long as Spotify asked and
+                        // answers without it until then, so say it once.
+                        let quota = matches!(error, ApiError::QuotaExhausted);
+                        let news = !quota || !std::mem::replace(&mut quota_told, true);
+                        if news {
+                            log::warn!("Spotify sign-in verification will retry: {error}");
                         }
-                        log::warn!("Spotify sign-in verification will retry: {error}");
+                        if quota && news {
+                            let _ = events.send(Event::SignInQuotaExhausted);
+                            if let Some(user) = remembered.take() {
+                                let _ = commands.send(Command::WebRemembered {
+                                    source,
+                                    token: Box::new(token.clone()),
+                                    user: Box::new(user),
+                                    lease: lease.clone(),
+                                    attempt,
+                                });
+                            }
+                        }
                         tokio::time::sleep(wait).await;
                         wait = (wait * 2).min(Duration::from_secs(60));
-                        if !matches!(gateway.state(source), SessionState::Authorizing) {
+                        // Ready is this grant too: the remembered account
+                        // opened the app, and its lease still holds.
+                        if matches!(gateway.state(source), SessionState::Unavailable) {
                             let _ = commands.send(Command::SignInEnded { source, attempt });
                             return;
                         }
@@ -3340,6 +3400,7 @@ impl Worker {
     }
 
     fn forget_web_grant(&mut self, source: ApiSource) {
+        self.forget_verified_account(source);
         let slot = web_slot(source);
         if let Err(error) = self.credentials.revoke(slot) {
             self.emit(Event::Error(error.to_string()));
@@ -3396,7 +3457,56 @@ impl Worker {
         self.emit(Event::Error(message));
     }
 
+    /// Opens the app as the account this grant was last seen to belong to.
+    /// Spotify is asked again once it answers, by `on_web_verified`.
+    fn on_web_remembered(
+        &mut self,
+        source: ApiSource,
+        token: crate::auth::StoredToken,
+        user: User,
+    ) {
+        if !matches!(self.api.state(source), SessionState::Authorizing) {
+            return;
+        }
+        log::info!("Opening with the last verified account while Spotify's quota is used up");
+        self.open_account(source, token, user);
+        self.opened_from_memory = matches!(self.api.state(source), SessionState::Ready { .. });
+    }
+
     fn on_web_verified(&mut self, source: ApiSource, token: crate::auth::StoredToken, user: User) {
+        if source == ApiSource::Personal {
+            if std::mem::take(&mut self.opened_from_memory)
+                && let Some(account) = self.api.state(source).account()
+            {
+                if account.as_str() != user.id {
+                    // Never keep showing one account over another's grant.
+                    self.sign_out();
+                    return;
+                }
+                self.keep_verified_account(&token, &user);
+                let premium = user.product.as_deref().map(|product| product == "premium");
+                self.emit(Event::Api(Box::new(ApiResponse::Me(Ok(user)))));
+                self.on_account_checked(premium);
+                return;
+            }
+            if matches!(self.api.state(source), SessionState::Authorizing)
+                && self.web_client_id.as_deref() == Some(token.client_id.as_str())
+            {
+                self.keep_verified_account(&token, &user);
+            }
+        }
+        self.open_account(source, token, user);
+    }
+
+    fn keep_verified_account(&self, token: &crate::auth::StoredToken, user: &User) {
+        let account =
+            crate::account_cache::VerifiedAccount::new(token.client_id.clone(), user.clone());
+        if let Err(error) = account.save(&self.dirs.verified_account_file()) {
+            log::warn!("couldn't remember the signed-in account: {error}");
+        }
+    }
+
+    fn open_account(&mut self, source: ApiSource, token: crate::auth::StoredToken, user: User) {
         if !matches!(self.api.state(source), SessionState::Authorizing)
             || source == ApiSource::Personal
                 && self.web_client_id.as_deref() != Some(token.client_id.as_str())
@@ -3626,6 +3736,7 @@ impl Worker {
         if let Err(error) = self.credentials.revoke(CredentialSlot::Personal) {
             self.emit(Event::Error(error.to_string()));
         }
+        self.forget_verified_account(ApiSource::Personal);
         self.delete_stored_grant(CredentialSlot::Personal);
         self.web_tokens[CredentialSlot::Personal.index()] = None;
         self.web_client_id = client_id;
@@ -3670,6 +3781,7 @@ impl Worker {
         if let Err(error) = self.credentials.revoke_spotify() {
             self.emit(Event::Error(error.to_string()));
         }
+        self.forget_verified_account(ApiSource::Personal);
         self.restore_pending = [false; 3];
         self.web_tokens = [None, None];
         self.playback_grant = None;
@@ -5227,6 +5339,18 @@ impl Worker {
                 handle.client.set_autoplay(self.engine_config.autoplay);
                 handle.client.clone()
             });
+        // What Soloist can still start by itself if the quota is used up.
+        let local = soloist
+            .clone()
+            .filter(|_| {
+                matches!(
+                    request,
+                    ApiRequest::Remote { .. }
+                        | ApiRequest::ShufflePlay { .. }
+                        | ApiRequest::Transfer { .. }
+                )
+            })
+            .map(|soloist| (soloist, request.clone()));
         let api = Arc::clone(&self.api);
         let made_for_you = Arc::clone(&self.made_for_you);
         let new_releases = Arc::clone(&self.new_releases);
@@ -5266,7 +5390,14 @@ impl Worker {
                         };
                         return (response, Vec::new());
                     }
-                    handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await
+                    let (response, expired) = handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await;
+                    if out_of_quota(&response)
+                        && let Some((soloist, request)) = local
+                        && let Some(response) = soloist.dispatch_without_quota(&request).await
+                    {
+                        return (response, Vec::new());
+                    }
+                    (response, expired)
                 } => result,
             };
             // Apply completion on the command loop. A late response cannot
@@ -5890,7 +6021,16 @@ async fn handle(
     let retry = command_device(&request).map(|_| request.clone());
     let response = match request {
         ApiRequest::Me => ApiResponse::Me(routed!(me())),
-        ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
+        ApiRequest::Devices => ApiResponse::Devices(match routed!(devices()) {
+            // The playback session is told of every device as it comes and
+            // goes, so the list needs no request.
+            Err(ApiError::QuotaExhausted) => engine
+                .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
+                .map(Engine::connect_devices)
+                .filter(|devices| !devices.is_empty())
+                .ok_or(ApiError::QuotaExhausted),
+            result => result,
+        }),
         ApiRequest::PlaybackState { seq } => ApiResponse::PlaybackState {
             seq,
             result: routed!(playback_state()),
@@ -6368,6 +6508,20 @@ fn command_device(request: &ApiRequest) -> Option<Option<&str>> {
         ApiRequest::Transfer { device_id, .. } => Some(Some(device_id)),
         _ => None,
     }
+}
+
+/// Whether a player command failed only because the quota is used up.
+fn out_of_quota(response: &ApiResponse) -> bool {
+    matches!(
+        response,
+        ApiResponse::Remote {
+            result: Err(ApiError::QuotaExhausted),
+            ..
+        } | ApiResponse::Transferred {
+            result: Err(ApiError::QuotaExhausted),
+            ..
+        }
+    )
 }
 
 /// Whether the Web API refused a player command because its device is
@@ -9674,6 +9828,62 @@ mod authorization_tests {
                 ..Default::default()
             },
         );
+    }
+
+    /// While the quota is used up Spotify will not say whose grant this is.
+    /// The account it named last opens the app, and Spotify's own answer
+    /// settles it later.
+    #[test]
+    fn a_used_up_quota_opens_the_account_last_verified() {
+        let token = || crate::auth::StoredToken {
+            client_id: "personal".into(),
+            ..Default::default()
+        };
+        let user = |id: &str| User {
+            id: id.into(),
+            product: Some("premium".into()),
+            ..Default::default()
+        };
+        let (runtime, mut worker, events) = worker("quota-remembered");
+        let _entered = runtime.enter();
+        let file = worker.dirs.verified_account_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let load = |client: &str| crate::account_cache::VerifiedAccount::load(&file, client);
+        verify(&mut worker, ApiSource::Personal, "alice");
+        assert_eq!(load("personal").unwrap().id, "alice");
+        assert!(!worker.opened_from_memory);
+
+        // The next start: Spotify answers nothing but the quota.
+        worker.signed_in = false;
+        worker
+            .api
+            .set_state(ApiSource::Personal, SessionState::Authorizing);
+        let _ = events.try_iter().count();
+        worker.on_web_remembered(ApiSource::Personal, token(), load("personal").unwrap());
+        assert!(worker.signed_in && worker.opened_from_memory);
+        assert_eq!(worker.api.account(), Some(AccountId::new("alice")));
+        assert!(
+            events
+                .try_iter()
+                .any(|event| matches!(event, Event::Auth(AuthStatus::Connected { .. })))
+        );
+
+        // Spotify answers again, for the same account.
+        worker.on_web_verified(ApiSource::Personal, token(), user("alice"));
+        assert!(worker.signed_in && !worker.opened_from_memory);
+        let emitted: Vec<_> = events.try_iter().collect();
+        assert!(
+            !emitted.iter().any(|event| matches!(event, Event::Auth(_))),
+            "the open app is left alone"
+        );
+        assert!(emitted.iter().any(|event| matches!(event, Event::Api(response) if matches!(response.as_ref(), ApiResponse::Me(Ok(user)) if user.id == "alice"))));
+
+        // Had it been someone else's grant, nothing of either stays open.
+        worker.opened_from_memory = true;
+        worker.on_web_verified(ApiSource::Personal, token(), user("bob"));
+        assert!(!worker.signed_in);
+        assert_eq!(worker.api.account(), None);
+        assert_eq!(load("personal"), None, "signing out forgets the account");
     }
 
     #[test]

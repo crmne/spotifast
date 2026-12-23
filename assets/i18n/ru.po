@@ -2485,6 +2485,34 @@ msgstr ""
 "лимит. Музыка, которая уже играет через Soloist или на телефоне, не "
 "остановится."
 
+#. Translators: {time} is a time of day, such as 16:04.
+#: src/ui/login.rs
+msgid ""
+"Spotify has paused your Client ID until about {time}: its request limit is "
+"used up. Spotifast opens by itself then. Music already playing on Soloist or "
+"your phone keeps playing."
+msgstr ""
+"Spotify приостановил твой Client ID примерно до {time}: закончился лимит "
+"запросов. Spotifast сам откроется в это время. Музыка, которая уже играет "
+"через Soloist или на телефоне, не остановится."
+
+#. Translators: {time} is a time of day, such as 16:04.
+#: src/ui/mod.rs
+msgid "Spotify's request limit is used up until about {time}."
+msgstr "Лимит запросов Spotify закончился, вернётся примерно в {time}."
+
+#: src/ui/mod.rs
+msgid "Spotify's request limit is used up."
+msgstr "Лимит запросов Spotify закончился."
+
+#: src/ui/mod.rs
+msgid ""
+"Saved playlists, songs on this computer and Soloist still work. Search, "
+"likes and other changes come back once Spotify resets it."
+msgstr ""
+"Сохранённые плейлисты, песни с этого компьютера и Soloist работают. Поиск, "
+"лайки и другие изменения вернутся, когда Spotify сбросит лимит."
+
 #: src/ui/soloist.rs:581 src/ui/soloist.rs:890 src/ui/topbar.rs:619
 msgid "Waiting for Spotify…"
 msgstr "Ожидание Spotify…"

@@ -986,6 +986,28 @@ impl Engine {
             .clone()
     }
 
+    /// The devices Spotify's Connect cluster has pushed to this session,
+    /// shaped as the Web API lists them.
+    pub fn connect_devices(&self) -> Vec<crate::api::models::Device> {
+        let cluster = self.spirc.watch_cluster_state();
+        let cluster = cluster.borrow();
+        let mut devices: Vec<_> = cluster
+            .devices
+            .values()
+            .map(|device| crate::api::models::Device {
+                id: Some(device.device_id.clone()),
+                name: device.device_alias.clone(),
+                is_active: device.is_active,
+                is_restricted: false,
+                volume_percent: Some((device.volume.min(65535) * 100 / 65535) as u8),
+                supports_volume: Some(true),
+                kind: format!("{:?}", device.device_type).to_lowercase(),
+            })
+            .collect();
+        devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        devices
+    }
+
     pub fn shutdown(&self) {
         self.shutting_down
             .store(true, std::sync::atomic::Ordering::SeqCst);

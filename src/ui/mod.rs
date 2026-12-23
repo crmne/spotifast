@@ -354,6 +354,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     soloist::banner(app, ui);
                 } else if app.audio_key_banner {
                     audio_key_banner(app, ui);
+                } else if app.quota_paused() {
+                    quota_banner(app, ui);
                 } else if app.slow_banner {
                     slow_banner(app, ui);
                 }
@@ -448,6 +450,42 @@ fn slow_banner(app: &mut App, ui: &mut egui::Ui) {
             ),
         ],
         Some(Action::CloseSlowBanner),
+    );
+}
+
+/// Where the "Why?" link of the quota banner leads.
+const QUOTA_BANNER_GUIDE: &str =
+    "https://spotifast.rocks/troubleshooting/#development-mode-quota-is-exhausted";
+
+/// A strip under the top bar while the Client ID's quota is used up. It says
+/// when that ends and goes by itself, standing in for an error at each
+/// request meanwhile.
+fn quota_banner(app: &mut App, ui: &mut egui::Ui) {
+    use crate::i18n::gettext;
+    let locale = app.locale;
+    let title = match app.quota_ends_at() {
+        // Translators: {time} is a time of day, such as 16:04.
+        Some(time) => gettext(
+            locale,
+            "Spotify's request limit is used up until about {time}.",
+        )
+        .replace("{time}", &time),
+        None => gettext(locale, "Spotify's request limit is used up.").into_owned(),
+    };
+    banner(
+        app,
+        ui,
+        &title,
+        &gettext(
+            locale,
+            "Saved playlists, songs on this computer and Soloist still work. Search, likes and other changes come back once Spotify resets it.",
+        ),
+        false,
+        vec![(
+            gettext(locale, "Why?"),
+            Action::OpenUrl(QUOTA_BANNER_GUIDE.into()),
+        )],
+        None,
     );
 }
 

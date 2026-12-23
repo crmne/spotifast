@@ -24,6 +24,9 @@ const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Seconds before another try when Spotify does not say when a used-up
+/// quota frees up.
+const QUOTA_RETRY_UNKNOWN: u64 = 60;
 
 #[derive(Clone, Debug, Error)]
 pub enum ApiError {
@@ -286,6 +289,32 @@ impl PlayRequest {
     }
 }
 
+/// Spotify's word on when a used-up Development Mode quota frees up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuotaPause {
+    /// Unix seconds. A guess of a minute when `known` is false.
+    pub until: i64,
+    /// Whether Spotify named the time, in `Retry-After`.
+    pub known: bool,
+}
+
+/// Which requests share a quota. Spotify groups its endpoints without saying
+/// how, so each family waits for its own refusal only.
+fn quota_family(path: &str) -> String {
+    let mut parts = logged_path(path).trim_matches('/').split('/');
+    match (parts.next().unwrap_or_default(), parts.next()) {
+        ("me", Some(area)) => format!("me/{area}"),
+        (family, _) => family.to_owned(),
+    }
+}
+
+fn unix_now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
+/// How many requests go out between two counts in the log.
+const COUNTS_LOGGED_EVERY: u64 = 250;
+
 /// Live view of the client's traffic, shared with the interface so it can
 /// show that the app is talking to Spotify rather than being slow itself.
 pub struct NetActivity {
@@ -296,6 +325,11 @@ pub struct NetActivity {
     /// How many times Spotify answered the shared app with "too many
     /// requests", so the interface can suggest a personal app.
     shared_rate_limits: AtomicU64,
+    /// The latest a used-up quota is known to hold requests back.
+    quota: Mutex<Option<QuotaPause>>,
+    /// Requests sent since the start, by family, for the log to show what
+    /// spends the quota.
+    sent: Mutex<std::collections::BTreeMap<String, u64>>,
 }
 
 impl Default for NetActivity {
@@ -305,6 +339,8 @@ impl Default for NetActivity {
             in_flight: AtomicUsize::new(0),
             busy_since_ms: AtomicU64::new(0),
             shared_rate_limits: AtomicU64::new(0),
+            quota: Mutex::default(),
+            sent: Mutex::default(),
         }
     }
 }
@@ -333,6 +369,32 @@ impl NetActivity {
     fn note_rate_limit(&self, source: ApiSource) {
         if source == ApiSource::Shared {
             self.shared_rate_limits.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The quota pause in force, if there is one.
+    pub fn quota_pause(&self) -> Option<QuotaPause> {
+        self.quota
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .filter(|pause| pause.until > unix_now())
+    }
+
+    pub(crate) fn note_quota(&self, pause: QuotaPause) {
+        let mut quota = self.quota.lock().unwrap_or_else(|lock| lock.into_inner());
+        if quota.is_none_or(|current| (pause.known, pause.until) > (current.known, current.until))
+            || quota.is_some_and(|current| current.until <= unix_now())
+        {
+            *quota = Some(pause);
+        }
+    }
+
+    fn count(&self, family: &str) {
+        let mut sent = self.sent.lock().unwrap_or_else(|lock| lock.into_inner());
+        *sent.entry(family.to_owned()).or_default() += 1;
+        let total: u64 = sent.values().sum();
+        if total.is_multiple_of(COUNTS_LOGGED_EVERY) {
+            log::info!("Spotify requests since start: {total} {sent:?}");
         }
     }
 
@@ -388,6 +450,9 @@ pub struct ApiClient {
     queue_writes: tokio::sync::Mutex<()>,
     cooldown_until: tokio::sync::Mutex<Instant>,
     partner_cooldown_until: tokio::sync::Mutex<Instant>,
+    /// Families of requests whose quota is used up, and until when, in Unix
+    /// seconds: a wait of hours has to survive the computer sleeping.
+    quota_until: Mutex<std::collections::HashMap<String, i64>>,
     search_limit: u32,
     artist_albums_limit: u32,
     source: ApiSource,
@@ -413,6 +478,7 @@ impl ApiClient {
             queue_writes: tokio::sync::Mutex::new(()),
             cooldown_until: tokio::sync::Mutex::new(Instant::now()),
             partner_cooldown_until: tokio::sync::Mutex::new(Instant::now()),
+            quota_until: Mutex::default(),
             search_limit,
             artist_albums_limit,
             source,
@@ -514,6 +580,29 @@ impl ApiClient {
         *self.cooldown_until.lock().await > Instant::now()
     }
 
+    /// Whether Spotify asked for no more requests of this family yet.
+    fn quota_held(&self, family: &str) -> bool {
+        self.quota_until
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .get(family)
+            .is_some_and(|until| *until > unix_now())
+    }
+
+    fn hold_quota(&self, family: &str, wait: Option<u64>) {
+        let seconds = wait.unwrap_or(QUOTA_RETRY_UNKNOWN).max(1);
+        let until = unix_now().saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX));
+        self.quota_until
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .insert(family.to_owned(), until);
+        self.activity.note_quota(QuotaPause {
+            until,
+            known: wait.is_some(),
+        });
+        log::warn!("Spotify's Development Mode quota for {family} is used up; waiting {seconds} s");
+    }
+
     async fn wait_for_cooldown(&self) {
         loop {
             let until = *self.cooldown_until.lock().await;
@@ -565,6 +654,7 @@ impl ApiClient {
         // alive for that whole wait, not only while bytes are on the wire.
         let _activity = ActivityGuard::begin(&self.activity);
 
+        let family = quota_family(path);
         let mut attempt = 0;
         let queue_write = method == Method::POST && path == "/me/player/queue";
         loop {
@@ -577,7 +667,11 @@ impl ApiClient {
             // After the permit: a 429 answered while this request queued has
             // extended the cooldown, and sending now would only earn another.
             self.wait_for_cooldown().await;
+            if self.quota_held(&family) {
+                return Err(ApiError::QuotaExhausted);
+            }
             let token = provider.access_token().await?;
+            self.activity.count(&family);
             let mut request = self
                 .http
                 .client()
@@ -603,16 +697,17 @@ impl ApiClient {
                 continue;
             }
             if status == StatusCode::TOO_MANY_REQUESTS {
-                let wait = response
+                let asked = response
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
                     .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .map_or(Duration::from_secs(1), Duration::from_secs);
+                    .and_then(|value| value.parse::<u64>().ok());
                 let text = response.text().await.unwrap_or_default();
                 if is_quota_exhausted(&text) {
+                    self.hold_quota(&family, asked);
                     return Err(ApiError::QuotaExhausted);
                 }
+                let wait = asked.map_or(Duration::from_secs(1), Duration::from_secs);
                 // A rejected queue append is safe to retry. Keep its place
                 // in the write lock and honor the full server-requested wait.
                 // Other requests retain their existing bounded retry policy.
@@ -2098,6 +2193,97 @@ mod tests {
         assert!(!is_quota_exhausted(
             r#"{"error":{"status":429,"message":"Too many requests"}}"#
         ));
+    }
+
+    #[test]
+    fn requests_that_may_share_a_quota_are_grouped_by_area() {
+        for (path, family) in [
+            ("/me", "me"),
+            ("/me/player", "me/player"),
+            ("/me/player/devices", "me/player"),
+            ("/me/tracks?offset=50", "me/tracks"),
+            (
+                "https://api.spotify.com/v1/playlists/abc/items",
+                "playlists",
+            ),
+            ("/search?q=secret", "search"),
+        ] {
+            assert_eq!(quota_family(path), family, "{path}");
+        }
+    }
+
+    /// A used-up quota is asked about again when Spotify said, not before,
+    /// and only for the requests it refused.
+    #[tokio::test]
+    async fn a_used_up_quota_holds_its_requests_for_as_long_as_spotify_asks() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let served = Arc::new(AtomicUsize::new(0));
+        let count = served.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                let read = socket.read(&mut request).await.unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                let answer = if request[..read].starts_with(b"GET /me ") {
+                    let body = r#"{"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}}"#;
+                    format!(
+                        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7200\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    let body = r#"{"devices":[]}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let activity = Arc::new(NetActivity::default());
+        let mut client = ApiClient::new(
+            crate::http::plain_client(),
+            activity.clone(),
+            10,
+            10,
+            ApiSource::Personal,
+        );
+        client.base_url = Some(base);
+        client.set_token_provider(Some(TokenProvider::Web(WebTokens::new(
+            crate::http::plain_client(),
+            crate::auth::StoredToken {
+                access_token: "test-only".into(),
+                expires_at: u64::MAX,
+                ..Default::default()
+            },
+            crate::credentials::Store::in_memory(crate::paths::AppDirs {
+                config: std::env::temp_dir().join("unused-quota-token/config"),
+                state: std::env::temp_dir().join("unused-quota-token/state"),
+                cache: std::env::temp_dir().join("unused-quota-token/cache"),
+            })
+            .lease(crate::credentials::Slot::Personal),
+            ApiSource::Personal,
+            Arc::new(|_| {}),
+        ))));
+        assert_eq!(activity.quota_pause(), None);
+        for _ in 0..3 {
+            assert!(matches!(client.me().await, Err(ApiError::QuotaExhausted)));
+        }
+        assert_eq!(served.load(Ordering::SeqCst), 1, "asked once");
+        let pause = activity.quota_pause().unwrap();
+        assert!(pause.known);
+        let left = pause.until - unix_now();
+        assert!((7190..=7200).contains(&left), "{left}");
+        assert!(client.devices().await.unwrap().is_empty());
+        assert_eq!(served.load(Ordering::SeqCst), 2);
+        // Once the time is over the next request goes out again.
+        client.quota_until.lock().unwrap().insert("me".into(), 0);
+        assert!(client.me().await.is_err());
+        assert_eq!(served.load(Ordering::SeqCst), 3);
+        server.abort();
     }
 
     #[test]

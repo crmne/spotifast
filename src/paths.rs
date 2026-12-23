@@ -161,6 +161,11 @@ impl AppDirs {
         self.state.join("history.json")
     }
 
+    /// The account the stored personal grant was last seen to belong to.
+    pub fn verified_account_file(&self) -> PathBuf {
+        self.state.join("verified_account.json")
+    }
+
     pub fn shared_web_token_file(&self) -> PathBuf {
         self.state.join("shared_web_api_token.json")
     }

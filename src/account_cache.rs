@@ -42,6 +42,39 @@ pub async fn write<T: Serialize>(path: &std::path::Path, cache: &Cache<T>) -> st
         .map_err(std::io::Error::other)?
 }
 
+/// Who a personal grant belongs to, as Spotify last answered. It opens the
+/// app while the grant's quota is used up and Spotify will not say again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VerifiedAccount {
+    version: u32,
+    pub client_id: String,
+    pub user: crate::api::models::User,
+}
+
+impl VerifiedAccount {
+    pub fn new(client_id: String, user: crate::api::models::User) -> Self {
+        Self {
+            version: VERSION,
+            client_id,
+            user,
+        }
+    }
+
+    /// The account last verified for this Client ID.
+    pub fn load(path: &std::path::Path, client_id: &str) -> Option<crate::api::models::User> {
+        let saved: Self = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        (saved.version == VERSION && saved.client_id == client_id && !saved.user.id.is_empty())
+            .then_some(saved.user)
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        fastframe_file::write(
+            path,
+            serde_json::to_vec(self).map_err(std::io::Error::other)?,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +112,27 @@ mod tests {
         );
         assert_eq!(read::<Vec<Playlist>>(&path, "someone-else").await, None);
         assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_verified_account_belongs_to_one_client_id() {
+        let root = root("verified");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("verified_account.json");
+        assert_eq!(VerifiedAccount::load(&path, "mine"), None);
+        let user = crate::api::models::User {
+            id: "listener".into(),
+            product: Some("premium".into()),
+            ..Default::default()
+        };
+        VerifiedAccount::new("mine".into(), user.clone())
+            .save(&path)
+            .unwrap();
+        assert_eq!(VerifiedAccount::load(&path, "mine"), Some(user));
+        assert_eq!(VerifiedAccount::load(&path, "another"), None);
+        std::fs::write(&path, b"{").unwrap();
+        assert_eq!(VerifiedAccount::load(&path, "mine"), None);
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -157,7 +157,17 @@ Spotify's Development Mode quota is exhausted; try again after the quota resets
 ```
 
 your Client ID has used up the allowance Spotify gives it. Requests with it
-fail until Spotify resets it, so try again later. When this happens while
-Spotifast opens, its waiting screen says so and keeps trying on its own. If you registered several,
+fail until Spotify resets it, so try again later. Spotifast shows the time
+Spotify names for that and asks nothing more until then.
+
+Once Spotify has confirmed your account at least once, Spotifast opens without
+asking again while the allowance is used up. Playlists it has saved, songs on
+this computer and Soloist keep working. Soloist then starts one thing at a
+time: a whole playlist or album, or a single song without the rest of its
+list. Search, likes and other changes come back with the allowance.
+
+Every copy of Spotifast, and every other program using your Client IDs, spends
+the same allowance. The log counts Spotifast's own requests, as
+`Spotify requests since start`. If you registered several,
 they share one allowance for your account, so another registration doesn't
 help.
