@@ -119,30 +119,33 @@ impl Client {
         *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
     }
 
-    /// A Next up click meant for Soloist: one skip per row, in turn, since
-    /// its own commands have no skip that names a song. `None` when the
-    /// click is for another device.
+    /// Soloist's Spotify Connect device id, while it is bound and listening.
+    pub fn device_id(&self) -> Option<String> {
+        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        state.port?;
+        state.device.as_ref()?.id.clone()
+    }
+
+    /// Skips `skips` rows down Next up, one skip per row, in turn: Soloist's
+    /// own commands have no skip that names a song. Returns how many went
+    /// through. `None` when Soloist is no longer listening.
     pub async fn skip_down(
         &self,
-        device_id: Option<&str>,
         skips: usize,
         place: &crate::sonos::Place,
-    ) -> Option<ApiResponse> {
-        let port = {
-            let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
-            let own = state.device.as_ref()?.id.as_deref()?;
-            (device_id == Some(own)).then_some(state.port?)?
-        };
+    ) -> Option<(usize, Result<(), ApiError>)> {
+        let port = self
+            .endpoint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .port?;
         let _guard = self.serial.lock().await;
         let next = |_| async {
             let command = json!({"command":"skip_next"});
             self.rpc_unlocked(port, command, None).await.map(drop)
         };
-        let (_, result) = place.step_down(skips.max(1), next).await;
-        Some(ApiResponse::Remote {
-            action: RemoteAction::Next,
-            result: result.map_err(failure),
-        })
+        let (sent, result) = place.step_down(skips, next).await;
+        Some((sent, result.map_err(failure)))
     }
 
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
@@ -730,16 +733,11 @@ mod tests {
             id: Some("soloist".into()),
             ..Default::default()
         }));
+        assert_eq!(client.device_id().as_deref(), Some("soloist"));
         let place = connect.place(false);
-        let other = client.skip_down(Some("speaker"), 5, &place).await;
-        assert!(other.is_none());
-        let Some(ApiResponse::Remote { action, result }) =
-            client.skip_down(Some("soloist"), 5, &place).await
-        else {
-            panic!("the click did not reach Soloist");
-        };
-        assert_eq!(action, RemoteAction::Next);
-        assert!(result.is_ok(), "a third skip would find no server");
+        let (sent, result) = client.skip_down(5, &place).await.unwrap();
+        assert_eq!(sent, 2, "the song started ends the rest");
+        assert!(result.is_ok());
         server.await.unwrap();
     }
     #[tokio::test]

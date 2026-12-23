@@ -139,8 +139,9 @@ not consume a queue row or restore an older queue saved on this computer.
    then returns to the song that was playing, not to a skipped row. Another
    device, Soloist included, cannot have a song taken out of its queue, so
    it skips down to the row: one skip naming the row where Spotify Connect
-   takes one, as on a Sonos speaker, and otherwise one skip per row, each
-   sent once the one before it is answered. Until that device reaches the
+   takes one, as on a Sonos speaker or on Soloist when the row is a song
+   or an episode, and otherwise one skip per row, each sent once the one
+   before it is answered. Until that device reaches the
    song, the chosen row stays the playing one and the songs passed on the
    way show nowhere: not as the song playing, not in the player bar, and
    not as a queue in which the chosen song is still waiting. A second row

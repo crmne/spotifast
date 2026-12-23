@@ -19,6 +19,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use librespot_core::http_client::HttpClientError;
 use librespot_core::session::Session;
 use serde_json::{Value, json};
 
@@ -370,6 +371,39 @@ pub async fn command(
     to: &str,
     body: &Value,
 ) -> Result<(), crate::api::client::ApiError> {
+    send_command(session, to, body).await.map_err(failure)
+}
+
+/// Whether the device clearly refused a skip that names its row, so the
+/// same skip may go again as one Next per row. A failure without such an
+/// answer, a timeout or a lost reply, can come after the device moved.
+fn skip_refused(error: &librespot_core::Error) -> bool {
+    matches!(
+        error.error.downcast_ref::<HttpClientError>(),
+        Some(HttpClientError::StatusCode(status))
+            if matches!(status.as_u16(), 400 | 403 | 404 | 405 | 422 | 501)
+    )
+}
+
+/// Sends a skip that names its row. `Ok(false)` when the device clearly
+/// refused it (see `skip_refused`).
+pub async fn named_skip(
+    session: &Session,
+    to: &str,
+    body: &Value,
+) -> Result<bool, crate::api::client::ApiError> {
+    match send_command(session, to, body).await {
+        Ok(()) => Ok(true),
+        Err(error) if skip_refused(&error) => Ok(false),
+        Err(error) => Err(failure(error)),
+    }
+}
+
+async fn send_command(
+    session: &Session,
+    to: &str,
+    body: &Value,
+) -> Result<(), librespot_core::Error> {
     let path = format!(
         "/connect-state/v1/player/command/from/{}/to/{to}",
         session.device_id()
@@ -384,7 +418,6 @@ pub async fn command(
         )
         .await
         .map(drop)
-        .map_err(failure)
 }
 
 /// Sets a restricted device's volume over the session.
@@ -486,6 +519,18 @@ mod tests {
             path: path.into(),
             cast: false,
         }
+    }
+
+    /// A named skip goes again as one Next per row only after a clear
+    /// refusal: after a timeout or a server error the device may have moved.
+    #[test]
+    fn only_a_definitive_skip_rejection_allows_plain_nexts() {
+        for status in [400, 403, 404, 408, 429, 500, 502, 504] {
+            let error =
+                HttpClientError::StatusCode(http::StatusCode::from_u16(status).unwrap()).into();
+            assert_eq!(skip_refused(&error), matches!(status, 400 | 403 | 404));
+        }
+        assert!(!skip_refused(&librespot_core::Error::not_found("no reply")));
     }
 
     #[test]
