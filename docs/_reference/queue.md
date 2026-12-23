@@ -42,6 +42,8 @@ loaded, it requests playlist position zero. A page loaded from the middle
 never becomes the beginning. This keeps the full Spotify playlist context;
 the app does not replace it with a shortened list of loaded songs. A request
 waiting for local playback to reconnect keeps the song chosen at the click.
+With Shuffle on, a collection can start at any of its songs, also while only
+its first rows have loaded.
 
 Sorted and filtered views omit unavailable songs, and local files the local
 files folder does not hold, from their playback requests. The displayed rows keep their positions, and selecting a

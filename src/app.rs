@@ -11623,6 +11623,23 @@ impl App {
         Some(uris[rand::random_range(0..uris.len())].clone())
     }
 
+    /// The full length of a context whose open page holds only some rows.
+    fn partly_loaded_len(&self, context_uri: &str) -> Option<u32> {
+        fn missing<T>(list: &PagedList<T>) -> Option<u32> {
+            list.total
+                .filter(|total| *total as usize > list.items.len())
+        }
+        if let Some(id) = context_uri.strip_prefix("spotify:playlist:") {
+            missing(&self.playlist_pages.get(id)?.items)
+        } else if let Some(id) = context_uri.strip_prefix("spotify:album:") {
+            missing(&self.album_pages.get(id)?.tracks)
+        } else if context_uri.ends_with(":collection") {
+            missing(&self.library.liked)
+        } else {
+            None
+        }
+    }
+
     /// Last known context length from the library.
     /// Used to choose a random shuffle offset before rows are loaded.
     fn context_len(&self, context_uri: &str) -> Option<u32> {
@@ -11635,10 +11652,8 @@ impl App {
                 .playlists
                 .get()?
                 .iter()
-                .find(|playlist| playlist.uri == context_uri)?
-                .tracks
-                .as_ref()
-                .map(|tracks| tracks.total),
+                .find(|playlist| playlist.uri == context_uri)
+                .map(Playlist::track_total),
             "album" => {
                 self.library
                     .albums
@@ -11663,12 +11678,18 @@ impl App {
 
     /// Where a shuffled play of `context_uri` begins, as an offset by
     /// track URI or by position: a random one of the rows the app holds,
-    /// or, when it holds none, a random position within the length the
-    /// library knows. Neither, and the play carries no offset at all:
-    /// librespot then picks its own random track, and only the Web API,
-    /// which would start at track one, needs telling where to go.
+    /// or, when it holds none or only some of them, a random position
+    /// within the known length. Neither, and the play carries no offset at
+    /// all: librespot then picks its own random track, and only the Web
+    /// API, which would start at track one, needs telling where to go.
     fn shuffle_start(&self, context_uri: &str) -> (Option<String>, Option<u32>) {
-        if let Some(uri) = self.random_track_in(context_uri) {
+        // Soloist gets Liked Songs as a list of the loaded rows, so its
+        // start is always one of them.
+        let listed = context_uri.ends_with(":collection") && self.targets_own_soloist();
+        // A long list loads its rows as it is scrolled. Drawing from those
+        // would only ever start among its first songs.
+        let partial = !listed && self.partly_loaded_len(context_uri).is_some();
+        if !partial && let Some(uri) = self.random_track_in(context_uri) {
             return (Some(uri), None);
         }
         // A remote device without an id, a Sonos, plays through the Web API
@@ -11678,7 +11699,9 @@ impl App {
             Target::Remote(device_id) => device_id.is_some() || self.remote_elsewhere().is_some(),
         };
         if web_api
-            && let Some(len) = self.context_len(context_uri)
+            && let Some(len) = self
+                .partly_loaded_len(context_uri)
+                .or_else(|| self.context_len(context_uri))
             && len > 0
         {
             return (None, Some(rand::random_range(0..len)));
@@ -40768,6 +40791,20 @@ mod tests {
             .collect();
         assert!(drawn.len() > 1, "the starting position never moved");
 
+        // A long playlist with only its first page loaded: any of its songs
+        // can start it, not just the loaded ones (#1300).
+        app.playlist_pages.get_mut("open").unwrap().items.total = Some(5_000);
+        let starts: Vec<_> = (0..50)
+            .map(|_| app.shuffle_start("spotify:playlist:open"))
+            .collect();
+        assert!(starts.iter().all(|(uri, position)| {
+            uri.is_none() && position.is_some_and(|position| position < 5_000)
+        }));
+        assert!(
+            starts.iter().any(|(_, position)| *position > Some(2)),
+            "never past the loaded rows"
+        );
+
         // Nothing saved, nothing loaded: no offset to give.
         assert_eq!(app.shuffle_start("spotify:playlist:unknown"), (None, None));
 
@@ -40778,6 +40815,11 @@ mod tests {
             app.shuffle_start("spotify:playlist:unopened"),
             (None, None),
             "librespot is left to draw its own"
+        );
+        assert_eq!(
+            app.shuffle_start("spotify:playlist:open"),
+            (None, None),
+            "also when only some rows are loaded"
         );
 
         // A Sonos the Web API reports without an id needs the offset too.
