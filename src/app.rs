@@ -247,6 +247,17 @@ struct PushedVolume {
     poll_seq: u64,
 }
 
+/// A repeat mode just chosen for another device, shown while polls may still
+/// tell of the one before.
+struct ChosenRepeat {
+    mode: RepeatMode,
+    device_id: Option<String>,
+    at: Instant,
+    /// Writes Spotify has not answered. An earlier one that fails must not
+    /// undo a later choice.
+    unanswered: usize,
+}
+
 /// A play sent to another device by its id, kept until Spotify answers.
 struct PlaySent {
     device: String,
@@ -1008,6 +1019,7 @@ pub struct App {
     pending_remote_position: Option<(u32, Instant)>,
     pending_remote_volume: Option<PendingRemoteVolume>,
     settled_remote_volume: Option<SettledRemoteVolume>,
+    chosen_repeat: Option<ChosenRepeat>,
     /// When the last volume write to another device went out.
     remote_volume_sent_at: Option<Instant>,
     /// The newest level for a device the Connect link drives, and that
@@ -1766,6 +1778,7 @@ impl App {
             pending_remote_position: None,
             pending_remote_volume: None,
             settled_remote_volume: None,
+            chosen_repeat: None,
             remote_volume_sent_at: None,
             queued_remote_volume: None,
             remote_volume_writes: VecDeque::new(),
@@ -3004,7 +3017,7 @@ impl App {
             playing,
             loading: false,
             shuffle: self.shuffle_wanted,
-            repeat: RepeatMode::from_api(&remote.state.repeat_state),
+            repeat: self.remote_repeat(&remote.state.repeat_state),
             volume_percent: volume,
             // A restricted device is driven over the playback session's
             // Connect link instead, see `crate::sonos`.
@@ -4414,6 +4427,7 @@ impl App {
         self.liked_play_wait = None;
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
+        self.chosen_repeat = None;
         self.queued_remote_volume = None;
         self.remote_volume_writes.clear();
         self.remote_volume_refused_at = None;
@@ -11248,6 +11262,14 @@ impl App {
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
                 }
+                if action == RemoteAction::Repeat
+                    && let Some(chosen) = &mut self.chosen_repeat
+                {
+                    chosen.unanswered = chosen.unanswered.saturating_sub(1);
+                    if result.is_err() && chosen.unanswered == 0 {
+                        self.chosen_repeat = None;
+                    }
+                }
                 match result {
                     Ok(()) => {
                         self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
@@ -13420,9 +13442,16 @@ impl App {
                 self.backend.player(PlayerCommand::Repeat(mode));
             }
             Target::Remote(device_id) => {
-                if let Some(remote) = self.remote.as_mut() {
-                    remote.state.repeat_state = mode.api_name().to_string();
-                }
+                let unanswered = self
+                    .chosen_repeat
+                    .take()
+                    .map_or(0, |chosen| chosen.unanswered);
+                self.chosen_repeat = Some(ChosenRepeat {
+                    mode,
+                    device_id: device_id.clone(),
+                    at: Instant::now(),
+                    unanswered: unanswered + 1,
+                });
                 self.backend.api(ApiRequest::Remote {
                     action: RemoteAction::Repeat,
                     device_id,
@@ -13434,6 +13463,24 @@ impl App {
                 });
             }
         }
+    }
+
+    /// The repeat mode to show for another device that reports `reported`:
+    /// the one just chosen, until reports have had time to catch up or
+    /// commands go to a different device.
+    fn remote_repeat(&self, reported: &str) -> RepeatMode {
+        self.chosen_repeat
+            .as_ref()
+            .filter(|chosen| {
+                chosen.at.elapsed() < PLAYBACK_HOLD
+                    && match (self.target(), &chosen.device_id) {
+                        (Target::Remote(Some(target)), Some(chosen)) => target == *chosen,
+                        // Spotify reports a Sonos without its id.
+                        (Target::Remote(_), _) => true,
+                        (Target::Local, _) => false,
+                    }
+            })
+            .map_or_else(|| RepeatMode::from_api(reported), |chosen| chosen.mode)
     }
 
     /// Records only explicit choices for the currently verified account.
@@ -40690,6 +40737,55 @@ mod tests {
         let pending = app.pending_remote_volume.as_ref().unwrap();
         assert_eq!((pending.percent, pending.written_at), (41, None));
         assert!(app.queued_remote_volume.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A poll sent before Repeat was pressed still reports the old mode. It
+    /// must not turn the button back, nor make the next press start over.
+    #[test]
+    fn repeat_on_another_device_keeps_the_chosen_mode() {
+        let ctx = egui::Context::default();
+        let mut app = connect_volume_app();
+        let shown = |app: &App| app.now_playing().unwrap().repeat;
+        let answer = |app: &mut App, result| {
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Repeat,
+                result,
+            });
+        };
+        let refused = || Err(crate::api::ApiError::RateLimited);
+        app.remote.as_mut().unwrap().state.repeat_state = "off".into();
+        app.apply(Action::CycleRepeat, &ctx);
+        assert_eq!(shown(&app), RepeatMode::Context);
+        report_remote_volume(&mut app, 100, Some(40));
+        assert_eq!(shown(&app), RepeatMode::Context);
+
+        // The first write failing late leaves the second choice alone.
+        app.apply(Action::CycleRepeat, &ctx);
+        assert_eq!(shown(&app), RepeatMode::Track);
+        answer(&mut app, refused());
+        assert_eq!(shown(&app), RepeatMode::Track);
+        answer(&mut app, Ok(()));
+        report_remote_volume(&mut app, 101, Some(40));
+        assert_eq!(shown(&app), RepeatMode::Track);
+
+        // The choice is for that device, and only for as long as reports lag.
+        let selected = app.selected_device.replace("other".into());
+        assert_eq!(shown(&app), RepeatMode::Off);
+        app.selected_device = selected;
+        assert_eq!(shown(&app), RepeatMode::Track);
+        app.chosen_repeat.as_mut().unwrap().at = Instant::now() - PLAYBACK_HOLD;
+        assert_eq!(shown(&app), RepeatMode::Off);
+
+        // A refused choice shows what the device plays with again.
+        app.apply(Action::SetRepeat(RepeatMode::Track), &ctx);
+        answer(&mut app, refused());
+        assert_eq!(shown(&app), RepeatMode::Off);
+
+        // Sent to whichever device is active, with none named.
+        app.set_repeat(RepeatMode::Track);
+        app.chosen_repeat.as_mut().unwrap().device_id = None;
+        assert_eq!(shown(&app), RepeatMode::Track);
         app.backend.shutdown();
     }
 
