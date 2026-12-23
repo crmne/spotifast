@@ -557,7 +557,10 @@ fn strip_featuring(text: &str) -> String {
         while let Some(found) = lower[from..].find(marker) {
             let start = from + found;
             let end = start + marker.len();
-            let before = lower[..start].trim_end_matches(['-', '(']).trim_end();
+            let before = lower[..start]
+                .trim_end()
+                .trim_end_matches(['-', '('])
+                .trim_end();
             let preceded = before.len() < start && !before.is_empty();
             let followed = lower[end..]
                 .strip_prefix('.')
@@ -992,6 +995,19 @@ mod tests {
         assert_eq!(clean_title("Hyphen - Ated"), "Hyphen - Ated");
         assert_eq!(clean_title("(Remastered)"), "(Remastered)", "never empty");
         assert_eq!(clean_title("Feat\u{200b}ure"), "Feature");
+    }
+
+    #[test]
+    fn a_featuring_after_a_dash_takes_the_dash_with_it() {
+        // Spotify writes some guests as "Title - feat. Guest". The space
+        // between the dash and the marker hid the dash from the trim, so the
+        // lookup asked LRCLIB for "Title -".
+        assert_eq!(clean_title("Song - feat. Someone"), "Song");
+        assert_eq!(clean_title("Song - ft. Someone"), "Song");
+        assert_eq!(clean_title("Song - featuring Someone"), "Song");
+        assert_eq!(clean_artist("Artist - feat. Guest"), "Artist");
+        // A dash that belongs to the title stays.
+        assert_eq!(clean_title("Hyphen - Ated feat. Someone"), "Hyphen - Ated");
     }
 
     #[test]
