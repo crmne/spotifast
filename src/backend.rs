@@ -1856,6 +1856,17 @@ impl Backend {
     }
 }
 
+/// The worker holds a sender to its own queue, so the queue never closes by
+/// itself: a backend dropped without [`Backend::shutdown`] would keep its
+/// threads and files for as long as the process runs.
+impl Drop for Backend {
+    fn drop(&mut self) {
+        if self.thread.is_some() {
+            self.send(Command::Shutdown);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AlbumTypeRequest {
     uris: Vec<String>,
@@ -9042,6 +9053,40 @@ mod authorization_tests {
             "/tmp/skins".into()
         )));
         assert!(!Backend::runs_offline(&Command::SoloistDevice(None)));
+    }
+
+    /// Tests drop their app without shutting it down. Every one used to leave
+    /// its threads running, until macOS refused to start another.
+    #[test]
+    fn dropping_a_backend_ends_its_worker() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-backend-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let config = crate::app::engine_config(
+            &dirs,
+            &crate::settings::Settings::default(),
+            ProxyConfig::Off,
+            crate::vis::AudioTap::new(),
+            crate::eq::shared(),
+        );
+        let mut backend = Backend::spawn(dirs, config, None, Waker::default(), false);
+        let thread = backend.thread.take().unwrap();
+        // Dropped as the app drops it: with its thread still running.
+        let (finished, wait) = std::sync::mpsc::channel();
+        backend.thread = Some(std::thread::spawn(move || {
+            let _ = thread.join();
+            let _ = finished.send(());
+        }));
+        drop(backend);
+
+        wait.recv_timeout(Duration::from_secs(20))
+            .expect("the worker still runs after its backend was dropped");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
