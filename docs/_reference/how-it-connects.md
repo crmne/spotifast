@@ -726,8 +726,9 @@ approval; the browser opens only when there is none or Spotify rejects it.
 On macOS, local playback and track loading declare a user-initiated activity
 so App Nap does not throttle them when another application covers Spotifast.
 Pausing, stopping, or an output error releases the activity; a song playing
-on through a dropped session keeps it, and remote playback does not hold it. The activity permits idle system sleep
-and does not keep the display awake.
+on through a dropped session keeps it. Spotifast's own Soloist counts as local
+playback here; playback on any other device does not hold it. The activity
+permits idle system sleep and does not keep the display awake.
 
 Local playback and track loading also keep the computer from
 sleeping when idle, released at the same moments (#962): on macOS an

@@ -2226,6 +2226,23 @@ impl App {
         matches!(self.target(), Target::Remote(Some(id)) if self.soloist_device_id.as_ref() == Some(&id))
     }
 
+    /// Whether our own Soloist plays: music on this computer, though it is
+    /// followed as a Connect device rather than through `local`.
+    fn own_soloist_plays(&self) -> bool {
+        let Some(own) = self.soloist_device_id.as_deref() else {
+            return false;
+        };
+        let Some(remote) = self.remote_fresh() else {
+            return false;
+        };
+        let device = remote.state.device.as_ref();
+        device.and_then(|device| device.id.as_deref()) == Some(own)
+            && match self.optimistic_playing {
+                Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
+                _ => remote.state.is_playing,
+            }
+    }
+
     pub fn soloist_stream(&self, uri: &str) -> Option<&crate::soloist::quality::Stream> {
         if !self.targets_own_soloist() {
             return None;
@@ -16134,7 +16151,7 @@ impl App {
             self.reachable = conditions.online;
             self.backend.network_status(conditions.online);
         }
-        if crate::power::playback_needs_activity(&self.local) {
+        if crate::power::playback_needs_activity(&self.local) || self.own_soloist_plays() {
             self.playback_activity
                 .get_or_insert_with(|| crate::power::Activity::begin("Spotify playback"));
             let power = &self.power;
@@ -42179,6 +42196,34 @@ mod tests {
         app.sync_power(&ctx);
         assert!(app.playback_activity.is_none());
         assert!(app.keep_awake.is_none(), "a paused computer may sleep");
+    }
+
+    /// Our own Soloist plays on this computer too, which slept under it
+    /// (#1372). A Connect device elsewhere does not keep it awake.
+    #[test]
+    fn our_own_soloist_keeps_the_computer_awake_while_it_plays() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.soloist_device_id = Some("soloist".into());
+        let mut plays = |device: &str, is_playing: bool| {
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some(device.into()),
+                        ..Default::default()
+                    }),
+                    is_playing,
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.sync_power(&ctx);
+            assert_eq!(app.playback_activity.is_some(), app.keep_awake.is_some());
+            app.keep_awake.is_some()
+        };
+        assert!(plays("soloist", true));
+        assert!(!plays("soloist", false), "a paused computer may sleep");
+        assert!(!plays("speaker", true), "music in another room");
     }
 
     #[test]
