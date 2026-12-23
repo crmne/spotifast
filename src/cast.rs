@@ -31,7 +31,7 @@ use md5::{Digest, Md5};
 use protobuf::{CodedInputStream, CodedOutputStream};
 use rustls::pki_types::{
     AlgorithmIdentifier, CertificateDer, InvalidSignature, SignatureVerificationAlgorithm,
-    UnixTime, alg_id,
+    SubjectPublicKeyInfoDer, UnixTime, alg_id,
 };
 use serde_json::{Value, json};
 
@@ -422,6 +422,14 @@ impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        if let Some(key) = v1_public_key(cert) {
+            return verify_tls12_with_key(
+                message,
+                &key,
+                dss,
+                &self.0.signature_verification_algorithms,
+            );
+        }
         rustls::crypto::verify_tls12_signature(
             message,
             cert,
@@ -436,6 +444,14 @@ impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        if let Some(key) = v1_public_key(cert) {
+            return rustls::crypto::verify_tls13_signature_with_raw_key(
+                message,
+                &key,
+                dss,
+                &self.0.signature_verification_algorithms,
+            );
+        }
         rustls::crypto::verify_tls13_signature(
             message,
             cert,
@@ -447,6 +463,30 @@ impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
     }
+}
+
+/// [`rustls::crypto::verify_tls12_signature`] for a bare public key, which
+/// rustls only offers for TLS 1.3. The signature must verify under one of the
+/// algorithms its scheme allows.
+fn verify_tls12_with_key(
+    message: &[u8],
+    key: &SubjectPublicKeyInfoDer<'_>,
+    dss: &rustls::DigitallySignedStruct,
+    supported: &rustls::crypto::WebPkiSupportedAlgorithms,
+) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+    let bad = || rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature);
+    let key = webpki::RawPublicKeyEntity::try_from(key).map_err(|_| bad())?;
+    supported
+        .mapping
+        .iter()
+        .filter(|(scheme, _)| *scheme == dss.scheme)
+        .flat_map(|(_, algorithms)| algorithms.iter())
+        .any(|algorithm| {
+            key.verify_signature(*algorithm, message, dss.signature())
+                .is_ok()
+        })
+        .then(rustls::client::danger::HandshakeSignatureValid::assertion)
+        .ok_or_else(bad)
 }
 
 /// The challenge for [`Channel::authenticate`]: a `DeviceAuthMessage` whose
@@ -626,7 +666,7 @@ fn check_connection_certificate(peer: &[u8], now: UnixTime) -> Result<()> {
     Ok(())
 }
 
-/// The two certificate fields webpki does not expose, read with the least DER
+/// The certificate fields webpki does not expose, read with the least DER
 /// needed. Anything unexpected reads as `None`, which fails the check.
 ///
 /// A certificate is a SEQUENCE whose first element, TBSCertificate, holds an
@@ -648,6 +688,22 @@ fn validity(certificate: &[u8]) -> Option<(u64, u64)> {
     let not_before = time(validity.next()?)?;
     let not_after = time(validity.next()?)?;
     Some((not_before, not_after))
+}
+
+/// The public key of an X.509 version 1 certificate, which some televisions
+/// present for the connection and webpki refuses to read. `None` for any
+/// later version, which webpki reads itself.
+fn v1_public_key(certificate: &[u8]) -> Option<SubjectPublicKeyInfoDer<'_>> {
+    let mut fields = tbs_fields(certificate)?;
+    // Version 1 is the default, so its field is left out.
+    if fields.next()?.0 == 0xa0 {
+        return None;
+    }
+    // signature, issuer, validity and subject come before the key.
+    fields.nth(3)?;
+    let key = fields.0;
+    fields.expect(0x30)?;
+    Some(key[..key.len() - fields.0.len()].into())
 }
 
 /// Whether the certificate's key usage includes digitalSignature. A
@@ -1343,5 +1399,86 @@ mod tests {
         let mut device = FakeDevice::new("");
         let error = sign_in(&mut device).unwrap_err();
         assert_eq!(error.to_string(), "the Cast device did not answer in time");
+    }
+
+    /// A version 1 certificate for the key in device-key.pk8, as an LG
+    /// television presents for the connection.
+    const PEER_V1: &[u8] = include_bytes!("testdata/cast/connection-v1.der");
+
+    /// Presents one certificate whatever the client asks for, unread, as
+    /// rustls itself would refuse a version 1 certificate here too.
+    #[derive(Debug)]
+    struct Presents(Arc<rustls::sign::CertifiedKey>);
+
+    impl rustls::server::ResolvesServerCert for Presents {
+        fn resolve(
+            &self,
+            _: rustls::server::ClientHello<'_>,
+        ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            Some(Arc::clone(&self.0))
+        }
+    }
+
+    /// Connects over loopback to a TLS server that signs its handshake with
+    /// `key` and presents `certificate`.
+    fn handshake(
+        version: &'static rustls::SupportedProtocolVersion,
+        certificate: &'static [u8],
+        key: Vec<u8>,
+    ) -> Result<TlsStream> {
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(key).into();
+        let key = rustls::crypto::ring::sign::any_supported_type(&key).unwrap();
+        let certified = rustls::sign::CertifiedKey::new(vec![certificate.into()], key);
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_protocol_versions(&[version])
+        .unwrap()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(Presents(Arc::new(certified))));
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut tls = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            // A refused handshake ends in an error here as well.
+            let _ = tls.complete_io(&mut socket);
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let stream = connect(address.ip(), address.port(), deadline);
+        server.join().unwrap();
+        stream
+    }
+
+    #[test]
+    fn a_television_with_a_version_1_certificate_completes_the_handshake() {
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            for certificate in [PEER_V1, TEST_DEVICE] {
+                let stream = handshake(version, certificate, TEST_DEVICE_KEY.to_vec()).unwrap();
+                assert_eq!(stream.peer_certificate(), Some(certificate));
+            }
+        }
+    }
+
+    /// The device still has to hold the key of the certificate it presents.
+    #[test]
+    fn a_version_1_certificate_for_another_key_is_refused() {
+        let other = ring::signature::EcdsaKeyPair::generate_pkcs8(
+            &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING,
+            &ring::rand::SystemRandom::new(),
+        )
+        .unwrap();
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            assert!(handshake(version, PEER_V1, other.as_ref().to_vec()).is_err());
+        }
+    }
+
+    #[test]
+    fn only_a_version_1_certificate_has_its_key_read_here() {
+        assert!(v1_public_key(PEER_V1).is_some());
+        assert!(v1_public_key(PEER).is_none());
+        for end in 0..PEER_V1.len() {
+            v1_public_key(&PEER_V1[..end]); // must not panic
+        }
     }
 }
