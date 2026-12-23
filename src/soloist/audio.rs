@@ -445,7 +445,7 @@ pub fn child_props(existing: &str) -> String {
         .and_then(|props| props.strip_suffix('}'))
         .unwrap_or(existing);
     format!(
-        "{{ {existing} media.class = Stream/Output/Audio/Internal node.hidden = true \
+        "{{ {existing}\n media.class = Stream/Output/Audio/Internal node.hidden = true \
           channelmix.lock-volumes = true node.dont-fallback = true node.dont-move = true node.linger = true }}"
     )
 }
@@ -554,6 +554,10 @@ mod tests {
     fn soloist_s_stream_waits_for_a_rebuilt_route_and_keeps_the_user_s_props() {
         let props = child_props(" { node.latency = 1024/48000 } ");
         assert!(props.contains("node.latency = 1024/48000"), "{props}");
+        let commented = child_props("{ node.latency = 1024/48000 # mine }");
+        let ours = commented.find("node.dont-fallback").unwrap();
+        let comment = commented.find('#').unwrap();
+        assert!(commented[comment..ours].contains('\n'), "{commented}");
         assert!(props.starts_with('{') && props.ends_with('}'), "{props}");
         for wanted in [
             "media.class = Stream/Output/Audio/Internal",
@@ -3932,7 +3936,7 @@ mod pipewire {
             );
             bridge.update(&json!({"status":"playing", "volume":0, "is_active":true}));
             tokio::time::sleep(Duration::from_secs(1)).await;
-            assert!(!bridge.failed());
+            assert!(!bridge.failed(), "{:?}", bridge.fault());
             assert!(bridge.routed(), "route must match the owned child's PID");
             assert!(!other.routed());
             assert!(!other.failed(), "private routes must not chain together");
