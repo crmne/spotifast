@@ -912,8 +912,9 @@ pub struct PlaylistPage {
     /// personal app cannot read Spotify's own playlists, so a read that
     /// failed then is asked again once the session is ready (#1643).
     pub header_without_session: bool,
-    /// The same for the rows last asked for: either read can fail on its own.
-    pub items_without_session: bool,
+    /// The same for the rows last asked for, by where they start: either
+    /// read can fail on its own.
+    pub items_without_session: Option<u32>,
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.
