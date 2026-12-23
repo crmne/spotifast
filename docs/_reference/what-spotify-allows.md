@@ -70,7 +70,10 @@ clients. Spotifast uses its session for:
   own when there is no personal app, so they open without a Web API quota. Whether a
   playlist is public, the owner's name when the session gives none, and the
   mosaic of a playlist without a cover of its own, come from the Web API's
-  library list. Once Spotify has named the account's country, these rows say
+  library list. Once songs have been added to an owned playlist with no
+  cover, Spotifast asks for the cover even while the header is catching
+  up. It checks the playlist, the first page of the library, then the
+  playlist again if needed. Once Spotify has named the account's country, these rows say
   whether the account may play each song, judged from the song's release date
   and its country restrictions on the account's catalogue, as librespot's
   player judges a track before playing it. A song withheld here that Spotify

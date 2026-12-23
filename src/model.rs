@@ -962,6 +962,11 @@ pub struct PlaylistPage {
     /// The same for the rows last asked for, by where they start: either
     /// read can fail on its own.
     pub items_without_session: Option<u32>,
+    /// Number of times the Web API was asked for a cover the playlist's
+    /// header lacked, since the last write here.
+    pub cover_reads: u8,
+    /// When to ask the Web API for that cover again.
+    pub cover_read_at: Option<Instant>,
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.
