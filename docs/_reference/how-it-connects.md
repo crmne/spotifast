@@ -696,6 +696,29 @@ before shuffle is enabled, because Spotify resets shuffle when it starts such
 a list; if shuffle cannot be enabled, the list keeps playing in order. The
 Connect path above keeps shuffle before play for every request.
 
+Previous on another device shows where it lands before the device answers
+when the destination is known: the song before, the last of the previous
+tracks the latest Connect cluster push listed for the playing song. A
+receiver that leaves queued songs out of that list can go to another song
+than the one shown; its next answer corrects the display. A second quick
+Previous steps back again from the song shown, and a quick Previous after
+Next can use the song that Next left, even before a new Connect push. Three
+seconds into a song, Previous restarts it: the app sends a seek to its start
+rather than a Previous, because a device given Previous applies its own rule
+and a Sonos always steps back. This computer's player restarts the same way.
+Soloist also restarts at once before three seconds when its latest push lists
+nothing before the song shown and Repeat is not on for the whole list, since
+Spotify's player always lists the songs before and restarts the first one; a
+Next or another song chosen since that push, or a history that stops at an
+episode, leaves the Previous to Soloist. Another receiver's empty history
+says nothing, so its Previous waits for its answer. Repeat One stays on when
+Previous restarts a first song, on this computer too; on a receiver with an
+empty history it ends once the receiver names another song.
+When the earlier song is unknown, the first Connect push identifying the new
+song can update the display before the next Web API poll. Previous history
+crosses the delimiter at a context boundary. Spotifast reuses cached details
+and requests the previous song's details when they are missing.
+
 Individual and album queue additions use the same Connect route, one song at
 a time. A later addition waits for the whole album, repeated songs keep their
 places, and a failed write stops the remaining songs. Signing out cancels

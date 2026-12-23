@@ -334,13 +334,18 @@ pub enum EngineEvent {
         id: String,
     },
     /// Spotify pushed a change to playback on another device: a switch,
-    /// play or pause, a seek, another song or collection, shuffle or repeat.
-    RemoteChanged,
+    /// play or pause, a seek, another song or collection, shuffle or
+    /// repeat. It names the device, the song playing there and the songs
+    /// Previous steps back through.
+    RemoteChanged {
+        device: String,
+        history: SongHistory,
+    },
     RemoteTakeover {
         from: String,
         device: String,
     },
-    LocalHistory(LocalHistory),
+    LocalHistory(SongHistory),
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
     RemoteVolume {
@@ -349,11 +354,27 @@ pub enum EngineEvent {
     },
 }
 
-/// The songs immediately behind the one playing on this computer.
+/// The songs immediately behind the one playing, on this computer or on
+/// another device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LocalHistory {
+pub struct SongHistory {
     pub track: String,
+    /// Up to `PREVIOUS_KEPT` songs, oldest first.
     pub previous: Vec<String>,
+    /// Nothing at all comes before the song, not even an episode, where
+    /// `previous` stops.
+    pub first: bool,
+}
+
+impl SongHistory {
+    fn of(state: &PlayerState) -> Self {
+        let mut before = state.prev_tracks.iter();
+        Self {
+            track: state.track.uri.clone(),
+            previous: previous_tracks(state),
+            first: before.all(|track| track.uri == "spotify:delimiter"),
+        }
+    }
 }
 
 const PREVIOUS_KEPT: usize = 20;
@@ -390,10 +411,7 @@ async fn watch_local_history(
         let state = states.borrow_and_update();
         let history = state
             .as_ref()
-            .map_or_else(LocalHistory::default, |state| LocalHistory {
-                track: state.track.uri.clone(),
-                previous: previous_tracks(state),
-            });
+            .map_or_else(SongHistory::default, SongHistory::of);
         if shown.as_ref() != Some(&history) {
             shown = Some(history.clone());
             notify(EngineEvent::LocalHistory(history));
@@ -410,7 +428,7 @@ async fn watch_local_history(
 struct ClusterView {
     active_device: String,
     context: String,
-    track: String,
+    history: SongHistory,
     playing: bool,
     shuffle: bool,
     repeat_context: bool,
@@ -424,7 +442,7 @@ impl ClusterView {
         Self {
             active_device: cluster.active_device_id.clone(),
             context: state.context_uri.clone(),
-            track: state.track.uri.clone(),
+            history: SongHistory::of(state),
             playing: state.is_playing && !state.is_paused,
             shuffle: state.options.shuffling_context,
             repeat_context: state.options.repeating_context,
@@ -546,7 +564,10 @@ async fn watch_cluster(
                         device: view.active_device.clone(),
                     }
                 }
-                _ => EngineEvent::RemoteChanged,
+                _ => EngineEvent::RemoteChanged {
+                    device: view.active_device.clone(),
+                    history: view.history.clone(),
+                },
             });
         }
         if view.playing || origin.is_empty() {
@@ -3186,6 +3207,40 @@ mod tests {
         cluster
     }
 
+    /// A push names the songs Previous steps back through: those Spotify
+    /// lists before the playing song, across a context delimiter.
+    #[test]
+    fn a_push_names_the_song_before_the_playing_one() {
+        let mut pushed = cluster("sonos", "spotify:track:c", true, 30_000);
+        assert!(
+            ClusterView::of(&pushed).history.previous.is_empty(),
+            "the first song"
+        );
+        assert!(ClusterView::of(&pushed).history.first);
+        let state = pushed.player_state.mut_or_insert_default();
+        for uri in ["spotify:track:a", "spotify:track:b", "spotify:delimiter"] {
+            let mut track = librespot_protocol::player::ProvidedTrack::new();
+            track.uri = uri.into();
+            state.prev_tracks.push(track);
+        }
+        let view = ClusterView::of(&pushed);
+        let before = ["spotify:track:a", "spotify:track:b"];
+        assert_eq!(view.history.previous, before);
+        assert!(
+            ClusterView::of(&cluster("sonos", "spotify:track:c", true, 30_000))
+                .changed_elsewhere(&view, "this")
+        );
+        assert!(!view.history.first);
+        // An episode before the song stops the list, but is not nothing.
+        let state = pushed.player_state.mut_or_insert_default();
+        state.prev_tracks.clear();
+        let mut episode = librespot_protocol::player::ProvidedTrack::new();
+        episode.uri = "spotify:episode:e".into();
+        state.prev_tracks.push(episode);
+        let view = ClusterView::of(&pushed);
+        assert!(view.history.previous.is_empty() && !view.history.first);
+    }
+
     /// A knob turned on the speaker that plays is news; the position
     /// heartbeats Spotify pushes in between are not.
     #[test]
@@ -3285,7 +3340,9 @@ mod tests {
             let told = told.clone();
             Arc::new(move |event| {
                 told.lock().unwrap().push(match event {
-                    EngineEvent::RemoteChanged | EngineEvent::RemoteTakeover { .. } => "changed",
+                    EngineEvent::RemoteChanged { .. } | EngineEvent::RemoteTakeover { .. } => {
+                        "changed"
+                    }
                     EngineEvent::RemoteVolume { .. } => "volume",
                     _ => "something else",
                 });

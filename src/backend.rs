@@ -1167,12 +1167,17 @@ pub enum Event {
     },
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
-    RemoteChanged,
+    /// It names the device, the song playing there and the songs Previous
+    /// steps back through.
+    RemoteChanged {
+        device: String,
+        history: crate::player::SongHistory,
+    },
     RemoteTakeover {
         from: String,
         device: String,
     },
-    LocalHistory(crate::player::LocalHistory),
+    LocalHistory(crate::player::SongHistory),
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
@@ -1349,6 +1354,8 @@ pub struct Backend {
     #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
     #[cfg(test)]
+    remote_step_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1459,6 +1466,8 @@ impl Backend {
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_step_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1625,6 +1634,19 @@ impl Backend {
         #[cfg(test)]
         if let ApiRequest::SavedTracks { offset, .. } = &request {
             self.saved_tracks_requests.lock().unwrap().push(*offset);
+        }
+        #[cfg(test)]
+        if matches!(
+            request,
+            ApiRequest::Remote {
+                action: RemoteAction::Previous | RemoteAction::Seek,
+                ..
+            }
+        ) {
+            self.remote_step_requests
+                .lock()
+                .unwrap()
+                .push(request.clone());
         }
         #[cfg(test)]
         if matches!(request, ApiRequest::Transfer { .. }) {
@@ -1840,6 +1862,12 @@ impl Backend {
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
+    }
+
+    /// Previous and seek commands sent to another device.
+    #[cfg(test)]
+    pub(crate) fn take_remote_step_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_step_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -4034,8 +4062,8 @@ impl Worker {
                 EngineEvent::LocalHistory(history) => {
                     let _ = events.send(Event::LocalHistory(history));
                 }
-                EngineEvent::RemoteChanged => {
-                    let _ = events.send(Event::RemoteChanged);
+                EngineEvent::RemoteChanged { device, history } => {
+                    let _ = events.send(Event::RemoteChanged { device, history });
                     waker.wake();
                 }
                 EngineEvent::RemoteVolume { device_id, volume } => {
