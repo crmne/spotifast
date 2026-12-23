@@ -591,6 +591,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                 items: vec![item.clone()],
                 from: None,
                 source_playlist: None,
+                from_queue: false,
             },
         );
     }

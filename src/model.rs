@@ -1132,6 +1132,10 @@ pub struct DragTrack {
     /// are. Several rows have no `from`, and dropping them back into their
     /// own playlist must not add copies of them (#669).
     pub source_playlist: Option<String>,
+    /// The row was dragged out of the queue, from either section. Its song
+    /// is queued already, so dropping it back on the queue moves it when
+    /// `from` says it can move, and never queues a second copy.
+    pub from_queue: bool,
 }
 
 /// Where the playing songs come from, as the queue's header names it.
