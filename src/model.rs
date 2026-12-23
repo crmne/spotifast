@@ -908,13 +908,71 @@ pub struct PlaylistPage {
     /// When to read the metadata again while Spotify still reports the
     /// pre-write snapshot.
     pub snapshot_recheck_at: Option<Instant>,
-    /// The header was asked for before the playback session was up. A
-    /// personal app cannot read Spotify's own playlists, so a read that
-    /// failed then is asked again once the session is ready (#1643).
-    pub header_without_session: bool,
-    /// The same for the rows last asked for, with their offset: either read
-    /// can fail on its own.
-    pub items_without_session: Option<u32>,
+    /// Reads sent before the playback session was up.
+    pub early_reads: EarlyReads,
+}
+
+/// The reads of a playlist page sent before the playback session was up. A
+/// personal app cannot read Spotify's own playlists, so the ones that failed
+/// are sent again once the session is ready (#1643). The header and the rows
+/// can fail on their own.
+#[derive(Clone, Debug, Default)]
+pub struct EarlyReads {
+    header_sent: bool,
+    header_failed: bool,
+    /// Offsets of all row reads on their way, and whether each was sent
+    /// before the session was up.
+    rows_sent: std::collections::BTreeMap<u32, bool>,
+    /// Offset of the row read whose error the list shows.
+    rows_failed: Option<u32>,
+}
+
+impl EarlyReads {
+    pub fn header_asked(&mut self, session: bool) {
+        self.header_sent = !session;
+        self.header_failed = false;
+    }
+
+    pub fn header_answered(&mut self, read: bool) {
+        self.header_failed = std::mem::take(&mut self.header_sent) && !read;
+    }
+
+    /// Whether to send the header read again. Says so once.
+    pub fn take_failed_header(&mut self) -> bool {
+        std::mem::take(&mut self.header_failed)
+    }
+
+    pub fn rows_asked(&mut self, offset: u32, session: bool) {
+        self.rows_sent.insert(offset, !session);
+        self.rows_failed = None;
+    }
+
+    /// Whether the answer is for a read sent before the session was up.
+    pub fn rows_answered(&mut self, offset: u32) -> bool {
+        self.rows_sent.remove(&offset).unwrap_or(false)
+    }
+
+    /// The first offset that failed is the one to read again: scrolling on
+    /// asks for the rows below it.
+    pub fn rows_failed_at(&mut self, offset: u32) {
+        self.rows_failed = Some(self.rows_failed.map_or(offset, |first| first.min(offset)));
+    }
+
+    /// The offset to send a row read for again, once. An answer still on its
+    /// way is waited for, so that rows never arrive out of order.
+    pub fn take_failed_rows(&mut self) -> Option<u32> {
+        if self.rows_sent.is_empty() {
+            self.rows_failed.take()
+        } else {
+            None
+        }
+    }
+
+    /// For a new generation of rows, which the old answers don't belong to.
+    pub fn forget_rows(&mut self) {
+        self.rows_sent.clear();
+        self.rows_failed = None;
+    }
 }
 
 /// A contiguous playlist prefix on disk, valid for exactly one snapshot.

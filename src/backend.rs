@@ -1259,6 +1259,8 @@ pub struct Backend {
     #[cfg(test)]
     network_statuses: std::sync::Mutex<Vec<bool>>,
     #[cfg(test)]
+    playlist_requests: std::sync::Mutex<Vec<(String, u64)>>,
+    #[cfg(test)]
     playlist_item_requests: std::sync::Mutex<Vec<(String, u32, u64)>>,
     #[cfg(test)]
     playlist_sample_requests: std::sync::Mutex<Vec<(String, u32, u64)>>,
@@ -1363,6 +1365,8 @@ impl Backend {
             offline: false,
             #[cfg(test)]
             network_statuses: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            playlist_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             playlist_item_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1538,6 +1542,13 @@ impl Backend {
                 .push(request.clone());
         }
         #[cfg(test)]
+        if let ApiRequest::Playlist { id, generation } = &request {
+            self.playlist_requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((id.clone(), *generation));
+        }
+        #[cfg(test)]
         if let ApiRequest::PlaylistItems {
             id,
             offset,
@@ -1648,6 +1659,16 @@ impl Backend {
         std::mem::take(
             &mut *self
                 .top_tracks_requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn take_playlist_requests(&self) -> Vec<(String, u64)> {
+        std::mem::take(
+            &mut *self
+                .playlist_requests
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
