@@ -4350,3 +4350,7 @@ msgstr ""
 "O Spotifast precisa de um driver gráfico com OpenGL 2.0 ou mais recente, e "
 "este PC ou máquina virtual não oferece um. Instale o driver gráfico ou ative "
 "a aceleração por GPU da máquina virtual. Abrir {url} para saber mais?"
+
+#: src/ui/dialogs.rs:156
+msgid "Skip duplicates"
+msgstr "Ignorar duplicatas"

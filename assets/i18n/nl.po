@@ -4360,3 +4360,7 @@ msgstr ""
 "en deze pc of virtuele machine biedt dat niet. Installeer het grafische "
 "stuurprogramma of zet GPU-versnelling aan voor de virtuele machine. {url} "
 "openen voor meer informatie?"
+
+#: src/ui/dialogs.rs:156
+msgid "Skip duplicates"
+msgstr "Duplicaten overslaan"

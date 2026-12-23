@@ -4364,3 +4364,7 @@ msgstr ""
 "recente, e este PC ou máquina virtual não o disponibiliza. Instale o "
 "controlador gráfico ou ative a aceleração por GPU da máquina virtual. Abrir "
 "{url} para saber mais?"
+
+#: src/ui/dialogs.rs:156
+msgid "Skip duplicates"
+msgstr "Ignorar duplicados"

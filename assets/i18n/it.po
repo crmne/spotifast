@@ -4364,3 +4364,7 @@ msgstr ""
 "questo PC o macchina virtuale non lo fornisce. Installa il driver grafico, "
 "oppure attiva l’accelerazione GPU della macchina virtuale. Aprire {url} per "
 "saperne di più?"
+
+#: src/ui/dialogs.rs:156
+msgid "Skip duplicates"
+msgstr "Salta i duplicati"

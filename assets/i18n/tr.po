@@ -4348,3 +4348,7 @@ msgstr ""
 "ihtiyaç duyar ve bu bilgisayar ya da sanal makine bunu sağlamıyor. Grafik "
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
+
+#: src/ui/dialogs.rs:156
+msgid "Skip duplicates"
+msgstr "Yinelenenleri atla"

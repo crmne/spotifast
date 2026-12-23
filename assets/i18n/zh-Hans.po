@@ -4187,3 +4187,7 @@ msgstr ""
 "Spotifast 需要支持 OpenGL 2.0 或更高版本的显卡驱动程序，而这台电脑或虚拟机没"
 "有提供。请安装显卡驱动程序，或为虚拟机开启 GPU 加速。要打开 {url} 了解更多"
 "吗？"
+
+#: src/ui/dialogs.rs:156
+msgid "Skip duplicates"
+msgstr "跳过重复项"
