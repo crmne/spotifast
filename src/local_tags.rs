@@ -115,22 +115,29 @@ pub fn lyrics(path: &Path) -> Option<crate::lyrics::Lyrics> {
 }
 
 /// The tag reader drops the line breaks from ISO-8859-1 tags, so LRC lyrics
-/// saved that way arrive as one line of stamps: break it before each.
+/// saved that way arrive as one line of stamps: break it before each. Only
+/// a real stamp counts, so a bracket in the words (`[2]`, `[Chorus]`) stays
+/// where it is.
 fn restore_lrc_lines(text: &str) -> std::borrow::Cow<'_, str> {
-    let stamped = |at: usize| {
-        let rest = &text[at..];
-        rest.starts_with('[') && rest[1..].chars().next().is_some_and(|c| c.is_ascii_digit())
-    };
-    if text.contains('\n') || !stamped(0) {
+    use crate::lyrics::leading_stamp;
+    if text.contains('\n') || leading_stamp(text).is_none() {
         return text.into();
     }
     let mut lines = String::with_capacity(text.len() + 32);
-    for (at, c) in text.char_indices() {
-        // A stamp right after another one is the same line's next time.
-        if at > 0 && stamped(at) && !text[..at].ends_with(']') {
-            lines.push('\n');
+    let mut stamp_end = 0;
+    // A stamp holds no `[`, so each one is looked for only up to the next
+    // bracket: the text is read once however many brackets never close.
+    let mut opens = text.match_indices('[').map(|(at, _)| at).peekable();
+    while let Some(at) = opens.next() {
+        let piece = &text[at..opens.peek().copied().unwrap_or(text.len())];
+        if let Some((_, length)) = leading_stamp(piece) {
+            // A stamp right after another one is the same line's next time.
+            if at > 0 && at != stamp_end {
+                lines.push('\n');
+            }
+            stamp_end = at + length;
         }
-        lines.push(c);
+        lines.push_str(piece);
     }
     lines.into()
 }
@@ -265,6 +272,54 @@ pub(crate) mod tests {
         std::fs::write(&bare, mp3_with(&[])).unwrap();
         assert!(lyrics(&bare).is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Restoring the line breaks of ISO-8859-1 tag lyrics breaks only before
+    /// a real stamp: a bracket in the words, such as `[2]` or `[Chorus]`,
+    /// stays in its line and does not hide the stamp after it.
+    #[test]
+    fn tag_lyrics_keep_brackets_that_are_not_stamps() {
+        let dir = folder("brackets");
+        let song = dir.join("song.mp3");
+        std::fs::write(
+            &song,
+            mp3_with(&[uslt(
+                0,
+                "[00:01.00]One [2] two\n[00:02.00][Chorus]\n[00:03.00]Three",
+            )]),
+        )
+        .unwrap();
+        let found = lyrics(&song).unwrap();
+        assert!(found.synced);
+        let lines: Vec<_> = found
+            .lines
+            .iter()
+            .map(|line| (line.at_ms, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (Some(1_000), "One [2] two"),
+                (Some(2_000), "[Chorus]"),
+                (Some(3_000), "Three")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A long run of brackets that never close is read once, not again at
+    /// every bracket, and the stamps around it still start their lines.
+    #[test]
+    fn restoring_tag_lines_reads_unclosed_brackets_once() {
+        let brackets = "[".repeat(400_000);
+        let text = format!("[00:01.00]One {brackets}[00:02.00]Two [0[0[00:03.00]Three");
+        let started = std::time::Instant::now();
+        let restored = restore_lrc_lines(&text);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            restored,
+            format!("[00:01.00]One {brackets}\n[00:02.00]Two [0[0\n[00:03.00]Three")
+        );
     }
 
     /// A `.lrc` file saved with a byte order mark keeps its first line,
