@@ -4447,3 +4447,19 @@ msgstr[1] "Dir gefallen {count} Songs"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "Zu Seite, Playlist oder letzter Suche gehen"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "Am Ende des Titels"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "Sleep-Timer"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "Min."
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "Timer abbrechen"

@@ -4440,3 +4440,19 @@ msgstr[2] "Вам нравятся {count} треков"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "Перейти к странице, плейлисту или недавнему запросу"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "В конце трека"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "Таймер сна"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "мин"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "Отменить таймер"

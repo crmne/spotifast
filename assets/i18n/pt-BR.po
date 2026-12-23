@@ -4412,3 +4412,19 @@ msgstr[1] "Você curtiu {count} músicas"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "Ir para uma página, playlist ou busca recente"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "Fim da faixa"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "Temporizador de sono"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "min"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "Cancelar temporizador"

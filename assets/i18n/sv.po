@@ -4383,3 +4383,19 @@ msgstr[1] "Du har gillat {count} låtar"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "Gå till en sida, spellista eller tidigare sökning"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "Vid låtens slut"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "Insomningstimer"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "min"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "Avbryt timer"

@@ -4458,3 +4458,19 @@ msgstr[1] "Vous avez liké {count} titres"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "Accéder à une page, une playlist ou une recherche récente"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "À la fin du morceau"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "Minuteur de mise en veille"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "min"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "Annuler le minuteur"

@@ -4202,3 +4202,19 @@ msgstr[1] ""
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr ""
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr ""
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr ""
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr ""
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr ""

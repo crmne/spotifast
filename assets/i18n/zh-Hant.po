@@ -4254,3 +4254,19 @@ msgstr[0] "你已按讚 {count} 首歌曲"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "前往頁面、播放清單或最近搜尋"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "曲目結束時"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "睡眠計時器"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "分鐘"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "取消計時器"

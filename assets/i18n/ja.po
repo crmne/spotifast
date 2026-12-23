@@ -4393,3 +4393,19 @@ msgstr[0] "お気に入りの曲：{count}曲"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "ページ、プレイリスト、最近の検索へ移動"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "曲の終了時"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "スリープタイマー"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "分"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "タイマーをキャンセル"

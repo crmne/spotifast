@@ -4451,3 +4451,19 @@ msgstr[2] "Вам сподобалося {count} пісень"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "Перейти до сторінки, плейліста або нещодавнього пошуку"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "Наприкінці композиції"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "Таймер сну"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "хв"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "Скасувати таймер"

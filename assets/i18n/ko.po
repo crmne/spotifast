@@ -4339,3 +4339,19 @@ msgstr[0] "좋아요 표시한 곡 {count}곡"
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
 msgstr "페이지, 플레이리스트 또는 최근 검색으로 이동"
+
+#: src/ui/widgets.rs:1396 src/ui/widgets.rs:1421
+msgid "End of track"
+msgstr "곡이 끝날 때"
+
+#: src/ui/widgets.rs:1400
+msgid "Sleep timer"
+msgstr "수면 타이머"
+
+#: src/ui/widgets.rs:1409
+msgid "min"
+msgstr "분"
+
+#: src/ui/widgets.rs:1427
+msgid "Cancel timer"
+msgstr "타이머 취소"
