@@ -168,7 +168,10 @@ client's preference keys from its data folder. Before each start Spotifast write
 High, Very high or Lossless; **Spotify's default** writes neither), and
 `audio.normalize_v2` for **Normalize volume**, into `settings/prefs` and every
 `settings/Users/*/prefs`, keeping their other lines. A change in Settings
-restarts Soloist about half a second after the last one. Lossless needs an
+restarts Soloist about half a second after the last one, and the song it was
+playing carries on. If Spotify cannot hand that song back, as when it came
+from a plain list of songs, Spotifast starts it again from where it had got
+to. Lossless needs an
 account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.

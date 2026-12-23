@@ -627,6 +627,9 @@ pub struct App {
     /// The device playback is moving to, until Spotify answers or something
     /// else is chosen.
     transferring_to: Option<String>,
+    /// The song Soloist is being handed back after a restart. Spotify can
+    /// refuse that; the remembered song then starts there instead.
+    soloist_handback: bool,
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
     local_history: crate::player::LocalHistory,
@@ -1490,6 +1493,7 @@ impl App {
             local_device_id: None,
             local_transfer_sequence: None,
             transferring_to: None,
+            soloist_handback: false,
             local_ready: false,
             local_history: Default::default(),
             previous_step: None,
@@ -1734,7 +1738,12 @@ impl App {
             user_name_failures: HashMap::new(),
             user_images: HashMap::new(),
             recent_contexts: session.recent_contexts.clone(),
-            resume_context: session.last_context.clone(),
+            // Older versions saved the name Soloist makes up for a plain
+            // list, which nothing can play (#1585).
+            resume_context: session
+                .last_context
+                .clone()
+                .filter(|context| !context.starts_with("spotify:webapi:")),
             resume_track: session.last_track.clone(),
             resume_position_ms: session.last_position_ms,
             resume_load: None,
@@ -3692,6 +3701,7 @@ impl App {
     }
 
     fn clear_soloist_target(&mut self) {
+        self.soloist_handback = false;
         let Some(id) = self.soloist_device_id.take() else {
             return;
         };
@@ -3726,9 +3736,15 @@ impl App {
                 if !ready {
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
-                    self.soloist_resume |= self.soloist_device_id.is_some()
+                    if self.soloist_device_id.is_some()
                         && self.targets_own_soloist()
-                        && self.now_playing().is_some_and(|now| now.playing);
+                        && self.now_playing().is_some_and(|now| now.playing)
+                    {
+                        self.soloist_resume = true;
+                        // Where the song has got to, should it have to be
+                        // started again rather than carried on.
+                        self.save_session();
+                    }
                     self.soloist_audio = false;
                     self.clear_soloist_target();
                     self.backend.send(Command::SoloistDevice(None));
@@ -3914,8 +3930,10 @@ impl App {
             } else if std::mem::take(&mut self.soloist_select) {
                 let play = resume || self.now_playing().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
+                self.soloist_handback = resume;
             } else if resume {
                 self.transfer_remote(id, true);
+                self.soloist_handback = true;
             } else if built_in_has_it && self.selected_device.is_none() {
                 let play = built_in_playing || self.now_playing().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
@@ -10865,7 +10883,19 @@ impl App {
                 self.poll_remote_soon();
             }
             ApiResponse::Transferred { device_id, result } => match result {
+                // Soloist cannot carry on a plain list it no longer knows:
+                // Spotify answers with a server error. The song and what it
+                // plays from are remembered here, so start those (#1585).
+                Err(crate::api::ApiError::Status { .. })
+                    if std::mem::take(&mut self.soloist_handback)
+                        && self.transferring_to.as_ref() == Some(&device_id)
+                        && self.targets_own_soloist()
+                        && self.resume_last() =>
+                {
+                    self.transferring_to = None;
+                }
                 Ok(()) => {
+                    self.soloist_handback = false;
                     // A device list may have dropped the selection meanwhile.
                     // A late answer must not undo a choice made since.
                     if self.transferring_to.as_ref() == Some(&device_id) {
@@ -11872,6 +11902,7 @@ impl App {
     }
 
     fn start_play(&mut self, request: PlayRequest, shuffle_first: bool) {
+        self.soloist_handback = false;
         // Whatever starts now replaces a play still waiting for Liked Songs,
         // or for the device list after a 404.
         self.liked_play_wait = None;
@@ -12497,6 +12528,7 @@ impl App {
         // A press now replaces a play waiting for the device list.
         self.play_sent = None;
         self.gone_device_check = None;
+        self.soloist_handback = false;
         let playing = self.now_playing().map(|now| now.playing);
         match self.target() {
             Target::Local => {
@@ -12886,6 +12918,7 @@ impl App {
         self.transfer_started = Some(Instant::now());
         self.play_sent = None;
         self.gone_device_check = None;
+        self.soloist_handback = false;
         if self
             .pending_remote_volume
             .as_ref()
@@ -13005,6 +13038,7 @@ impl App {
         self.transfer_started = Some(Instant::now());
         self.play_sent = None;
         self.gone_device_check = None;
+        self.soloist_handback = false;
         self.selected_device = Some(device_id.clone());
         self.transferring_to = Some(device_id.clone());
         self.backend.api(ApiRequest::Transfer { device_id, play });
@@ -28276,6 +28310,83 @@ mod tests {
         app.bind_soloist_device();
         assert_eq!(app.soloist_onboarding, SoloistOnboarding::Complete);
         app.backend.shutdown();
+    }
+
+    /// Soloist restarts for a new quality while playing a plain list, which
+    /// Spotify cannot hand back to it: the remembered song starts instead,
+    /// from where it had got to, unless something was chosen meanwhile.
+    #[test]
+    fn a_song_soloist_cannot_be_handed_back_is_started_again() {
+        use crate::soloist::{Status, Update};
+        for chosen_meanwhile in [false, true] {
+            let (ctx, mut app) = listening_on_soloist("soloist-handback");
+            app.selected_device = Some("own".into());
+            app.resume_context = Some("spotify:playlist:sorted".into());
+            app.resume_track = Some("spotify:track:a".into());
+            app.remote = Some(RemoteSnapshot {
+                state: PlaybackState {
+                    device: Some(Device {
+                        id: Some("own".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    progress_ms: Some(42_000),
+                    item: Some(PlayableItem::Track(Track {
+                        id: Some("a".into()),
+                        uri: "spotify:track:a".into(),
+                        duration_ms: 200_000,
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                },
+                received_at: Instant::now(),
+            });
+            app.refresh_frame_now();
+            app.on_soloist(Update::Status(Status::Starting));
+            app.refresh_frame_now();
+            app.on_soloist(Update::Status(Status::Ready {
+                name: "owned".into(),
+                version: "test".into(),
+                expires: u64::MAX,
+            }));
+            app.devices = vec![Device {
+                id: Some("own".into()),
+                name: "owned".into(),
+                ..Default::default()
+            }];
+            app.backend.take_transfer_requests();
+            app.bind_soloist_device();
+            assert_eq!(app.backend.take_transfer_requests().len(), 1);
+            if chosen_meanwhile {
+                app.apply(
+                    Action::PlayUris {
+                        uris: vec!["spotify:track:b".into()],
+                        index: 0,
+                    },
+                    &ctx,
+                );
+            }
+            app.backend.take_remote_play_requests();
+            app.handle_api(ApiResponse::Transferred {
+                device_id: "own".into(),
+                result: Err(crate::api::ApiError::Status {
+                    status: 500,
+                    message: "Server error.".into(),
+                }),
+            });
+            let sent = app.backend.take_remote_play_requests();
+            if chosen_meanwhile {
+                assert!(sent.is_empty(), "{sent:?}");
+            } else {
+                assert_eq!(sent.len(), 1);
+                let play = sent_play(&sent[0]);
+                assert_eq!(play.context_uri.as_deref(), Some("spotify:playlist:sorted"));
+                assert_eq!(play.offset_uri.as_deref(), Some("spotify:track:a"));
+                assert!(play.position_ms >= 42_000);
+                assert!(app.toasts.is_empty(), "nothing went wrong to hear of");
+            }
+            app.backend.shutdown();
+        }
     }
 
     /// Pressing Try again after the retries ran out still picks the song up.
