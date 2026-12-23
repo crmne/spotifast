@@ -29,12 +29,12 @@ msgid "Play {name}"
 msgstr "Lire {name}"
 
 #: src/ui/sidebar.rs:306 src/app.rs:4810 src/app.rs:32417
-#: src/ui/collection.rs:3599 src/ui/collection.rs:3860
+#: src/ui/collection.rs:3636 src/ui/collection.rs:3897
 msgid "Playlist"
 msgstr "Playlist"
 
 #: src/ui/sidebar.rs:316 src/ui/friends.rs:304 src/ui/widgets.rs:1112
-#: src/app.rs:4784 src/app.rs:32422 src/ui/collection.rs:3853 src/ui/home.rs:93
+#: src/app.rs:4784 src/app.rs:32422 src/ui/collection.rs:3890 src/ui/home.rs:93
 #: src/ui/keys.rs:376 src/ui/winamp/playlist.rs:658
 msgid "Liked Songs"
 msgstr "Titres likés"
@@ -190,7 +190,7 @@ msgstr[1] "Playlist • {count} titres"
 #. Translators: Keep {count} exactly as written. It becomes a number of songs.
 #. Translators: Keep {count} exactly as written. It becomes the number of selected songs.
 #. Translators: {count} is a number of songs.
-#: src/i18n.rs:201 src/ui/widgets.rs:788 src/ui/collection.rs:3967
+#: src/i18n.rs:201 src/ui/widgets.rs:788 src/ui/collection.rs:4004
 #, rust-format
 msgid "{count} song"
 msgid_plural "{count} songs"
@@ -258,7 +258,7 @@ msgstr "Précédent"
 
 #: src/ui/player_bar.rs:834 src/ui/lyrics.rs:641 src/ui/widgets.rs:3343
 #: src/ui/widgets.rs:3414 src/ui/widgets.rs:3441 src/app.rs:17917
-#: src/ui/collection.rs:1318
+#: src/ui/collection.rs:1323
 msgid "Loading…"
 msgstr "Chargement…"
 
@@ -415,7 +415,7 @@ msgid "Next up"
 msgstr "Ensuite"
 
 #: src/ui/queue.rs:644 src/ui/queue.rs:677 src/ui/widgets.rs:3475
-#: src/ui/collection.rs:2544 src/ui/prerelease.rs:283
+#: src/ui/collection.rs:2549 src/ui/prerelease.rs:283
 msgid "Retry"
 msgstr "Réessayer"
 
@@ -441,20 +441,20 @@ msgid "Play a song to see its lyrics."
 msgstr "Lancez un titre pour voir ses paroles."
 
 #: src/ui/lyrics.rs:300 src/ui/lyrics.rs:317 src/ui/artist.rs:324
-#: src/ui/artist.rs:352 src/ui/collection.rs:777 src/ui/collection.rs:3074
-#: src/ui/collection.rs:3210 src/ui/collection.rs:3236
-#: src/ui/collection.rs:3399 src/ui/collection.rs:3516
-#: src/ui/collection.rs:3542 src/ui/collection.rs:3833 src/ui/home.rs:25
+#: src/ui/artist.rs:352 src/ui/collection.rs:777 src/ui/collection.rs:3111
+#: src/ui/collection.rs:3247 src/ui/collection.rs:3273
+#: src/ui/collection.rs:3436 src/ui/collection.rs:3553
+#: src/ui/collection.rs:3579 src/ui/collection.rs:3870 src/ui/home.rs:25
 #: src/ui/library.rs:268 src/ui/search.rs:100 src/ui/show.rs:66
 #: src/ui/show.rs:112 src/ui/show.rs:142
 msgid "You're offline"
 msgstr "Vous êtes hors ligne"
 
 #: src/ui/lyrics.rs:303 src/ui/lyrics.rs:320 src/ui/artist.rs:327
-#: src/ui/artist.rs:355 src/ui/collection.rs:780 src/ui/collection.rs:3077
-#: src/ui/collection.rs:3213 src/ui/collection.rs:3239
-#: src/ui/collection.rs:3402 src/ui/collection.rs:3519
-#: src/ui/collection.rs:3545 src/ui/collection.rs:3836 src/ui/home.rs:34
+#: src/ui/artist.rs:355 src/ui/collection.rs:780 src/ui/collection.rs:3114
+#: src/ui/collection.rs:3250 src/ui/collection.rs:3276
+#: src/ui/collection.rs:3439 src/ui/collection.rs:3556
+#: src/ui/collection.rs:3582 src/ui/collection.rs:3873 src/ui/home.rs:34
 #: src/ui/library.rs:271 src/ui/show.rs:69 src/ui/show.rs:115
 #: src/ui/show.rs:145
 msgid "Spotifast will reconnect automatically when your connection returns."
@@ -619,12 +619,12 @@ msgctxt "artist"
 msgid "Follow"
 msgstr "S’abonner"
 
-#: src/ui/widgets.rs:1617 src/ui/collection.rs:3649 src/ui/collection.rs:3672
+#: src/ui/widgets.rs:1617 src/ui/collection.rs:3686 src/ui/collection.rs:3709
 #: src/ui/show.rs:242
 msgid "Remove from Your Library"
 msgstr "Retirer de votre bibliothèque"
 
-#: src/ui/widgets.rs:1618 src/ui/collection.rs:3648
+#: src/ui/widgets.rs:1618 src/ui/collection.rs:3685
 msgid "Add to Your Library"
 msgstr "Ajouter à votre bibliothèque"
 
@@ -1083,7 +1083,7 @@ msgstr "Spotifast ne peut pas ouvrir ce type de lien Spotify"
 msgid "Nothing is playing. Pick something first"
 msgstr "Aucune lecture en cours. Choisissez d’abord quelque chose"
 
-#: src/app.rs:12335 src/ui/collection.rs:1316
+#: src/app.rs:12335 src/ui/collection.rs:1321
 msgid "You're offline. Reconnect to load more songs."
 msgstr ""
 "Vous êtes hors ligne. Reconnectez-vous pour charger davantage de titres."
@@ -2212,7 +2212,7 @@ msgstr ""
 msgid "Checking…"
 msgstr "Vérification…"
 
-#: src/ui/settings.rs:2404 src/ui/collection.rs:1310 src/ui/collection.rs:1342
+#: src/ui/settings.rs:2404 src/ui/collection.rs:1315 src/ui/collection.rs:1347
 msgid "Unavailable"
 msgstr "Indisponible"
 
@@ -2978,42 +2978,47 @@ msgstr "Actualisation…"
 msgid "Refresh"
 msgstr "Actualiser"
 
-#: src/ui/collection.rs:986
+#: src/ui/collection.rs:825
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "ARTISTE"
+
+#: src/ui/collection.rs:991
 msgid "Sort by duration"
 msgstr "Trier par durée"
 
-#: src/ui/collection.rs:2181
+#: src/ui/collection.rs:2186
 msgid "Nothing here yet"
 msgstr "Rien pour l’instant"
 
-#: src/ui/collection.rs:2182
+#: src/ui/collection.rs:2187
 msgid "Added songs appear here."
 msgstr "Les titres ajoutés s’affichent ici."
 
 #. Translators: {number} is the disc's number on an album of several discs.
-#: src/ui/collection.rs:2510
+#: src/ui/collection.rs:2515
 #, rust-format
 msgid "Disc {number}"
 msgstr "Disque {number}"
 
-#: src/ui/collection.rs:2956 src/ui/home.rs:898
+#: src/ui/collection.rs:2993 src/ui/home.rs:898
 msgid "Your top songs"
 msgstr "Vos titres préférés"
 
-#: src/ui/collection.rs:3595
+#: src/ui/collection.rs:3632
 msgid "Collaborative Playlist"
 msgstr "Playlist collaborative"
 
-#: src/ui/collection.rs:3597
+#: src/ui/collection.rs:3634
 msgid "Public Playlist"
 msgstr "Playlist publique"
 
-#: src/ui/collection.rs:3671
+#: src/ui/collection.rs:3708
 msgid "Save to Your Library"
 msgstr "Enregistrer dans votre bibliothèque"
 
 #. Translators: {count} is the number of people who saved a playlist.
-#: src/ui/collection.rs:3979
+#: src/ui/collection.rs:4016
 #, rust-format
 msgid "{count} save"
 msgid_plural "{count} saves"
@@ -3022,7 +3027,7 @@ msgstr[1] "{count} sauvegardes"
 
 #. Translators: {count} is a number of songs and {duration} their total
 #. length, such as "2 hr 13 min".
-#: src/ui/collection.rs:3992
+#: src/ui/collection.rs:4029
 #, rust-format
 msgid "{count} song, {duration}"
 msgid_plural "{count} songs, {duration}"
@@ -3030,19 +3035,19 @@ msgstr[0] "{count} titre, {duration}"
 msgstr[1] "{count} titres, {duration}"
 
 #. Translators: {name} is the name of someone who added songs to the playlist.
-#: src/ui/collection.rs:4062
+#: src/ui/collection.rs:4099
 #, rust-format
 msgid "with {name}"
 msgstr "avec {name}"
 
 #. Translators: {first} and {second} are names of people who added songs.
-#: src/ui/collection.rs:4066
+#: src/ui/collection.rs:4103
 #, rust-format
 msgid "with {first} and {second}"
 msgstr "avec {first} et {second}"
 
 #. Translators: {count} is how many other people added songs to the playlist.
-#: src/ui/collection.rs:4073
+#: src/ui/collection.rs:4110
 #, rust-format
 msgid "and {count} other"
 msgid_plural "and {count} others"

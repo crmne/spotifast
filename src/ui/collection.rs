@@ -817,9 +817,13 @@ const HEADER_GAP: f32 = 12.0;
 
 /// A heading's title, as `song_columns` names it; `None` for a column
 /// without one, or whose heading is a glyph.
-fn column_title(locale: Locale, key: &str) -> Option<Cow<'static, str>> {
+fn column_title(locale: Locale, key: &str, sort: Option<TableSort>) -> Option<Cow<'static, str>> {
     let heading = |text| pgettext(locale, "column heading", text);
     match key {
+        // The Title heading also stands for the artist sort it leads to.
+        column::TITLE if sort.is_some_and(|sort| sort.column == SortColumn::Artist) => {
+            Some(pgettext(locale, "column heading", "ARTIST"))
+        }
         column::TITLE => Some(heading("TITLE")),
         column::ALBUM => Some(heading("ALBUM")),
         column::ADDED_BY => Some(heading("ADDED BY")),
@@ -848,7 +852,7 @@ fn wider_than(width: f32) -> f32 {
 fn sort_key(column: SortColumn) -> &'static str {
     match column {
         SortColumn::Index => column::NUMBER,
-        SortColumn::Title => column::TITLE,
+        SortColumn::Title | SortColumn::Artist => column::TITLE,
         SortColumn::Album => column::ALBUM,
         SortColumn::AddedBy => column::ADDED_BY,
         SortColumn::Added => column::ADDED,
@@ -883,6 +887,7 @@ fn song_columns(
     width: f32,
     table: &Table<'_>,
     show_cover: bool,
+    sort: Option<TableSort>,
 ) -> Vec<fastframe_ui::Column<'static>> {
     use fastframe_ui::Column;
     // The number keeps the 8 points the rows always started in.
@@ -904,7 +909,7 @@ fn song_columns(
     columns.push(
         Column::new(
             column::TITLE,
-            column_title(locale, column::TITLE)
+            column_title(locale, column::TITLE, sort)
                 .unwrap_or_default()
                 .into_owned(),
         )
@@ -918,7 +923,7 @@ fn song_columns(
         columns.push(
             Column::new(
                 column::ALBUM,
-                column_title(locale, column::ALBUM)
+                column_title(locale, column::ALBUM, sort)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -933,7 +938,7 @@ fn song_columns(
         columns.push(
             Column::new(
                 column::ADDED_BY,
-                column_title(locale, column::ADDED_BY)
+                column_title(locale, column::ADDED_BY, sort)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -948,7 +953,7 @@ fn song_columns(
         columns.push(
             Column::new(
                 column::ADDED,
-                column_title(locale, column::ADDED)
+                column_title(locale, column::ADDED, sort)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -963,7 +968,7 @@ fn song_columns(
         columns.push(
             Column::new(
                 column::PLAYS,
-                column_title(locale, column::PLAYS)
+                column_title(locale, column::PLAYS, sort)
                     .unwrap_or_default()
                     .into_owned(),
             )
@@ -1539,7 +1544,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         let rect = ui
             .max_rect()
             .with_max_y(ui.max_rect().top() + HEADER_HEIGHT);
-        if let Some(title) = column_title(self.app.locale, key) {
+        if let Some(title) = column_title(self.app.locale, key, sort) {
             let lit = sort.is_some_and(|sort| sort_key(sort.column) == key);
             let color = if lit {
                 palette.accent
@@ -1894,7 +1899,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let focused_row_id = rows_id.with("focused-row");
     if rows > 0 {
         let width = ui.available_width();
-        let columns = song_columns(locale, width, &table, show_cover);
+        let columns = song_columns(locale, width, &table, show_cover, sort);
         let row_view = SongRowsView {
             table: &table,
             finite,
@@ -2591,7 +2596,7 @@ fn absolute_row_index(row_offset: u32, local_index: usize) -> usize {
     (row_offset as usize).saturating_add(local_index)
 }
 
-fn sort_by_text_key(visible: &mut [usize], ascending: bool, key: impl Fn(usize) -> String) {
+fn sort_by_text_key<K: Ord>(visible: &mut [usize], ascending: bool, key: impl Fn(usize) -> K) {
     if ascending {
         visible.sort_by_cached_key(|&index| key(index));
     } else {
@@ -2669,10 +2674,25 @@ fn plays_order(app: &App, items: &[TableItem], sort: Option<TableSort>) -> u64 {
 }
 
 /// The sort after a click on `column`'s heading: ascending, descending,
-/// then back to the list's own order. Plays start with the most played.
+/// then back to the list's own order. Plays start with the most played,
+/// and Title passes through Artist A–Z and Z–A before the list's order.
 fn next_sort(sort: Option<TableSort>, column: SortColumn) -> Option<TableSort> {
     let first_ascending = column != SortColumn::Plays;
     match sort {
+        // Title's heading goes on through artist: Title A–Z, Z–A, then
+        // Artist A–Z, Z–A, then the list's own order.
+        Some(sort) if column == SortColumn::Title && sort.column == SortColumn::Artist => {
+            sort.ascending.then_some(TableSort {
+                column: SortColumn::Artist,
+                ascending: false,
+            })
+        }
+        Some(sort) if column == SortColumn::Title && sort.column == column && !sort.ascending => {
+            Some(TableSort {
+                column: SortColumn::Artist,
+                ascending: true,
+            })
+        }
         Some(sort) if sort.column == column && sort.ascending != first_ascending => None,
         Some(sort) if sort.column == column => Some(TableSort {
             column,
@@ -2731,6 +2751,23 @@ fn view_indices(
             SortColumn::Title => sort_by_text_key(&mut visible, sort.ascending, |index| {
                 items[index].0.name().to_lowercase()
             }),
+            SortColumn::Artist => {
+                // The artist pass is stable, so songs stay A–Z by album
+                // and title even when artists go Z–A.
+                sort_by_text_key(&mut visible, true, |index| {
+                    let item = &items[index].0;
+                    let album = match item {
+                        PlayableItem::Track(track) => {
+                            track.album.as_ref().map_or("", |album| &album.name)
+                        }
+                        PlayableItem::Episode(_) => "",
+                    };
+                    [album, item.name()].map(str::to_lowercase)
+                });
+                sort_by_text_key(&mut visible, sort.ascending, |index| {
+                    items[index].0.subtitle().to_lowercase()
+                });
+            }
             SortColumn::Album => sort_by_album(&mut visible, sort.ascending, items),
             SortColumn::AddedBy => sort_by_text_key(&mut visible, sort.ascending, |index| {
                 items[index]
@@ -5671,7 +5708,25 @@ mod tests {
             }
             seen
         };
-        assert_eq!(cycle(SortColumn::Title), [Some(true), Some(false), None]);
+        let mut sort = None;
+        let title_cycle: Vec<_> = (0..6)
+            .map(|_| {
+                sort = next_sort(sort, SortColumn::Title);
+                sort.map(|sort| (sort.column, sort.ascending))
+            })
+            .collect();
+        assert_eq!(
+            title_cycle,
+            [
+                Some((SortColumn::Title, true)),
+                Some((SortColumn::Title, false)),
+                Some((SortColumn::Artist, true)),
+                Some((SortColumn::Artist, false)),
+                None,
+                Some((SortColumn::Title, true)),
+            ]
+        );
+        assert_eq!(cycle(SortColumn::Album), [Some(true), Some(false), None]);
         assert_eq!(cycle(SortColumn::Plays), [Some(false), Some(true), None]);
         assert_eq!(cycle(SortColumn::Index), [Some(false), None, Some(false)]);
         let by_title = Some(TableSort {
@@ -5753,6 +5808,41 @@ mod tests {
                 "{column:?} descending must keep tied rows in playlist order"
             );
         }
+    }
+
+    #[test]
+    fn artist_sort_orders_by_artist_then_album_then_title() {
+        let base = make_test_tracks();
+        let mut items: Vec<TableItem> = (0..5).map(|i| base[i % 4].clone()).collect();
+        for (item, (artist, album, title)) in items.iter_mut().zip([
+            ("Queen", "Opera", "Love"),
+            ("abba", "Gold", "Waterloo"),
+            ("Queen", "Jazz", "Mustapha"),
+            ("Queen", "Opera", "Bohemian"),
+            ("ABBA", "Arrival", "Dancing Queen"),
+        ]) {
+            let PlayableItem::Track(track) = &mut item.0 else {
+                panic!("test rows are tracks");
+            };
+            track.artists.truncate(1);
+            track.artists[0].name = artist.into();
+            track.album.as_mut().unwrap().name = album.into();
+            track.name = title.into();
+        }
+        let sorted = |ascending| {
+            view_indices(
+                &items,
+                &HashMap::new(),
+                "",
+                Some(TableSort {
+                    column: SortColumn::Artist,
+                    ascending,
+                }),
+            )
+        };
+        assert_eq!(sorted(true), vec![4, 1, 2, 3, 0]);
+        // Descending reverses the artists only; each artist's songs stay A–Z.
+        assert_eq!(sorted(false), vec![2, 3, 0, 4, 1]);
     }
 
     #[test]
