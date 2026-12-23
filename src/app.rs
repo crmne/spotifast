@@ -138,6 +138,11 @@ const CLOCK_JUMP_MS: f64 = 2_000.0;
 /// device's volume knob pushes several changes a second; this answers the
 /// first at once and folds the rest into one poll a second later.
 const REMOTE_PUSH_SPACING: Duration = Duration::from_secs(1);
+/// How long a device Spotify lists but refuses with "not found" (an Echo that
+/// has gone quiet) gets to wake before the switch is reported as failed, and
+/// how often the switch is tried again meanwhile.
+const DEVICE_WAKE_TIMEOUT: Duration = Duration::from_secs(20);
+const DEVICE_WAKE_RETRY: Duration = Duration::from_secs(2);
 /// Delay before checking the queue after a local change.
 const QUEUE_RECHECK: Duration = Duration::from_millis(700);
 /// How many playlists one look at the heart's checklist reads for the song.
@@ -250,6 +255,19 @@ struct PlaySent {
 /// the device is still there.
 struct GoneDeviceCheck {
     play: PlaySent,
+    error: crate::api::ApiError,
+}
+
+/// A switch Spotify refused with 404, tried again while its device list still
+/// has the device.
+struct WakingDevice {
+    id: String,
+    play: bool,
+    since: Instant,
+    /// When to try again, or `None` while a try is on its way.
+    retry_at: Option<Instant>,
+    /// Device lists in a row that no longer had it.
+    missing: u8,
     error: crate::api::ApiError,
 }
 
@@ -644,6 +662,9 @@ pub struct App {
     /// The device playback is moving to, until Spotify answers or something
     /// else is chosen.
     transferring_to: Option<String>,
+    /// Whether that switch asked for playback to carry on, while a 404 may
+    /// still be tried again: nothing newer was asked for since.
+    switch_retry: Option<bool>,
     /// The song Soloist is being handed back after a restart. Spotify can
     /// refuse that; the remembered song then starts there instead.
     soloist_handback: bool,
@@ -915,6 +936,9 @@ pub struct App {
     remote_plays_pending: usize,
     /// A play Spotify answered 404 for, waiting for the device list.
     gone_device_check: Option<GoneDeviceCheck>,
+    /// A switch Spotify answered 404 for, tried again while the device is
+    /// still listed.
+    waking_device: Option<WakingDevice>,
     /// A Liked Songs play for Soloist made before any Liked Songs were
     /// loaded, and whether it shuffles first; it starts once they arrive
     /// (see `wait_for_liked_songs`).
@@ -1511,6 +1535,7 @@ impl App {
             local_device_id: None,
             local_transfer_sequence: None,
             transferring_to: None,
+            switch_retry: None,
             soloist_handback: false,
             local_ready: false,
             local_history: Default::default(),
@@ -1679,6 +1704,7 @@ impl App {
             play_sent: None,
             remote_plays_pending: 0,
             gone_device_check: None,
+            waking_device: None,
             liked_play_wait: None,
             local_list: None,
             pending_transfer_to: None,
@@ -4013,8 +4039,7 @@ impl App {
                 self.local_device_id = None;
                 self.local_playback = LocalPlayback::Unavailable;
                 self.remote = None;
-                self.play_sent = None;
-                self.gone_device_check = None;
+                self.drop_held_requests();
                 self.rootlist.clear();
                 self.rootlist_cache = None;
                 self.device_history = Default::default();
@@ -4352,8 +4377,8 @@ impl App {
         self.deferred_takeover = None;
         self.transfer_started = None;
         self.takeover_origin = None;
-        self.play_sent = None;
-        self.gone_device_check = None;
+        self.drop_held_requests();
+        self.transferring_to = None;
         self.remote_plays_pending = 0;
         self.local_history = Default::default();
         // A held Liked Songs play belongs to the signed-out account.
@@ -5312,6 +5337,7 @@ impl App {
         }
 
         if self.is_connected() && !self.offline {
+            self.retry_waking_device(ctx);
             self.poll_remote_if_due();
             if let Some(due) = self.remote_recheck_at
                 && Instant::now() >= due
@@ -9450,10 +9476,12 @@ impl App {
                                 self.devices_fetched_at = None;
                             }
                         }
-                        if self
-                            .selected_device
-                            .as_deref()
-                            .is_some_and(|selected| !self.device_offered(selected))
+                        self.check_waking_device_listed();
+                        if self.waking_device.is_none()
+                            && self
+                                .selected_device
+                                .as_deref()
+                                .is_some_and(|selected| !self.device_offered(selected))
                         {
                             self.selected_device = self.soloist_when_idle();
                         }
@@ -9465,6 +9493,8 @@ impl App {
                         // A play waiting on this list fails with its own
                         // error, which now carries the failed list's hint.
                         Some(check) => self.play_failed(check.error),
+                        // The switch is tried again whatever the list says.
+                        None if self.waking_device.is_some() => {}
                         None => self.toast_error(
                             // Translators: {error} is an error message.
                             gettext(self.locale, "Couldn't list devices: {error}")
@@ -11201,6 +11231,13 @@ impl App {
                 }
                 Ok(()) => {
                     self.soloist_handback = false;
+                    if self
+                        .waking_device
+                        .as_ref()
+                        .is_some_and(|waking| waking.id == device_id)
+                    {
+                        self.waking_device = None;
+                    }
                     // A device list may have dropped the selection meanwhile.
                     // A late answer must not undo a choice made since.
                     if self.transferring_to.as_ref() == Some(&device_id) {
@@ -11212,11 +11249,10 @@ impl App {
                     self.poll_remote_soon();
                     self.refresh_devices();
                 }
-                Err(error) => self.toast_error(
-                    // Translators: {error} is an error message.
-                    gettext(self.locale, "Couldn't switch device: {error}")
-                        .replace("{error}", &error.to_string()),
-                ),
+                // The listener has chosen another device since: this failure
+                // is not news.
+                Err(_) if self.transferring_to.as_ref() != Some(&device_id) => {}
+                Err(error) => self.switch_refused(device_id, error),
             },
             ApiResponse::QueueAdded { label: _, result } => match result {
                 Ok(()) => {
@@ -11752,6 +11788,14 @@ impl App {
         self.gone_device_check.take().is_some() || sent
     }
 
+    /// A new play, a Play press or another device chosen replaces whatever a
+    /// 404 left waiting: a play, or a switch to a device yet to wake.
+    fn drop_held_requests(&mut self) {
+        self.drop_held_play();
+        self.waking_device = None;
+        self.switch_retry = None;
+    }
+
     /// Next or Previous through the saved song replaces a held play. The
     /// song that play showed is not coming, so the saved song shows again.
     fn drop_held_play_for_resume(&mut self) {
@@ -12214,8 +12258,7 @@ impl App {
         // Whatever starts now replaces a play still waiting for Liked Songs,
         // or for the device list after a 404.
         self.liked_play_wait = None;
-        self.play_sent = None;
-        self.gone_device_check = None;
+        self.drop_held_requests();
         // Spotify plays the playlist as it is now; the rows shown must be too.
         if let Some(id) = request
             .context_uri
@@ -12843,8 +12886,7 @@ impl App {
 
     fn toggle_play(&mut self) {
         // A press now replaces a play waiting for the device list.
-        self.play_sent = None;
-        self.gone_device_check = None;
+        self.drop_held_requests();
         self.soloist_handback = false;
         let playing = self.now_playing().map(|now| now.playing);
         match self.target() {
@@ -13233,8 +13275,7 @@ impl App {
     fn transfer(&mut self, device_id: String) {
         self.note_playback_choice(Some(&device_id));
         self.transfer_started = Some(Instant::now());
-        self.play_sent = None;
-        self.gone_device_check = None;
+        self.drop_held_requests();
         self.soloist_handback = false;
         if self
             .pending_remote_volume
@@ -13350,14 +13391,106 @@ impl App {
         }
     }
 
+    /// Spotify refuses a switch to a device it lists but cannot reach yet,
+    /// an Echo that went quiet, with 404. As for a refused play, its device
+    /// list decides: a device still listed is tried again until it wakes,
+    /// one gone from the list is reported. Any other error is reported now.
+    fn switch_refused(&mut self, device_id: String, error: crate::api::ApiError) {
+        let now = Instant::now();
+        let waking = self
+            .waking_device
+            .take()
+            .filter(|waking| waking.id == device_id);
+        let since = waking.as_ref().map_or(now, |waking| waking.since);
+        let play = match self.switch_retry {
+            Some(play)
+                if error.status() == Some(404)
+                    && now.duration_since(since) < DEVICE_WAKE_TIMEOUT =>
+            {
+                play
+            }
+            _ => {
+                self.switch_failed(&error);
+                return;
+            }
+        };
+        self.waking_device = Some(WakingDevice {
+            id: device_id,
+            play,
+            since,
+            retry_at: Some(now + DEVICE_WAKE_RETRY),
+            missing: waking.map_or(0, |waking| waking.missing),
+            error,
+        });
+        self.devices_fetched_at = None;
+        self.refresh_devices();
+    }
+
+    fn switch_failed(&mut self, error: &crate::api::ApiError) {
+        self.waking_device = None;
+        // The answer to a try still on its way must not start over.
+        self.transferring_to = None;
+        self.toast_error(
+            // Translators: {error} is an error message.
+            gettext(self.locale, "Couldn't switch device: {error}")
+                .replace("{error}", &error.to_string()),
+        );
+    }
+
+    /// Two device lists in a row without a device that is being woken mean
+    /// it has left. A single one can miss it while it signs back in.
+    fn check_waking_device_listed(&mut self) {
+        let Some(waking) = &mut self.waking_device else {
+            return;
+        };
+        if self
+            .devices
+            .iter()
+            .any(|device| device.id.as_deref() == Some(waking.id.as_str()))
+        {
+            waking.missing = 0;
+            return;
+        }
+        waking.missing += 1;
+        if waking.missing >= 2 {
+            let error = waking.error.clone();
+            self.switch_failed(&error);
+        }
+    }
+
+    fn retry_waking_device(&mut self, ctx: &egui::Context) {
+        let Some(waking) = &mut self.waking_device else {
+            return;
+        };
+        // The answer to a try on its way plans the next one.
+        let Some(due) = waking.retry_at else {
+            return;
+        };
+        let now = Instant::now();
+        if now < due {
+            ctx.request_repaint_after(due - now);
+            return;
+        }
+        waking.retry_at = None;
+        let (id, play) = (waking.id.clone(), waking.play);
+        self.transfer_remote(id, play);
+    }
+
     fn transfer_remote(&mut self, device_id: String, play: bool) {
         self.note_playback_choice(Some(&device_id));
         self.transfer_started = Some(Instant::now());
-        self.play_sent = None;
-        self.gone_device_check = None;
+        self.drop_held_play();
         self.soloist_handback = false;
         self.selected_device = Some(device_id.clone());
         self.transferring_to = Some(device_id.clone());
+        self.switch_retry = Some(play);
+        if self
+            .waking_device
+            .as_ref()
+            .is_some_and(|waking| waking.id != device_id)
+        {
+            self.waking_device = None;
+        }
         self.backend.api(ApiRequest::Transfer { device_id, play });
     }
 
@@ -15269,8 +15402,8 @@ impl App {
             Action::ActivateReceiver(receiver) => {
                 self.audio_key_banner = false;
                 if self.activating_receiver.is_none() {
-                    // The new choice replaces a play waiting for the old device.
-                    self.drop_held_play();
+                    // The new choice replaces what waits for the old device.
+                    self.drop_held_requests();
                     if let Some(key) = receiver.preference_key() {
                         self.remember_device_choice(&key);
                     }
@@ -34741,6 +34874,154 @@ mod tests {
             result: Ok(()),
         });
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_ACTIVE, false));
+    }
+
+    fn echo_dot() -> Device {
+        Device {
+            id: Some("echo".into()),
+            name: "Echo Dot".into(),
+            kind: "speaker".into(),
+            ..Default::default()
+        }
+    }
+
+    fn switch_answer(device: &str, status: Option<u16>) -> ApiResponse {
+        ApiResponse::Transferred {
+            device_id: device.into(),
+            result: match status {
+                None => Ok(()),
+                Some(status) => Err(crate::api::ApiError::Status {
+                    status,
+                    message: "Device not found".into(),
+                }),
+            },
+        }
+    }
+
+    /// An app whose switch to an Echo that went quiet was just refused with
+    /// 404, as in #1340.
+    fn app_waking_an_echo() -> App {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.local_ready = false;
+        app.transfer_remote("echo".into(), true);
+        app.backend.take_transfer_requests();
+        app.handle_api(switch_answer("echo", Some(404)));
+        assert!(app.waking_device.is_some());
+        assert!(app.toasts.is_empty(), "nothing is reported yet");
+        app
+    }
+
+    fn retry_now(app: &mut App) {
+        let waking = app.waking_device.as_mut().expect("a device being woken");
+        waking.retry_at = Some(Instant::now());
+        app.retry_waking_device(&egui::Context::default());
+    }
+
+    #[test]
+    fn a_listed_device_refused_as_not_found_is_tried_again() {
+        let mut app = app_waking_an_echo();
+        for _ in 0..3 {
+            app.handle_api(ApiResponse::Devices(Ok(vec![echo_dot()])));
+            app.retry_waking_device(&egui::Context::default());
+            assert!(
+                app.backend.take_transfer_requests().is_empty(),
+                "not before the next try is due"
+            );
+            retry_now(&mut app);
+            app.retry_waking_device(&egui::Context::default());
+            assert!(
+                matches!(
+                    app.backend.take_transfer_requests().as_slice(),
+                    [ApiRequest::Transfer { device_id, play: true }] if device_id == "echo"
+                ),
+                "one try at a time"
+            );
+            app.handle_api(switch_answer("echo", Some(404)));
+        }
+        assert!(app.toasts.is_empty());
+        assert_eq!(app.target(), Target::Remote(Some("echo".into())));
+
+        app.handle_api(switch_answer("echo", None));
+        assert!(app.waking_device.is_none());
+        assert_eq!(app.selected_device.as_deref(), Some("echo"));
+        assert!(app.toasts.is_empty());
+    }
+
+    /// Two device lists in a row without the device end the wait, and the
+    /// choice is forgotten as it is for a refused play.
+    #[test]
+    fn a_device_that_left_while_waking_is_reported() {
+        let mut app = app_waking_an_echo();
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        assert!(app.waking_device.is_some(), "one list can miss it");
+        assert_eq!(app.selected_device.as_deref(), Some("echo"));
+        // Its next try is on the way when the second list comes.
+        retry_now(&mut app);
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        assert!(app.waking_device.is_none());
+        assert_eq!(app.selected_device, None);
+        assert_eq!(app.toasts.len(), 1);
+        app.handle_api(switch_answer("echo", Some(404)));
+        assert!(app.waking_device.is_none());
+        assert_eq!(app.toasts.len(), 1, "the late answer is not reported");
+    }
+
+    #[test]
+    fn waking_a_device_ends_after_its_time_and_on_any_other_error() {
+        let mut app = app_waking_an_echo();
+        app.waking_device.as_mut().unwrap().since = Instant::now() - DEVICE_WAKE_TIMEOUT;
+        retry_now(&mut app);
+        app.handle_api(switch_answer("echo", Some(404)));
+        assert!(app.waking_device.is_none());
+        assert_eq!(app.toasts.len(), 1);
+
+        let mut app = app_waking_an_echo();
+        retry_now(&mut app);
+        app.handle_api(switch_answer("echo", Some(500)));
+        assert!(app.waking_device.is_none());
+        assert_eq!(app.toasts.len(), 1);
+
+        // A device list that cannot be read says nothing about the device.
+        let mut app = app_waking_an_echo();
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::Network(
+            "offline".into(),
+        ))));
+        assert!(app.waking_device.is_some());
+        assert!(app.toasts.is_empty());
+    }
+
+    /// Whatever the listener asks for next replaces the switch, so it cannot
+    /// pull playback back later.
+    #[test]
+    fn a_newer_request_ends_the_wait_for_a_waking_device() {
+        let mut app = app_waking_an_echo();
+        app.transfer("phone".into());
+        assert!(app.waking_device.is_none());
+        app.handle_api(switch_answer("echo", Some(404)));
+        assert!(app.waking_device.is_none());
+        assert!(app.toasts.is_empty());
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+
+        let mut app = app_waking_an_echo();
+        app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+        assert!(app.waking_device.is_none());
+
+        // A song picked before the first answer came.
+        let mut app = app_waking_an_echo();
+        app.transfer_remote("echo".into(), true);
+        app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+        app.handle_api(switch_answer("echo", Some(404)));
+        assert!(app.waking_device.is_none(), "the song itself goes there");
+
+        let mut app = app_waking_an_echo();
+        app.reset_data();
+        assert!(app.waking_device.is_none());
+        app.handle_api(switch_answer("echo", Some(404)));
+        assert!(app.waking_device.is_none());
+        assert!(app.toasts.is_empty());
     }
 
     /// A song on another device is polled again a second after it should

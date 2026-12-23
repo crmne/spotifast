@@ -812,6 +812,14 @@ its player. A device still listed keeps the choice and the play fails with
 Spotify's message. The play shows as asked while the list loads. A new play, a Play press, Next, Previous or
 another device chosen replaces it.
 
+A switch to a device can get the same 404: an Echo that has gone quiet stays
+in the list but cannot be reached for the first seconds. Spotifast then reads
+the device list too, and tries the switch again every two seconds, for up to
+20 seconds, while the device is listed. Two lists in a row without the device
+end the attempt and forget the choice. It ends with Spotify's message, as any
+other error does at once. A new play, a Play or Pause press or another device
+chosen replaces the switch.
+
 The engine prepares the next two songs of the queue while one plays, so Next
 starts the following song without waiting for it to load. For each, it reads
 the song's metadata and fetches the first 128 KB of its file from Spotify's
