@@ -122,7 +122,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
                         .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
                         .map(|timestamp| {
                             timestamp
-                                .to_zoned(jiff::tz::TimeZone::system())
+                                .to_zoned_datetime(jiff::tz::TimeZone::system())
                                 .strftime("%Y-%m-%d")
                                 .to_string()
                         })

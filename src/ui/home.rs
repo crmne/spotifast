@@ -673,7 +673,7 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
     let episodes = podcast_episodes(
         &app.home.podcasts,
         |show| app.audiobook_shows.contains(&show.uri) || app.is_saved(&show.uri) == Some(false),
-        jiff::Zoned::now().date(),
+        jiff::ZonedDateTime::now().date(),
     );
     if episodes.is_empty() {
         return;

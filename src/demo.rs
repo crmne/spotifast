@@ -617,7 +617,7 @@ pub fn populate(app: &mut App) {
     app.recents.complete = false;
     // Podcast shelf: episodes to continue and new ones, dated from today so
     // the new ones stay new.
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     app.home.podcasts = (0..4)
         .map(|show_index| {
             let episodes = (0..3)

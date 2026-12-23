@@ -8094,7 +8094,7 @@ impl App {
         {
             return name;
         }
-        let today = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+        let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         // Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
         gettext(self.locale, "Queue {date}").replace("{date}", &today)
     }
@@ -28319,7 +28319,7 @@ mod tests {
         use crate::i18n::Locale;
         use clap::ValueEnum;
         let mut app = headless_app();
-        let today = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
+        let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
         let title = "Home {date} 夜";
         app.track_cache.insert(
             "xyz".into(),

@@ -911,7 +911,11 @@ fn version_text(app: &App) -> Cow<'static, str> {
         } => {
             let date = jiff::Timestamp::from_second((*expires).min(i64::MAX as u64) as i64)
                 .ok()
-                .map(|at| at.to_zoned(jiff::tz::TimeZone::system()).date().to_string())
+                .map(|at| {
+                    at.to_zoned_datetime(jiff::tz::TimeZone::system())
+                        .date()
+                        .to_string()
+                })
                 .unwrap_or_default();
             // Translators: {version} is Soloist's version; {date} is when this
             // build stops working, unless Spotifast has renewed it by then.
