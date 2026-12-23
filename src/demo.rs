@@ -8075,7 +8075,7 @@ mod tests {
                 pointer_click(details, egui::PointerButton::Primary),
             );
             search_frame(&ctx, &mut app, vec![]);
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -8085,6 +8085,8 @@ mod tests {
                 },
                 |ui| crate::ui::search::show(&mut app, ui),
             );
+            // A cover may arrive in this very frame.
+            output.textures_delta.clear();
             let text = menu_text(&output);
             let tree = output.platform_output.accesskit_update.unwrap();
             // A menu item spans its menu, so its width is the menu's.
