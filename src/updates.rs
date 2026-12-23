@@ -296,8 +296,8 @@ fn route(
         Manager::Apt => release_file.then_some(Route::Repository {
             from: Origin::Download,
         }),
-        Manager::Flatpak if release_file && arch == "x86_64" => {
-            let name = format!("spotifast-v{version}-x86_64.flatpak");
+        Manager::Flatpak if release_file => {
+            let name = format!("spotifast-v{version}-{arch}.flatpak");
             Some(Route::FlatpakBundle {
                 command: format!("flatpak install --user {}", saved(&name)),
                 download: format!("{DOWNLOADS}/v{version}/{name}"),
@@ -706,17 +706,24 @@ mod tests {
             flatpak.command(),
             Some("flatpak install --user ~/Downloads/spotifast-v0.18.0-x86_64.flatpak")
         );
-        // The release has no ARM Flatpak.
+        let flatpak_arm = route(
+            managed(Manager::Flatpak, "flatpak update rocks.spotifast.Spotifast"),
+            "0.18.0",
+            "aarch64",
+            no_vendor,
+            no_repository,
+            saved,
+        )
+        .unwrap();
         assert_eq!(
-            route(
-                managed(Manager::Flatpak, "flatpak update rocks.spotifast.Spotifast"),
-                "0.18.0",
-                "aarch64",
-                no_vendor,
-                no_repository,
-                saved
-            ),
-            None
+            flatpak_arm.download(),
+            Some(
+                "https://github.com/crmne/spotifast/releases/download/v0.18.0/spotifast-v0.18.0-aarch64.flatpak"
+            )
+        );
+        assert_eq!(
+            flatpak_arm.command(),
+            Some("flatpak install --user ~/Downloads/spotifast-v0.18.0-aarch64.flatpak")
         );
     }
 

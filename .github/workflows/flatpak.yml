@@ -1,0 +1,166 @@
+name: Flatpak
+
+# One Flatpak bundle per architecture, from one of three sources:
+#   no version        compile the current commit (pull requests, manual runs)
+#   version, artifacts  the Linux archives the calling release run just built
+#   version           the archives published on that release, checked against
+#                     checksums.txt (rebuilds a missing bundle)
+# The bundles are workflow artifacts; the release job attaches them.
+on:
+  pull_request:
+    paths:
+      - packaging/flatpak/**
+      - packaging/applications/**
+      - packaging/icons/**
+      - .github/workflows/flatpak.yml
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag to package (empty builds this commit)
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      artifacts:
+        description: Take the Linux archives from this run, not the published release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    if: ${{ inputs.version == '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy: &architectures
+      fail-fast: false
+      matrix:
+        include:
+          # Match the native packages' declared glibc 2.39 baseline.
+          - os: ubuntu-latest
+            arch: x86_64
+          # A native arm64 runner, so the bundle needs no emulation.
+          - os: ubuntu-26.04-arm
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-gnu
+      # The repository pins its toolchain; add the target's standard library
+      # to the toolchain the pin actually resolves to.
+      - run: rustup target add ${{ matrix.arch }}-unknown-linux-gnu
+      - uses: ./.github/actions/linux-build
+        with:
+          target: ${{ matrix.arch }}-unknown-linux-gnu
+          name: spotifast-dev-${{ matrix.arch }}-unknown-linux-gnu
+      - uses: actions/upload-artifact@v7
+        with:
+          name: built-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          # Only the packaging job below reads it.
+          retention-days: 14
+
+  flatpak:
+    name: flatpak (${{ matrix.arch }})
+    needs: build
+    # The build job is skipped when a release supplies the binary.
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy: *architectures
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    env:
+      RELEASE_TAG: ${{ inputs.version }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-gnu
+      BUNDLE: spotifast-${{ inputs.version || github.sha }}-${{ matrix.arch }}.flatpak
+    steps:
+      - name: Validate release tag
+        if: ${{ inputs.version != '' }}
+        shell: bash
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check release metainfo handling
+        run: python3 packaging/flatpak/test-metainfo.py
+
+      # Sources 1 and 2: the archive built above, or by the calling release run.
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.version == '' || inputs.artifacts }}
+        with:
+          name: ${{ inputs.version == '' && format('built-{0}', matrix.arch) || env.TARGET }}
+          path: dist
+      - name: Unpack the Linux build from this run
+        if: ${{ inputs.version == '' || inputs.artifacts }}
+        shell: bash
+        run: |
+          name="spotifast-${RELEASE_TAG:-dev}-${TARGET}"
+          tar xzf "dist/$name.tar.gz" -C packaging/flatpak "$name"
+          mv "packaging/flatpak/$name" packaging/flatpak/built
+
+      # Source 3: the published release.
+      - name: Verify and unpack the published Linux build
+        if: ${{ inputs.version != '' && !inputs.artifacts }}
+        shell: bash
+        run: |
+          name="spotifast-${RELEASE_TAG}-${TARGET}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          mkdir dist
+          cd dist
+          curl --fail --location --retry 3 "$base/$name.tar.gz" --output "$name.tar.gz"
+          curl --fail --location --retry 3 "$base/checksums.txt" --output checksums.txt
+          awk -v file="$name.tar.gz" '$2 == file { print }' checksums.txt > input-checksum.txt
+          test -s input-checksum.txt
+          sha256sum --check input-checksum.txt
+          tar xzf "$name.tar.gz" -C ../packaging/flatpak
+          cd ..
+          mv "packaging/flatpak/$name" packaging/flatpak/built
+          # Keep the exact release version and description, with today's app ID.
+          python3 packaging/flatpak/prepare-metainfo.py "$RELEASE_TAG" \
+            packaging/flatpak/rocks.spotifast.Spotifast.metainfo.xml
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/rocks.spotifast.Spotifast.bundle.yml
+          bundle: ${{ env.BUNDLE }}
+          arch: ${{ matrix.arch }}
+          cache: false
+          upload-artifact: false
+      # Install the bundle and run it on this architecture: the sandbox must
+      # start and the binary must report the version being packaged.
+      - name: Run the installed Flatpak
+        shell: bash
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive "$BUNDLE"
+          expected="${RELEASE_TAG#v}"
+          : "${expected:=$(sed -nE '0,/^version[[:space:]]*=/s/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml)}"
+          reported="$(flatpak run rocks.spotifast.Spotifast --version)"
+          echo "reported: $reported, expected: spotifast $expected"
+          test "$reported" = "spotifast $expected"
+      - uses: actions/upload-artifact@v7
+        with:
+          # The bundle is already compressed: upload the file as it is. Its
+          # name becomes the artifact's.
+          path: ${{ env.BUNDLE }}
+          archive: false
+          if-no-files-found: error
+          # The release keeps its own copy of the bundle.
+          retention-days: 14
