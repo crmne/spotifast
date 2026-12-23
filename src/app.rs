@@ -39,9 +39,6 @@ const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
 /// Spotify then pushes every change on another device, each of which polls
 /// at once, so the regular poll is only a safety net.
 const REMOTE_POLL_PUSHED: Duration = Duration::from_secs(60);
-/// The longest regular gap between playback polls, which a poll asked for
-/// soon counts back from.
-const REMOTE_POLL_LONGEST: Duration = REMOTE_POLL_PUSHED;
 /// How long the Home podcast shelf's episodes stay fresh: new episodes come
 /// out rarely, and each saved show costs a Web API request.
 const HOME_PODCASTS_FRESH: Duration = Duration::from_secs(60 * 60);
@@ -51,7 +48,10 @@ const HOME_PODCASTS_FRESH: Duration = Duration::from_secs(60 * 60);
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
 /// With nobody able to see the window and nothing playing anywhere.
 const REMOTE_POLL_UNSEEN: Duration = Duration::from_secs(30);
-const REMOTE_FRESH: Duration = Duration::from_secs(60);
+/// How long an answer about another device is believed. Longer than
+/// `REMOTE_POLL_PUSHED` with room for a slow answer, or a song playing
+/// there would vanish for a moment before each regular poll.
+const REMOTE_FRESH: Duration = Duration::from_secs(90);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
@@ -654,6 +654,8 @@ pub struct App {
     pub local: LocalState,
     pub remote: Option<RemoteSnapshot>,
     remote_polled_at: Instant,
+    /// The next poll is due now, whatever the interval.
+    remote_poll_wanted: bool,
     remote_poll_pending: bool,
     /// When a poll last went out early for the end of a song on another
     /// device.
@@ -1498,7 +1500,8 @@ impl App {
             soloist_setup_optional: false,
             local: LocalState::default(),
             remote: None,
-            remote_polled_at: Instant::now() - REMOTE_POLL_LONGEST,
+            remote_polled_at: Instant::now(),
+            remote_poll_wanted: true,
             remote_poll_pending: false,
             remote_end_polled_at: None,
             remote_command_at: None,
@@ -8078,6 +8081,7 @@ impl App {
         self.remote_pushed_at = None;
         self.remote_poll_pending = true;
         self.remote_polled_at = Instant::now();
+        self.remote_poll_wanted = false;
         self.remote_poll_seq += 1;
         if self.takeover_held() {
             self.takeover_after_poll = Some(self.remote_poll_seq);
@@ -10909,11 +10913,12 @@ impl App {
         Some(pushed.max(self.remote_polled_at + REMOTE_PUSH_SPACING))
     }
 
-    /// Makes the next poll due now, whatever the interval: it counts back
-    /// from the longest one, so a window hidden meanwhile, or the session's
-    /// longer pace, does not put a follow-up poll off.
+    /// Makes the next poll due now, whatever the interval, so a window
+    /// hidden meanwhile, or the session's longer pace, does not put a
+    /// follow-up poll off. A flag rather than a time counted back from now:
+    /// on Windows that panics while the computer has been up for less.
     fn poll_remote_soon(&mut self) {
-        self.remote_polled_at = Instant::now() - REMOTE_POLL_LONGEST;
+        self.remote_poll_wanted = true;
     }
 
     // ---- navigation ------------------------------------------------------------
@@ -16553,10 +16558,10 @@ impl App {
     fn poll_remote_if_due(&mut self) {
         let (interval, song_end) = self.remote_poll_interval();
         let elapsed = self.remote_polled_at.elapsed();
-        if self.remote_poll_pending || elapsed < interval {
+        if self.remote_poll_pending || (!self.remote_poll_wanted && elapsed < interval) {
             return;
         }
-        if song_end && elapsed < self.regular_poll_interval() {
+        if song_end && !self.remote_poll_wanted && elapsed < self.regular_poll_interval() {
             self.remote_end_polled_at = Some(Instant::now());
         }
         self.poll_remote(false);
@@ -32492,16 +32497,20 @@ mod tests {
     fn a_poll_asked_for_soon_is_not_put_off_while_unseen() {
         let mut app = headless_app();
         app.budget = crate::power::Budget::Background;
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.poll_remote_if_due();
+        assert!(app.remote_poll_pending, "the first poll goes out at once");
+        app.remote_poll_pending = false;
+        app.poll_remote_if_due();
+        assert!(!app.remote_poll_pending, "the next one keeps the pace");
         app.poll_remote_soon();
-        let due_in = app
-            .remote_poll_interval()
-            .0
-            .saturating_sub(app.remote_polled_at.elapsed());
-        assert!(due_in <= Duration::from_millis(700), "due in {due_in:?}");
+        app.poll_remote_if_due();
+        assert!(app.remote_poll_pending);
+        app.backend.shutdown();
     }
 
-    /// Playback polls, which spend the Web API quota, run at most every 15s
-    /// even while the logic wakes more often.
     /// While the playback session pushes other devices' changes, the
     /// regular poll is a safety net once a minute; a command still polls
     /// at once, and a poll asked for soon is due at once.
@@ -32515,7 +32524,20 @@ mod tests {
         app.remote_command_at = None;
         app.remote_polled_at = Instant::now();
         app.poll_remote_soon();
-        assert!(app.remote_polled_at.elapsed() >= app.remote_poll_interval().0);
+        assert!(app.remote_poll_wanted);
+        // A song on another device stays shown until the next regular poll
+        // is answered, a slow answer included.
+        app.selected_device = Some("phone".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                is_playing: true,
+                item: Some(queued_song("spotify:track:a")),
+                ..Default::default()
+            },
+            received_at: Instant::now() - REMOTE_POLL_PUSHED - Duration::from_secs(20),
+        });
+        assert!(app.now_playing().is_some());
+        app.backend.shutdown();
     }
 
     /// A podcast read that left a show out, or a shelf emptied and filled
@@ -32613,6 +32635,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(app.dirs.config.parent().unwrap());
     }
 
+    /// Playback polls, which spend the Web API quota, run at most every 15s
+    /// even while the logic wakes more often.
     #[test]
     fn playback_polls_run_at_most_every_fifteen_seconds() {
         let mut app = headless_app();
