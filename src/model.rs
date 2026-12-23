@@ -950,6 +950,11 @@ pub struct PlaylistPage {
     /// When to read the metadata again while Spotify still reports the
     /// pre-write snapshot.
     pub snapshot_recheck_at: Option<Instant>,
+    /// When the header was last asked for or answered, to notice that the
+    /// playlist changed on Spotify while its page stays open.
+    pub header_checked_at: Option<Instant>,
+    /// The header on its way was asked for to notice such a change.
+    pub header_check: bool,
     /// The header was asked for before the playback session was up. A
     /// personal app cannot read Spotify's own playlists, so a read that
     /// failed then is asked again once the session is ready (#1643).

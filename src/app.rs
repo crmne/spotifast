@@ -140,6 +140,14 @@ const CLOCK_JUMP_MS: f64 = 2_000.0;
 const REMOTE_PUSH_SPACING: Duration = Duration::from_secs(1);
 /// Delay before checking the queue after a local change.
 const QUEUE_RECHECK: Duration = Duration::from_millis(700);
+/// How often the playlist on screen is checked for changes made on Spotify:
+/// one read of its header, which costs no Web API quota for a playlist the
+/// playback session reads.
+const PLAYLIST_CHECK: Duration = Duration::from_secs(5 * 60);
+/// The same for the account's own playlists, which its app reads.
+const OWN_PLAYLIST_CHECK: Duration = Duration::from_secs(15 * 60);
+/// A header this recent is current enough to play from.
+const PLAYLIST_PLAY_CHECK: Duration = Duration::from_secs(60);
 /// Delay before reading a playlist's metadata again while Spotify still
 /// reports the snapshot from before a write.
 const PLAYLIST_SNAPSHOT_RECHECK: Duration = Duration::from_secs(1);
@@ -5359,6 +5367,12 @@ impl App {
                     );
                 }
             }
+            if main_window
+                && ctx.input(|input| input.viewport().minimized) != Some(true)
+                && let Page::Playlist(id) = self.page().clone()
+            {
+                self.check_playlist(&id, None);
+            }
             for (id, page) in &mut self.playlist_pages {
                 let Some(due) = page.snapshot_recheck_at else {
                     continue;
@@ -7987,6 +8001,49 @@ impl App {
         }
     }
 
+    /// Reads the header of an open playlist again when the last read is
+    /// older than `after`, or than the usual spacing. Spotify changes some
+    /// playlists by itself, such as Release Radar, and others are edited
+    /// elsewhere; a changed snapshot in the answer reads the rows again.
+    fn check_playlist(&mut self, id: &str, after: Option<Duration>) {
+        if !self.network_reachable || self.offline || !self.is_connected() {
+            return;
+        }
+        let own = self.playlist_pages.get(id).is_some_and(|page| {
+            let owner = page
+                .playlist
+                .get()
+                .and_then(|list| list.owner.id.as_deref());
+            owner.is_some() && owner == self.user_id()
+        });
+        let after = match after {
+            Some(after) if !own => after,
+            _ if own => OWN_PLAYLIST_CHECK,
+            _ => PLAYLIST_CHECK,
+        };
+        let session = self.local_ready;
+        let Some(page) = self.playlist_pages.get_mut(id) else {
+            return;
+        };
+        if page.playlist.get().is_none()
+            || !page.items.loaded_once
+            || page.items.loading
+            || page.items.error.is_some()
+            || page.pending_writes > 0
+            || page.optimistic_snapshot.is_some()
+            || page.header_checked_at.is_none_or(|at| at.elapsed() < after)
+        {
+            return;
+        }
+        page.header_checked_at = Some(Instant::now());
+        page.header_check = true;
+        page.header_without_session = !session;
+        self.backend.api(ApiRequest::Playlist {
+            id: id.to_string(),
+            generation: page.generation,
+        });
+    }
+
     fn request_liked_page(&mut self, offset: u32) {
         self.backend.api(ApiRequest::SavedTracks {
             offset,
@@ -8109,6 +8166,7 @@ impl App {
                         return;
                     }
                     playlist.refresh_after_write = false;
+                    playlist.header_check = false;
                     self.load_generation += 1;
                     playlist.generation = self.load_generation;
                     playlist.items.clear_windows();
@@ -9818,6 +9876,8 @@ impl App {
                 }
                 let mut refresh_rows = false;
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
+                    page.header_checked_at = Some(Instant::now());
+                    let checked = std::mem::take(&mut page.header_check);
                     if page.refresh_after_write || page.optimistic_snapshot.is_some() {
                         match &result {
                             Ok(_) => refresh_rows = page.refresh_after_write,
@@ -9836,6 +9896,9 @@ impl App {
                         .ok()
                         .and_then(|playlist| playlist.snapshot_id.as_deref());
                     if old_snapshot.is_some() && old_snapshot != new_snapshot {
+                        // The rows shown, and any page on its way, are of
+                        // the list as it was.
+                        refresh_rows |= checked && new_snapshot.is_some();
                         page.items.clear_windows();
                         page.cache_saved_through = None;
                         page.cache_saved_rows = 0;
@@ -11931,6 +11994,15 @@ impl App {
         self.liked_play_wait = None;
         self.play_sent = None;
         self.gone_device_check = None;
+        // Spotify plays the playlist as it is now; the rows shown must be too.
+        if let Some(id) = request
+            .context_uri
+            .as_deref()
+            .and_then(|uri| uri.strip_prefix("spotify:playlist:"))
+        {
+            let id = id.to_string();
+            self.check_playlist(&id, Some(PLAYLIST_PLAY_CHECK));
+        }
         if self.soloist_waiting() && !self.soloist_recovering() {
             self.clear_play_pending();
             return;
@@ -35823,6 +35895,109 @@ mod tests {
         assert!(app.playlist_pages["best"].items.loading);
         assert!(app.playlist_pages["best"].items.error.is_none());
         assert_eq!(app.backend.take_playlist_item_requests().len(), 1);
+    }
+
+    /// An open playlist that Spotify changed, as it does Release Radar each
+    /// week, reads its rows again: on a check while it is shown, or when a
+    /// song is played from it (#1634).
+    #[test]
+    fn an_open_playlist_follows_a_change_made_on_spotify() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.network_reachable = true;
+        let row = |uri: &str| ApiPage {
+            items: vec![cached_playlist_row(uri)],
+            total: 1,
+            limit: 50,
+            ..Default::default()
+        };
+        let header = |app: &App, snapshot: &str| ApiResponse::Playlist {
+            id: "radar".into(),
+            generation: app.playlist_pages["radar"].generation,
+            result: Ok(Playlist {
+                id: "radar".into(),
+                uri: "spotify:playlist:radar".into(),
+                snapshot_id: Some(snapshot.into()),
+                ..Default::default()
+            }),
+        };
+        app.ensure_loaded(Page::Playlist("radar".into()));
+        let first = header(&app, "last week");
+        app.handle_api(first);
+        let generation = app.playlist_pages["radar"].generation;
+        app.handle_api(ApiResponse::PlaylistItems {
+            id: "radar".into(),
+            offset: 0,
+            generation,
+            result: Ok(row("spotify:track:old")),
+        });
+        app.backend.take_playlist_item_requests();
+        let checking = |app: &App| app.playlist_pages["radar"].header_check;
+
+        // Just read: neither a glance nor a play asks again.
+        app.check_playlist("radar", None);
+        app.check_playlist("radar", Some(PLAYLIST_PLAY_CHECK));
+        assert!(!checking(&app));
+        let age = |app: &mut App, age: Duration| {
+            let page = app.playlist_pages.get_mut("radar").unwrap();
+            page.header_checked_at = Some(Instant::now() - age);
+        };
+        age(&mut app, PLAYLIST_PLAY_CHECK);
+        app.check_playlist("radar", None);
+        assert!(!checking(&app));
+        app.play_request(PlayRequest::context("spotify:playlist:radar"), false);
+        assert!(checking(&app), "a play makes sure of the rows");
+
+        // The same snapshot leaves the rows alone.
+        let same = header(&app, "last week");
+        app.handle_api(same);
+        assert!(!checking(&app));
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+
+        age(&mut app, PLAYLIST_CHECK);
+        app.check_playlist("radar", None);
+        assert!(checking(&app));
+        let changed = header(&app, "this week");
+        app.handle_api(changed);
+        let generation = app.playlist_pages["radar"].generation;
+        assert_eq!(
+            app.backend.take_playlist_item_requests(),
+            [("radar".into(), 0, generation)]
+        );
+        let shown = |app: &App| {
+            let items = &app.playlist_pages["radar"].items.items;
+            items[0].playable().unwrap().uri().to_string()
+        };
+        assert_eq!(shown(&app), "spotify:track:old", "until the new rows come");
+        app.handle_api(ApiResponse::PlaylistItems {
+            id: "radar".into(),
+            offset: 0,
+            generation,
+            result: Ok(row("spotify:track:new")),
+        });
+        let confirmed = header(&app, "this week");
+        app.handle_api(confirmed);
+        assert_eq!(shown(&app), "spotify:track:new");
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+
+        // The account's own playlist is asked about less often.
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        let page = app.playlist_pages.get_mut("radar").unwrap();
+        page.playlist.get_mut().unwrap().owner.id = Some("alice".into());
+        age(&mut app, PLAYLIST_CHECK);
+        app.check_playlist("radar", None);
+        app.check_playlist("radar", Some(PLAYLIST_PLAY_CHECK));
+        assert!(!checking(&app));
+        age(&mut app, OWN_PLAYLIST_CHECK);
+        app.check_playlist("radar", None);
+        assert!(checking(&app));
+        app.backend.shutdown();
     }
 
     #[test]

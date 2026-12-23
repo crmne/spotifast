@@ -381,6 +381,12 @@ rows are placeholders until their page arrives; scrolling never starts playback.
 Liked Songs does the same, one page of 50 songs through the Web API
 for each place you stop at.
 
+The playlist on screen is checked for changes every five minutes,
+or every 15 for your own. Playing from someone else's or Spotify's own
+playlist, such as Release Radar, also checks it unless that happened in the
+last minute. A check reads the playlist's details once, and its songs again
+only when Spotify reports a new version.
+
 ## When Spotify pushes back
 
 [Spotify is being slow](/troubleshooting/#rate-limits) explains rate limits
