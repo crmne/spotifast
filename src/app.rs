@@ -3754,10 +3754,7 @@ impl App {
                     for id in artists {
                         self.request_artist_top_tracks(&id);
                     }
-                    let playlists: Vec<_> = self.playlist_pages.keys().cloned().collect();
-                    for id in playlists {
-                        self.retry_playlist_over_session(&id);
-                    }
+                    self.retry_playlists_over_session();
                     // The session reads Spotify's own feed of new releases,
                     // which the Web API stand-in only approximates.
                     if self.home.requested {
@@ -3837,20 +3834,27 @@ impl App {
         }
     }
 
+    fn retry_playlists_over_session(&mut self) {
+        let playlists: Vec<_> = self.playlist_pages.keys().cloned().collect();
+        for id in playlists {
+            self.retry_playlist_over_session(&id);
+        }
+    }
+
     /// A playlist page asked for before the playback session was up was
     /// read by the Web API, and a personal app cannot read Spotify's own
     /// playlists, such as Discover Weekly. Once the session is ready, the
-    /// part that failed is asked for again over it, once. What was read, or
-    /// is still on its way, is left alone (#1643).
+    /// read that failed is sent again over it, once. What was read, or is
+    /// still on its way, is left alone (#1643).
     fn retry_playlist_over_session(&mut self, id: &str) {
-        if !self.local_ready {
+        if !self.local_ready || !self.network_reachable {
             return;
         }
         let Some(page) = self.playlist_pages.get_mut(id) else {
             return;
         };
-        if page.pending_writes > 0 {
-            // The header is read again when the write is done.
+        if page.pending_writes > 0 || page.optimistic_snapshot.is_some() {
+            // An edit reads the header again, and rows wait for that.
             return;
         }
         if page.header_without_session && matches!(page.playlist, Loadable::Failed(_)) {
@@ -3861,9 +3865,16 @@ impl App {
                 generation: page.generation,
             });
         }
-        if page.items_without_session && page.items.error.is_some() {
-            page.items_without_session = false;
-            self.retry_window(Page::Playlist(id.to_owned()));
+        if page.items.error.is_some()
+            && let Some(offset) = page.items_without_session.take()
+        {
+            page.items.error = None;
+            page.items.loading = true;
+            self.backend.api(ApiRequest::PlaylistItems {
+                id: id.to_owned(),
+                offset,
+                generation: page.generation,
+            });
         }
     }
 
@@ -3876,6 +3887,7 @@ impl App {
         if self.playlists_unsettled() {
             self.load_playlists();
         }
+        self.retry_playlists_over_session();
         let page = self.page().clone();
         match page {
             Page::Home => {
@@ -6934,7 +6946,7 @@ impl App {
                 if !page.items.loaded_once && page.items.can_load_more() {
                     if self.network_reachable {
                         page.items.loading = true;
-                        page.items_without_session = !self.local_ready;
+                        page.items_without_session = (!self.local_ready).then_some(0);
                         self.backend.api(ApiRequest::PlaylistItems {
                             id: id.clone(),
                             offset: 0,
@@ -7495,7 +7507,7 @@ impl App {
                         .filter(|_| list.can_load_more())
                     {
                         list.loading = true;
-                        page.items_without_session = !self.local_ready;
+                        page.items_without_session = (!self.local_ready).then_some(offset);
                         self.backend.api(ApiRequest::PlaylistItems {
                             id,
                             offset,
@@ -7620,7 +7632,7 @@ impl App {
                 }
                 let offset = page.items.window_at(position, PLAYLIST_PAGE_SIZE);
                 if let Some(offset) = offset {
-                    page.items_without_session = !self.local_ready;
+                    page.items_without_session = (!self.local_ready).then_some(offset);
                     self.backend.api(ApiRequest::PlaylistItems {
                         id,
                         offset,
@@ -7699,7 +7711,7 @@ impl App {
             page.snapshot_rechecks = 0;
             page.snapshot_recheck_at = None;
             page.refresh_after_write = false;
-            page.items_without_session = !self.local_ready;
+            page.items_without_session = (!self.local_ready).then_some(offset);
             page.generation
         };
         self.clear_picked_rows();
@@ -7759,7 +7771,7 @@ impl App {
                     playlist.snapshot_rechecks = 0;
                     playlist.snapshot_recheck_at = None;
                     playlist.header_without_session = !self.local_ready;
-                    playlist.items_without_session = !self.local_ready;
+                    playlist.items_without_session = (!self.local_ready).then_some(0);
                     self.backend.api(ApiRequest::Playlist {
                         id: id.clone(),
                         generation: playlist.generation,
@@ -9471,9 +9483,10 @@ impl App {
                 }
                 self.try_adopt_playlist_cache(&id);
                 self.checkpoint_playlist_cache(&id);
-                self.retry_playlist_over_session(&id);
                 if refresh_rows {
                     self.reload(Page::Playlist(id));
+                } else {
+                    self.retry_playlist_over_session(&id);
                 }
             }
             ApiResponse::PlaylistItems {
@@ -12954,6 +12967,7 @@ impl App {
         // Reads issued before the edit describe the old snapshot and must not
         // be allowed to replace the optimistic rows when they arrive.
         page.items.loading = page.refresh_after_write;
+        page.items_without_session = None;
         page.items.clear_windows();
         page.cache_saved_through = None;
         page.cache_saved_rows = 0;
@@ -19530,6 +19544,79 @@ mod tests {
         assert_eq!(page.generation, generation);
         assert!(page.playlist.get().is_some());
         assert_eq!(page.items.items.len(), 1);
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+    }
+
+    /// The rows that failed are asked for again from the same place: the top
+    /// for a refresh, whose old rows stay until then, or a window further
+    /// down, also with a filter typed in the meantime (#1643).
+    #[test]
+    fn failed_playlist_rows_are_asked_for_again_from_the_same_offset() {
+        let weekly = || Page::Playlist("weekly".into());
+        let (mut app, generation) = playlist_opened_without_session();
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, true));
+        app.load_more(weekly());
+        app.handle_api(weekly_row(generation, 1, true));
+        app.reload(weekly());
+        let generation = app.playlist_pages["weekly"].generation;
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, false));
+        app.backend.take_playlist_item_requests();
+        app.handle_playback(session_ready());
+        assert_eq!(
+            app.backend.take_playlist_item_requests(),
+            [("weekly".into(), 0, generation)]
+        );
+        let items = &app.playlist_pages["weekly"].items;
+        assert!(items.loading && items.error.is_none());
+        assert_eq!(items.items.len(), 2, "the old rows stay on screen");
+
+        let (mut app, generation) = playlist_opened_without_session();
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, true));
+        app.playlist_pages.get_mut("weekly").unwrap().items.total = Some(500);
+        app.load_window(weekly(), 300);
+        let window = [("weekly".to_string(), 300, generation)];
+        assert_eq!(app.backend.take_playlist_item_requests(), window);
+        app.handle_api(weekly_row(generation, 300, false));
+        app.playlist_pages.get_mut("weekly").unwrap().filter = "song".into();
+        app.handle_playback(session_ready());
+        assert_eq!(app.backend.take_playlist_item_requests(), window);
+        assert_eq!(app.playlist_pages["weekly"].generation, generation);
+    }
+
+    /// Without a network nothing is sent, so the failure stays on the page
+    /// until the network is back (#1643).
+    #[test]
+    fn failed_playlist_rows_wait_for_the_network() {
+        let (mut app, generation) = playlist_opened_without_session();
+        app.handle_playback(session_ready());
+        app.network_reachable = false;
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, false));
+        assert!(app.playlist_pages["weekly"].items.error.is_some());
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+        app.network_reachable = true;
+        app.on_network_restored();
+        assert!(app.playlist_pages["weekly"].items.error.is_none());
+        assert_eq!(
+            app.backend.take_playlist_item_requests(),
+            [("weekly".into(), 0, generation)]
+        );
+    }
+
+    /// An edit moves the rows, so a read that failed before it is not sent
+    /// again on its own: its offset may be wrong now (#1643).
+    #[test]
+    fn failed_playlist_rows_are_not_asked_for_again_after_an_edit() {
+        let (mut app, generation) = playlist_opened_without_session();
+        app.handle_api(weekly_header(generation, true));
+        app.handle_api(weekly_row(generation, 0, false));
+        app.prepare_playlist_mutation("weekly");
+        app.playlist_pages.get_mut("weekly").unwrap().pending_writes = 0;
+        app.handle_playback(session_ready());
+        assert!(app.playlist_pages["weekly"].items.error.is_some());
         assert!(app.backend.take_playlist_item_requests().is_empty());
     }
 
