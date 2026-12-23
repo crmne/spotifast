@@ -771,6 +771,29 @@ impl PlaylistChecks {
         }
     }
 
+    /// Whether some playlist is not read far enough to tell.
+    pub(crate) fn has_unread(&self) -> bool {
+        !self.unread.is_empty()
+    }
+
+    /// Takes in what has been learned of the unread playlists since. One
+    /// found to hold the song is checked, also when the listener had just
+    /// checked it themselves: it is not added again.
+    pub(crate) fn learn(&mut self, app: &App) {
+        let uri = &self.uri;
+        let (holding, chosen) = (&mut self.holding, &mut self.chosen);
+        self.unread.retain(|id| match app.playlist_holds(id, uri) {
+            Some(holds) => {
+                if holds {
+                    holding.insert(id.clone());
+                    chosen.insert(id.clone());
+                }
+                false
+            }
+            None => true,
+        });
+    }
+
     pub(crate) fn mark(&self, id: &str) -> Mark {
         if self.chosen.contains(id) {
             Mark::Checked

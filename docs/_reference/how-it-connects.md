@@ -442,6 +442,9 @@ the scan reads the playlist's song links over the playback session
 (`/playlist/v2/playlist/{id}`), 1,000 rows per request without song details,
 and uses no Web API quota. Without that session, or when its read fails or
 takes longer than 30 seconds, the scan pages through the Web API instead.
+Opening the heart's checklist looks for the playing song in the same way in up
+to 20 playlists not loaded in full, the playing one first, but only over the
+playback session: without it they stay marked as unknown.
 Once confirmed, the new rows appear locally at once.
 Since 0.8.0,
 a drop into an open editable playlist sends its chosen insertion position
