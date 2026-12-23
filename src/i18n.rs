@@ -43,6 +43,8 @@ pub enum Locale {
     Turkish,
     #[value(name = "uk")]
     Ukrainian,
+    #[value(name = "id", alias = "in")]
+    Indonesian,
 }
 
 impl fastframe_i18n::Locale for Locale {
@@ -65,6 +67,7 @@ impl fastframe_i18n::Locale for Locale {
             Self::ChineseTraditional => Some(&zh_hant::Translator),
             Self::Turkish => Some(&tr::Translator),
             Self::Ukrainian => Some(&uk::Translator),
+            Self::Indonesian => Some(&id::Translator),
         }
     }
 }
@@ -91,6 +94,7 @@ impl Locale {
             Self::ChineseTraditional => "zh-Hant",
             Self::Turkish => "tr",
             Self::Ukrainian => "uk",
+            Self::Indonesian => "id",
         }
     }
 
@@ -122,6 +126,7 @@ impl Locale {
             Self::ChineseTraditional => "繁體中文",
             Self::Turkish => "Türkçe",
             Self::Ukrainian => "Українська",
+            Self::Indonesian => "Bahasa Indonesia",
         }
     }
 
@@ -161,6 +166,7 @@ impl Locale {
             "ko" => Self::Korean,
             "tr" => Self::Turkish,
             "uk" => Self::Ukrainian,
+            "id" | "in" => Self::Indonesian,
             // Portuguese outside Brazil follows the European standard. A bare
             // "pt" goes to Brazil, where most Portuguese speakers live.
             "pt" => match region {
@@ -241,6 +247,7 @@ impl Locale {
 /// Every bundled language, in the order the Settings picker lists them: by
 /// their own names, as a reader of each would look for them.
 pub const LOCALES: &[Locale] = &[
+    Locale::Indonesian,
     Locale::German,
     Locale::English,
     Locale::Spanish,
@@ -301,6 +308,10 @@ mod tests {
             ("uk", Locale::Ukrainian),
             ("uk-UA", Locale::Ukrainian),
             ("uk_UA.UTF-8", Locale::Ukrainian),
+            ("id", Locale::Indonesian),
+            ("id-ID", Locale::Indonesian),
+            ("id_ID.UTF-8", Locale::Indonesian),
+            ("in_ID", Locale::Indonesian),
             ("pt-BR", Locale::PortugueseBrazil),
             ("pt_BR.UTF-8", Locale::PortugueseBrazil),
             ("pt", Locale::PortugueseBrazil),
@@ -360,6 +371,8 @@ mod tests {
         assert_eq!(Locale::from_tag("en-US"), Some(Locale::English));
         assert_eq!(Locale::from_tag("tr"), Some(Locale::Turkish));
         assert_eq!(Locale::from_tag("uk"), Some(Locale::Ukrainian));
+        assert_eq!(Locale::from_tag("id"), Some(Locale::Indonesian));
+        assert_eq!(Locale::from_tag("in"), Some(Locale::Indonesian));
         assert_eq!(Locale::from_tag("klingon"), None);
     }
 
