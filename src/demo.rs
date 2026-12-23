@@ -7199,6 +7199,65 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Over the format badge only the badge's own tooltip shows. The badge
+    /// takes no clicks, so egui calls the empty space behind it hovered as
+    /// well, and its tooltip used to cover the badge's (#1512).
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_format_badge_shows_its_own_tooltip() {
+        let (ctx, mut app) = accessible_app("player-bar-badge-tooltip");
+        apply_flags(&mut app, None, Some("soloist-playing"));
+        app.soloist_audio = true;
+        ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, pos: egui::Pos2| {
+            time += 1.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| crate::ui::player_bar::show(app, ui),
+            );
+            output.textures_delta.clear();
+            menu_text(&output)
+        };
+        let tip = "Click to change the visualizer";
+        let shows = |found: &[(String, egui::Rect)], words: &str| {
+            found.iter().any(|(text, _)| text.contains(words))
+        };
+
+        // #given the visualizer's tooltip shown over the empty space
+        let empty = egui::pos2(6.0, 796.0);
+        for _ in 0..3 {
+            draw(&mut app, empty);
+        }
+        let found = draw(&mut app, empty);
+        assert!(shows(&found, tip), "{found:?}");
+        let badge = found
+            .iter()
+            .find(|(text, _)| text.starts_with("FLAC"))
+            .unwrap_or_else(|| panic!("the format badge is drawn: {found:?}"))
+            .1
+            .center();
+
+        // #when the pointer rests on the badge
+        for _ in 0..3 {
+            draw(&mut app, badge);
+        }
+
+        // #then the badge explains itself, and only itself
+        let found = draw(&mut app, badge);
+        assert!(shows(&found, "Sample rate"), "{found:?}");
+        assert!(!shows(&found, tip), "{found:?}");
+        app.backend.shutdown();
+    }
+
     /// Hovering the player bar's play button with a custom dark theme fills
     /// it in the theme's text colour, never a hard-coded white (#1426).
     #[cfg(feature = "demo")]
