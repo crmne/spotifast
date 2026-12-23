@@ -1112,6 +1112,10 @@ pub enum Event {
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
     RemoteChanged,
+    RemoteTakeover {
+        from: String,
+        device: String,
+    },
     /// The volume Spotify pushed for the device playing elsewhere, by its
     /// Connect id, on librespot's 0 to 65535 scale.
     RemoteVolume {
@@ -3762,6 +3766,10 @@ impl Worker {
                 }
                 EngineEvent::AudioDevice { name, id } => {
                     let _ = events.send(Event::AudioDeviceFound { name, id });
+                    waker.wake();
+                }
+                EngineEvent::RemoteTakeover { from, device } => {
+                    let _ = events.send(Event::RemoteTakeover { from, device });
                     waker.wake();
                 }
                 EngineEvent::RemoteChanged => {
