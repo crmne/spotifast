@@ -9098,7 +9098,7 @@ impl App {
                             .as_deref()
                             .is_some_and(|selected| !self.device_offered(selected))
                         {
-                            self.selected_device = None;
+                            self.selected_device = self.soloist_when_idle();
                         }
                         if let Some(check) = self.gone_device_check.take() {
                             self.settle_gone_device_check(check);
@@ -11307,6 +11307,18 @@ impl App {
         }
     }
 
+    /// Soloist, when it is this computer's player and nothing else plays:
+    /// where playback goes once the chosen device has left. Without it, the
+    /// built-in player would take over from Soloist.
+    fn soloist_when_idle(&self) -> Option<String> {
+        let elsewhere = self
+            .remote_fresh()
+            .is_some_and(|remote| remote.state.is_playing);
+        self.soloist_device_id
+            .clone()
+            .filter(|_| !self.local.is_active() && !elsewhere)
+    }
+
     /// Settles a play Spotify answered 404 for, now that its device list is
     /// in. A device still listed keeps the listener's choice, and the play
     /// fails as Spotify said. A device gone from the list is forgotten, and
@@ -11316,7 +11328,12 @@ impl App {
         let GoneDeviceCheck { play, error } = check;
         // Never send the failed play to a different remote device or
         // loop back to one still named by Spotify's playback state.
-        if self.target() != Target::Local || self.device_offered(&play.device) {
+        let here = match self.target() {
+            Target::Local => true,
+            Target::Remote(Some(id)) => self.targets_own_soloist() && id != play.device,
+            Target::Remote(None) => false,
+        };
+        if !here || self.device_offered(&play.device) {
             self.play_failed(error);
             return;
         }
@@ -40426,6 +40443,76 @@ mod tests {
                     assert_eq!(context, Some("spotify:playlist:pl0"));
                 }
                 assert!(app.backend.take_remote_play_requests().is_empty());
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    /// With Soloist as this computer's player, a play for a departed device
+    /// goes to Soloist, never to the built-in player beside it. Soloist's
+    /// own 404 is told rather than sent round again.
+    #[test]
+    fn a_play_refused_for_a_departed_device_plays_on_soloist() {
+        for (chosen, plays_on_soloist) in [("departed-phone", true), ("own-soloist", false)] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.remote = None;
+            app.local = LocalState {
+                connected: true,
+                ..Default::default()
+            };
+            app.local_ready = true;
+            app.shuffle_wanted = false;
+            app.devices_loading = false;
+            app.settings.soloist_enabled = true;
+            app.soloist_status = crate::soloist::Status::Ready {
+                name: "owned".into(),
+                version: "test".into(),
+                expires: u64::MAX,
+            };
+            app.soloist_device_id = Some("own-soloist".into());
+            app.selected_device = Some(chosen.into());
+            app.toasts.clear();
+            app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+            assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+            app.backend.take_player_commands();
+
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+
+            assert_eq!(app.selected_device.as_deref(), Some("own-soloist"));
+            assert!(
+                !app.backend
+                    .take_player_commands()
+                    .iter()
+                    .any(|command| matches!(command, PlayerCommand::Load(_))),
+                "{chosen}: the built-in player stays silent"
+            );
+            let requests = app.backend.take_remote_play_requests();
+            if plays_on_soloist {
+                assert!(
+                    matches!(
+                        requests.as_slice(),
+                        [ApiRequest::Remote {
+                            action: RemoteAction::Play,
+                            device_id: Some(device),
+                            play: Some(play),
+                            ..
+                        }] if device == "own-soloist"
+                            && play.context_uri.as_deref() == Some("spotify:playlist:pl0")
+                    ),
+                    "{requests:?}"
+                );
+                assert!(app.toasts.is_empty());
+            } else {
+                assert!(requests.is_empty(), "{requests:?}");
+                assert_eq!(app.toasts.len(), 1);
             }
             app.backend.shutdown();
         }

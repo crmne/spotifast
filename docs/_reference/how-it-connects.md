@@ -741,9 +741,9 @@ API answers 404 to Play for a device named by id, Spotifast reads the device
 list once before saying so, because Spotify also sends that 404 now and then
 for a device that is still there. A device gone from the list (a Sonos on the
 network excepted) is forgotten and the play starts where playback goes
-without it: this computer when its player is ready. A device still listed
-keeps the choice and the play fails with Spotify's message. The play shows as
-asked while the list loads. A new play, a Play press, Next, Previous or
+without it: this computer when its player is ready, on Soloist where that is
+its player. A device still listed keeps the choice and the play fails with
+Spotify's message. The play shows as asked while the list loads. A new play, a Play press, Next, Previous or
 another device chosen replaces it.
 
 The engine prepares the next two songs of the queue while one plays, so Next
