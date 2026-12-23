@@ -4778,7 +4778,8 @@ impl App {
             let target = match (forward, index) {
                 (true, i) if i == last => 0,
                 (true, i) => i + 1,
-                (false, 0) => last,
+                // The first song has none before it, so it starts again.
+                (false, 0) => 0,
                 (false, i) => i - 1,
             };
             uris[target].clone()
@@ -22397,11 +22398,22 @@ mod tests {
         assert_eq!(app.resume_track.as_deref(), Some("spotify:track:two"));
         assert_eq!(app.resume_position_ms, 0, "it restarts the song");
 
-        // The ends of the list wrap rather than dead-ending.
+        // The first song stays: Previous restarts it, as Spotify does.
         app.apply(Action::Previous, &ctx);
         assert_eq!(app.resume_track.as_deref(), Some("spotify:track:one"));
+        app.resume_position_ms = 2_000;
         app.apply(Action::Previous, &ctx);
+        assert_eq!(app.resume_track.as_deref(), Some("spotify:track:one"));
+        assert_eq!(app.resume_position_ms, 0, "it restarts the first song");
+
+        // Next past the last song still wraps to the first.
+        app.apply(Action::Next, &ctx);
+        app.apply(Action::Next, &ctx);
         assert_eq!(app.resume_track.as_deref(), Some("spotify:track:three"));
+        app.apply(Action::Next, &ctx);
+        assert_eq!(app.resume_track.as_deref(), Some("spotify:track:one"));
+        app.apply(Action::Next, &ctx);
+        app.apply(Action::Next, &ctx);
 
         // Play starts the selected track in its playlist.
         app.apply(Action::TogglePlay, &ctx);

@@ -37,6 +37,7 @@ use librespot_playback::{
     player::{Player, PlayerEvent},
 };
 use librespot_protocol::connect::{Cluster, ClusterUpdate};
+use librespot_protocol::player::PlayerState;
 use sha1::{Digest, Sha1};
 
 use crate::api::models::ArtistRef;
@@ -1062,7 +1063,16 @@ impl Engine {
         match command {
             PlayerCommand::Toggle => spirc.play_pause()?,
             PlayerCommand::Next => spirc.next()?,
-            PlayerCommand::Previous => spirc.prev()?,
+            PlayerCommand::Previous => {
+                let state = spirc.watch_player_state();
+                if Option::as_ref(&*state.borrow()).is_some_and(at_first_song) {
+                    // librespot stops when it has no song to go back to;
+                    // Spotify's own players restart the song and play on.
+                    spirc.set_position_ms(0)?;
+                } else {
+                    spirc.prev()?;
+                }
+            }
             PlayerCommand::ClearQueue => spirc.clear_queue()?,
             PlayerCommand::AddToQueue(uri) => spirc.add_to_queue(SpotifyUri::from_uri(&uri)?)?,
             PlayerCommand::RemoveNextTrack { index, uri } => {
@@ -1155,6 +1165,16 @@ fn session_ended(state: &mut LocalState, shut_down: bool, load_known: bool) {
         state.loading = false;
         state.loading_uri = None;
         state.position_at = None;
+    }
+}
+
+/// Whether librespot's Previous has no song to go back to. Like librespot,
+/// it steps over the delimiter that marks where the context's songs ended.
+fn at_first_song(state: &PlayerState) -> bool {
+    let mut before = state.prev_tracks.iter().rev();
+    match before.next() {
+        Some(last) if last.uid.starts_with("delimiter") => before.next().is_none(),
+        last => last.is_none(),
     }
 }
 
@@ -2434,6 +2454,33 @@ mod tests {
             &playing,
             &PlayerCommand::Seek(10)
         ));
+    }
+
+    /// librespot stops when Previous finds no song before the current one,
+    /// so the engine restarts the song instead, as Spotify's players do. A
+    /// delimiter alone is not a song: librespot steps over it.
+    #[test]
+    fn previous_restarts_the_first_song_rather_than_stopping() {
+        use librespot_protocol::player::ProvidedTrack;
+        let state = |before: &[(&str, &str)]| {
+            let mut state = PlayerState::new();
+            state.prev_tracks = before
+                .iter()
+                .map(|(uri, uid)| ProvidedTrack {
+                    uri: (*uri).into(),
+                    uid: (*uid).into(),
+                    ..Default::default()
+                })
+                .collect();
+            state
+        };
+
+        let song = ("spotify:track:a", "a");
+        let delimiter = ("spotify:delimiter", "delimiter0");
+        assert!(at_first_song(&state(&[])), "the playlist's first song");
+        assert!(at_first_song(&state(&[delimiter])));
+        assert!(!at_first_song(&state(&[song])));
+        assert!(!at_first_song(&state(&[song, delimiter])));
     }
 
     /// Spotify making this Connect device inactive must not be mistaken for
