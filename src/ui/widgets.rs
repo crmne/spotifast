@@ -3176,13 +3176,14 @@ pub fn card(
 pub fn shelf(
     ui: &mut Ui,
     palette: &Palette,
+    locale: Locale,
     id: &str,
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) {
     ui.add_space(8.0);
     theme::section_title(ui, palette, title);
-    shelf_cards(ui, id, add_contents);
+    shelf_cards(ui, palette, locale, id, add_contents);
 }
 
 /// A shelf whose title opens a page, as Your top songs does; true when the
@@ -3190,30 +3191,114 @@ pub fn shelf(
 pub fn linked_shelf(
     ui: &mut Ui,
     palette: &Palette,
+    locale: Locale,
     id: &str,
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) -> bool {
     ui.add_space(8.0);
     let clicked = theme::link(ui, title, theme::bold(17.0), palette.text).clicked();
-    shelf_cards(ui, id, add_contents);
+    shelf_cards(ui, palette, locale, id, add_contents);
     clicked
 }
 
-fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
+/// The diameter of the round arrows over a shelf's edges.
+const SHELF_ARROW: f32 = 32.0;
+/// How far inside the shelf's edge an arrow sits.
+const SHELF_ARROW_INSET: f32 = 8.0;
+
+/// A shelf's cards in one row that scrolls sideways. It draws no scroll bar:
+/// a round arrow over each edge with more beyond it glides the
+/// shelf a page that way. The cards also scroll when dragged, as on a touch
+/// screen, and with a sideways wheel, a trackpad, or Shift and the wheel.
+fn shelf_cards(
+    ui: &mut Ui,
+    palette: &Palette,
+    locale: Locale,
+    id: &str,
+    add_contents: impl FnOnce(&mut Ui),
+) {
     ui.add_space(4.0);
-    crate::autoscroll::show(
+    let shelf_id = ui.make_persistent_id(("shelf", id));
+    let page_key = shelf_id.with("page");
+    let paged = ui.ctx().data_mut(|data| data.remove_temp::<f32>(page_key));
+    let shelf = crate::autoscroll::show(
         ui,
         id,
-        egui::ScrollArea::horizontal(),
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, true])
+            .scroll_source(egui::scroll_area::ScrollSource::ALL)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden),
         egui::Vec2b::new(true, false),
         |ui| {
+            // An arrow's page glides like a wheel turn, within this shelf.
+            if let Some(delta) = paged {
+                ui.scroll_with_delta(vec2(-delta, 0.0));
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
                 add_contents(ui);
             });
         },
     );
+    let mut view = shelf.inner_rect;
+    // The available height can be taller than a card or shrink to almost
+    // nothing at the foot of the page. Clip the arrows with the cards
+    // without moving them as the page scrolls.
+    view.max.y = view.top() + shelf.content_size.y;
+    let end = shelf.content_size.x - view.width();
+    if end > 1.0 && ui.is_rect_visible(view) {
+        let offset = shelf.state.clamped_offset().x;
+        // Centre on the complete card, including its title and subtitle.
+        let y = view.center().y;
+        let reach = SHELF_ARROW_INSET + SHELF_ARROW / 2.0;
+        let arrows = [
+            (
+                Icon::ChevronLeft,
+                -view.width(),
+                offset > 1.0,
+                view.left() + reach,
+                gettext(locale, "Scroll left"),
+            ),
+            (
+                Icon::ChevronRight,
+                view.width(),
+                offset < end - 1.0,
+                view.right() - reach,
+                gettext(locale, "Scroll right"),
+            ),
+        ];
+        for (index, (icon, delta, more, x, label)) in arrows.into_iter().enumerate() {
+            if !more {
+                continue;
+            }
+            let rect = Rect::from_center_size(pos2(x, y), Vec2::splat(SHELF_ARROW));
+            let shadow = egui::epaint::Shadow {
+                offset: [0, 2],
+                blur: 8,
+                spread: 0,
+                color: palette.shadow,
+            };
+            let round = CornerRadius::same((SHELF_ARROW / 2.0) as u8);
+            ui.painter().add(shadow.as_shape(rect, round));
+            let clicked = theme::circle_button_in_cell(
+                ui,
+                shelf_id.with(("arrow", index)),
+                rect,
+                icon,
+                SHELF_ARROW,
+                palette.overlay,
+                palette.surface_active,
+                palette.text,
+                &label,
+            )
+            .clicked();
+            if clicked {
+                ui.ctx().data_mut(|data| data.insert_temp(page_key, delta));
+                ui.ctx().request_repaint();
+            }
+        }
+    }
     ui.add_space(12.0);
 }
 

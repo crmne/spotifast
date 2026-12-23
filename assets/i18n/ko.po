@@ -7,6 +7,7 @@ msgstr ""
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
 "POT-Creation-Date: 2026-12-14 16:41+0100\n"
+"POT-Creation-Date: 2026-12-13 23:15+0000\n"
 "PO-Revision-Date: 2026-10-15 12:00+0900\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Korean\n"
@@ -28,13 +29,13 @@ msgstr "{name} 일시정지"
 msgid "Play {name}"
 msgstr "{name} 재생"
 
-#: src/ui/sidebar.rs:306 src/app.rs:4353 src/app.rs:28319
+#: src/ui/sidebar.rs:306 src/app.rs:4353 src/app.rs:28488
 #: src/ui/collection.rs:3284 src/ui/collection.rs:3513
 msgid "Playlist"
 msgstr "플레이리스트"
 
 #: src/ui/sidebar.rs:316 src/ui/friends.rs:304 src/ui/widgets.rs:926
-#: src/app.rs:4327 src/app.rs:28324 src/ui/collection.rs:3506 src/ui/home.rs:93
+#: src/app.rs:4327 src/app.rs:28493 src/ui/collection.rs:3506 src/ui/home.rs:93
 #: src/ui/keys.rs:376 src/ui/winamp/playlist.rs:658
 msgid "Liked Songs"
 msgstr "좋아요 표시한 곡"
@@ -43,8 +44,8 @@ msgstr "좋아요 표시한 곡"
 msgid "Library order"
 msgstr "라이브러리 순서"
 
-#: src/ui/sidebar.rs:360 src/ui/home.rs:512 src/ui/home.rs:522
-#: src/ui/home.rs:549
+#: src/ui/sidebar.rs:360 src/ui/home.rs:516 src/ui/home.rs:527
+#: src/ui/home.rs:555
 msgid "Recently played"
 msgstr "최근"
 
@@ -112,22 +113,22 @@ msgid "Library"
 msgstr "라이브러리"
 
 #: src/ui/sidebar.rs:1159 src/app.rs:10080 src/model.rs:811
-#: src/ui/search.rs:672
+#: src/ui/search.rs:675
 msgid "Playlists"
 msgstr "플레이리스트"
 
 #: src/ui/sidebar.rs:1160 src/model.rs:810 src/model.rs:964
-#: src/ui/library.rs:17 src/ui/search.rs:600
+#: src/ui/library.rs:17 src/ui/search.rs:602
 msgid "Albums"
 msgstr "앨범"
 
 #: src/ui/sidebar.rs:1161 src/model.rs:809 src/ui/library.rs:22
-#: src/ui/search.rs:533
+#: src/ui/search.rs:534
 msgid "Artists"
 msgstr "아티스트"
 
 #: src/ui/sidebar.rs:1162 src/model.rs:812 src/ui/library.rs:27
-#: src/ui/search.rs:722
+#: src/ui/search.rs:726
 msgid "Podcasts"
 msgstr "팟캐스트"
 
@@ -141,7 +142,7 @@ msgid "Search in Your Library"
 msgstr "내 라이브러리에서 검색"
 
 #: src/ui/sidebar.rs:1302 src/ui/widgets.rs:1355 src/app.rs:4388
-#: src/ui/artist.rs:266 src/ui/artist.rs:460 src/ui/home.rs:784
+#: src/ui/artist.rs:266 src/ui/artist.rs:460 src/ui/home.rs:794
 #: src/ui/library.rs:102 src/ui/search.rs:168 src/ui/search.rs:498
 #: src/ui/winamp/playlist.rs:751
 msgid "Artist"
@@ -252,8 +253,8 @@ msgstr "셔플"
 msgid "Previous"
 msgstr "이전"
 
-#: src/ui/player_bar.rs:821 src/ui/lyrics.rs:576 src/ui/widgets.rs:3070
-#: src/ui/widgets.rs:3141 src/ui/widgets.rs:3168 src/app.rs:16150
+#: src/ui/player_bar.rs:821 src/ui/lyrics.rs:576 src/ui/widgets.rs:3155
+#: src/ui/widgets.rs:3226 src/ui/widgets.rs:3253 src/app.rs:16150
 #: src/ui/collection.rs:1261
 msgid "Loading…"
 msgstr "불러오는 중…"
@@ -410,7 +411,7 @@ msgstr "다음 재생 항목"
 msgid "Next up"
 msgstr "다음 재생"
 
-#: src/ui/queue.rs:623 src/ui/queue.rs:656 src/ui/widgets.rs:3202
+#: src/ui/queue.rs:623 src/ui/queue.rs:656 src/ui/widgets.rs:3287
 #: src/ui/collection.rs:2327 src/ui/prerelease.rs:283
 msgid "Retry"
 msgstr "다시 시도"
@@ -654,53 +655,61 @@ msgid "{name} + {count} more"
 msgid_plural "{name} + {count} more"
 msgstr[0] "{name} 외 {count}곡"
 
-#: src/ui/widgets.rs:3179 src/app.rs:16422 src/app.rs:16436
+#: src/ui/widgets.rs:3078
+msgid "Scroll left"
+msgstr "왼쪽으로 스크롤"
+
+#: src/ui/widgets.rs:3085
+msgid "Scroll right"
+msgstr "오른쪽으로 스크롤"
+
+#: src/ui/widgets.rs:3264 src/app.rs:16422 src/app.rs:16436
 msgid "Network connection error. Check your connection."
 msgstr "네트워크 연결 오류입니다. 연결 상태를 확인하세요."
 
-#: src/ui/widgets.rs:3489
+#: src/ui/widgets.rs:3574
 msgid "Cut"
 msgstr "잘라내기"
 
-#: src/ui/widgets.rs:3494 src/ui/widgets.rs:3937
+#: src/ui/widgets.rs:3579 src/ui/widgets.rs:4022
 msgid "Copy"
 msgstr "복사"
 
-#: src/ui/widgets.rs:3499
+#: src/ui/widgets.rs:3584
 msgid "Paste"
 msgstr "붙여넣기"
 
-#: src/ui/widgets.rs:3516
+#: src/ui/widgets.rs:3601
 msgid "Select all"
 msgstr "모두 선택"
 
-#: src/ui/widgets.rs:3623
+#: src/ui/widgets.rs:3708
 msgid "Clear"
 msgstr "지우기"
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
-#: src/ui/widgets.rs:3652
+#: src/ui/widgets.rs:3737
 #, rust-format
 msgid "Built with love by {name}"
 msgstr "{name}이(가) 정성껏 만들었습니다"
 
-#: src/ui/widgets.rs:3788
+#: src/ui/widgets.rs:3873
 msgid "Host"
 msgstr "호스트"
 
-#: src/ui/widgets.rs:3805
+#: src/ui/widgets.rs:3890
 msgid "Port"
 msgstr "포트"
 
-#: src/ui/widgets.rs:3823
+#: src/ui/widgets.rs:3908
 msgid "Username"
 msgstr "사용자 이름"
 
-#: src/ui/widgets.rs:3834
+#: src/ui/widgets.rs:3919
 msgid "Password"
 msgstr "비밀번호"
 
-#: src/ui/widgets.rs:3852
+#: src/ui/widgets.rs:3937
 msgid ""
 "Proxy login applies to Web requests. Local playback uses this proxy only "
 "without a login."
@@ -708,7 +717,7 @@ msgstr ""
 "프록시 로그인은 웹 요청에 적용됩니다. 로컬 재생은 로그인이 없을 때만 이 프록"
 "시를 사용합니다."
 
-#: src/ui/widgets.rs:3856
+#: src/ui/widgets.rs:3941
 msgid ""
 "Spotify hostnames are resolved by the proxy. Local playback connects "
 "directly."
@@ -716,7 +725,7 @@ msgstr ""
 "Spotify 호스트 이름은 프록시에서 확인합니다. 로컬 재생은 직접 연결합니다."
 
 #. Translators: shown on the Copy button for a moment after it copied.
-#: src/ui/widgets.rs:3939 src/app.rs:14011
+#: src/ui/widgets.rs:4024 src/app.rs:14011
 msgid "Copied"
 msgstr "복사됨"
 
@@ -932,7 +941,7 @@ msgid "Queue cleared"
 msgstr "재생목록을 지웠습니다"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
-#: src/app.rs:8095 src/app.rs:28309
+#: src/app.rs:8095 src/app.rs:28478
 #, rust-format
 msgid "Queue {date}"
 msgstr "재생목록 {date}"
@@ -1290,7 +1299,7 @@ msgstr "커버를 업로드하지 못했습니다: {error}. 다시 시도하세�
 
 #. Translators: Keep {track} unchanged. It is the name of the song,
 #. playlist, album, or artist the radio is based on, not translated.
-#: src/app.rs:28329 src/app/radio.rs:38
+#: src/app.rs:28498 src/app/radio.rs:38
 #, rust-format
 msgid "{track} Radio"
 msgstr "{track} 라디오"
@@ -2905,7 +2914,7 @@ msgstr "아직 아무것도 없습니다"
 msgid "Added songs appear here."
 msgstr "추가한 곡이 여기에 표시됩니다."
 
-#: src/ui/collection.rs:2733 src/ui/home.rs:897
+#: src/ui/collection.rs:2733 src/ui/home.rs:907
 msgid "Your top songs"
 msgstr "내 인기 곡"
 
@@ -3184,49 +3193,49 @@ msgstr "설명 (선택 사항)"
 msgid "Save"
 msgstr "저장"
 
-#: src/ui/home.rs:341
+#: src/ui/home.rs:342
 msgid "Made for you"
 msgstr "나를 위한 추천"
 
-#: src/ui/home.rs:370
+#: src/ui/home.rs:372
 msgid "Your top mixes"
 msgstr "내 인기 믹스"
 
-#: src/ui/home.rs:391 src/ui/new_releases.rs:25
+#: src/ui/home.rs:394 src/ui/new_releases.rs:25
 msgid "New releases"
 msgstr "최신 발매"
 
 #. Translators: {owner} is the name of the playlist's owner.
-#: src/ui/home.rs:460 src/ui/search.rs:628
+#: src/ui/home.rs:463 src/ui/search.rs:630
 #, rust-format
 msgid "By {owner}"
 msgstr "{owner}"
 
-#: src/ui/home.rs:685
+#: src/ui/home.rs:692
 msgid "Your podcasts"
 msgstr "내 팟캐스트"
 
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
-#: src/ui/home.rs:691
+#: src/ui/home.rs:698
 #, rust-format
 msgid "{time} left • {show}"
 msgstr "{time} 남음 • {show}"
 
 #. Translators: {show} is the podcast's name.
-#: src/ui/home.rs:700
+#: src/ui/home.rs:707
 #, rust-format
 msgid "New • {show}"
 msgstr "새 에피소드 • {show}"
 
-#: src/ui/home.rs:747 src/ui/home.rs:757 src/ui/home.rs:772
+#: src/ui/home.rs:755 src/ui/home.rs:766 src/ui/home.rs:782
 msgid "Your top artists"
 msgstr "내 인기 아티스트"
 
-#: src/ui/home.rs:898
+#: src/ui/home.rs:908
 msgid "Show more top songs"
 msgstr "인기 곡 더 보기"
 
-#: src/ui/home.rs:975
+#: src/ui/home.rs:985
 msgid "Recommended for you"
 msgstr "추천"
 

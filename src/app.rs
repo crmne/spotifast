@@ -19284,6 +19284,7 @@ mod tests {
                     crate::ui::widgets::shelf(
                         ui,
                         &app.palette,
+                        app.locale,
                         "wheel-test-shelf",
                         "Shelf",
                         |ui| {
@@ -19301,6 +19302,178 @@ mod tests {
         }
         assert!(shelf_left < initial_left, "Shift+wheel must move the shelf");
         assert_eq!(page_offset, 0.0, "the enclosing page must stay put");
+    }
+
+    /// One frame of a 1600 point shelf on a 600 point page, as the app draws
+    /// it: the shelf's content, the page's rect, and how far the page has
+    /// scrolled.
+    fn shelf_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        frame: u32,
+        events: Vec<egui::Event>,
+    ) -> (egui::Rect, egui::Rect, f32) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            time: Some(frame as f64 / 60.0),
+            events,
+            ..Default::default()
+        };
+        let mut content = egui::Rect::NOTHING;
+        let mut page_rect = egui::Rect::NOTHING;
+        let mut page_offset = 0.0;
+        let mut output = ctx.run_ui(input, |ui| {
+            app.scrolling.apply(ui.ctx());
+            let page = egui::ScrollArea::vertical().show(ui, |ui| {
+                page_rect = ui.available_rect_before_wrap();
+                crate::ui::widgets::shelf(
+                    ui,
+                    &app.palette,
+                    app.locale,
+                    "paged-test-shelf",
+                    "Shelf",
+                    |ui| {
+                        content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
+                    },
+                );
+                ui.allocate_space(egui::vec2(100.0, 1200.0));
+            });
+            page_offset = page.state.clamped_offset().y;
+        });
+        output.textures_delta.clear();
+        (content, page_rect, page_offset)
+    }
+
+    /// The primary button going down or up at `pos`.
+    fn primary(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// A row partly below the window still centres its arrow on the whole
+    /// card. Moving the pointer over the row should not be necessary.
+    #[test]
+    fn a_shelf_at_the_bottom_keeps_its_arrow_centred_on_the_row() {
+        let app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut content = egui::Rect::NOTHING;
+        let (mut back, mut arrow) = (egui::Id::NULL, egui::Id::NULL);
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(200.0);
+                let id = "partly-visible";
+                let shelf_id = ui.make_persistent_id(("shelf", id));
+                back = shelf_id.with(("arrow", 0_usize));
+                arrow = shelf_id.with(("arrow", 1_usize));
+                crate::ui::widgets::shelf(ui, &app.palette, app.locale, id, "Shelf", |ui| {
+                    content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
+                });
+            });
+        });
+        output.textures_delta.clear();
+        assert!(content.bottom() > 400.0 && content.center().y < 400.0);
+        let button = ctx.read_response(arrow).expect("arrow without hover");
+        assert!(
+            ctx.read_response(back).is_none(),
+            "a shelf at its start has no arrow back"
+        );
+        assert!((button.rect.center().y - content.center().y).abs() < 1.0);
+    }
+
+    /// A shelf draws no scroll bar: a round arrow over an edge with more
+    /// beyond it glides the shelf a page that way, and there is none over
+    /// an edge with nothing beyond it.
+    #[test]
+    fn a_shelf_pages_with_the_arrows_over_its_edges() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        // A full card includes its captions. Its centre sits below the
+        // cover's centre by more than the radius of the arrow.
+        let y = start.center().y;
+        let left = egui::pos2(page.left() + 24.0, y);
+        let right = egui::pos2(page.right() - 24.0, y);
+        let mut frame = 1;
+        let mut click = |app: &mut App, at: egui::Pos2| {
+            let mut shelf = start;
+            let steps = [
+                vec![egui::Event::PointerMoved(at)],
+                vec![primary(at, true)],
+                vec![primary(at, false)],
+            ];
+            for events in steps.into_iter().chain(std::iter::repeat_n(vec![], 90)) {
+                shelf = shelf_frame(app, &ctx, frame, events).0;
+                frame += 1;
+            }
+            shelf.left()
+        };
+
+        assert_eq!(
+            click(&mut app, left),
+            start.left(),
+            "a shelf at its start has no arrow back"
+        );
+        let paged = click(&mut app, right);
+        assert!(
+            (start.left() - paged - page.width()).abs() < 2.0,
+            "the right arrow glides the shelf a page on: moved {} of {}",
+            start.left() - paged,
+            page.width()
+        );
+        let back = click(&mut app, left);
+        assert!(
+            (back - start.left()).abs() < 2.0,
+            "the left arrow glides it back: {back} against {}",
+            start.left()
+        );
+    }
+
+    /// Dragging a shelf's cards scrolls the shelf, as on a touch screen,
+    /// and leaves the page where it was.
+    #[test]
+    fn a_shelf_scrolls_when_its_cards_are_dragged() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let from = egui::pos2(page.center().x, start.center().y);
+        let to = from - egui::vec2(200.0, 0.0);
+        let mut steps = vec![
+            vec![egui::Event::PointerMoved(from)],
+            vec![primary(from, true)],
+        ];
+        for step in 1..=10 {
+            let at = from - egui::vec2(20.0 * step as f32, 0.0);
+            steps.push(vec![egui::Event::PointerMoved(at)]);
+        }
+        steps.push(vec![primary(to, false)]);
+        let mut shelf = start;
+        let mut page_offset = 0.0;
+        for (frame, events) in (1..).zip(steps) {
+            (shelf, _, page_offset) = shelf_frame(&mut app, &ctx, frame, events);
+        }
+        assert!(
+            start.left() - shelf.left() > 100.0,
+            "dragging the cards must scroll the shelf: moved {}",
+            start.left() - shelf.left()
+        );
+        assert_eq!(page_offset, 0.0, "the page must stay put");
     }
 
     /// A song playing from one playlist is an ordinary row in another that
