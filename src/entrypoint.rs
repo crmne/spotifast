@@ -485,6 +485,15 @@ pub(crate) fn run() -> eframe::Result<()> {
         log::warn!("unable to set the Dock icon: {error}");
     }
     let mut settings = settings::Settings::load(&dirs.settings_file());
+    let receipt_shown = launch.receipt.is_some();
+    // A start at login in the tray. A link asked to be seen, so it opens
+    // the window; so does a restart after an update, which shows its
+    // receipt. Without a tray the app opens the window itself
+    // (`Resident::start_hidden`).
+    #[cfg(feature = "demo")]
+    let start_hidden = start_hidden(cli.start_hidden, link.is_some(), demo, receipt_shown);
+    #[cfg(not(feature = "demo"))]
+    let start_hidden = start_hidden(cli.start_hidden, link.is_some(), false, receipt_shown);
     // An update an earlier run downloaded installs now, before anything
     // opens, when it installs on its own. The helper relaunches the new
     // version with this launch's link and options; it shows the window,
@@ -504,6 +513,12 @@ pub(crate) fn run() -> eframe::Result<()> {
             drop(instance);
             return Ok(());
         }
+    }
+    // After the update, which must not depend on reading a font. A window
+    // opened from the tray later reads the fonts then, with any installed in
+    // the meantime.
+    if !start_hidden {
+        prewarm(settings.winamp_window && settings.playlist_open);
     }
     if let Some(name) = cli.device_name {
         settings.device_name = name;
@@ -563,7 +578,6 @@ pub(crate) fn run() -> eframe::Result<()> {
     if load_themes {
         app.load_custom_themes(&waker);
     }
-    let receipt_shown = launch.receipt.is_some();
     app.update_receipt = launch.receipt;
     if let Some(error) = launch.error {
         app.report_update_failure(error);
@@ -571,7 +585,6 @@ pub(crate) fn run() -> eframe::Result<()> {
     if let Some(guard) = &instance {
         app.set_remote_control(guard);
     }
-    let link_given = link.is_some();
     if let Some(uri) = link {
         app.open_link(uri);
     }
@@ -627,14 +640,6 @@ pub(crate) fn run() -> eframe::Result<()> {
     spotifast::window::set_fixed_size(demo_inner.is_some());
     #[cfg(feature = "demo")]
     let demo_storage = app.dirs.cache.join("demo-window.ron");
-    // A start at login in the tray. A link asked to be seen, so it opens
-    // the window; so does a restart after an update, which shows its
-    // receipt. Without a tray the app opens the window itself
-    // (`Resident::start_hidden`).
-    #[cfg(feature = "demo")]
-    let start_hidden = start_hidden(cli.start_hidden, link_given, demo, receipt_shown);
-    #[cfg(not(feature = "demo"))]
-    let start_hidden = start_hidden(cli.start_hidden, link_given, false, receipt_shown);
     // From here a polite SIGTERM quits like Quit, stopping Soloist and
     // saving the state, rather than ending the process where it stands.
     spotifast::terminate::listen(waker.clone());
@@ -819,6 +824,27 @@ fn relaunch_arguments(link: Option<&str>, device_name: Option<&str>, verbose: bo
 /// after an update, which shows what it installed.
 fn start_hidden(requested: bool, link: bool, demo: bool, receipt: bool) -> bool {
     requested && !link && !demo && !receipt
+}
+
+/// Starts reading what the first window needs from the desktop, so it is
+/// ready, or nearly, by the time the window asks. Each is read once per
+/// process, and a caller that comes early waits for the read under way.
+/// `playlist_face` is for an open Winamp playlist; the rest of the Winamp
+/// window needs that face only for a title its skin has no letters for.
+fn prewarm(playlist_face: bool) {
+    let warm = move || {
+        spotifast::theme::text_rendering();
+        fastframe_fonts::system::fallbacks();
+        if playlist_face {
+            spotifast::system_fonts::pledit_face();
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("prewarm".into())
+        .spawn(warm)
+    {
+        log::debug!("unable to read the fonts ahead: {error}");
+    }
 }
 
 fn main_geometry(app: &app::App) -> Geometry {

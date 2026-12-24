@@ -108,6 +108,14 @@ pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer 
 /// helper took it and this process must quit now; it relaunches Spotifast
 /// with `arguments` once the new version is in place.
 pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<String>) -> bool {
+    // A distribution's copy never updates itself. The updater says so too,
+    // but only after asking each package manager, which held every start.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_none()
+        && std::env::current_exe().is_ok_and(|path| in_system_folder(&path))
+    {
+        return false;
+    }
     let updater = Updater::new(CONFIG, NoNetwork);
     let prepared = match updater.kept() {
         Ok(Some(prepared)) => prepared,
@@ -130,6 +138,15 @@ pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<St
             false
         }
     }
+}
+
+/// Whether a program sits where only the system's packages install, which
+/// fastframe-update never replaces.
+#[cfg(target_os = "linux")]
+fn in_system_folder(executable: &std::path::Path) -> bool {
+    ["/usr", "/bin", "/sbin"]
+        .iter()
+        .any(|folder| executable.starts_with(folder))
 }
 
 /// A transport for work that never reaches the network: a kept download
@@ -480,6 +497,25 @@ mod tests {
     #[test]
     fn appimages_update_themselves() {
         const { assert!(CONFIG.appimage) };
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_package_puts_programs_in_the_system_folders() {
+        for path in [
+            "/usr/bin/spotifast",
+            "/bin/spotifast",
+            "/usr/lib/spotifast/x",
+        ] {
+            assert!(in_system_folder(std::path::Path::new(path)), "{path}");
+        }
+        for path in [
+            "/usrlocal/spotifast",
+            "/home/me/usr/bin/spotifast",
+            "/opt/x",
+        ] {
+            assert!(!in_system_folder(std::path::Path::new(path)), "{path}");
+        }
     }
 
     /// A start with nothing downloaded starts as usual.
