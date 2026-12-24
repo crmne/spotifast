@@ -674,8 +674,10 @@ The bar stays above the page. Library, Queue and Lyrics keep their full height.
 When the window narrows, Library, Queue and Lyrics give up width before the
 top bar runs out of room, and return to the widths you chose once it widens.
 With Queue or Lyrics open, the window reserves room for them beside the page,
-but limits that minimum width to fit the current monitor. On narrow displays,
-close panels if their controls do not fit.
+but limits that minimum width to fit the current monitor. When a narrow display
+leaves too little room, the top bar leaves out what does not fit, starting with
+Settings, MilkDrop and the mini player. Settings stays in the account menu, the
+other two keep their shortcuts, and closing a panel brings the buttons back.
 Moving between displays also updates the minimum for that display's scaling.
 On Windows, reopening the window uses the destination display's scaling
 so a higher scale on the primary display does not enlarge the saved size.

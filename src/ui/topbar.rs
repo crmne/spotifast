@@ -108,9 +108,54 @@ fn topbar_fit(room: f32, controls: f32, labelled: f32, icons: f32) -> TopbarFit 
     let labels = room - controls - labelled >= SEARCH_FLOOR;
     let badges = if labels { labelled } else { icons };
     TopbarFit {
-        search: (room - controls - badges).clamp(SEARCH_MIN, ideal),
+        // Never wider than what is left: on the narrowest page not even
+        // SEARCH_MIN fits.
+        search: (room - controls - badges).clamp(0.0, ideal),
         labels,
     }
+}
+
+/// The controls at the right end that make way, one at a time in this order,
+/// when a window held narrow by its monitor leaves less than `least_width`.
+/// Each is within reach elsewhere: Settings in the account menu, MilkDrop and
+/// the mini player on their shortcuts, the device in the player bar. The
+/// offline sign goes last: without it the pages still say so.
+const YIELDING: [Yielding; 7] = [
+    Yielding::Settings,
+    Yielding::Visualizer,
+    Yielding::MiniPlayer,
+    Yielding::Spinner,
+    Yielding::Device,
+    Yielding::Update,
+    Yielding::Offline,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Yielding {
+    Settings,
+    Visualizer,
+    MiniPlayer,
+    Spinner,
+    Device,
+    Update,
+    Offline,
+}
+
+/// How many of the `YIELDING` controls to leave out so the rest fits beside
+/// the narrowest search field. `needed` is the room everything asks for with
+/// that field, and `widths` what each control gives back, 0 when it is away.
+fn controls_to_drop(room: f32, mut needed: f32, widths: [f32; YIELDING.len()]) -> usize {
+    if needed <= room {
+        return 0;
+    }
+    // With this little room, keep the field and the first control apart.
+    needed += ITEM_SPACING;
+    let mut dropped = 0;
+    while needed > room && dropped < widths.len() {
+        needed -= widths[dropped];
+        dropped += 1;
+    }
+    dropped
 }
 
 /// What a badge asks of the bar, including the spacing before it.
@@ -342,9 +387,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // then draws.
             let activity = app.background_activity();
             let busy = activity.is_some();
-            let badges = |labels: bool| {
-                badge_width(device_galley.as_ref(), labels)
-                    + badge_width(update_galley.as_ref(), labels)
+            let device_width = |labels: bool| badge_width(device_galley.as_ref(), labels);
+            let update_width = |labels: bool| badge_width(update_galley.as_ref(), labels);
+            let offline_width = if app.network_reachable {
+                0.0
+            } else {
+                ICON_BUTTON_SIZE + 4.0
             };
             let controls = RIGHT_CONTROLS_WIDTH
                 - if !app.visualizers_available() {
@@ -352,11 +400,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     0.0
                 }
-                + if !app.network_reachable {
-                    ICON_BUTTON_SIZE + 4.0
-                } else {
-                    0.0
-                }
+                + offline_width
                 + if busy {
                     SPINNER_SIZE + ITEM_SPACING
                 } else {
@@ -369,7 +413,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // keep room for it (`least_width`).
             let lead = width - ui.available_width() + window_controls.topbar_width;
             ui.ctx().data_mut(|data| data.insert_temp(lead_id(), lead));
-            let fit = topbar_fit(search_room, controls, badges(true), badges(false));
+            let button = ICON_BUTTON_SIZE + ITEM_SPACING;
+            let widths = YIELDING.map(|control| match control {
+                Yielding::Settings | Yielding::MiniPlayer => button,
+                Yielding::Visualizer if app.visualizers_available() => button,
+                Yielding::Spinner if busy => SPINNER_SIZE + ITEM_SPACING,
+                Yielding::Visualizer | Yielding::Spinner => 0.0,
+                Yielding::Device => device_width(false),
+                Yielding::Update => update_width(false),
+                Yielding::Offline => offline_width,
+            });
+            let icons = device_width(false) + update_width(false);
+            let dropped = controls_to_drop(search_room, controls + icons + SEARCH_MIN, widths);
+            let shows = |control: Yielding| !YIELDING[..dropped].contains(&control);
+            let fit = if dropped == 0 {
+                topbar_fit(
+                    search_room,
+                    controls,
+                    device_width(true) + update_width(true),
+                    icons,
+                )
+            } else {
+                let freed: f32 = widths[..dropped].iter().sum();
+                TopbarFit {
+                    search: (search_room - ITEM_SPACING - (controls + icons - freed)).max(0.0),
+                    labels: false,
+                }
+            };
             let search_width = fit.search;
             let id = egui::Id::unique("global-search");
             let before = app.search.query.clone();
@@ -549,7 +619,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             app.actions.push(Action::SignOut);
                         }
                     });
-                if !app.network_reachable {
+                if !app.network_reachable && shows(Yielding::Offline) {
                     ui.add_space(4.0);
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::splat(ICON_BUTTON_SIZE), Sense::hover());
@@ -580,19 +650,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ));
                 }
                 ui.add_space(4.0);
-                if theme::icon_button(
-                    ui,
-                    Icon::Settings,
-                    ICON_BUTTON_ICON,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(locale, "Settings"),
-                )
-                .clicked()
+                if shows(Yielding::Settings)
+                    && theme::icon_button(
+                        ui,
+                        Icon::Settings,
+                        ICON_BUTTON_ICON,
+                        palette.secondary,
+                        palette.text,
+                        &gettext(locale, "Settings"),
+                    )
+                    .clicked()
                 {
                     app.actions.push(Action::Open(Page::Settings));
                 }
                 if app.visualizers_available()
+                    && shows(Yielding::Visualizer)
                     && theme::icon_button(
                         ui,
                         Icon::AudioLines,
@@ -612,25 +684,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 {
                     app.actions.push(Action::ToggleWinampMilkdrop);
                 }
-                if theme::icon_button(
-                    ui,
-                    Icon::Shrink,
-                    ICON_BUTTON_ICON,
-                    palette.secondary,
-                    palette.text,
-                    super::keys::platform_shortcut(
-                        &gettext(locale, "Mini player (Ctrl+M)"),
-                        &gettext(locale, "Mini player (Cmd+Shift+M)"),
-                    ),
-                )
-                .clicked()
+                if shows(Yielding::MiniPlayer)
+                    && theme::icon_button(
+                        ui,
+                        Icon::Shrink,
+                        ICON_BUTTON_ICON,
+                        palette.secondary,
+                        palette.text,
+                        super::keys::platform_shortcut(
+                            &gettext(locale, "Mini player (Ctrl+M)"),
+                            &gettext(locale, "Mini player (Cmd+Shift+M)"),
+                        ),
+                    )
+                    .clicked()
                 {
                     app.actions.push(Action::ToggleWinampWindow);
                 }
                 // A quiet spinner once the app has been at something in the
                 // background for a while, long enough that fast requests
                 // never flash it.
-                if let Some(activity) = activity {
+                if let Some(activity) = activity.filter(|_| shows(Yielding::Spinner)) {
                     let hint = match activity {
                         BackgroundActivity::Library => gettext(locale, "Updating your library…"),
                         BackgroundActivity::Updates => gettext(locale, "Checking for updates…"),
@@ -640,7 +713,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .on_hover_text(hint.as_ref());
                 }
                 // Where playback is.
-                if let Some(galley) = device_galley {
+                if let Some(galley) = device_galley.filter(|_| shows(Yielding::Device)) {
                     let device = galley.text().to_owned();
                     let response = badge(ui, &palette, device_icon, galley, fit.labels);
                     // Without its label the badge still has to say where
@@ -657,6 +730,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 // A newer release. Most people never visit a releases page,
                 // so the app says so, quietly, until they do.
                 if let (Some(galley), Some(update)) = (update_galley, update)
+                    && shows(Yielding::Update)
                     && badge(ui, &palette, Icon::Info, galley, fit.labels)
                         .on_hover_text(
                             // Translators: {version} is a version number such as 1.2.0.
@@ -759,6 +833,30 @@ mod topbar_fit_tests {
         assert!(!fit.labels);
         assert_eq!(fit.search, SEARCH_MIN);
         assert!(controls + CHIP * 2.0 + fit.search <= room);
+    }
+
+    /// Below the least width, controls make way one at a time, only as many
+    /// as it takes, and never while everything fits.
+    #[test]
+    fn a_bar_below_its_least_width_leaves_out_what_does_not_fit() {
+        let button = ICON_BUTTON_SIZE + ITEM_SPACING;
+        let spinner = SPINNER_SIZE + ITEM_SPACING;
+        let widths = [button, button, button, spinner, CHIP, CHIP, 0.0];
+        let all: f32 = widths.iter().sum();
+        let needed = least_width_after(0.0);
+        assert_eq!(controls_to_drop(needed, needed, widths), 0);
+        assert_eq!(controls_to_drop(needed - 1.0, needed, widths), 1);
+        assert_eq!(controls_to_drop(needed - 40.0, needed, widths), 2);
+        // A control that is away gives nothing back.
+        let no_visualizer = [button, 0.0, button, spinner, CHIP, CHIP, 0.0];
+        assert_eq!(controls_to_drop(needed - 40.0, needed, no_visualizer), 3);
+        // The offline sign stays while leaving out the rest is enough.
+        assert_eq!(
+            controls_to_drop(needed - all + ITEM_SPACING, needed, widths),
+            6
+        );
+        assert_eq!(controls_to_drop(needed - all, needed, widths), 7);
+        assert_eq!(controls_to_drop(0.0, needed, widths), 7);
     }
 
     #[test]

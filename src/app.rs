@@ -19260,6 +19260,109 @@ mod tests {
         }
     }
 
+    /// At the minimum a narrow monitor gives the window, beside the Library
+    /// and the Queue, nothing in the top bar is drawn over anything else.
+    #[test]
+    fn the_top_bar_never_overlaps_at_the_minimum_a_narrow_monitor_allows() {
+        use egui::accesskit::Role;
+        // 1080 pixels at 100%, 125% and 150%, and a window tiled anywhere
+        // in between.
+        for (width, monitor) in [
+            (956.0, 1080.0),
+            (900.0, 1080.0),
+            (848.0, 864.0),
+            (800.0, 864.0),
+            (760.0, 720.0),
+        ] {
+            for (reachable, update) in [(true, false), (true, true), (false, true)] {
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                let mut app = test_app("narrow-monitor-top-bar");
+                app.attach(&ctx);
+                crate::demo::populate(&mut app);
+                app.network_reachable = reachable;
+                app.search.query = "Bonobo".into();
+                app.show_queue_panel = true;
+                app.update = update.then(|| crate::updates::Release {
+                    version: "9.9.9".into(),
+                    url: "https://example.invalid/release".into(),
+                    published_at: None,
+                });
+                assert!(app.now_playing().is_some_and(|now| !now.local));
+                let mut tree = None;
+                let mut minimum = None;
+                for _ in 0..4 {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 800.0),
+                        )),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .monitor_size = Some(egui::vec2(monitor, 1536.0));
+                    let mut output = ctx.run_ui(input, |ui| app.frame_ui(ui));
+                    output.textures_delta.clear();
+                    for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                        if let egui::ViewportCommand::MinInnerSize(size) = command {
+                            minimum = Some(size.x);
+                        }
+                    }
+                    tree = output.platform_output.accesskit_update;
+                }
+                assert!(
+                    minimum.is_some_and(|minimum| minimum <= (monitor - 16.0_f32).max(760.0)),
+                    "the window may be this narrow: {minimum:?}"
+                );
+                let panel = |id: &str| {
+                    egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id(id))
+                        .unwrap()
+                        .size()
+                        .x as f64
+                };
+                let page = panel("sidebar")..=f64::from(width) - panel("queue-panel");
+                let bar = f64::from(crate::theme::top_bar_height());
+                let mut controls: Vec<_> = tree
+                    .unwrap()
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        matches!(
+                            node.role(),
+                            Role::Button | Role::TextInput | Role::SearchInput
+                        )
+                    })
+                    .filter_map(|(_, node)| {
+                        Some((node.label().unwrap_or_default().to_owned(), node.bounds()?))
+                    })
+                    .filter(|(_, at)| at.y1 <= bar && at.x0 >= *page.start() && at.x0 < *page.end())
+                    .collect();
+                controls.sort_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
+                assert!(controls.len() >= 4, "{controls:?}");
+                assert!(
+                    controls
+                        .iter()
+                        .any(|(label, _)| label == "What do you want to play?"),
+                    "search stays: {controls:?}"
+                );
+                for pair in controls.windows(2) {
+                    assert!(
+                        pair[0].1.x1 <= pair[1].1.x0 + 0.5,
+                        "{:?} is drawn over {:?} at {width}, online={reachable}, update={update}",
+                        pair[1],
+                        pair[0]
+                    );
+                }
+                let last = &controls.last().unwrap().1;
+                assert!(last.x1 <= *page.end(), "the bar ends inside the page");
+                app.backend.shutdown();
+            }
+        }
+    }
+
     #[test]
     fn side_panels_give_the_top_bar_its_room_and_keep_their_widths() {
         fn draw(ctx: &egui::Context, app: &mut App, width: f32) -> Vec<egui::ViewportCommand> {
