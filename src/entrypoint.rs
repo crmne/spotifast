@@ -494,11 +494,6 @@ pub(crate) fn run() -> eframe::Result<()> {
     let start_hidden = start_hidden(cli.start_hidden, link.is_some(), demo, receipt_shown);
     #[cfg(not(feature = "demo"))]
     let start_hidden = start_hidden(cli.start_hidden, link.is_some(), false, receipt_shown);
-    // A window opened from the tray later reads the fonts then, with any
-    // installed in the meantime.
-    if !start_hidden {
-        prewarm(settings.winamp_window);
-    }
     // An update an earlier run downloaded installs now, before anything
     // opens, when it installs on its own. The helper relaunches the new
     // version with this launch's link and options; it shows the window,
@@ -518,6 +513,12 @@ pub(crate) fn run() -> eframe::Result<()> {
             drop(instance);
             return Ok(());
         }
+    }
+    // After the update, which must not depend on reading a font. A window
+    // opened from the tray later reads the fonts then, with any installed in
+    // the meantime.
+    if !start_hidden {
+        prewarm(settings.winamp_window);
     }
     if let Some(name) = cli.device_name {
         settings.device_name = name;
