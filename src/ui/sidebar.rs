@@ -2512,7 +2512,7 @@ mod ordering_tests {
         app.settings.pinned_contexts = vec![uri("d")];
         let pinned = shown(&mut app);
         assert!(!Arc::ptr_eq(&renamed, &pinned));
-        assert!(pinned.pinned_rows > 0);
+        assert_eq!(pinned.pinned_rows, 2);
     }
 
     /// Verify that ownership filtering composes with search and pins while
