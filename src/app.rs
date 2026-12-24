@@ -14730,7 +14730,7 @@ impl App {
         let items = self.optimistic_queue_items(&songs);
         for ((uri, _), item) in songs.into_iter().zip(&items) {
             let pending_start = self.pending_queue_adds.len();
-            self.note_queued_song(item.clone());
+            self.note_queued_song(&uri, item.clone());
             self.send_queued_song(uri, pending_start);
         }
         // The rows follow one another after those already queued, whose end
@@ -14811,19 +14811,20 @@ impl App {
             let at = Self::end_of_queued_rows(&queue.queue, &self.manual_queue);
             queue.queue.insert(at, item.clone());
         }
-        self.note_queued_song(item);
+        self.note_queued_song(uri, item);
     }
 
-    /// Records a song as queued by hand, without its row in the queue.
-    fn note_queued_song(&mut self, item: PlayableItem) {
-        let uri = item.uri().to_string();
+    /// Records `uri` as queued by hand, without its row in the queue. `item`
+    /// is what shows for it, which for a local file can be another file of
+    /// the same length.
+    fn note_queued_song(&mut self, uri: &str, item: PlayableItem) {
         self.pending_queue_adds.push(PendingQueueAdd {
             item,
             at: Instant::now(),
             manual_index: self.manual_queue.len(),
             write: None,
         });
-        self.manual_queue.push(uri);
+        self.manual_queue.push(uri.to_string());
         self.session_dirty = true;
     }
 
@@ -27382,6 +27383,43 @@ mod tests {
         let requests = app.backend.take_queue_requests();
         assert_eq!(requests.len(), 1);
         assert!(!format!("{requests:?}").contains("spotify:local:"));
+    }
+
+    /// Local files are cached by their length, so one can show as another of
+    /// the same length. The queue still holds the files that were asked for:
+    /// a later move clears the engine's queue and adds them again.
+    #[test]
+    fn a_queued_local_file_is_not_swapped_for_one_of_the_same_length() {
+        let song = |name: &str| format!("spotify:local:Artist:Album:{name}:180");
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:abc".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let cached = Track {
+            uri: song("Cached"),
+            name: "Cached".into(),
+            ..Default::default()
+        };
+        app.track_cache.insert("180".into(), cached);
+        let files = ["One", "Two", "Three"].map(|name| {
+            let file = format!("/music/{name}.mp3").into();
+            (local_file_key(&song(name)), file)
+        });
+        app.local_files = Some(("/music".into(), Arc::new(HashMap::from(files).into())));
+        app.backend.take_player_commands();
+
+        app.queue_one(song("One"), "One".into(), false);
+        app.queue_many(vec![
+            (song("Two"), "Two".into()),
+            (song("Three"), "Three".into()),
+        ]);
+        let asked = ["One", "Two", "Three"].map(song);
+        assert_eq!(app.manual_queue, asked);
+        assert_eq!(app.backend.take_queued_tracks(), asked);
+        app.resync_local_queue();
+        assert_eq!(app.backend.take_queued_tracks(), asked);
     }
 
     /// A selected list row loads without shuffle, then enables shuffle.
