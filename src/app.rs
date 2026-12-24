@@ -15072,9 +15072,12 @@ impl App {
             .collect();
         // A fetched or currently playing addition is no longer pending.
         let current = self.current_track_uri();
+        let arrived = |uri: &str| fetched.contains(uri) || current.as_deref() == Some(uri);
         self.pending_queue_adds.retain(|addition| {
-            !fetched.contains(addition.item.uri())
-                && current.as_deref() != Some(addition.item.uri())
+            // Spotify may list the copy it plays in place of the song. The
+            // row has that copy's id beside the URI that was queued.
+            let copy = addition.item.id().map(|id| format!("spotify:track:{id}"));
+            !arrived(addition.item.uri()) && !copy.is_some_and(|copy| arrived(&copy))
         });
         let missing: Vec<PlayableItem> = self
             .pending_queue_adds
@@ -27458,6 +27461,22 @@ mod tests {
         let asked = "spotify:track:asked";
         let shown = app.optimistic_queue_item(asked, "x");
         assert_eq!((shown.uri(), shown.name()), (asked, "Held"));
+
+        // Spotify lists the copy, so the song is not shown a second time.
+        app.queue = loaded_queue("spotify:track:playing", &["spotify:track:next"]);
+        app.queue_one(asked.into(), "x".into(), false);
+        let playing = Some("spotify:track:playing".to_string());
+        assert_eq!(queue_uris(&app).1, [asked, "spotify:track:next"]);
+        app.reconcile_pending_queue();
+        assert!(app.pending_queue_adds.is_empty());
+
+        app.queue_one("spotify:track:other".into(), "x".into(), false);
+        app.note_queued_song(asked, shown);
+        let answer = ["spotify:track:copy", "spotify:track:next"];
+        app.queue = loaded_queue("spotify:track:playing", &answer);
+        app.reconcile_pending_queue();
+        let rows = ["spotify:track:other", answer[0], answer[1]].map(String::from);
+        assert_eq!(queue_uris(&app), (playing, rows.to_vec()));
     }
 
     /// A selected list row loads without shuffle, then enables shuffle.
