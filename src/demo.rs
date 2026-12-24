@@ -367,7 +367,7 @@ pub fn populate(app: &mut App) {
     for playlist in &playlists {
         app.saved.insert(playlist.uri.clone(), true);
     }
-    app.library.playlists = Loadable::Loaded(playlists.clone());
+    *app.library.playlists = Loadable::Loaded(playlists.clone());
 
     let tracks: Vec<Track> = (0..40).map(track).collect();
     for (index, track) in tracks.iter().enumerate() {
@@ -1943,7 +1943,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "folders" => {
                 use crate::player::RootlistEntry;
                 let uri = |index: usize| format!("spotify:playlist:pl{index}");
-                app.rootlist = vec![
+                *app.rootlist = vec![
                     RootlistEntry::FolderStart {
                         id: "f1".into(),
                         name: "Focus".into(),
@@ -2052,7 +2052,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 if let Some(track) = app.track_cache.get_mut("trk0") {
                     rename(track, titles[0]);
                 }
-                if let Loadable::Loaded(playlists) = &mut app.library.playlists {
+                if let Loadable::Loaded(playlists) = &mut *app.library.playlists {
                     let names = ["☕ Morning", "Gym 💪🏿", "🎄 Christmas"];
                     for (playlist, name) in playlists.iter_mut().skip(3).zip(names) {
                         playlist.name = name.to_string();
@@ -2128,7 +2128,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 if let Some(track) = app.track_cache.get_mut("trk0") {
                     rename(track, titles[0]);
                 }
-                if let Loadable::Loaded(playlists) = &mut app.library.playlists {
+                if let Loadable::Loaded(playlists) = &mut *app.library.playlists {
                     let names = [
                         "\u{901a}\u{52e4}\u{306e}BGM",
                         "\u{7761}\u{524d}\u{6b4c}\u{5355}",
@@ -3927,7 +3927,7 @@ mod tests {
         let (ctx, mut app) = accessible_app("library-folder-labels");
         app.locale = Locale::German;
         app.settings.sidebar_grid = true;
-        app.rootlist = vec![
+        *app.rootlist = vec![
             FolderStart {
                 id: "focus".into(),
                 name: "Focus".into(),
@@ -6242,7 +6242,7 @@ mod tests {
                 collaborative,
                 ..Default::default()
             };
-            app.library.playlists = Loadable::Loaded(vec![
+            *app.library.playlists = Loadable::Loaded(vec![
                 make("readonly", "Night locked", false, false),
                 make("owned", "Night drive", true, false),
                 make("shared", "Night together", false, true),
@@ -6344,7 +6344,7 @@ mod tests {
             },
             ..Default::default()
         };
-        app.library.playlists = Loadable::Loaded(vec![
+        *app.library.playlists = Loadable::Loaded(vec![
             make("drive", "Night drive"),
             make("day", "Daylight"),
             make("walk", "Night walk"),
@@ -6447,6 +6447,95 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The picker draws only the rows in sight, so the arrows reach rows that
+    /// were not drawn: the list follows them, and Enter adds to the playlist
+    /// they stopped at. Its rows are kept until the library changes.
+    #[test]
+    fn the_arrows_reach_playlists_the_picker_has_not_drawn() {
+        const HELD: usize = 200;
+        const DOWN: usize = 60;
+        let (ctx, mut app) = accessible_app("playlist-picker-long");
+        app.backend.set_offline(true);
+        let owner = app.user_id().unwrap().to_string();
+        let playlists = (0..HELD).map(|index| Playlist {
+            id: format!("long{index}"),
+            uri: format!("spotify:playlist:long{index}"),
+            name: format!("List number {index}"),
+            owner: crate::api::models::Owner {
+                id: Some(owner.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        *app.library.playlists = Loadable::Loaded(playlists.collect());
+        let items = vec![PlayableItem::Track(track(0))];
+        let mut query = String::new();
+        let mut draw = |app: &mut App, focus: bool, events| -> Vec<String> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 620.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let field =
+                        crate::ui::widgets::playlist_picker(ui, app, &items, &mut query, None);
+                    if focus {
+                        field.request_focus();
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            });
+            texts.filter(|text| text.starts_with("List ")).collect()
+        };
+
+        // #given a list longer than the picker shows
+        draw(&mut app, true, vec![]);
+        let kept = app.picker_playlists.clone().unwrap();
+        draw(&mut app, false, vec![egui::Event::Text("list".into())]);
+        let shown = draw(&mut app, false, vec![]);
+        assert!(shown.contains(&"List number 0".to_string()), "{shown:?}");
+        assert!(shown.len() < HELD / 4, "{} rows drawn", shown.len());
+
+        // #when Down moves the choice far past what is drawn
+        for _ in 0..DOWN {
+            let down = keyboard(egui::Key::ArrowDown, egui::Modifiers::NONE);
+            draw(&mut app, false, vec![down]);
+        }
+        let mut shown = Vec::new();
+        for _ in 0..60 {
+            shown = draw(&mut app, false, vec![]);
+        }
+
+        // #then the list has followed it, and Enter adds to that playlist
+        assert!(shown.contains(&format!("List number {DOWN}")), "{shown:?}");
+        let again = app.picker_playlists.clone().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&kept, &again), "the rows were kept");
+        let enter = keyboard(egui::Key::Enter, egui::Modifiers::NONE);
+        draw(&mut app, false, vec![enter]);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [crate::model::Action::AddToPlaylist { playlist_id, .. }]
+                if *playlist_id == format!("long{DOWN}")
+        ));
+
+        // #when a playlist is renamed
+        app.actions.clear();
+        app.library.playlists.get_mut().unwrap()[DOWN].name = "List renamed".into();
+        let shown = draw(&mut app, false, vec![]);
+
+        // #then the picker shows its new name
+        assert!(shown.contains(&"List renamed".to_string()), "{shown:?}");
+        app.backend.shutdown();
+    }
+
     /// In the heart's checklist a click checks a playlist instead of adding
     /// to it, a playlist holding the song starts checked, one not read in
     /// full is marked as unknown rather than lacking it, and Done adds to
@@ -6469,7 +6558,7 @@ mod tests {
             },
             ..Default::default()
         };
-        app.library.playlists =
+        *app.library.playlists =
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
         let item = PlayableItem::Track(track(0));
         app.playlist_pages.insert(
@@ -6573,7 +6662,7 @@ mod tests {
             },
             ..Default::default()
         };
-        app.library.playlists =
+        *app.library.playlists =
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
         let click = |app: &mut App, label: &str, role: Role| {
             let tree = accessible_frame(&ctx, app, vec![]);
@@ -7680,7 +7769,7 @@ mod tests {
         app.album_pages.remove("alb0");
         app.artist_pages.remove("art0");
         app.show_pages.remove("sh0");
-        app.library.playlists = Loadable::Loaded(Vec::new());
+        *app.library.playlists = Loadable::Loaded(Vec::new());
         app.library.albums.items.clear();
         app.library.artists.items.clear();
         app.library.shows.items.clear();
@@ -11550,7 +11639,7 @@ mod tests {
     fn double_clicking_a_sidebar_folder_plays_nothing() {
         use crate::player::RootlistEntry;
         let (ctx, mut app) = accessible_app("sidebar-double-click-folder");
-        app.rootlist = vec![
+        *app.rootlist = vec![
             RootlistEntry::FolderStart {
                 id: "f1".into(),
                 name: "Focus".into(),
@@ -13768,7 +13857,7 @@ mod tests {
                 .iter()
                 .map(|playlist| playlist.uri.clone())
                 .collect();
-            app.library.playlists = Loadable::Loaded(playlists);
+            *app.library.playlists = Loadable::Loaded(playlists);
             let original = app.settings.sidebar_order.clone();
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);

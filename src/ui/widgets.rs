@@ -1016,6 +1016,62 @@ impl PlaylistChecks {
     }
 }
 
+/// The playlists a song can be added to, as the picker lists them.
+pub(crate) struct PickerPlaylists {
+    key: u64,
+    rows: Vec<PickerPlaylist>,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
+struct PickerPlaylist {
+    id: String,
+    name: String,
+    /// The name as the filter reads it.
+    folded: String,
+    cover: Option<String>,
+}
+
+/// The library's playlists that take songs, made again only when the library
+/// or the account's rights in it change.
+fn picker_playlists(app: &mut App) -> std::sync::Arc<PickerPlaylists> {
+    let key = egui::util::hash((
+        app.library.playlists.revision(),
+        app.user_id(),
+        &app.editable_by_grant,
+    ));
+    let rows = |app: &App| -> Vec<PickerPlaylist> {
+        // Every row's cover, read in one pass over the library.
+        let covers: std::collections::HashMap<&str, &str> = app
+            .library
+            .playlists
+            .get()
+            .into_iter()
+            .flatten()
+            .filter_map(|playlist| Some((playlist.id.as_str(), pick_image(&playlist.images, 64)?)))
+            .collect();
+        app.editable_playlists()
+            .into_iter()
+            .map(|(id, name)| PickerPlaylist {
+                folded: name.to_lowercase(),
+                cover: covers.get(id.as_str()).map(|cover| cover.to_string()),
+                id,
+                name,
+            })
+            .collect()
+    };
+    if let Some(kept) = app.picker_playlists.as_ref().filter(|kept| kept.key == key) {
+        #[cfg(test)]
+        debug_assert_eq!(kept.rows, rows(app), "the kept playlists are out of date");
+        return std::sync::Arc::clone(kept);
+    }
+    let kept = std::sync::Arc::new(PickerPlaylists {
+        key,
+        rows: rows(app),
+    });
+    app.picker_playlists = Some(std::sync::Arc::clone(&kept));
+    kept
+}
+
 /// Shared by single-item and selection menus. Filtering is local and keeps
 /// the existing playlist edit permissions and library order. With `checks`,
 /// as the heart's menu, Liked Songs leads the list and a click or Enter
@@ -1034,13 +1090,11 @@ pub(crate) fn playlist_picker(
     let width = ui.available_width();
     let field_id = ui.make_persistent_id("playlist-filter");
     let highlight_id = ui.make_persistent_id("playlist-highlight");
-    let playlists = app.editable_playlists();
+    let playlists = picker_playlists(app);
     let matching = |query: &str| {
         let needle = query.trim().to_lowercase();
-        playlists
-            .iter()
-            .filter(move |(_, name)| name.to_lowercase().contains(&needle))
-            .count()
+        let rows = playlists.rows.iter();
+        rows.filter(|row| row.folded.contains(&needle)).count()
     };
     // The keyboard's choice among the matches, for the filter it was made
     // under. Typing chooses the first match; Up and Down move the choice
@@ -1105,13 +1159,17 @@ pub(crate) fn playlist_picker(
     }
     picker_separator(ui, &palette);
     let needle = query.trim().to_lowercase();
-    let matches: Vec<_> = playlists
+    let matches: Vec<&PickerPlaylist> = playlists
+        .rows
         .iter()
-        .filter(|(_, name)| name.to_lowercase().contains(&needle))
+        .filter(|row| row.folded.contains(&needle))
         .collect();
     highlighted = highlighted.filter(|index| *index < matches.len());
     ui.data_mut(|data| data.insert_temp(highlight_id, (frame, highlighted, query.clone())));
-    if enter && let Some((id, name)) = highlighted.and_then(|index| matches.get(index)) {
+    if enter
+        && let Some(PickerPlaylist { id, name, .. }) =
+            highlighted.and_then(|index| matches.get(index).copied())
+    {
         if let Some(checks) = checks.as_deref_mut() {
             checks.toggle(id);
         } else {
@@ -1156,18 +1214,6 @@ pub(crate) fn playlist_picker(
     // the full height lets it grow back; it still shrinks to fit its rows.
     let list_height = 320.0;
     let art = app.backend.art().clone();
-    // Every row's cover, read in one pass over the library.
-    let covers: std::collections::HashMap<String, String> = app
-        .library
-        .playlists
-        .get()
-        .into_iter()
-        .flatten()
-        .filter_map(|playlist| {
-            let image = pick_image(&playlist.images, 64)?;
-            Some((playlist.id.clone(), image.to_string()))
-        })
-        .collect();
     crate::autoscroll::show(
         ui,
         "filtered-playlists",
@@ -1176,11 +1222,26 @@ pub(crate) fn playlist_picker(
             .min_scrolled_height(list_height),
         egui::Vec2b::new(false, true),
         |ui| {
-            for (index, (id, name)) in matches.into_iter().enumerate() {
-                ui.push_id(id, |ui| {
+            let gap = ui.spacing().item_spacing.y;
+            let list_top = ui.cursor().top();
+            let base = ui.scope_id();
+            if let Some(index) = highlighted.filter(|_| moved) {
+                // The row may be out of sight, where it is not drawn.
+                let top = list_top + index as f32 * (PICKER_ROW_HEIGHT + gap);
+                let row = Rect::from_min_size(
+                    pos2(ui.cursor().left(), top),
+                    vec2(ui.available_width(), PICKER_ROW_HEIGHT),
+                );
+                ui.scroll_to_rect(row, None);
+            }
+            virtual_rows(ui, matches.len(), PICKER_ROW_HEIGHT + gap, |ui, index| {
+                let PickerPlaylist {
+                    id, name, cover, ..
+                } = matches[index];
+                ui.scope_builder(UiBuilder::new().scope_id(base.with((id, index))), |ui| {
                     let chosen = highlighted == Some(index);
-                    let image = covers.get(id).map(String::as_str);
-                    let (row, clicked) = picker_row(
+                    let image = cover.as_deref();
+                    let (_, clicked) = picker_row(
                         ui,
                         &palette,
                         |ui, rect| {
@@ -1190,9 +1251,6 @@ pub(crate) fn playlist_picker(
                         chosen,
                         checks.as_deref().map(|checks| checks.mark(id)),
                     );
-                    if chosen && moved {
-                        row.scroll_to_me(None);
-                    }
                     if clicked {
                         if let Some(checks) = checks.as_deref_mut() {
                             checks.toggle(id);
@@ -1205,11 +1263,16 @@ pub(crate) fn playlist_picker(
                         }
                     }
                 });
-            }
+                if index + 1 < matches.len() {
+                    ui.allocate_space(vec2(0.0, gap));
+                }
+            });
         },
     );
     field
 }
+
+const PICKER_ROW_HEIGHT: f32 = 36.0;
 
 /// A playlist in the picker, with its cover. A row with a `mark` shows a
 /// check that a click turns on or off, leaving the menu open; otherwise a
@@ -1223,7 +1286,7 @@ fn picker_row(
     mark: Option<Mark>,
 ) -> (egui::Response, bool) {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, PICKER_ROW_HEIGHT), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() || highlighted {
             ui.painter()

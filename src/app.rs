@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::Color32;
@@ -969,6 +970,10 @@ pub struct App {
     /// Saved shows Spotify marks as audiobooks, which librespot cannot play;
     /// the Podcasts shelf leaves them out.
     pub audiobook_shows: HashSet<String>,
+    /// The sidebar's rows, kept while nothing they show changes.
+    pub(crate) sidebar_shelf: Option<Arc<crate::ui::sidebar::Shelf>>,
+    /// The playlists the add-to-playlist list offers, kept likewise.
+    pub(crate) picker_playlists: Option<Arc<crate::ui::widgets::PickerPlaylists>>,
     /// Saved shows already asked about.
     audiobooks_requested: HashSet<String>,
     /// Episodes only a podcast's paying subscribers can play, which this
@@ -983,7 +988,7 @@ pub struct App {
     /// Blank library playlists already asked about.
     playlist_headers_requested: HashSet<String>,
     /// Album URIs positively identified as EPs by librespot.
-    confirmed_ep_albums: HashSet<String>,
+    pub(crate) confirmed_ep_albums: HashSet<String>,
     /// Built table rows, keyed by page. Capped; dropped on reset and eviction.
     pub table_rows: HashMap<Page, TableRowsCache>,
     page_used: HashMap<Page, Instant>,
@@ -1287,7 +1292,7 @@ pub struct App {
     last_album_queue: Option<(String, Instant)>,
     /// The account's playlist tree from Spotify, folders and all; empty
     /// until the session answers.
-    pub rootlist: Vec<crate::player::RootlistEntry>,
+    pub rootlist: Tracked<Vec<crate::player::RootlistEntry>>,
     /// Last good tree and the account it belongs to, kept across restarts.
     rootlist_cache: Option<CachedRootlist>,
     /// The read of the verified account's cached library on its way.
@@ -2000,7 +2005,9 @@ impl App {
             album_playlist_add_serial: 0,
             play_search_serial: 0,
             last_album_queue: None,
-            rootlist: Vec::new(),
+            rootlist: Tracked::default(),
+            sidebar_shelf: None,
+            picker_playlists: None,
             rootlist_cache: session.rootlist.clone(),
             account_caches_generation: 0,
             account_caches_due: false,
@@ -3796,12 +3803,16 @@ impl App {
                                 None
                             }
                         });
-                        self.rootlist = rootlist.entries;
+                        // Returning to the window asks again, mostly for
+                        // the same entries, which leave the sidebar's rows.
+                        if *self.rootlist != rootlist.entries {
+                            *self.rootlist = rootlist.entries;
+                        }
                         self.editable_by_grant = rootlist.editable;
                         if let Some(account_id) = account_id {
                             self.rootlist_cache = Some(CachedRootlist {
                                 account_id,
-                                entries: self.rootlist.clone(),
+                                entries: self.rootlist.to_vec(),
                             });
                             self.session_dirty = true;
                         }
@@ -7200,7 +7211,7 @@ impl App {
         // Until every playlist has arrived, the first read is still to come.
         if !self.rootlist_wanted
             || !self.is_connected()
-            || !matches!(self.library.playlists, Loadable::Loaded(_))
+            || !matches!(*self.library.playlists, Loadable::Loaded(_))
             || self.library.playlists_next.is_some()
             || self.library.playlists_asked.is_some()
             || self.library.playlists_loading_since.is_some()
@@ -7232,7 +7243,7 @@ impl App {
         if library.playlists.get().is_some() {
             library.playlists_incoming = Some(Vec::new());
         } else {
-            library.playlists = Loadable::Loading;
+            *library.playlists = Loadable::Loading;
             library.playlists_incoming = None;
             library.playlists_whole = false;
         }
@@ -7358,7 +7369,7 @@ impl App {
             for playlist in &mut playlists {
                 self.reconcile_playlist_cover(&playlist.id, &mut playlist.images);
             }
-            self.library.playlists = Loadable::Loaded(playlists);
+            *self.library.playlists = Loadable::Loaded(playlists);
             self.library.playlists_whole = true;
             self.fill_blank_playlists();
             if self.library.playlists_loading_since.is_some() {
@@ -9763,7 +9774,7 @@ impl App {
                     let due = std::mem::take(&mut self.account_caches_due);
                     let changed = self.user_id() != Some(user.id.as_str());
                     if changed {
-                        self.rootlist = self
+                        *self.rootlist = self
                             .rootlist_cache
                             .as_ref()
                             .filter(|cached| cached.account_id == user.id)
@@ -10319,7 +10330,7 @@ impl App {
                             false
                         }
                         None => {
-                            match &mut self.library.playlists {
+                            match &mut *self.library.playlists {
                                 Loadable::Loaded(existing) if offset > 0 => {
                                     existing.extend(page.items)
                                 }
@@ -10349,7 +10360,7 @@ impl App {
                             {
                                 keep_spotify_playlists(shown, &mut incoming);
                             }
-                            library.playlists = Loadable::Loaded(incoming);
+                            *library.playlists = Loadable::Loaded(incoming);
                         }
                         library.playlists_whole = true;
                         library.playlists_loading_since = None;
@@ -10386,7 +10397,7 @@ impl App {
                         // The list shown stays; it is read again later.
                         log::warn!("could not refresh the playlist list: {error}");
                     } else if offset == 0 {
-                        library.playlists = Loadable::Failed(error.to_string());
+                        *library.playlists = Loadable::Failed(error.to_string());
                     } else {
                         self.toast_error(
                             // Translators: {error} is an error message.
@@ -22261,7 +22272,7 @@ mod tests {
     fn saving_playlist_details_sends_only_what_changed() {
         let mut app = headless_app();
         let ctx = egui::Context::default();
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "pl1".into(),
             name: "Mix".into(),
             description: Some("<b>Old</b> notes".into()),
@@ -22325,7 +22336,7 @@ mod tests {
     fn a_header_without_a_public_flag_takes_the_library_lists() {
         let mut app = headless_app();
         app.backend.set_offline(true);
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "pl1".into(),
             public: Some(true),
             ..Playlist::default()
@@ -23018,7 +23029,7 @@ mod tests {
             generation: app.library.playlists_generation,
             result: Err(crate::api::ApiError::RateLimited),
         });
-        assert!(matches!(app.library.playlists, Loadable::Failed(_)));
+        assert!(matches!(*app.library.playlists, Loadable::Failed(_)));
         assert!(app.library.playlists_retry_at.is_some());
 
         app.receive_account_caches("alice", 7, cached_playlists(&["x"]), None);
@@ -24635,7 +24646,7 @@ mod tests {
             display_name: Some("Mine".into()),
             ..User::default()
         });
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "pl2".into(),
             owner: owned_by("other", Some("Molly C.")),
             ..Playlist::default()
@@ -24871,7 +24882,7 @@ mod tests {
         };
         let mut app = headless_app();
         app.backend.set_offline(true);
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "pl1".into(),
             images: cover("https://mosaic.scdn.co/640/pl1"),
             ..Playlist::default()
@@ -24958,7 +24969,7 @@ mod tests {
         };
         let mut app = headless_app();
         app.backend.set_offline(true);
-        app.library.playlists = Loadable::Loaded(vec![
+        *app.library.playlists = Loadable::Loaded(vec![
             Playlist {
                 id: "fresh".into(),
                 ..Playlist::default()
@@ -25014,7 +25025,7 @@ mod tests {
             id: "alice".into(),
             ..Default::default()
         });
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "fresh".into(),
             ..Playlist::default()
         }]);
@@ -25119,7 +25130,7 @@ mod tests {
             id: "alice".into(),
             ..Default::default()
         });
-        app.library.playlists = Loadable::Loaded(Vec::new());
+        *app.library.playlists = Loadable::Loaded(Vec::new());
         app.library.playlists_whole = true;
         app.dialog = Some(Dialog::CreatePlaylist {
             name: "Road trip".into(),
@@ -25171,7 +25182,7 @@ mod tests {
             name: "Fresh".into(),
             ..Playlist::default()
         };
-        app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
+        *app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
         app.library.playlists_incoming = Some(vec![blank]);
         app.playlist_pages.insert(
             "fresh".into(),
@@ -25221,7 +25232,7 @@ mod tests {
             name: "Fresh".into(),
             ..Playlist::default()
         };
-        app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
+        *app.library.playlists = Loadable::Loaded(vec![blank.clone()]);
         app.library.playlists_incoming = Some(vec![blank]);
         app.playlist_pages.insert(
             "fresh".into(),
@@ -31028,7 +31039,7 @@ mod tests {
         assert!(draft.uploading.is_none());
         assert!(draft.selection.is_some());
         assert!(draft.error.as_ref().unwrap().contains("sign in again"));
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "pl1".into(),
             ..Default::default()
         }]);
@@ -31122,7 +31133,7 @@ mod tests {
     fn a_late_url_from_an_earlier_upload_cannot_replace_the_new_cover() {
         let mut app = test_app("cover-lagging-earlier-upload");
         app.backend.set_offline(true);
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "pl1".into(),
             images: vec![Image {
                 url: "original".into(),
@@ -31220,7 +31231,7 @@ mod tests {
                 images: remote(url),
                 ..Default::default()
             };
-            app.library.playlists = Loadable::Loaded(vec![playlist("old")]);
+            *app.library.playlists = Loadable::Loaded(vec![playlist("old")]);
             let page = app.playlist_pages.entry("pl1".into()).or_default();
             page.playlist = Loadable::Loaded(playlist("old"));
             let generation = page.generation;
@@ -35444,7 +35455,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        app.library.playlists = Loadable::Loaded(vec![crate::api::models::Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![crate::api::models::Playlist {
             id: "pl9".into(),
             uri: "spotify:playlist:pl9".into(),
             name: title.into(),
@@ -35513,7 +35524,7 @@ mod tests {
             (from.name, from.page)
         };
 
-        app.library.playlists = Loadable::Loaded(vec![crate::api::models::Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![crate::api::models::Playlist {
             id: "pl9".into(),
             uri: "spotify:playlist:pl9".into(),
             name: "Long Way Home".into(),
@@ -40370,7 +40381,7 @@ mod tests {
     #[test]
     fn changing_playlist_items_keeps_the_library_visible() {
         let mut app = headless_app();
-        app.library.playlists = Loadable::Loaded(vec![
+        *app.library.playlists = Loadable::Loaded(vec![
             Playlist {
                 id: "changed".into(),
                 snapshot_id: Some("old".into()),
@@ -40474,7 +40485,7 @@ mod tests {
             id: "alice".into(),
             ..Default::default()
         });
-        app.library.playlists = Loadable::Loaded(vec![Playlist {
+        *app.library.playlists = Loadable::Loaded(vec![Playlist {
             id: "best".into(),
             snapshot_id: Some("old".into()),
             items_count: Some(TrackCount { total: 1 }),
@@ -41431,7 +41442,7 @@ mod tests {
         };
         let mut playlists: Vec<_> = (0..30).map(|n| make(format!("list{n}"))).collect();
         playlists.push(make("playing".into()));
-        app.library.playlists = Loadable::Loaded(playlists);
+        *app.library.playlists = Loadable::Loaded(playlists);
         app.assumed_context = Some(AssumedContext {
             uri: "spotify:playlist:playing".into(),
             shuffle: None,
@@ -47059,7 +47070,7 @@ mod tests {
             }))
         };
         let mut app = headless_app();
-        app.library.playlists = Loadable::Loaded(vec![
+        *app.library.playlists = Loadable::Loaded(vec![
             Playlist {
                 uri: "spotify:playlist:open".into(),
                 tracks: Some(TrackCount { total: 3 }),
@@ -48849,7 +48860,7 @@ mod tests {
         let mut public = theirs.clone();
         public.id = "public".into();
         public.uri = "spotify:playlist:public".into();
-        app.library.playlists = Loadable::Loaded(vec![theirs.clone(), mine.clone(), public]);
+        *app.library.playlists = Loadable::Loaded(vec![theirs.clone(), mine.clone(), public]);
 
         // #then only the account's own takes songs before Spotify's word
         assert!(app.can_edit_playlist(&mine));
@@ -48879,6 +48890,24 @@ mod tests {
             .map(|(id, _)| id)
             .collect();
         assert_eq!(editable, ["shared", "mine"]);
+
+        // #when Spotify answers with the same entries again
+        let revision = app.rootlist.revision();
+        let again = |name: &str| {
+            let uri = format!("spotify:playlist:{name}");
+            vec![Event::Rootlist {
+                result: Ok(crate::player::Rootlist {
+                    entries: vec![crate::player::RootlistEntry::Playlist(uri)],
+                    editable: Default::default(),
+                }),
+            }]
+        };
+        app.handle_backend_events(again("shared"));
+
+        // #then the sidebar keeps its rows, and other entries replace them
+        assert_eq!(app.rootlist.revision(), revision);
+        app.handle_backend_events(again("mine"));
+        assert_ne!(app.rootlist.revision(), revision);
     }
 
     /// The player bar menu offers removal only while the playing track
@@ -48912,7 +48941,7 @@ mod tests {
             },
             ..Playlist::default()
         };
-        app.library.playlists = Loadable::Loaded(vec![mine.clone(), theirs]);
+        *app.library.playlists = Loadable::Loaded(vec![mine.clone(), theirs]);
         app.playlist_pages.insert(
             "paged".into(),
             PlaylistPage {
@@ -48989,7 +49018,7 @@ mod tests {
         };
         app.window_focus(Some(false));
         assert_eq!(reads(&mut app, true), (false, None), "playlists loading");
-        app.library.playlists = Loadable::Loaded(Vec::new());
+        *app.library.playlists = Loadable::Loaded(Vec::new());
         app.library.playlists_next = Some(50);
         assert_eq!(reads(&mut app, true), (false, None), "more to come");
         app.load_more(Page::Home);
@@ -49107,7 +49136,7 @@ mod tests {
             id: "listener".into(),
             ..User::default()
         })));
-        assert_eq!(restored.rootlist, entries);
+        assert_eq!(*restored.rootlist, entries);
         assert!(
             restored.editable_by_grant.is_empty(),
             "cached order must not cache a stale edit grant"
@@ -50040,15 +50069,24 @@ mod tests {
     #[test]
     fn a_changed_library_is_read_again_only_for_the_list() {
         let (mut app, cache) = app_with_old_liked_cache("artist-liked-changed", 200, 200);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
         app.open(Page::Artist("a1".into()));
         app.receive_liked_cache("alice", app.liked_songs.generation, Some(cache));
         assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        let counted = app.locale.song_count(200);
+        let shows_count = |said: &[String]| said.iter().any(|text| text.contains(&counted));
+        let sidebar = draw_page(&ctx, &mut app);
+        assert!(shows_count(&sidebar), "{sidebar:?}");
         answer_liked(&mut app, artist_liked_page(0, 150));
         app.open(Page::Artist("a3".into()));
         app.open(Page::Artist("a1".into()));
         assert!(app.backend.take_saved_tracks_requests().is_empty());
         assert!(!app.liked_songs_counted());
         assert_eq!(app.liked_songs_total(), None);
+        // Nor does the sidebar keep the count it showed before.
+        let sidebar = draw_page(&ctx, &mut app);
+        assert!(!shows_count(&sidebar), "{sidebar:?}");
 
         app.open(Page::ArtistLikedSongs("a1".into()));
         for offset in [0, 50, 100] {
