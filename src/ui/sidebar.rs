@@ -13,6 +13,8 @@ use crate::theme::{self, Icon, Palette};
 
 const DEFAULT_ROW_HEIGHT: f32 = 60.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
+/// The padding inside the sidebar's right edge.
+const RIGHT_PADDING: i8 = 8;
 
 struct Entry {
     image: Option<String>,
@@ -585,7 +587,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
             left: 12,
-            right: 8,
+            right: RIGHT_PADDING,
             top,
             bottom: if expanded_art { 0 } else { 8 },
         }));
@@ -602,6 +604,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    super::resize_from_outside(ui, "sidebar");
     let width = response.response.rect.width();
     if (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
@@ -1399,7 +1402,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let context_playing = app.believed_playing();
     let current_page = app.page().clone();
 
-    crate::autoscroll::show(
+    // The scroll bar touches the sidebar's edge; the resize handle works
+    // from just outside it.
+    let list = super::widgets::EdgeList::new(ui, RIGHT_PADDING);
+    list.autoscroll(
         ui,
         "sidebar-list",
         egui::ScrollArea::vertical().auto_shrink([false, false]),

@@ -36,7 +36,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
+                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
         );
     let response = panel.show(ui, |ui| {
         // The panel sits where the Queue would, under the same controls.
@@ -71,10 +71,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             app.actions.push(Action::ToggleFriendsPanel);
         }
         ui.add_space(12.0);
-        egui::ScrollArea::vertical()
+        // The scroll bar runs along the window's edge, clear of the rows.
+        let area = egui::ScrollArea::vertical()
             .id_salt("friends-panel-scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| contents(app, ui));
+            .auto_shrink([false, false]);
+        let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
+        list.show(ui, area, |ui| contents(app, ui));
     });
     // The Listening activity panel shares the Queue panel's width, so switching
     // between the two never moves the page.

@@ -375,7 +375,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 12)),
+                .inner_margin(Margin::same(theme::SIDE_PANEL_PADDING)),
         );
     let response = panel.show(ui, |ui| {
         let window_controls = super::window_controls_reservation(
@@ -536,7 +536,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
     let quiet = palette.text.gamma_multiply(0.45);
     let mut sung_in_view = false;
-    let scroll = crate::autoscroll::show(
+    // The scroll bar runs along the window's edge, clear of the words.
+    let list = widgets::EdgeList::new(ui, theme::SIDE_PANEL_PADDING);
+    let scroll = list.autoscroll(
         ui,
         "lyrics-scroll",
         egui::ScrollArea::vertical().auto_shrink([false, false]),
