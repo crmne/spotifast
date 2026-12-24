@@ -3356,10 +3356,26 @@ const SHELF_ARROW: f32 = 32.0;
 /// How far inside the shelf's edge an arrow sits.
 const SHELF_ARROW_INSET: f32 = 8.0;
 
+/// Whether the widget with the keyboard's focus shows inside `area` of `ui`.
+fn keyboard_within(ui: &Ui, area: Rect) -> bool {
+    // Reading a widget's response while the pointer presses elsewhere takes
+    // the focus from it, even when it was given in this same frame.
+    if ui.input(|input| input.pointer.any_pressed() || input.pointer.any_click()) {
+        return false;
+    }
+    ui.memory(|memory| memory.focused())
+        .and_then(|id| ui.ctx().read_response(id))
+        .is_some_and(|focused| {
+            let shown = focused.interact_rect.intersect(area);
+            focused.layer_id == ui.layer_id() && shown.is_positive()
+        })
+}
+
 /// A shelf's cards in one row that scrolls sideways. It draws no scroll bar:
-/// a round arrow over each edge with more beyond it glides the
-/// shelf a page that way. The cards also scroll when dragged, as on a touch
-/// screen, and with a sideways wheel, a trackpad, or Shift and the wheel.
+/// while the pointer is over the row, or the keyboard is in it, a round arrow
+/// over each edge with more beyond it glides the shelf a page that way. The
+/// cards also scroll when dragged, as on a touch screen, and with a sideways
+/// wheel, a trackpad, or Shift and the wheel.
 fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
@@ -3396,7 +3412,8 @@ fn shelf_cards(
     // without moving them as the page scrolls.
     view.max.y = view.top() + shelf.content_size.y;
     let end = shelf.content_size.x - view.width();
-    if end > 1.0 && ui.is_rect_visible(view) {
+    // At rest nothing covers the cards.
+    if end > 1.0 && (ui.rect_contains_pointer(view) || keyboard_within(ui, view)) {
         let offset = shelf.state.clamped_offset().x;
         // Centre on the complete card, including its title and subtitle.
         let y = view.center().y;

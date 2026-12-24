@@ -20815,7 +20815,7 @@ mod tests {
     }
 
     /// A row partly below the window still centres its arrow on the whole
-    /// card. Moving the pointer over the row should not be necessary.
+    /// card.
     #[test]
     fn a_shelf_at_the_bottom_keeps_its_arrow_centred_on_the_row() {
         let app = headless_app();
@@ -20826,6 +20826,7 @@ mod tests {
                 egui::Pos2::ZERO,
                 egui::vec2(600.0, 400.0),
             )),
+            events: vec![egui::Event::PointerMoved(egui::pos2(300.0, 350.0))],
             ..Default::default()
         };
         let mut content = egui::Rect::NOTHING;
@@ -20844,8 +20845,93 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(content.bottom() > 400.0 && content.center().y < 400.0);
-        let button = ctx.read_response(arrow).expect("arrow without hover");
+        let button = ctx
+            .read_response(arrow)
+            .expect("arrow under the pointer's row");
         assert!((button.rect.center().y - content.center().y).abs() < 1.0);
+    }
+
+    /// At rest nothing covers a shelf's cards. The arrows come while the
+    /// pointer is over the row or the keyboard is in it, only over an edge
+    /// with more beyond it, and a trackpad scrolls the shelf all the same.
+    #[test]
+    fn a_shelfs_arrows_show_only_for_the_pointer_or_the_keyboard() {
+        let app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut time = 0.0;
+        // Which arrows a settled shelf shows after `events`: back and on.
+        let mut arrows = |events: Vec<egui::Event>| {
+            let mut shelf_id = egui::Id::NULL;
+            let mut content = egui::Rect::NOTHING;
+            for events in std::iter::once(events).chain(std::iter::repeat_n(vec![], 60)) {
+                time += 1.0 / 60.0;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let id = "resting-shelf";
+                    shelf_id = ui.make_persistent_id(("shelf", id));
+                    crate::ui::widgets::shelf(ui, &app.palette, app.locale, id, "Shelf", |ui| {
+                        let first = ui.add_sized([200.0, 228.0], egui::Button::new("Card"));
+                        content = first.rect;
+                        ui.allocate_space(egui::vec2(1400.0, 228.0));
+                    });
+                    ui.add(egui::Button::new("Below the shelf"));
+                });
+                output.textures_delta.clear();
+            }
+            let shown = |index: usize| ctx.read_response(shelf_id.with(("arrow", index))).is_some();
+            ([shown(0), shown(1)], content)
+        };
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        let (at_rest, card) = arrows(vec![]);
+        assert_eq!(at_rest, [false, false], "nothing covers a shelf at rest");
+        let over = egui::Event::PointerMoved(card.center());
+        assert_eq!(arrows(vec![over]).0, [false, true], "pointer over the row");
+        let away = egui::pos2(300.0, 390.0);
+        assert_eq!(
+            arrows(vec![egui::Event::PointerMoved(away)]).0,
+            [false, false],
+            "pointer below the row"
+        );
+        assert_eq!(arrows(vec![tab]).0, [false, true], "keyboard in the row");
+        ctx.memory_mut(|memory| {
+            if let Some(focused) = memory.focused() {
+                memory.surrender_focus(focused);
+            }
+        });
+        assert_eq!(arrows(vec![]).0, [false, false], "keyboard gone");
+
+        let swipe = |x: f32| {
+            vec![
+                egui::Event::PointerMoved(card.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(x, 0.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let (shown, moved) = arrows(swipe(-300.0));
+        assert!(moved.left() < card.left() - 200.0, "a swipe scrolls it");
+        assert_eq!(shown, [true, true], "more both ways");
+        assert_eq!(arrows(swipe(-3000.0)).0, [true, false], "at its end");
     }
 
     /// A shelf draws no scroll bar: a round arrow over an edge with more

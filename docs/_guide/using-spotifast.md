@@ -81,10 +81,11 @@ list, greyed out, and is skipped when the playlist plays; **Show in this
 playlist** brings it back. Spotify keeps the choice, so it carries over to
 its other apps. This needs local playback.
 
-On Home, in Search and on artist pages, a round arrow at either edge of a
-row shows you there are more cards in that direction. Click it to move one
-page, drag the cards sideways, swipe on a trackpad, or hold `Shift` while
-turning the mouse wheel. Release `Shift` to scroll the page normally.
+On Home, in Search and on artist pages, point at a row of cards, or move into
+it with `Tab`, to see a round arrow at each edge with more cards beyond it.
+Click an arrow to move one page. You can also drag the cards sideways, swipe
+on a trackpad, or hold `Shift` while turning the mouse wheel. Release `Shift`
+to scroll the page normally.
 
 ## Podcasts on Home
 
