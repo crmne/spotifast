@@ -11160,6 +11160,7 @@ impl App {
             ApiResponse::SavedChanged {
                 uris,
                 saved,
+                done,
                 result,
             } => {
                 let current_uris: Vec<String> = uris
@@ -11176,28 +11177,35 @@ impl App {
                         self.saved_writes.remove(uri);
                     }
                 }
-                match result {
-                    Ok(()) => {
-                        for uri in &current_uris {
-                            self.set_saved_state(uri.clone(), saved);
-                            match util::uri_kind(uri) {
-                                Some("track") => {
-                                    if self.liked_songs.intent(uri).is_some() {
-                                        self.liked_songs.confirm(uri, saved, true);
-                                    } else if !saved {
-                                        self.library.liked.retain(|item| item.track.uri != *uri);
-                                        if let Some(total) = self.library.liked.total.as_mut() {
-                                            *total = total.saturating_sub(1);
-                                        }
-                                    }
+                // Batches Spotify took before one failed stay changed.
+                let taken: HashSet<&String> = uris.iter().take(done).collect();
+                for uri in &current_uris {
+                    if result.is_err() && !taken.contains(uri) {
+                        self.set_saved_state(uri.clone(), !saved);
+                        self.liked_songs.confirm(uri, saved, false);
+                        continue;
+                    }
+                    self.set_saved_state(uri.clone(), saved);
+                    match util::uri_kind(uri) {
+                        Some("track") => {
+                            if self.liked_songs.intent(uri).is_some() {
+                                self.liked_songs.confirm(uri, saved, true);
+                            } else if !saved {
+                                self.library.liked.retain(|item| item.track.uri != *uri);
+                                if let Some(total) = self.library.liked.total.as_mut() {
+                                    *total = total.saturating_sub(1);
                                 }
-                                Some("album") => self.library.albums.reset(),
-                                Some("artist") => self.library.artists.reset(),
-                                Some("show") => self.library.shows.reset(),
-                                Some("episode") => self.library.episodes.reset(),
-                                _ => {}
                             }
                         }
+                        Some("album") => self.library.albums.reset(),
+                        Some("artist") => self.library.artists.reset(),
+                        Some("show") => self.library.shows.reset(),
+                        Some("episode") => self.library.episodes.reset(),
+                        _ => {}
+                    }
+                }
+                match result {
+                    Ok(()) => {
                         let message = match (
                             current_uris.first().and_then(|uri| util::uri_kind(uri)),
                             saved,
@@ -11216,10 +11224,6 @@ impl App {
                         }
                     }
                     Err(error) => {
-                        for uri in &current_uris {
-                            self.set_saved_state(uri.clone(), !saved);
-                            self.liked_songs.confirm(uri, saved, false);
-                        }
                         if !current_uris.is_empty() {
                             self.toast_error(
                                 // Translators: {error} is an error message.
@@ -14637,6 +14641,8 @@ impl App {
                         uris.push(track.uri.clone());
                     }
                 }
+                // Saved like the album's songs selected together: in album
+                // order, so the last one ends up on top.
                 self.actions
                     .push(Action::SetSavedMany { uris, saved: true });
             }
@@ -16231,9 +16237,7 @@ impl App {
             }
             Action::SetSavedMany { uris, saved } => {
                 let mut changed_tracks = false;
-                // Liked Songs shows the newest save first; reverse optimistic
-                // updates so a batch keeps the order of its input URIs.
-                for uri in uris.iter().rev() {
+                for uri in &uris {
                     self.set_saved_state(uri.clone(), saved);
                     self.saved_writes.insert(uri.clone(), saved);
                     changed_tracks |= self.change_liked_song(uri, saved);
@@ -35105,6 +35109,7 @@ mod tests {
             app.handle_api(ApiResponse::SavedChanged {
                 uris: vec![uri.to_string()],
                 saved,
+                done: 1,
                 result: Ok(()),
             });
         };
@@ -38021,7 +38026,8 @@ mod tests {
                 .iter()
                 .map(|item| item.track.uri.as_str())
                 .collect::<Vec<_>>(),
-            ["spotify:track:first", "spotify:track:second"]
+            ["spotify:track:second", "spotify:track:first"],
+            "the album's last song is the newest save"
         );
         assert_eq!(
             app.library.liked.items[0]
@@ -38030,6 +38036,75 @@ mod tests {
                 .as_ref()
                 .map(|album| album.name.as_str()),
             Some("Album title")
+        );
+        app.backend.shutdown();
+    }
+
+    /// Songs liked together are saved in the order they were picked, so the
+    /// last one is the newest and shows on top.
+    #[test]
+    fn songs_liked_together_show_the_last_one_first() {
+        let mut app = test_app("like-several");
+        for id in ["first", "second", "third"] {
+            store_track(&mut app, id);
+        }
+        app.apply(
+            Action::SetSavedMany {
+                uris: ["first", "second", "third"]
+                    .map(|id| format!("spotify:track:{id}"))
+                    .to_vec(),
+                saved: true,
+            },
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.library
+                .liked
+                .items
+                .iter()
+                .map(|item| item.track.uri.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "spotify:track:third",
+                "spotify:track:second",
+                "spotify:track:first"
+            ]
+        );
+        app.backend.shutdown();
+    }
+
+    /// A large album is saved in batches. When a later one fails, the songs
+    /// Spotify took stay liked, the rest do not, and the failure is shown.
+    #[test]
+    fn a_save_that_fails_part_way_keeps_the_songs_spotify_took() {
+        let mut app = test_app("like-part-way");
+        for id in ["first", "second", "third"] {
+            store_track(&mut app, id);
+        }
+        let uris: Vec<String> = ["first", "second", "third"]
+            .map(|id| format!("spotify:track:{id}"))
+            .to_vec();
+        app.apply(
+            Action::SetSavedMany {
+                uris: uris.clone(),
+                saved: true,
+            },
+            &egui::Context::default(),
+        );
+        app.handle_api(ApiResponse::SavedChanged {
+            uris: uris.clone(),
+            saved: true,
+            done: 2,
+            result: Err(crate::api::ApiError::Network("late".into())),
+        });
+        assert_eq!(
+            uris.iter().map(|uri| app.is_saved(uri)).collect::<Vec<_>>(),
+            [Some(true), Some(true), Some(false)]
+        );
+        assert!(
+            app.toasts
+                .last()
+                .is_some_and(|toast| { toast.message.starts_with("Couldn't update your library") })
         );
         app.backend.shutdown();
     }
@@ -49371,6 +49446,7 @@ mod tests {
         app.handle_api(ApiResponse::SavedChanged {
             uris: vec!["spotify:track:new".into()],
             saved: true,
+            done: 1,
             result: Ok(()),
         });
         assert_eq!(
@@ -49438,6 +49514,7 @@ mod tests {
         app.handle_api(ApiResponse::SavedChanged {
             uris: vec!["spotify:track:goes".into()],
             saved: false,
+            done: 1,
             result: Ok(()),
         });
 

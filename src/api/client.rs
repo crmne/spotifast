@@ -30,6 +30,8 @@ struct PlaylistImages {
 const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
+/// How many items one library change may name.
+const LIBRARY_BATCH: usize = 40;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Error)]
@@ -1253,19 +1255,28 @@ impl ApiClient {
         .await
     }
 
-    async fn library_write(&self, method: Method, uris: &[String]) -> Result<()> {
-        self.write(method, "/me/library", &[("uris", uris.join(","))], None)
+    async fn library_write(&self, method: Method, uris: &[String], done: &mut usize) -> Result<()> {
+        for batch in uris.chunks(LIBRARY_BATCH) {
+            self.write(
+                method.clone(),
+                "/me/library",
+                &[("uris", batch.join(","))],
+                None,
+            )
             .await?;
+            *done += batch.len();
+        }
         Ok(())
     }
 
-    /// Saves tracks, albums, artists, shows, episodes, or playlists.
-    pub async fn save(&self, uris: &[String]) -> Result<()> {
-        self.library_write(Method::PUT, uris).await
+    /// Saves tracks, albums, artists, shows, episodes, or playlists, in
+    /// order. `done` counts the ones Spotify took, should a later batch fail.
+    pub async fn save(&self, uris: &[String], done: &mut usize) -> Result<()> {
+        self.library_write(Method::PUT, uris, done).await
     }
 
-    pub async fn unsave(&self, uris: &[String]) -> Result<()> {
-        self.library_write(Method::DELETE, uris).await
+    pub async fn unsave(&self, uris: &[String], done: &mut usize) -> Result<()> {
+        self.library_write(Method::DELETE, uris, done).await
     }
 
     /// Whether each URI is in the library, in the same order as `uris`.
@@ -2044,6 +2055,96 @@ mod tests {
             Some("snapshot-1".into())
         );
         server.await.unwrap();
+    }
+
+    /// Answers one request with each of `statuses`, in turn, and returns
+    /// the request lines it got.
+    async fn answer_with(
+        listener: tokio::net::TcpListener,
+        statuses: &'static [&'static str],
+    ) -> Vec<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut lines = Vec::new();
+        for status in statuses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let count = socket.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+                let Some(end) = received.windows(4).position(|part| part == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .map_or(0, |length| length.parse().unwrap());
+                if received.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&received);
+            lines.push(text.lines().next().unwrap().to_string());
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+        lines
+    }
+
+    /// Spotify takes a limited number of songs in one library change, so a
+    /// large album is saved in several, in order. One that fails part way
+    /// says so and tells how many songs are in.
+    #[tokio::test]
+    async fn a_large_save_goes_in_batches_and_tells_how_far_it_got() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(answer_with(listener, &["200 OK", "400 Bad Request"]));
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..90)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        let mut done = 0;
+        assert!(client.save(&uris, &mut done).await.is_err());
+        assert_eq!(done, 40);
+
+        let lines = server.await.unwrap();
+        for (line, batch) in lines.iter().zip(uris.chunks(40)) {
+            assert!(line.starts_with("PUT /me/library?uris="), "{line}");
+            let line = line.replace("%3A", ":").replace("%2C", ",");
+            assert!(line.contains(&format!("={} ", batch.join(","))), "{line}");
+        }
+    }
+
+    /// A large album added to a playlist goes in several requests too, and a
+    /// later one that fails is not taken for success.
+    #[tokio::test]
+    async fn a_playlist_add_that_fails_part_way_is_an_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(answer_with(listener, &["200 OK", "400 Bad Request"]));
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..101)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        assert!(
+            client
+                .add_playlist_items("playlist", &uris, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(server.await.unwrap().len(), 2);
     }
 
     #[tokio::test]

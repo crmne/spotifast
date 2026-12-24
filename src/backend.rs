@@ -632,6 +632,8 @@ pub enum ApiResponse {
     SavedChanged {
         uris: Vec<String>,
         saved: bool,
+        /// How many of `uris`, from the first, changed before a failure.
+        done: usize,
         result: ApiResult<()>,
     },
     Contains {
@@ -6538,15 +6540,20 @@ async fn handle(
             offset,
             result: routed!(saved_episodes(offset, 50)),
         },
-        ApiRequest::SetSaved { uris, saved } => ApiResponse::SavedChanged {
-            result: if saved {
-                routed!(save(&uris))
+        ApiRequest::SetSaved { uris, saved } => {
+            let mut done = 0;
+            let result = if saved {
+                routed!(save(&uris, &mut done))
             } else {
-                routed!(unsave(&uris))
-            },
-            uris,
-            saved,
-        },
+                routed!(unsave(&uris, &mut done))
+            };
+            ApiResponse::SavedChanged {
+                uris,
+                saved,
+                done,
+                result,
+            }
+        }
         ApiRequest::Contains { uris } => ApiResponse::Contains {
             result: routed!(contains(&uris)),
             uris,
