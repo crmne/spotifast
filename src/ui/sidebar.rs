@@ -793,7 +793,7 @@ fn shelf_key(app: &App, filter: Filter, sort: LibrarySort, needle: &str) -> u64 
     egui::util::hash((
         (filter as u8, sort as u8, app.locale as u8, needle),
         (art.row, art.grid, list, app.user_id()),
-        (app.rootlist.revision(), app.library.liked.total),
+        (app.rootlist.revision(), app.liked_songs_total()),
         (settings.library_by_you, settings.liked_songs_pinned),
         (&settings.pinned_contexts, &app.collapsed_folders),
         &app.editable_by_grant,
@@ -2489,6 +2489,30 @@ mod ordering_tests {
             &mut entries,
         );
         entries
+    }
+
+    /// The rows are kept while nothing they show has changed, and made again
+    /// once something has.
+    #[test]
+    fn sidebar_rows_are_kept_until_the_library_changes() {
+        let mut app = app("kept-rows");
+        let shown = |app: &mut App| {
+            let sort = selected_sort(app, Filter::Playlists);
+            shelf(app, Filter::Playlists, sort, "")
+        };
+        let first = shown(&mut app);
+        assert!(Arc::ptr_eq(&first, &shown(&mut app)));
+
+        app.library.playlists.get_mut().unwrap()[0].name = "Renamed".into();
+        let renamed = shown(&mut app);
+        assert!(!Arc::ptr_eq(&first, &renamed));
+        assert!(renamed.entries.iter().any(|entry| entry.name == "Renamed"));
+        assert!(Arc::ptr_eq(&renamed, &shown(&mut app)));
+
+        app.settings.pinned_contexts = vec![uri("d")];
+        let pinned = shown(&mut app);
+        assert!(!Arc::ptr_eq(&renamed, &pinned));
+        assert!(pinned.pinned_rows > 0);
     }
 
     /// Verify that ownership filtering composes with search and pins while

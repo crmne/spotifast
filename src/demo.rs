@@ -6447,6 +6447,95 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The picker draws only the rows in sight, so the arrows reach rows that
+    /// were not drawn: the list follows them, and Enter adds to the playlist
+    /// they stopped at. Its rows are kept until the library changes.
+    #[test]
+    fn the_arrows_reach_playlists_the_picker_has_not_drawn() {
+        const HELD: usize = 200;
+        const DOWN: usize = 60;
+        let (ctx, mut app) = accessible_app("playlist-picker-long");
+        app.backend.set_offline(true);
+        let owner = app.user_id().unwrap().to_string();
+        let playlists = (0..HELD).map(|index| Playlist {
+            id: format!("long{index}"),
+            uri: format!("spotify:playlist:long{index}"),
+            name: format!("List number {index}"),
+            owner: crate::api::models::Owner {
+                id: Some(owner.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        *app.library.playlists = Loadable::Loaded(playlists.collect());
+        let items = vec![PlayableItem::Track(track(0))];
+        let mut query = String::new();
+        let mut draw = |app: &mut App, focus: bool, events| -> Vec<String> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 620.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let field =
+                        crate::ui::widgets::playlist_picker(ui, app, &items, &mut query, None);
+                    if focus {
+                        field.request_focus();
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            });
+            texts.filter(|text| text.starts_with("List ")).collect()
+        };
+
+        // #given a list longer than the picker shows
+        draw(&mut app, true, vec![]);
+        let kept = app.picker_playlists.clone().unwrap();
+        draw(&mut app, false, vec![egui::Event::Text("list".into())]);
+        let shown = draw(&mut app, false, vec![]);
+        assert!(shown.contains(&"List number 0".to_string()), "{shown:?}");
+        assert!(shown.len() < HELD / 4, "{} rows drawn", shown.len());
+
+        // #when Down moves the choice far past what is drawn
+        for _ in 0..DOWN {
+            let down = keyboard(egui::Key::ArrowDown, egui::Modifiers::NONE);
+            draw(&mut app, false, vec![down]);
+        }
+        let mut shown = Vec::new();
+        for _ in 0..60 {
+            shown = draw(&mut app, false, vec![]);
+        }
+
+        // #then the list has followed it, and Enter adds to that playlist
+        assert!(shown.contains(&format!("List number {DOWN}")), "{shown:?}");
+        let again = app.picker_playlists.clone().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&kept, &again), "the rows were kept");
+        let enter = keyboard(egui::Key::Enter, egui::Modifiers::NONE);
+        draw(&mut app, false, vec![enter]);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [crate::model::Action::AddToPlaylist { playlist_id, .. }]
+                if *playlist_id == format!("long{DOWN}")
+        ));
+
+        // #when a playlist is renamed
+        app.actions.clear();
+        app.library.playlists.get_mut().unwrap()[DOWN].name = "List renamed".into();
+        let shown = draw(&mut app, false, vec![]);
+
+        // #then the picker shows its new name
+        assert!(shown.contains(&"List renamed".to_string()), "{shown:?}");
+        app.backend.shutdown();
+    }
+
     /// In the heart's checklist a click checks a playlist instead of adding
     /// to it, a playlist holding the song starts checked, one not read in
     /// full is marked as unknown rather than lacking it, and Done adds to
