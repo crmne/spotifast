@@ -2642,7 +2642,7 @@ impl App {
         {
             return Some(intent.uri.clone());
         }
-        self.now_playing().map(|now| now.uri)
+        self.now_playing_ref().map(|now| now.uri.clone())
     }
 
     /// Whether a row holding `uri` may show as the current song. A song
@@ -2841,7 +2841,7 @@ impl App {
         {
             return playing;
         }
-        self.now_playing().is_some_and(|now| now.playing)
+        self.now_playing_ref().is_some_and(|now| now.playing)
     }
 
     pub fn playing_context_shuffle(&self) -> bool {
@@ -2905,6 +2905,15 @@ impl App {
         self.requested_track_preview()
             .or_else(|| self.now_playing_live())
             .or_else(|| self.resume_preview())
+    }
+
+    /// [`now_playing`](Self::now_playing) without a copy while a frame is
+    /// drawn. Rows ask on every frame.
+    fn now_playing_ref(&self) -> Option<Cow<'_, NowPlaying>> {
+        match &self.frame_now {
+            Some(now) => Some(Cow::Borrowed(now)),
+            None => self.now_playing().map(Cow::Owned),
+        }
     }
 
     fn refresh_frame_now(&mut self) {
@@ -5860,14 +5869,12 @@ impl App {
         let seconds = self.settings.milkdrop_seconds;
         let scale = self.settings.milkdrop_scale.max(1);
         // Track metadata shown when the song changes.
-        let song = self.now_playing().filter(|now| !now.resuming).map(|now| {
+        let song = open
+            .then(|| self.now_playing())
+            .flatten()
+            .filter(|now| !now.resuming)
             // Title, artist, and album.
-            vec![
-                now.title.clone(),
-                now.subtitle.clone(),
-                now.album_name.clone(),
-            ]
-        });
+            .map(|now| vec![now.title, now.subtitle, now.album_name]);
         if self.milkdrop_host.is_none() {
             let tap = std::sync::Arc::clone(&self.winamp.tap);
             self.milkdrop_host = Some(crate::milkdrop::host::Host::new(tap));
@@ -7021,11 +7028,13 @@ impl App {
     }
 
     fn sync_media_controls(&mut self, ctx: &egui::Context) {
-        let art_file = self
-            .now_playing()
-            .and_then(|now| now.art_url)
-            .and_then(|url| self.media_art_file(ctx, &url));
-        let state = match self.now_playing() {
+        let now = self.now_playing();
+        let playing = now.as_ref().is_some_and(|now| now.playing);
+        let art_file = now
+            .as_ref()
+            .and_then(|now| now.art_url.as_deref())
+            .and_then(|url| self.media_art_file(ctx, url));
+        let state = match now {
             Some(now) => MediaState {
                 // Still loading reads as paused: Play resumes it.
                 playback: if now.playing {
@@ -7071,7 +7080,6 @@ impl App {
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
-        let playing = self.now_playing().is_some_and(|now| now.playing);
         if let Some(tray) = &mut self.tray
             && self.tray_playing != playing
         {
@@ -8937,6 +8945,15 @@ impl App {
         // Refresh to remove queued tracks added by another client.
         self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
         self.toast(gettext(self.locale, "Queue cleared"));
+    }
+
+    /// Whether [`queue_playlist_uris`](Self::queue_playlist_uris) has any.
+    pub fn has_queue_playlist_uris(&self) -> bool {
+        self.now_playing_ref().is_some()
+            || self
+                .queue
+                .get()
+                .is_some_and(|queue| !queue.queue.is_empty())
     }
 
     /// Current and upcoming track URIs, deduplicated in playback order.
@@ -50032,6 +50049,51 @@ mod tests {
             answer_liked(&mut app, artist_liked_page(offset, TOTAL));
         }
         assert!(draw_page(&ctx, &mut app).iter().any(|text| text == NONE));
+        app.backend.shutdown();
+    }
+
+    /// The length of Liked Songs is kept with its rows. It counts the songs
+    /// of each page as it arrives and drops a song that is unliked.
+    #[test]
+    fn the_length_of_liked_songs_follows_its_rows() {
+        const TOTAL: u32 = 150;
+        let (mut app, _) = app_with_old_liked_cache("liked-length", 50, TOTAL);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open(Page::LikedSongs);
+        app.receive_liked_cache("alice", app.liked_songs.generation, None);
+        let kept = |app: &App| app.table_rows[&Page::LikedSongs].playlist_duration_ms;
+        let length = |app: &App| -> u64 {
+            let songs = app.library.liked.loaded();
+            songs.map(|song| u64::from(song.track.duration_ms)).sum()
+        };
+        let mut before = 0;
+        for offset in [0, 50, 100] {
+            if offset > 0 {
+                app.load_more(Page::LikedSongs);
+            }
+            assert_eq!(app.backend.take_saved_tracks_requests(), [offset]);
+            let mut page = artist_liked_page(offset, TOTAL);
+            for (index, song) in page.items.iter_mut().enumerate() {
+                song.track.duration_ms = 1_000 * (offset + index as u32 + 1);
+            }
+            answer_liked(&mut app, page);
+            draw_page(&ctx, &mut app);
+            assert!(kept(&app) > before);
+            assert_eq!(kept(&app), length(&app));
+            before = kept(&app);
+        }
+        assert_eq!(before, (1..=u64::from(TOTAL)).sum::<u64>() * 1_000);
+
+        let song = app.library.liked.items[9].track.clone();
+        let unlike = Action::SetSavedMany {
+            uris: vec![song.uri],
+            saved: false,
+        };
+        app.apply(unlike, &ctx);
+        draw_page(&ctx, &mut app);
+        assert_eq!(kept(&app), before - u64::from(song.duration_ms));
+        assert_eq!(kept(&app), length(&app));
         app.backend.shutdown();
     }
 
