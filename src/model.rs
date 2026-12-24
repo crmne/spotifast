@@ -620,7 +620,8 @@ pub fn range_moves(rows: &[u32], to: u32) -> Vec<RangeMove> {
 /// changes the row order.
 #[derive(Clone, Debug, Default)]
 pub struct RowSelection {
-    pub rows: std::collections::BTreeSet<usize>,
+    /// Shared, so drawing a table does not copy a long selection.
+    pub rows: std::sync::Arc<std::collections::BTreeSet<usize>>,
     /// Row used as the anchor for shift-click ranges.
     pub anchor: Option<usize>,
 }
@@ -670,9 +671,59 @@ impl<T> CursorList<T> {
     }
 }
 
+/// A value that tells when it may have changed. Any mutable access gives it a
+/// revision no other value has had, so what is worked out from it can be kept
+/// for as long as the revision stays the same, with nothing to invalidate.
+#[derive(Clone, Debug)]
+pub struct Tracked<T> {
+    value: T,
+    revision: u64,
+}
+
+impl<T> Tracked<T> {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn next_revision() -> u64 {
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+}
+
+impl<T> From<T> for Tracked<T> {
+    fn from(value: T) -> Self {
+        Self {
+            value,
+            revision: Self::next_revision(),
+        }
+    }
+}
+
+impl<T: Default> Default for Tracked<T> {
+    fn default() -> Self {
+        T::default().into()
+    }
+}
+
+impl<T> std::ops::Deref for Tracked<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> std::ops::DerefMut for Tracked<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.revision = Self::next_revision();
+        &mut self.value
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
-    pub playlists: Loadable<Vec<Playlist>>,
+    pub playlists: Tracked<Loadable<Vec<Playlist>>>,
     pub playlists_next: Option<u32>,
     /// Which load of the playlists the pages on their way belong to. Every
     /// load from the top takes a new one, so a page asked for by an earlier
@@ -700,9 +751,9 @@ pub struct Library {
     /// playlists, so the list is read again once the session comes (#1500).
     pub playlists_over_session: bool,
     pub liked: PagedList<SavedTrack>,
-    pub albums: PagedList<SavedAlbum>,
-    pub artists: CursorList<Artist>,
-    pub shows: PagedList<SavedShow>,
+    pub albums: Tracked<PagedList<SavedAlbum>>,
+    pub artists: Tracked<CursorList<Artist>>,
+    pub shows: Tracked<PagedList<SavedShow>>,
     pub episodes: PagedList<SavedEpisode>,
     pub filter: String,
 }

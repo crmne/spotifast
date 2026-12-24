@@ -1408,7 +1408,7 @@ mod tests {
             name: format!("Overflow {index:02}"),
             ..Default::default()
         }));
-        app.library.playlists = crate::model::Loadable::Loaded(playlists);
+        app.library.playlists = crate::model::Loadable::Loaded(playlists).into();
         app.dialog = Some(Dialog::Palette);
         for _ in 0..2 {
             frame(&ctx, &mut app, Vec::new());
