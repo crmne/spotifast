@@ -4334,3 +4334,8 @@ msgstr "이 아티스트의 곡 중 좋아요 표시한 곡이 없습니다."
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
 msgstr[0] "좋아요 표시한 곡 {count}곡"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "페이지, 플레이리스트 또는 최근 검색으로 이동"

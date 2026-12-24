@@ -4388,3 +4388,8 @@ msgstr "このアーティストのお気に入りの曲はありません。"
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
 msgstr[0] "お気に入りの曲：{count}曲"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "ページ、プレイリスト、最近の検索へ移動"

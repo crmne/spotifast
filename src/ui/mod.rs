@@ -127,7 +127,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Everything drawn over the page, whichever view is under it: the device
-/// picker, a dialog, and the command palette. Both the ordinary window and the
+/// picker, a dialog, and the Go to palette. Both the ordinary window and the
 /// immersive one call this, so an overlay cannot be present in one and missing
 /// from the other.
 pub(crate) fn modals(app: &mut App, ctx: &Context) {

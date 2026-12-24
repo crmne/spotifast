@@ -1719,7 +1719,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }));
             }
             "shortcuts" => app.dialog = Some(Dialog::Shortcuts),
-            // The command palette. `palette=QUERY` opens it with that text
+            // The Go to palette. `palette=QUERY` opens it with that text
             // already typed, for captures of a filtered list; a capture
             // cannot type into the field by itself.
             surface if surface == "palette" || surface.starts_with("palette=") => {

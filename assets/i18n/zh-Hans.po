@@ -4243,3 +4243,8 @@ msgstr "没有已点赞的该艺人歌曲。"
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
 msgstr[0] "你已点赞 {count} 首歌曲"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "前往页面、歌单或最近搜索"

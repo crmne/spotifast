@@ -4378,3 +4378,8 @@ msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
 msgstr[0] "Du har gillat {count} låt"
 msgstr[1] "Du har gillat {count} låtar"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "Gå till en sida, spellista eller tidigare sökning"

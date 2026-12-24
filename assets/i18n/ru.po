@@ -4435,3 +4435,8 @@ msgid_plural "You've liked {count} songs"
 msgstr[0] "Вам нравится {count} трек"
 msgstr[1] "Вам нравятся {count} трека"
 msgstr[2] "Вам нравятся {count} треков"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "Перейти к странице, плейлисту или недавнему запросу"

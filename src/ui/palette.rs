@@ -1,4 +1,4 @@
-//! The command palette: a text field over the page, listing places to go, the
+//! The Go to palette: a text field over the page, listing places to go, the
 //! account's own playlists, and recent searches, filtered by what is typed.
 //!
 //! Its rows all come from what the app already holds, so a frame that draws the
@@ -51,6 +51,11 @@ struct State {
     selected: usize,
     /// The rows should scroll to the highlighted one this frame.
     scroll: bool,
+    /// What held the keyboard when the palette opened, and takes it back when
+    /// the palette closes without going anywhere.
+    came_from: Option<egui::Id>,
+    /// The palette closed that way, so the next frame gives the keyboard back.
+    give_back: bool,
 }
 
 /// What kind of row this is, and so which heading it is listed under. A row's
@@ -144,7 +149,7 @@ fn matching(app: &App, query: &str) -> Vec<Row> {
         .filter(|row| matches(&row.label, &needle))
         .collect();
     if shown.is_empty() && !needle.is_empty() {
-        // Translators: {query} is the text typed into the command palette.
+        // Translators: {query} is the text typed into the Go to box.
         let search =
             gettext(app.locale, "Search Spotify for “{query}”").replace("{query}", query.trim());
         shown.push(Row {
@@ -196,12 +201,21 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if !matches!(app.dialog, Some(Dialog::Palette)) {
         // Closed however it closed, the next opening starts blank. The state
         // is dropped rather than left behind to be found by a later opening.
-        ctx.data_mut(|data| data.remove::<State>(state_id()));
+        if let Some(state) = ctx.data_mut(|data| data.remove_temp::<State>(state_id()))
+            && state.give_back
+            && let Some(id) = state.came_from
+        {
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            ctx.request_repaint();
+        }
         return;
     }
     let remembered = ctx.data(|data| data.get_temp::<State>(state_id()));
     let first = remembered.is_none();
-    let mut state = remembered.unwrap_or_default();
+    let mut state = remembered.unwrap_or_else(|| State {
+        came_from: ctx.memory(|memory| memory.focused()),
+        ..State::default()
+    });
     #[cfg(feature = "demo")]
     if first && let Some(query) = take_demo_query() {
         state.query = query;
@@ -344,6 +358,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         return;
     }
     if closed {
+        // Only marked here: under the modal egui takes the keyboard from
+        // anything else that asks for it.
+        state.give_back = true;
+        ctx.data_mut(|data| data.insert_temp(state_id(), state));
         app.actions.push(Action::CloseDialog);
         return;
     }
@@ -440,8 +458,8 @@ fn field(
 
 /// The field's hint, which a screen reader reads out with the field.
 fn hint(locale: Locale) -> String {
-    // Translators: The hint in the command palette's text field.
-    gettext(locale, "Go to anything").into_owned()
+    // Translators: The hint in the text field of the box Ctrl+K opens.
+    gettext(locale, "Go to a page, playlist or recent search").into_owned()
 }
 
 /// How tall a row is drawn.
@@ -855,7 +873,7 @@ mod tests {
         }
         let painted = frame(&ctx, &mut app, Vec::new());
         for expected in [
-            "Go to anything",
+            "Go to a page, playlist or recent search",
             "Go to",
             "Home",
             "Your playlists",
@@ -1535,6 +1553,42 @@ mod tests {
         click(&ctx, &mut app, outside);
         assert!(app.dialog.is_none(), "the palette closes");
         assert_eq!(app.page(), &page, "and nothing behind it took the click");
+        app.backend.shutdown();
+    }
+
+    /// Opened from the search field, the palette takes the keyboard without
+    /// the field losing its text to egui's own Ctrl+K, and Esc gives it back.
+    #[test]
+    fn closing_the_palette_returns_the_keyboard_to_where_it_was() {
+        let (ctx, mut app) = window("palette-focus");
+        app.apply(Action::FocusSearch, &ctx);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        let search = ctx.memory(|memory| memory.focused());
+        assert!(search.is_some(), "the search field holds the keyboard");
+        frame(&ctx, &mut app, vec![egui::Event::Text("ambient".into())]);
+        frame(&ctx, &mut app, key(egui::Key::Home));
+        assert_eq!(app.search.query, "ambient");
+
+        let mut press = key(egui::Key::K);
+        if let egui::Event::Key { modifiers, .. } = &mut press[0] {
+            *modifiers = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        }
+        frame(&ctx, &mut app, press);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        assert!(matches!(app.dialog, Some(Dialog::Palette)));
+        assert!(ctx.memory(|memory| memory.has_focus(field_id())));
+
+        frame(&ctx, &mut app, key(egui::Key::Escape));
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new());
+        }
+        assert!(app.dialog.is_none());
+        assert_eq!(ctx.memory(|memory| memory.focused()), search);
+        assert_eq!(app.search.query, "ambient", "the field keeps its text");
         app.backend.shutdown();
     }
 

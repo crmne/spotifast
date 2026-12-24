@@ -40,9 +40,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let songs_picked = app.picked_rows(app.page()).is_some();
     // The palette lists the account's own library, so it has nothing to show
     // before sign-in, and it must not replace a dialog that is asking for an
-    // answer. Pressed again over itself it stays the one palette.
+    // answer. Pressed again over itself it stays the one palette. The mini
+    // player draws no dialogs, so it would open unseen there.
     let palette_can_open = app.is_connected()
         && app.user.is_some()
+        && !app.settings.winamp_window
         && (app.dialog.is_none() || matches!(app.dialog, Some(Dialog::Palette)));
     let mut actions = Vec::new();
     ctx.input_mut(|input| {
@@ -121,7 +123,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             Key::Slash,
             Action::ShowDialog(Dialog::Shortcuts),
         );
-        // The command palette opens over any page; its own row actions close
+        // The Go to palette opens over any page; its own row actions close
         // it like any dialog. Opening it while it is already open asks for it
         // again rather than stacking a second.
         if palette_can_open {
@@ -375,7 +377,10 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             keys(SIDEBAR_SHORTCUT),
             gettext(locale, "Show or hide the sidebar"),
         ),
-        (keys(PALETTE_SHORTCUT), gettext(locale, "Go to anything")),
+        (
+            keys(PALETTE_SHORTCUT),
+            gettext(locale, "Go to a page, playlist or recent search"),
+        ),
         (keys("Alt+←  /  Alt+→"), gettext(locale, "Back or forward")),
         (
             keys("Page Up  /  Page Down"),
@@ -951,6 +956,9 @@ mod tests {
         }
 
         app.dialog = None;
+        app.settings.winamp_window = true;
+        assert_eq!(press(&mut app), "[]", "the mini player draws no palette");
+        app.settings.winamp_window = false;
         let user = app.user.take();
         assert_eq!(press(&mut app), "[]", "no account yet, so no palette");
         app.user = user;
