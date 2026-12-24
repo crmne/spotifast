@@ -6,9 +6,9 @@ seo:
   title: "Winamp Skins for Spotify: the Mini Player"
 ---
 
-Open the mini player with Ctrl+M (Cmd+Shift+M on macOS), the shrink button, or
-**Switch to it** in Settings. It supports classic Winamp 2 `.wsz` skins. Find
-skins at the [Winamp Skin Museum](https://skins.webamp.org).
+Open the mini player with Ctrl+M (Cmd+Shift+M on macOS), the button beside full
+screen in the player bar, or **Switch to it** in Settings. It supports classic
+Winamp 2 `.wsz` skins. Find skins at the [Winamp Skin Museum](https://skins.webamp.org).
 
 Only one player window is open at a time. Click the skin logo or Eject, or use
 the shortcut again, to return to the main window.

@@ -600,6 +600,7 @@ fastframe_icons::icons! {
         Pause => lucide "pause",
         PauseFilled => "pause-filled",
         PanelLeft => lucide "panel-left",
+        PictureInPicture => "picture-in-picture",
         Pin => lucide "pin",
         PinOff => lucide "pin-off",
         Pencil => lucide "pencil",

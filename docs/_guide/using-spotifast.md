@@ -702,8 +702,8 @@ top bar runs out of room, and return to the widths you chose once it widens.
 With Queue or Lyrics open, the window reserves room for them beside the page,
 but limits that minimum width to fit the current monitor. When a narrow display
 leaves too little room, the top bar leaves out what does not fit, starting with
-Settings, MilkDrop and the mini player. Settings stays in the account menu, the
-other two keep their shortcuts, and closing a panel brings the buttons back.
+Settings, MilkDrop and Listening activity. Settings stays in the account menu,
+MilkDrop keeps its shortcut, and closing a panel brings the buttons back.
 Moving between displays also updates the minimum for that display's scaling.
 On Windows, reopening the window uses the destination display's scaling
 so a higher scale on the primary display does not enlarge the saved size.
@@ -789,10 +789,10 @@ volume for Spotifast alone.
 
 ## Listening activity
 
-The people button in the player bar, beside Queue and Lyrics, opens what the
-people you follow on Spotify are listening to. It takes the place of the
-Queue or Lyrics panel on the right, and they take its place in turn. While
-it is open it refreshes every 15 seconds.
+The people button in the top bar opens what the people you follow on Spotify
+are listening to. It takes the place of the Queue or Lyrics panel on the
+right, and they take its place in turn. While it is open it refreshes every
+15 seconds.
 
 A blue dot on the avatar and bars in place of the time mean the person is
 listening right now. Pointing at an avatar shows a play button: click it to
