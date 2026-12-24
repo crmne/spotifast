@@ -505,10 +505,7 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
             let (shapes, moving) = effect_shapes(app, rect, unit, now);
             // Bars have no alpha of their own: past halfway through a fade.
             if *alpha >= 128 {
-                for box2 in clip.iter() {
-                    let area = world(*box2, origin, unit).intersect(ui.clip_rect());
-                    ui.painter().with_clip_rect(area).extend(shapes.clone());
-                }
+                paint_clipped(ui, &shapes, clip, origin, unit);
             }
             moving || waiting
         }
@@ -520,10 +517,7 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
         } => {
             let rect = world(*area, origin, unit);
             let (shapes, moving) = wave_shapes(app, rect, *color, *alpha, unit);
-            for box2 in clip.iter() {
-                let area = world(*box2, origin, unit).intersect(ui.clip_rect());
-                ui.painter().with_clip_rect(area).extend(shapes.clone());
-            }
+            paint_clipped(ui, &shapes, clip, origin, unit);
             moving
         }
         Paint::Art {
@@ -567,6 +561,35 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
     }
 }
 
+/// Everywhere `shape` can leave colour. Edges are softened a pixel past their
+/// bounds, and the ends of a line reach past the bounds egui gives it.
+fn painted_bounds(shape: &Shape, pixel: f32) -> Rect {
+    let line = match shape {
+        Shape::LineSegment { stroke, .. } => stroke.width,
+        _ => 0.0,
+    };
+    shape.visual_bounding_rect().expand(line + 2.0 * pixel)
+}
+
+/// Paints `shapes` through each box of a skin's clip. A round pane is a
+/// hundred thin boxes, so each gets only the shapes that reach into it.
+fn paint_clipped(ui: &Ui, shapes: &[Shape], clip: &[Box2], origin: Pos2, unit: f32) {
+    let pixel = 1.0 / ui.ctx().pixels_per_point();
+    let bounds: Vec<Rect> = shapes
+        .iter()
+        .map(|shape| painted_bounds(shape, pixel))
+        .collect();
+    for box2 in clip {
+        let area = world(*box2, origin, unit).intersect(ui.clip_rect());
+        let inside = shapes.iter().zip(&bounds);
+        ui.painter().with_clip_rect(area).extend(
+            inside
+                .filter(|(_, bounds)| bounds.intersects(area))
+                .map(|(shape, _)| shape.clone()),
+        );
+    }
+}
+
 fn draw_text(ui: &Ui, text: &TextPaint, clip: &[Box2], origin: Pos2, unit: f32) {
     let size = text.size_px * unit;
     let font = if text.mono {
@@ -579,19 +602,16 @@ fn draw_text(ui: &Ui, text: &TextPaint, clip: &[Box2], origin: Pos2, unit: f32) 
     let rect = world(text.area, origin, unit);
     let [r, g, b] = text.color;
     let color = Color32::from_rgba_unmultiplied(r, g, b, text.alpha);
+    let galley = if text.wrap {
+        let width = rect.width().max(1.0);
+        ui.painter().layout(text.text.clone(), font, color, width)
+    } else {
+        crate::bidi::layout_line(ui.painter(), text.text.clone(), font, color)
+    };
     for box2 in clip {
         let area = world(*box2, origin, unit).intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(area);
-        let galley = if text.wrap {
-            painter.layout(
-                text.text.clone(),
-                font.clone(),
-                color,
-                rect.width().max(1.0),
-            )
-        } else {
-            crate::bidi::layout_line(&painter, text.text.clone(), font.clone(), color)
-        };
+        let galley = galley.clone();
         let anchor = match text.align {
             -1 => Align2::LEFT_TOP,
             0 => Align2::CENTER_TOP,
@@ -773,5 +793,154 @@ mod pane_button_tests {
         assert!(on_our_button(Some(button), pos2(20.0, 20.0)));
         assert!(!on_our_button(Some(button), pos2(40.0, 20.0)));
         assert!(!on_our_button(None, pos2(20.0, 20.0)));
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+    use egui::epaint::{ClippedShape, Mesh, TessellationOptions, Tessellator, TextShape};
+
+    /// What `draw` paints on a screen of `scale` pixels per point.
+    fn painted(scale: f32, draw: impl Fn(&Ui)) -> Vec<ClippedShape> {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(scale);
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+            ..Default::default()
+        };
+        let viewport = input.viewports.entry(ViewportId::ROOT).or_default();
+        viewport.native_pixels_per_point = Some(1.0);
+        let mut shapes = Vec::new();
+        // The scale holds from the second frame.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input.clone(), |ui| draw(ui));
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        assert_eq!(ctx.pixels_per_point(), scale);
+        shapes
+    }
+
+    /// Whether `shape`, drawn whole, leaves any colour inside `area`.
+    fn colours(shape: &Shape, area: Rect, scale: f32) -> bool {
+        let options = TessellationOptions::default();
+        let mut tessellator = Tessellator::new(scale, options, [1, 1], Vec::new());
+        tessellator.set_clip_rect(Rect::EVERYTHING);
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(shape.clone(), &mut mesh);
+        mesh.indices.chunks(3).any(|corners| {
+            let corners = [0, 1, 2].map(|at| mesh.vertices[corners[at] as usize]);
+            let reach = Rect::from_points(&corners.map(|corner| corner.pos));
+            corners
+                .iter()
+                .any(|corner| corner.color != Color32::TRANSPARENT)
+                && reach.intersect(area).is_positive()
+        })
+    }
+
+    /// Each box of a clip gets every shape that colours something in it, down
+    /// to the soft end of a line, and not the shapes far from it.
+    #[test]
+    fn a_clip_box_gets_every_shape_that_reaches_it() {
+        // A round pane is boxes a pixel high.
+        let clip: Vec<Box2> = (0..40)
+            .map(|y| Box2 {
+                x: 0,
+                y,
+                width: 75,
+                height: 1,
+            })
+            .collect();
+        for scale in [1.0, 1.5, 2.0] {
+            for unit in [1.0_f32, 1.5, 3.0] {
+                let at = |x: f32, y: f32| pos2(x, y) * unit;
+                let stroke = egui::Stroke::new(unit.max(1.5), Color32::WHITE);
+                let line = |from, to| Shape::line_segment([from, to], stroke);
+                let block =
+                    |from, to| Shape::rect_filled(Rect::from_two_pos(from, to), 0.0, Color32::RED);
+                let shapes = [
+                    line(at(0.5, 4.78125), at(1.5, 5.84375)),
+                    line(at(10.0, 20.0), at(11.0, 8.0)),
+                    line(at(20.0, 12.5), at(21.0, 12.5)),
+                    block(at(30.0, 3.0), at(34.0, 4.0)),
+                    block(at(40.0, 9.6), at(44.0, 30.3)),
+                ];
+                let output = painted(scale, |ui| {
+                    paint_clipped(ui, &shapes, &clip, Pos2::ZERO, unit);
+                });
+                let mut left_out = 0;
+                for box2 in &clip {
+                    let area = world(*box2, Pos2::ZERO, unit);
+                    for shape in &shapes {
+                        let given = output
+                            .iter()
+                            .any(|drawn| drawn.clip_rect == area && drawn.shape == *shape);
+                        assert!(
+                            given || !colours(shape, area, scale),
+                            "{shape:?} is missing from {area:?} at {scale}"
+                        );
+                        left_out += usize::from(!given);
+                    }
+                }
+                assert!(left_out > clip.len() * shapes.len() / 2);
+            }
+        }
+    }
+
+    /// Text laid out once shows in every box as it does in one: wrapped at
+    /// its own width, or on one line with the copy that scrolls in after it.
+    #[test]
+    fn text_is_the_same_in_every_box_of_a_clip() {
+        let area = Box2 {
+            x: 10,
+            y: 10,
+            width: 80,
+            height: 60,
+        };
+        let boxes = [0, 20, 40].map(|down| Box2 {
+            y: area.y + down,
+            height: 20,
+            ..area
+        });
+        for (wrap, scroll) in [(true, 0.0), (false, 0.0), (false, 12.0), (false, -12.0)] {
+            let text = TextPaint {
+                text: "A long title that does not fit in one line".into(),
+                area,
+                size_px: 11.0,
+                color: [255, 255, 255],
+                alpha: 255,
+                bold: false,
+                italic: false,
+                underline: false,
+                strikeout: false,
+                mono: false,
+                align: -1,
+                scroll,
+                wrap,
+            };
+            let drawn = |clip: &[Box2]| -> Vec<(Rect, TextShape)> {
+                painted(1.0, |ui| draw_text(ui, &text, clip, Pos2::ZERO, 1.0))
+                    .into_iter()
+                    .filter_map(|clipped| match clipped.shape {
+                        Shape::Text(text) => Some((clipped.clip_rect, text)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let whole = drawn(&[area]);
+            assert_eq!(whole.len(), if scroll == 0.0 { 1 } else { 2 });
+            assert_eq!(whole[0].1.galley.rows.len() > 1, wrap);
+            let split = drawn(&boxes);
+            assert_eq!(split.len(), whole.len() * boxes.len());
+            for (part, box2) in split.chunks(whole.len()).zip(boxes) {
+                for ((clip, text), (_, expected)) in part.iter().zip(&whole) {
+                    assert_eq!(*clip, world(box2, Pos2::ZERO, 1.0));
+                    assert_eq!(text.pos, expected.pos);
+                    assert_eq!(text.galley.size(), expected.galley.size());
+                    assert_eq!(text.galley.rows.len(), expected.galley.rows.len());
+                }
+            }
+        }
     }
 }
