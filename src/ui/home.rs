@@ -911,8 +911,7 @@ fn track_list(
                 thin: app.settings.tracklist_compact,
                 shift: 0.0,
                 picked: false,
-                picked_songs: &[],
-                picked_positions: &[],
+                selection: None,
                 position: None,
             },
         );
@@ -991,8 +990,7 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 thin: app.settings.tracklist_compact,
                 shift: 0.0,
                 picked: false,
-                picked_songs: &[],
-                picked_positions: &[],
+                selection: None,
                 position: None,
             },
         );

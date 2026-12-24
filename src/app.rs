@@ -17721,6 +17721,14 @@ impl App {
 
     /// Selected row indices for `page`.
     pub fn picked_rows(&self, page: &Page) -> Option<&std::collections::BTreeSet<usize>> {
+        self.shared_picked_rows(page).map(Arc::as_ref)
+    }
+
+    /// [`picked_rows`](Self::picked_rows) to hold on to while the app changes.
+    pub fn shared_picked_rows(
+        &self,
+        page: &Page,
+    ) -> Option<&Arc<std::collections::BTreeSet<usize>>> {
         self.selection
             .as_ref()
             .filter(|(owner, _, _)| owner == page)
@@ -17747,21 +17755,22 @@ impl App {
             Some((owner, seen, selection)) if owner == *page && seen == view => selection,
             _ => RowSelection::default(),
         };
+        let rows = Arc::make_mut(&mut selection.rows);
         match pick {
             RowPick::Only => {
                 // Clicking the sole selected row clears the selection.
-                let only_this = selection.rows.len() == 1 && selection.rows.contains(&row);
-                selection.rows.clear();
+                let only_this = rows.len() == 1 && rows.contains(&row);
+                rows.clear();
                 if only_this {
                     selection.anchor = None;
                 } else {
-                    selection.rows.insert(row);
+                    rows.insert(row);
                     selection.anchor = Some(row);
                 }
             }
             RowPick::Toggle => {
-                if !selection.rows.remove(&row) {
-                    selection.rows.insert(row);
+                if !rows.remove(&row) {
+                    rows.insert(row);
                 }
                 selection.anchor = Some(row);
             }
@@ -17773,8 +17782,8 @@ impl App {
                 } else {
                     (row, anchor)
                 };
-                selection.rows.clear();
-                selection.rows.extend((from..=to).filter(|row| *row < len));
+                rows.clear();
+                rows.extend((from..=to).filter(|row| *row < len));
                 selection.anchor = Some(anchor);
             }
         }
@@ -17796,7 +17805,7 @@ impl App {
             page.clone(),
             view.to_string(),
             RowSelection {
-                rows,
+                rows: Arc::new(rows),
                 anchor: Some(first),
             },
         ));

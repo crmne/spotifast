@@ -17,7 +17,7 @@ use crate::theme::{self, Icon, Palette};
 use crate::util;
 use fastframe_ui::UiExt as _;
 
-use super::widgets::{self, TrackRow};
+use super::widgets::{self, PickedRows, TrackRow};
 
 pub(super) enum Avatar {
     /// The user placeholder, drawn when Spotify gives no picture.
@@ -1128,8 +1128,7 @@ struct SongRowsView<'t, 'a> {
     context: &'t RowContext,
     view_positions: Option<&'t [Option<usize>]>,
     picked: &'t std::collections::BTreeSet<usize>,
-    picked_songs: &'t [PlayableItem],
-    picked_positions: &'t [u32],
+    selection: &'t dyn PickedRows,
     sort: Option<TableSort>,
     show_cover: bool,
     /// The date added's column, among the columns given to the table: a
@@ -1226,8 +1225,7 @@ impl<'t> SongRowsView<'t, '_> {
             thin: self.thin,
             shift: drawn.shift,
             picked: self.picked.contains(&drawn.row),
-            picked_songs: self.picked_songs,
-            picked_positions: self.picked_positions,
+            selection: Some(self.selection),
             position: playlist_position(self.table, drawn.index),
         }
     }
@@ -1905,17 +1903,15 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             app.finish_linked_song();
         }
     }
-    let picked: std::collections::BTreeSet<usize> =
-        app.picked_rows(&table.page).cloned().unwrap_or_default();
-    // Keep complete rows for immediate optimistic playlist additions.
-    let picked_songs: Vec<PlayableItem> = picked
-        .iter()
-        .filter_map(|row| item_index(*row))
-        .filter_map(|index| table.items.get(index))
-        .filter(|(item, _, _)| !item.uri().is_empty())
-        .map(|(item, _, _)| item.clone())
-        .collect();
-    let picked_positions = picked_positions(&table, &picked, &item_index);
+    let picked: Arc<std::collections::BTreeSet<usize>> = app
+        .shared_picked_rows(&table.page)
+        .cloned()
+        .unwrap_or_default();
+    let selection = TablePicks {
+        table: &table,
+        picked: &picked,
+        item_index: &item_index,
+    };
     let mut pick = None;
     let mut row_responses = Vec::new();
     // The table's answer, which scrolls the page to a row the keys reach.
@@ -1934,8 +1930,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             context: &context,
             view_positions: entry.view_uris.as_ref().map(|_| &entry.view_positions[..]),
             picked: &picked,
-            picked_songs: &picked_songs,
-            picked_positions: &picked_positions,
+            selection: &selection,
             sort,
             show_cover,
             added_column: columns
@@ -2150,7 +2145,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     if let Some((row, asked)) = pick {
         app.pick_row(&table.page, &view, row, asked, rows);
     }
-    list_shortcuts(ui, app, &table, &view, rows, &item_index, picked_songs);
+    list_shortcuts(ui, app, &table, &view, rows, &item_index, &selection);
     // Escape clears the current selection.
     if !picked.is_empty() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
         app.clear_picked_rows();
@@ -2260,12 +2255,8 @@ fn list_shortcuts(
     view: &str,
     rows: usize,
     item_index: &dyn Fn(usize) -> Option<usize>,
-    picked_songs: Vec<PlayableItem>,
+    selection: &TablePicks<'_, '_>,
 ) {
-    let picked_positions = app
-        .picked_rows(&table.page)
-        .map(|picked| picked_positions(table, picked, item_index))
-        .unwrap_or_default();
     if ui.ctx().text_edit_focused() || app.dialog.is_some() {
         return;
     }
@@ -2283,14 +2274,13 @@ fn list_shortcuts(
     let can_delete = editable.is_some()
         && app.picked_rows(&table.page).is_some()
         && !egui::Popup::is_any_open(ui.ctx());
-    let queue_keys = !picked_songs.is_empty() && !egui::Popup::is_any_open(ui.ctx());
+    let any_picked = selection.any();
+    let queue_keys = any_picked && !egui::Popup::is_any_open(ui.ctx());
     let (select_all, cut, copy, pasted, delete, queue, play_next) = ui.input_mut(|input| {
         // The platform's Cut, Copy and Paste keys arrive as these events,
         // not as key presses.
-        let cut = editable.is_some()
-            && !picked_songs.is_empty()
-            && input.events.contains(&egui::Event::Cut);
-        let copy = !picked_songs.is_empty() && input.events.contains(&egui::Event::Copy);
+        let cut = editable.is_some() && any_picked && input.events.contains(&egui::Event::Cut);
+        let copy = any_picked && input.events.contains(&egui::Event::Copy);
         let pasted = editable.as_ref().and_then(|_| {
             input.events.iter().find_map(|event| match event {
                 egui::Event::Paste(text) => Some(text.clone()),
@@ -2316,6 +2306,22 @@ fn list_shortcuts(
             queue_keys && first_shift_press(input, egui::Key::N),
         )
     });
+    if !(select_all || cut || copy || pasted.is_some() || delete || queue || play_next) {
+        return;
+    }
+    let picked_songs = if cut || copy || queue || play_next {
+        selection.songs()
+    } else {
+        Vec::new()
+    };
+    // The rows picked now, before Select all changes them.
+    let picked_positions = if cut || delete {
+        app.picked_rows(&table.page)
+            .map(|picked| picked_positions(table, picked, item_index))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     // As the selection's menu: local files queue only on this computer's
     // player, and the others in the selection still go.
     let queueable = picked_songs.iter().any(|song| app.can_queue(song.uri()));
@@ -2329,7 +2335,7 @@ fn list_shortcuts(
     }
     if play_next && queueable && app.queue_locally_reorderable() {
         app.actions.push(Action::PlayNext {
-            items: picked_songs.clone(),
+            items: picked_songs.iter().copied().cloned().collect(),
         });
     }
     if select_all {
@@ -2346,7 +2352,7 @@ fn list_shortcuts(
         let uris = app
             .picked_rows(&table.page)
             .into_iter()
-            .flatten()
+            .flat_map(|picked| picked.iter())
             .filter_map(|row| item_index(*row))
             .filter_map(|index| table.items.get(index))
             .filter(|(item, _, _)| !item.uri().is_empty())
@@ -2363,14 +2369,18 @@ fn list_shortcuts(
             .iter()
             .map(|song| song.uri().to_string())
             .collect();
-        app.actions.push(Action::CopySongs(picked_songs));
+        app.actions.push(Action::CopySongs(
+            picked_songs.into_iter().cloned().collect(),
+        ));
         app.actions.push(Action::RemoveFromPlaylist {
             playlist_id: playlist_id.clone(),
             uris,
             positions: picked_positions,
         });
     } else if copy {
-        app.actions.push(Action::CopySongs(picked_songs));
+        app.actions.push(Action::CopySongs(
+            picked_songs.into_iter().cloned().collect(),
+        ));
     }
     if let (Some(playlist_id), Some(text)) = (editable, pasted) {
         app.actions.push(Action::PasteSongs { playlist_id, text });
@@ -2613,6 +2623,39 @@ fn own_rows(track: &DragTrack, playlist_id: &str) -> Option<Vec<u32>> {
                     Vec::new()
                 }
             }),
+    }
+}
+
+/// A table's selection, read from its rows when something acts on it.
+struct TablePicks<'t, 'a> {
+    table: &'t Table<'a>,
+    picked: &'t std::collections::BTreeSet<usize>,
+    item_index: &'t dyn Fn(usize) -> Option<usize>,
+}
+
+impl TablePicks<'_, '_> {
+    fn items(&self) -> impl Iterator<Item = &PlayableItem> {
+        self.picked
+            .iter()
+            .filter_map(|row| (self.item_index)(*row))
+            .filter_map(|index| self.table.items.get(index))
+            .map(|(item, _, _)| item)
+            .filter(|item| !item.uri().is_empty())
+    }
+
+    /// Whether any song is picked, stopping at the first.
+    fn any(&self) -> bool {
+        self.items().next().is_some()
+    }
+}
+
+impl PickedRows for TablePicks<'_, '_> {
+    fn songs(&self) -> Vec<&PlayableItem> {
+        self.items().collect()
+    }
+
+    fn positions(&self) -> Vec<u32> {
+        picked_positions(self.table, self.picked, self.item_index)
     }
 }
 

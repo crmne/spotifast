@@ -620,7 +620,8 @@ pub fn range_moves(rows: &[u32], to: u32) -> Vec<RangeMove> {
 /// changes the row order.
 #[derive(Clone, Debug, Default)]
 pub struct RowSelection {
-    pub rows: std::collections::BTreeSet<usize>,
+    /// Shared, so drawing a table does not copy a long selection.
+    pub rows: std::sync::Arc<std::collections::BTreeSet<usize>>,
     /// Row used as the anchor for shift-click ranges.
     pub anchor: Option<usize>,
 }
