@@ -32,9 +32,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
         Loadable::Loaded(artist) => {
             artist_hero(app, ui, artist, preview.as_deref());
             artist_actions(app, ui, artist);
-            let liked_count = app.liked_song_count_for_artist(&artist.id);
-            if liked_count > 0 {
-                liked_songs_row(app, ui, artist, liked_count);
+            // A popular song known to be liked tells of the list before the
+            // liked songs it is in have loaded.
+            let liked = app.liked_song_count_for_artist(&artist.id);
+            let counted = app.liked_songs_counted();
+            if liked > 0
+                || (!counted
+                    && page.top_tracks.get().is_some_and(|tracks| {
+                        tracks
+                            .iter()
+                            .any(|track| app.is_saved(&track.uri) == Some(true))
+                    }))
+            {
+                liked_songs_row(app, ui, artist, counted.then_some(liked));
                 ui.add_space(20.0);
             }
             // The same overview supplies both play counts and the upcoming release.
@@ -427,13 +437,18 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
     } else {
         gettext(locale, "Liked songs by {artist}").replace("{artist}", &artist_name)
     };
-    let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
-    let count_text = songs_and_duration(locale, count, total_duration(&items));
     let mut byline = Vec::new();
     if !artist_name.is_empty() {
         byline.push((artist_name, Some(Page::Artist(id.to_string()))));
     }
-    byline.push((count_text, None));
+    // More of them may be waiting in the songs not loaded yet.
+    if app.liked_songs_counted() {
+        let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        byline.push((
+            songs_and_duration(locale, count, total_duration(&items)),
+            None,
+        ));
+    }
     let images = artist
         .as_ref()
         .map(|a| hero_images(&a.images, None, false, HeroArt::of(app)))
@@ -491,11 +506,20 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
         actions_row(app, ui, actions, Some(&mut filter));
     }
     ui.data_mut(|data| data.insert_temp(filter_id, filter.clone()));
-    if items.is_empty()
-        && !app.library.liked.loading
-        && app.library.liked.error.is_none()
-        && !app.library.liked.can_load_more()
-    {
+    if items.is_empty() && !app.network_reachable && !app.liked_songs_counted() {
+        widgets::empty_state(
+            ui,
+            &palette,
+            Icon::WifiOff,
+            &gettext(locale, "You're offline"),
+            &gettext(
+                locale,
+                "Spotifast will reconnect automatically when your connection returns.",
+            ),
+        );
+        return;
+    }
+    if items.is_empty() && app.liked_songs_counted() && !app.library.liked.loading {
         theme::subtle(
             ui,
             &palette,
@@ -508,9 +532,15 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
         .map(|(item, _, _)| item.uri().to_string())
         .collect::<Vec<_>>()
         .into();
-    let loading = app.library.liked.loading;
     let error = app.library.liked.error.clone();
-    let can_load_more = app.library.liked.can_load_more();
+    let can_load_more = app.library.liked.can_load_more() && app.network_reachable;
+    // With no song of theirs yet the table has no end to scroll to, so ask
+    // for the next songs here until one turns up.
+    let searching = items.is_empty() && can_load_more && error.is_none();
+    if searching {
+        app.actions.push(Action::LoadMore(key.clone()));
+    }
+    let loading = app.library.liked.loading || searching;
     table(
         app,
         ui,
@@ -551,11 +581,13 @@ fn artist_liked_count_label(locale: Locale, count: usize) -> String {
     .replace("{count}", &util::format_count(count as u64))
 }
 
-fn liked_songs_row(app: &mut App, ui: &mut egui::Ui, artist: &Artist, count: usize) {
+/// The way to the artist's liked songs. `count` is `None` while more of them
+/// may be waiting in Liked Songs that are not loaded.
+fn liked_songs_row(app: &mut App, ui: &mut egui::Ui, artist: &Artist, count: Option<usize>) {
     let palette = app.palette;
     let locale = app.locale;
     let title = gettext(locale, "Liked Songs");
-    let subtitle = artist_liked_count_label(locale, count);
+    let subtitle = count.map(|count| artist_liked_count_label(locale, count));
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().min(440.0), 64.0),
         egui::Sense::click(),
@@ -564,7 +596,10 @@ fn liked_songs_row(app: &mut App, ui: &mut egui::Ui, artist: &Artist, count: usi
         egui::WidgetInfo::labeled(
             egui::Role::Button,
             ui.is_enabled(),
-            format!("{title}: {subtitle}"),
+            match &subtitle {
+                Some(subtitle) => format!("{title}: {subtitle}"),
+                None => title.to_string(),
+            },
         )
     });
     if response.gained_focus() {
@@ -603,15 +638,19 @@ fn liked_songs_row(app: &mut App, ui: &mut egui::Ui, artist: &Artist, count: usi
     );
     let left = avatar.right() + 14.0;
     let right = rect.right() - 12.0;
-    for (text, y, font, color) in [
-        (title.as_ref(), 14.0, theme::semibold(15.0), palette.text),
-        (
-            subtitle.as_str(),
-            36.0,
-            theme::regular(13.0),
-            palette.secondary,
-        ),
-    ] {
+    let title_top = if subtitle.is_some() { 14.0 } else { 23.0 };
+    let lines = [
+        Some((
+            title.as_ref(),
+            title_top,
+            theme::semibold(15.0),
+            palette.text,
+        )),
+        subtitle
+            .as_deref()
+            .map(|text| (text, 36.0, theme::regular(13.0), palette.secondary)),
+    ];
+    for (text, y, font, color) in lines.into_iter().flatten() {
         let galley = widgets::ellipsized(ui, text, font, color, (right - left).max(1.0), 1);
         let x = if galley.job.halign == egui::Align::RIGHT {
             right

@@ -4344,19 +4344,19 @@ msgstr "Bara för prenumeranter • {show}"
 msgid "Only for the podcast's subscribers"
 msgstr "Bara för poddens prenumeranter"
 
-#: src/ui/artist.rs:427
+#: src/ui/artist.rs:437
 #, rust-format
 msgid "Liked songs by {artist}"
-msgstr ""
+msgstr "Gillade låtar av {artist}"
 
-#: src/ui/artist.rs:501
+#: src/ui/artist.rs:525
 msgid "No liked songs by this artist."
-msgstr ""
+msgstr "Inga gillade låtar av den här artisten."
 
 #. Translators: {count} is the number of liked songs by this artist.
-#: src/ui/artist.rs:546
+#: src/ui/artist.rs:576
 #, rust-format
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Du har gillat {count} låt"
+msgstr[1] "Du har gillat {count} låtar"

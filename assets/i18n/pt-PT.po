@@ -4387,19 +4387,19 @@ msgstr "Exclusivo para subscritores • {show}"
 msgid "Only for the podcast's subscribers"
 msgstr "Exclusivo para subscritores do podcast"
 
-#: src/ui/artist.rs:427
+#: src/ui/artist.rs:437
 #, rust-format
 msgid "Liked songs by {artist}"
-msgstr ""
+msgstr "Músicas de que gostas de {artist}"
 
-#: src/ui/artist.rs:501
+#: src/ui/artist.rs:525
 msgid "No liked songs by this artist."
-msgstr ""
+msgstr "Não há músicas deste artista de que gostes."
 
 #. Translators: {count} is the number of liked songs by this artist.
-#: src/ui/artist.rs:546
+#: src/ui/artist.rs:576
 #, rust-format
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Gostas de {count} música"
+msgstr[1] "Gostas de {count} músicas"

@@ -4301,18 +4301,18 @@ msgstr "구독자 전용 • {show}"
 msgid "Only for the podcast's subscribers"
 msgstr "팟캐스트 구독자 전용"
 
-#: src/ui/artist.rs:427
+#: src/ui/artist.rs:437
 #, rust-format
 msgid "Liked songs by {artist}"
-msgstr ""
+msgstr "좋아요 표시한 {artist}의 곡"
 
-#: src/ui/artist.rs:501
+#: src/ui/artist.rs:525
 msgid "No liked songs by this artist."
-msgstr ""
+msgstr "이 아티스트의 곡 중 좋아요 표시한 곡이 없습니다."
 
 #. Translators: {count} is the number of liked songs by this artist.
-#: src/ui/artist.rs:546
+#: src/ui/artist.rs:576
 #, rust-format
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
-msgstr[0] ""
+msgstr[0] "좋아요 표시한 곡 {count}곡"

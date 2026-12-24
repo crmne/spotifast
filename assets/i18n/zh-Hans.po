@@ -4210,18 +4210,18 @@ msgstr "仅限订阅者 • {show}"
 msgid "Only for the podcast's subscribers"
 msgstr "仅限播客订阅者"
 
-#: src/ui/artist.rs:427
+#: src/ui/artist.rs:437
 #, rust-format
 msgid "Liked songs by {artist}"
-msgstr ""
+msgstr "已点赞的 {artist} 歌曲"
 
-#: src/ui/artist.rs:501
+#: src/ui/artist.rs:525
 msgid "No liked songs by this artist."
-msgstr ""
+msgstr "没有已点赞的该艺人歌曲。"
 
 #. Translators: {count} is the number of liked songs by this artist.
-#: src/ui/artist.rs:546
+#: src/ui/artist.rs:576
 #, rust-format
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
-msgstr[0] ""
+msgstr[0] "你已点赞 {count} 首歌曲"

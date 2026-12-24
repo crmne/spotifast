@@ -406,6 +406,13 @@ rows are placeholders until their page arrives; scrolling never starts playback.
 Liked Songs does the same, one page of 50 songs through the Web API
 for each place you stop at.
 
+An artist page shows whether you liked songs of theirs from the Liked Songs
+already on this computer. When those were not checked in the last 15 minutes it
+asks for one page of 50, which also brings in songs liked since. The rest of
+Liked Songs is only read, a page at a time, on the artist's list of liked
+songs, as you scroll, sort or filter it. If songs were unliked elsewhere, that
+list first reads the ones it had again, as Liked Songs does.
+
 The playlist on screen is checked for changes every five minutes,
 or every 15 for your own. Playing from someone else's or Spotify's own
 playlist, such as Release Radar, also checks it unless that happened in the

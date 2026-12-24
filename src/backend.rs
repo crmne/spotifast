@@ -1335,6 +1335,8 @@ pub struct Backend {
     #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
+    #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     queue_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1443,6 +1445,8 @@ impl Backend {
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             transfer_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1604,6 +1608,10 @@ impl Backend {
                 .lock()
                 .unwrap()
                 .push(request.clone());
+        }
+        #[cfg(test)]
+        if let ApiRequest::SavedTracks { offset, .. } = &request {
+            self.saved_tracks_requests.lock().unwrap().push(*offset);
         }
         #[cfg(test)]
         if matches!(request, ApiRequest::Transfer { .. }) {
@@ -1808,6 +1816,12 @@ impl Backend {
     #[cfg(test)]
     pub fn take_transfer_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.transfer_requests.lock().unwrap())
+    }
+
+    /// The offsets of the Liked Songs pages asked for.
+    #[cfg(test)]
+    pub(crate) fn take_saved_tracks_requests(&self) -> Vec<u32> {
+        std::mem::take(&mut *self.saved_tracks_requests.lock().unwrap())
     }
 
     #[cfg(test)]

@@ -55,6 +55,20 @@ struct Change {
 struct Refresh {
     rows: PagedList<SavedTrack>,
     through: usize,
+    /// Only compare the first page with the rows held, see `start_check`.
+    check: bool,
+}
+
+/// How the rows held compare with Spotify's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Standing {
+    /// Read or checked since they were restored, or recent enough.
+    #[default]
+    Current,
+    /// Restored from an older cache and not compared yet.
+    Unchecked,
+    /// Spotify's list has changed in a way only reading it again settles.
+    Changed,
 }
 
 /// What the last [`LikedSongs::sync_view`] made of the view. While nothing
@@ -134,6 +148,7 @@ pub struct LikedSongs {
     /// The window pages read since the windows were last known to be right.
     windows_read: BTreeSet<u32>,
     moved: bool,
+    standing: Standing,
 }
 
 impl LikedSongs {
@@ -151,6 +166,21 @@ impl LikedSongs {
             self.changes.entry(uri).or_insert(change);
         }
         self.saved_through = Some(self.server.next_offset.unwrap_or(cache.total));
+        self.standing = if self.fresh(jiff::Timestamp::now().as_second()) {
+            Standing::Current
+        } else {
+            Standing::Unchecked
+        };
+    }
+
+    /// Whether the rows held are Spotify's, as far as they go.
+    pub fn current(&self) -> bool {
+        self.standing == Standing::Current
+    }
+
+    /// Whether a check found a change that needs a refresh.
+    pub fn changed(&self) -> bool {
+        self.standing == Standing::Changed
     }
 
     pub fn fresh(&self, now: i64) -> bool {
@@ -191,7 +221,65 @@ impl LikedSongs {
         self.refresh = Some(Refresh {
             rows: PagedList::default(),
             through: self.server.items.len().max(50),
+            check: false,
         });
+    }
+
+    /// Starts reading the first page alone, to learn whether the rows held
+    /// are still Spotify's, without the request for every fifty of them a
+    /// refresh makes. With no rows held, the page becomes the first of them.
+    pub fn start_check(&mut self, generation: u64) {
+        self.start_refresh(generation);
+        if let Some(refresh) = &mut self.refresh {
+            refresh.through = 1;
+            refresh.check = true;
+        }
+    }
+
+    pub fn checking(&self) -> bool {
+        self.refresh.as_ref().is_some_and(|refresh| refresh.check)
+    }
+
+    /// Whether `page`, the first one, shows the rows held to be Spotify's
+    /// but for songs liked since, which then join the top. New songs go to
+    /// the top and lost ones change the total, so when the total grew by
+    /// exactly the songs above the rows held, nothing else moved.
+    fn adopt_first_page(&mut self, page: &Page<SavedTrack>) -> bool {
+        let added = self
+            .server
+            .total
+            .and_then(|total| page.total.checked_sub(total))
+            .map(|added| added as usize);
+        let Some(added) = added.filter(|added| {
+            self.changes.is_empty()
+                && self.server.base_offset == 0
+                && (*added < page.items.len() || page.total == 0)
+        }) else {
+            return false;
+        };
+        let known = &page.items[added.min(page.items.len())..];
+        if self.server.items.len() < known.len()
+            || known
+                .iter()
+                .zip(&self.server.items)
+                .any(|(new, held)| new.track.uri != held.track.uri)
+        {
+            return false;
+        }
+        if added > 0 || self.windows_stale {
+            self.forget_windows();
+        }
+        if added > 0 {
+            self.server
+                .items
+                .splice(0..0, page.items[..added].iter().cloned());
+            self.server.total = Some(page.total);
+            if let Some(next) = &mut self.server.next_offset {
+                *next += added as u32;
+            }
+            self.saved_through = None;
+        }
+        true
     }
 
     pub fn request_offset(&mut self) -> Option<u32> {
@@ -321,6 +409,19 @@ impl LikedSongs {
     /// Keep the last usable rows until a refreshed prefix is equally useful.
     /// Returns whether another refresh page is needed immediately.
     pub fn absorb(&mut self, offset: u32, page: Page<SavedTrack>, now: i64) -> bool {
+        if self.checking() && self.server.total.is_some() {
+            self.refresh = None;
+            self.synced = None;
+            self.server.error = None;
+            if self.adopt_first_page(&page) {
+                self.refreshed_at = now;
+                self.standing = Standing::Current;
+            } else {
+                self.refreshed_at = 0;
+                self.standing = Standing::Changed;
+            }
+            return false;
+        }
         if let Some(refresh) = &mut self.refresh {
             refresh.rows.absorb(offset, page);
             if refresh.rows.items.len() < refresh.through && refresh.rows.next_offset.is_some() {
@@ -331,6 +432,7 @@ impl LikedSongs {
             let old = std::mem::replace(&mut self.server, rows);
             self.synced = None;
             self.refreshed_at = now;
+            self.standing = Standing::Current;
             self.saved_through = None;
             let complete = self.server.is_complete();
             let contiguous_prefix = self.server.base_offset == 0;
@@ -715,6 +817,87 @@ mod tests {
         songs.start_refresh(1);
         songs.absorb(0, page(0, count, total), 10_000);
         songs
+    }
+
+    /// Rows from an old cache, as an artist's page finds them.
+    fn restored(count: u32, total: u32) -> LikedSongs {
+        let mut original = loaded(count, total);
+        let cache = original.checkpoint("me".into(), true).unwrap();
+        let mut songs = LikedSongs {
+            cache_checked: true,
+            ..Default::default()
+        };
+        songs.restore(cache);
+        assert!(!songs.current(), "an old cache is not known to be right");
+        songs
+    }
+
+    #[test]
+    fn a_check_confirms_a_whole_library_with_one_page() {
+        let mut songs = restored(14_000, 14_000);
+        songs.start_check(2);
+        assert_eq!(songs.request_offset(), Some(0));
+        assert!(!songs.absorb(0, page(0, 50, 14_000), 20_000));
+        assert!(!songs.refreshing());
+        assert!(songs.current());
+        assert!(songs.fresh(20_001));
+        assert_eq!(songs.server.items.len(), 14_000);
+        assert_eq!(songs.request_offset(), None, "nothing is left to read");
+    }
+
+    #[test]
+    fn a_check_takes_in_songs_liked_since() {
+        let mut songs = restored(1_000, 14_000);
+        songs.start_check(2);
+        let mut first = page(0, 50, 14_002);
+        first.items.truncate(48);
+        first.items.insert(0, item(90_001));
+        first.items.insert(0, item(90_002));
+        assert!(!songs.absorb(0, first, 20_000));
+        assert!(songs.current());
+        let uris: Vec<_> = songs.server.items[..3]
+            .iter()
+            .map(|item| item.track.uri.as_str())
+            .collect();
+        assert_eq!(
+            uris,
+            [
+                "spotify:track:90002",
+                "spotify:track:90001",
+                "spotify:track:0"
+            ]
+        );
+        assert_eq!(songs.server.items.len(), 1_002);
+        assert_eq!(songs.server.total, Some(14_002));
+        assert_eq!(songs.request_offset(), Some(1_002));
+    }
+
+    /// A song unliked elsewhere may sit anywhere, so the rows stay but are
+    /// not taken for Spotify's until a refresh has read them again.
+    #[test]
+    fn a_check_that_finds_a_song_gone_asks_for_a_refresh() {
+        let one_gone = || page(0, 50, 199);
+        // One was unliked and another liked: the same total.
+        let swapped = || {
+            let mut first = page(0, 50, 200);
+            first.items.pop();
+            first.items.insert(0, item(90_001));
+            first
+        };
+        for first in [one_gone(), swapped()] {
+            let mut songs = restored(200, 200);
+            songs.start_check(2);
+            assert!(!songs.absorb(0, first, 20_000));
+            assert!(songs.changed());
+            assert!(!songs.current());
+            assert!(!songs.fresh(20_001));
+            assert_eq!(songs.server.items.len(), 200);
+            songs.start_refresh(3);
+            for offset in [0, 50, 100, 150] {
+                songs.absorb(offset, page(offset, 50, 200), 30_000);
+            }
+            assert!(songs.current());
+        }
     }
 
     #[test]

@@ -835,8 +835,13 @@ artist page then shows first.
 
 When your Liked Songs include at least one song crediting an artist (as
 primary or featured artist), their artist page shows a **Liked Songs** row
-above Popular with the count. Select it to open **Liked songs by {artist}**,
-a playable, shuffleable, filterable list of those songs in liked order.
+above Popular. Select it to open **Liked songs by {artist}**, a playable,
+shuffleable, filterable list of those songs in liked order.
+
+Opening an artist page never loads your whole Liked Songs. The row goes by the
+liked songs Spotifast already has and gives a count only once all of them are
+loaded. The list loads the rest as you scroll, sort or filter it, and Play and
+Shuffle use the songs it shows so far.
 
 ## Albums on several discs
 

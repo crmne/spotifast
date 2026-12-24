@@ -812,6 +812,9 @@ pub struct App {
 
     pub library: Library,
     liked_songs: crate::liked::LikedSongs,
+    /// Only an artist's page asked for the Liked Songs cache being read, so
+    /// once it is here one request checks it; nothing reads the rest.
+    liked_check_only: bool,
     liked_artist_counts: HashMap<String, usize>,
     liked_artist_counts_rev: u64,
     liked_recheck_at: Option<Instant>,
@@ -1686,6 +1689,7 @@ impl App {
             window_title: String::new(),
             library: Library::default(),
             liked_songs: crate::liked::LikedSongs::default(),
+            liked_check_only: false,
             liked_artist_counts: HashMap::new(),
             liked_artist_counts_rev: u64::MAX,
             liked_recheck_at: None,
@@ -4394,15 +4398,7 @@ impl App {
                 }
             }
             Page::ArtistLikedSongs(id) => {
-                if !self.liked_songs.cache_checked {
-                    self.ensure_liked_songs();
-                } else if !self.library.liked.loaded_once
-                    || self.library.liked.error.is_some()
-                    || self.library.liked.can_load_more()
-                {
-                    self.library.liked.error = None;
-                    self.load_more(Page::LikedSongs);
-                }
+                self.check_liked_songs();
                 if self
                     .artist_pages
                     .get(&id)
@@ -4487,11 +4483,8 @@ impl App {
                         }
                     }
                     self.ensure_loaded(Page::Artist(id));
-                } else if !self.liked_songs.cache_checked {
-                    self.ensure_liked_songs();
-                } else if self.library.liked.error.is_some() || self.library.liked.can_load_more() {
-                    self.library.liked.error = None;
-                    self.load_more(Page::LikedSongs);
+                } else {
+                    self.check_liked_songs();
                 }
             }
             Page::Show(id) => {
@@ -7468,7 +7461,16 @@ impl App {
                 }
             }
             Page::Search => {}
-            Page::LikedSongs => self.ensure_liked_songs(),
+            Page::LikedSongs => {
+                self.ensure_liked_songs();
+                // An artist's page may have left a sorted list half loaded.
+                if self.liked_songs.cache_checked
+                    && self.table_sorts.contains_key(&Page::LikedSongs)
+                    && self.library.liked.error.is_none()
+                {
+                    self.load_more(Page::LikedSongs);
+                }
+            }
             Page::Albums => {
                 if self.network_reachable && !self.library.albums.loaded_once {
                     self.load_more(Page::Albums);
@@ -7570,13 +7572,7 @@ impl App {
                 }
             }
             Page::Artist(id) => {
-                self.ensure_liked_songs();
-                if self.liked_songs.cache_checked
-                    && self.library.liked.can_load_more()
-                    && self.network_reachable
-                {
-                    self.load_more(Page::LikedSongs);
-                }
+                self.check_liked_songs();
                 let page = self.artist_pages.entry(id.clone()).or_default();
                 if self.network_reachable {
                     if page.artist.needs_load() {
@@ -7596,13 +7592,8 @@ impl App {
                 }
             }
             Page::ArtistLikedSongs(id) => {
-                self.ensure_liked_songs();
-                if self.liked_songs.cache_checked
-                    && self.library.liked.can_load_more()
-                    && self.network_reachable
-                {
-                    self.load_more(Page::LikedSongs);
-                }
+                self.check_liked_songs();
+                self.refresh_changed_liked_songs();
                 if self
                     .artist_pages
                     .get(&id)
@@ -8039,14 +8030,19 @@ impl App {
 
     pub fn load_more(&mut self, page: Page) {
         if !self.network_reachable {
-            if matches!(page, Page::LikedSongs | Page::ArtistLikedSongs(_))
-                && !self.liked_songs.cache_checked
-            {
+            if matches!(page, Page::LikedSongs) && !self.liked_songs.cache_checked {
                 self.ensure_liked_songs();
             }
             return;
         }
         match page {
+            // Rows that may have moved are checked before more join them.
+            Page::ArtistLikedSongs(_)
+                if !self.liked_songs.cache_checked || !self.liked_songs.current() =>
+            {
+                self.check_liked_songs();
+                self.refresh_changed_liked_songs();
+            }
             Page::LikedSongs | Page::ArtistLikedSongs(_) => {
                 if !self.liked_songs.cache_checked {
                     self.ensure_liked_songs();
@@ -8420,6 +8416,14 @@ impl App {
             Page::NewReleases => {
                 self.load_new_releases();
                 self.load_new_release_page(true);
+            }
+            // Trying a failed page again keeps the rows already here.
+            Page::ArtistLikedSongs(_)
+                if self.library.liked.error.is_some() && self.network_reachable =>
+            {
+                self.library.liked.error = None;
+                self.load_more(page);
+                return;
             }
             Page::LikedSongs | Page::ArtistLikedSongs(_) => {
                 self.refresh_liked_songs();
@@ -10874,6 +10878,17 @@ impl App {
                             jiff::Timestamp::now().as_second(),
                         );
                     }
+                    // A check made for an artist's page fails quietly; the
+                    // next page to need these songs asks again.
+                    Err(_)
+                        if self.liked_songs.checking()
+                            && !matches!(
+                                self.page(),
+                                Page::LikedSongs | Page::ArtistLikedSongs(_)
+                            ) =>
+                    {
+                        self.liked_songs.cancel_refresh();
+                    }
                     Err(error) => self
                         .liked_songs
                         .fail(friendly_api_error(self.locale, &error)),
@@ -10884,14 +10899,18 @@ impl App {
                     if self.liked_songs.take_moved() && self.network_reachable {
                         self.refresh_liked_songs();
                     }
+                    self.refresh_changed_liked_songs();
                     self.replay_liked_play();
                 }
-                if succeeded
-                    && (more
-                        || self.table_sorts.contains_key(&Page::LikedSongs)
-                        || self.liked_fill_wanted()
-                        || matches!(self.page(), Page::Artist(_) | Page::ArtistLikedSongs(_)))
-                {
+                // A sorted list needs every song. An artist's pages go on
+                // only for the list open there; Liked Songs goes on with its
+                // own once it is opened again.
+                let sorted = match self.page() {
+                    Page::Artist(_) => false,
+                    page @ Page::ArtistLikedSongs(_) => self.table_sorts.contains_key(page),
+                    _ => self.table_sorts.contains_key(&Page::LikedSongs),
+                };
+                if succeeded && (more || sorted || self.liked_fill_wanted()) {
                     self.load_more(Page::LikedSongs);
                 }
                 if more {
@@ -18200,6 +18219,7 @@ impl App {
 
 impl App {
     fn ensure_liked_songs(&mut self) {
+        self.liked_check_only = false;
         if self.liked_songs.cache_loading || self.liked_songs.refreshing() {
             return;
         }
@@ -18217,6 +18237,46 @@ impl App {
         } else if !self.liked_songs.fresh(jiff::Timestamp::now().as_second())
             && self.library.liked.error.is_none()
             && self.network_reachable
+        {
+            self.refresh_liked_songs();
+        }
+    }
+
+    /// Reads the Liked Songs cache for an artist's page and, when it is not
+    /// recent, asks for one page to check it against. A library of thousands
+    /// of songs is never read to open an artist: the rest loads as the list
+    /// of their liked songs is scrolled.
+    fn check_liked_songs(&mut self) {
+        if self.liked_songs.cache_loading || self.liked_songs.refreshing() {
+            return;
+        }
+        if !self.liked_songs.cache_checked {
+            self.ensure_liked_songs();
+            self.liked_check_only = true;
+        } else if !self.liked_songs.current()
+            || !self.liked_songs.fresh(jiff::Timestamp::now().as_second())
+        {
+            // A check that found a change has nothing more to say; the list
+            // reads the songs again once it is open.
+            if self.liked_songs.changed() || !self.network_reachable {
+                return;
+            }
+            self.load_generation = self.load_generation.wrapping_add(1);
+            self.liked_songs.start_check(self.load_generation);
+            self.library.liked.error = None;
+            self.load_more(Page::LikedSongs);
+        }
+    }
+
+    /// Reads the songs again when a check found them changed and something
+    /// that shows or plays them all is waiting.
+    fn refresh_changed_liked_songs(&mut self) {
+        if self.liked_songs.changed()
+            && !self.liked_songs.refreshing()
+            && self.network_reachable
+            && self.library.liked.error.is_none()
+            && (self.liked_play_wait.is_some()
+                || matches!(self.page(), Page::LikedSongs | Page::ArtistLikedSongs(_)))
         {
             self.refresh_liked_songs();
         }
@@ -18255,15 +18315,14 @@ impl App {
                 }
             }
         }
-        if (!self.liked_songs.fresh(jiff::Timestamp::now().as_second())
+        if std::mem::take(&mut self.liked_check_only) {
+            self.check_liked_songs();
+        } else if (!self.liked_songs.fresh(jiff::Timestamp::now().as_second())
             || self.liked_songs.has_confirmed_changes())
             && self.network_reachable
         {
             self.refresh_liked_songs();
-        } else if (self.table_sorts.contains_key(&Page::LikedSongs)
-            || matches!(self.page(), Page::Artist(_) | Page::ArtistLikedSongs(_)))
-            && self.network_reachable
-        {
+        } else if self.table_sorts.contains_key(&Page::LikedSongs) && self.network_reachable {
             self.load_more(Page::LikedSongs);
         }
         self.replay_liked_play();
@@ -18314,6 +18373,21 @@ impl App {
             .get(artist_id)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Whether every liked song is loaded and known to be Spotify's list, so
+    /// counting them gives the real number.
+    pub fn liked_songs_counted(&self) -> bool {
+        self.library.liked.is_complete() && self.liked_songs.current()
+    }
+
+    /// How many songs Liked Songs holds. `None` while that is not known, or
+    /// known to have changed.
+    pub fn liked_songs_total(&self) -> Option<u32> {
+        self.library
+            .liked
+            .total
+            .filter(|_| !self.liked_songs.changed())
     }
 
     fn sync_liked_songs(&mut self) {
@@ -48000,6 +48074,299 @@ mod tests {
         let server_err =
             widgets::sanitize_error_message("500 Internal Server Error", Locale::English);
         assert_eq!(server_err.as_ref(), "500 Internal Server Error");
+    }
+
+    /// A page of Liked Songs in which every 100th song credits "a1".
+    fn artist_liked_page(offset: u32, total: u32) -> ApiPage<SavedTrack> {
+        let mut page = liked_page(offset, total);
+        for (index, item) in page.items.iter_mut().enumerate() {
+            let position = offset + index as u32;
+            let id = if position.is_multiple_of(100) {
+                "a1"
+            } else {
+                "a2"
+            };
+            item.track.artists = vec![ArtistRef {
+                id: Some(id.into()),
+                name: id.into(),
+                uri: Some(format!("spotify:artist:{id}")),
+            }];
+        }
+        page
+    }
+
+    /// An app signed in and online, with the cache an earlier run left:
+    /// `loaded` of `total` liked songs, too old to trust.
+    fn app_with_old_liked_cache(name: &str, loaded: u32, total: u32) -> (App, crate::liked::Cache) {
+        let mut seed = crate::liked::LikedSongs::default();
+        for offset in (0..loaded).step_by(50) {
+            seed.absorb(offset, artist_liked_page(offset, total), 0);
+        }
+        let mut app = test_app(name);
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+        app.backend.set_offline(true);
+        app.network_reachable = true;
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.user = Some(User {
+            id: "alice".into(),
+            ..Default::default()
+        });
+        for id in ["a1", "a3"] {
+            app.artist_pages.insert(
+                id.into(),
+                ArtistPage {
+                    artist: Loadable::Loaded(crate::api::models::Artist {
+                        id: id.into(),
+                        name: id.into(),
+                        uri: format!("spotify:artist:{id}"),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        (app, seed.checkpoint("alice".into(), true).unwrap())
+    }
+
+    fn answer_liked(app: &mut App, page: ApiPage<SavedTrack>) {
+        app.handle_api(ApiResponse::SavedTracks {
+            offset: page.offset,
+            generation: app.liked_songs.generation,
+            account_id: Some("alice".into()),
+            result: Ok(page),
+        });
+    }
+
+    /// Draws the current page and applies what it asks for. Returns the
+    /// names of its buttons and the text drawn.
+    fn draw_page(ctx: &egui::Context, app: &mut App) -> Vec<String> {
+        let mut said = Vec::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            said = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        said
+    }
+
+    /// Opening an artist never reads a large library: an old cache costs one
+    /// request, and the count shows only once that says the cache is right.
+    #[test]
+    fn an_artist_page_checks_a_large_liked_library_with_one_request() {
+        const TOTAL: u32 = 14_000;
+        let (mut app, cache) = app_with_old_liked_cache("artist-liked-large", TOTAL, TOTAL);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open(Page::Artist("a1".into()));
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+        app.receive_liked_cache("alice", app.liked_songs.generation, Some(cache));
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        assert_eq!(app.library.liked.items.len(), TOTAL as usize);
+        assert!(!app.liked_songs_counted(), "an old count may be wrong");
+        let said = draw_page(&ctx, &mut app);
+        assert!(!said.iter().any(|text| text.starts_with("You've liked")));
+
+        answer_liked(&mut app, artist_liked_page(0, TOTAL));
+        let said = draw_page(&ctx, &mut app);
+        assert!(
+            said.iter().any(|text| text == "You've liked 140 songs"),
+            "{said:?}"
+        );
+        app.open(Page::Artist("a3".into()));
+        app.open(Page::Artist("a1".into()));
+        draw_page(&ctx, &mut app);
+        assert!(
+            app.backend.take_saved_tracks_requests().is_empty(),
+            "nothing more is read"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Without a cache an artist page reads one page, and their list reads
+    /// the rest one page at a time while it needs more rows. No count shows
+    /// before every liked song is loaded.
+    #[test]
+    fn an_artists_liked_songs_load_as_their_list_needs_them() {
+        const TOTAL: u32 = 300;
+        let (mut app, _) = app_with_old_liked_cache("artist-liked-cold", 50, TOTAL);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open(Page::Artist("a1".into()));
+        app.receive_liked_cache("alice", app.liked_songs.generation, None);
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        answer_liked(&mut app, artist_liked_page(0, TOTAL));
+        let said = draw_page(&ctx, &mut app);
+        assert!(said.iter().any(|text| text == "Liked Songs"), "{said:?}");
+        assert!(
+            !said.iter().any(|text| text.starts_with("You've liked")),
+            "one of 50 songs is no count: {said:?}"
+        );
+        assert!(
+            app.backend.take_saved_tracks_requests().is_empty(),
+            "the artist page asks for no more"
+        );
+
+        app.open(Page::ArtistLikedSongs("a1".into()));
+        assert!(
+            app.backend.take_saved_tracks_requests().is_empty(),
+            "nor does opening the list, until it is drawn"
+        );
+        for offset in (50..TOTAL).step_by(50) {
+            let said = draw_page(&ctx, &mut app);
+            assert_eq!(app.backend.take_saved_tracks_requests(), [offset]);
+            assert!(!said.iter().any(|text| text.contains("songs,")), "{said:?}");
+            draw_page(&ctx, &mut app);
+            assert!(
+                app.backend.take_saved_tracks_requests().is_empty(),
+                "one page at a time"
+            );
+            answer_liked(&mut app, artist_liked_page(offset, TOTAL));
+        }
+        draw_page(&ctx, &mut app);
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+        assert!(app.liked_songs_counted());
+        assert_eq!(app.liked_song_count_for_artist("a1"), 3);
+        app.backend.shutdown();
+    }
+
+    /// A sorted Liked Songs loads whole, but not from an artist's page: it
+    /// goes on once Liked Songs is open.
+    #[test]
+    fn a_sorted_liked_songs_does_not_load_whole_from_an_artist_page() {
+        let (mut app, _) = app_with_old_liked_cache("artist-liked-sorted", 50, 200);
+        app.table_sorts.insert(
+            Page::LikedSongs,
+            TableSort {
+                column: SortColumn::Title,
+                ascending: true,
+            },
+        );
+        app.open(Page::Artist("a1".into()));
+        app.receive_liked_cache("alice", app.liked_songs.generation, None);
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        answer_liked(&mut app, artist_liked_page(0, 200));
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+        app.open(Page::LikedSongs);
+        for offset in [50, 100, 150] {
+            assert_eq!(app.backend.take_saved_tracks_requests(), [offset]);
+            answer_liked(&mut app, artist_liked_page(offset, 200));
+        }
+        assert!(app.liked_songs_counted());
+        app.backend.shutdown();
+    }
+
+    /// The list of an artist whose songs have not turned up yet keeps
+    /// looking, and says there are none only once it has seen every song.
+    /// Leaving it ends the search.
+    #[test]
+    fn a_list_without_a_song_yet_keeps_looking_only_while_open() {
+        const TOTAL: u32 = 200;
+        const NONE: &str = "No liked songs by this artist.";
+        let (mut app, _) = app_with_old_liked_cache("artist-liked-none", 50, TOTAL);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open(Page::ArtistLikedSongs("a3".into()));
+        app.receive_liked_cache("alice", app.liked_songs.generation, None);
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        answer_liked(&mut app, artist_liked_page(0, TOTAL));
+        assert!(!draw_page(&ctx, &mut app).iter().any(|text| text == NONE));
+        assert_eq!(app.backend.take_saved_tracks_requests(), [50]);
+        app.open(Page::Artist("a3".into()));
+        answer_liked(&mut app, artist_liked_page(50, TOTAL));
+        draw_page(&ctx, &mut app);
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+        app.open(Page::ArtistLikedSongs("a3".into()));
+        for offset in [100, 150] {
+            assert!(!draw_page(&ctx, &mut app).iter().any(|text| text == NONE));
+            assert_eq!(app.backend.take_saved_tracks_requests(), [offset]);
+            answer_liked(&mut app, artist_liked_page(offset, TOTAL));
+        }
+        assert!(draw_page(&ctx, &mut app).iter().any(|text| text == NONE));
+        app.backend.shutdown();
+    }
+
+    /// Songs unliked elsewhere leave the artist page without a count and
+    /// without another request; only their list reads the songs again.
+    #[test]
+    fn a_changed_library_is_read_again_only_for_the_list() {
+        let (mut app, cache) = app_with_old_liked_cache("artist-liked-changed", 200, 200);
+        app.open(Page::Artist("a1".into()));
+        app.receive_liked_cache("alice", app.liked_songs.generation, Some(cache));
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        answer_liked(&mut app, artist_liked_page(0, 150));
+        app.open(Page::Artist("a3".into()));
+        app.open(Page::Artist("a1".into()));
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+        assert!(!app.liked_songs_counted());
+        assert_eq!(app.liked_songs_total(), None);
+
+        app.open(Page::ArtistLikedSongs("a1".into()));
+        for offset in [0, 50, 100] {
+            assert_eq!(app.backend.take_saved_tracks_requests(), [offset]);
+            answer_liked(&mut app, artist_liked_page(offset, 150));
+        }
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+        assert!(app.liked_songs_counted());
+        assert_eq!(app.liked_song_count_for_artist("a1"), 2);
+        assert_eq!(app.liked_songs_total(), Some(150));
+        app.backend.shutdown();
+    }
+
+    /// A failed check is no error on the artist page, is not repeated there,
+    /// and leaves Liked Songs to load as usual. On the list it shows.
+    #[test]
+    fn a_failed_liked_check_stays_quiet_on_the_artist_page() {
+        let fail = |app: &mut App| {
+            app.handle_api(ApiResponse::SavedTracks {
+                offset: 0,
+                generation: app.liked_songs.generation,
+                account_id: Some("alice".into()),
+                result: Err(crate::api::ApiError::Network("down".into())),
+            });
+        };
+        let (mut app, cache) = app_with_old_liked_cache("artist-liked-failed", 200, 200);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open(Page::Artist("a1".into()));
+        app.receive_liked_cache("alice", app.liked_songs.generation, Some(cache));
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        fail(&mut app);
+        assert!(app.library.liked.error.is_none());
+        assert!(!app.library.liked.loading);
+        assert_eq!(app.library.liked.items.len(), 200, "the rows stay");
+        draw_page(&ctx, &mut app);
+        assert!(app.backend.take_saved_tracks_requests().is_empty());
+
+        app.open(Page::ArtistLikedSongs("a1".into()));
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        fail(&mut app);
+        assert!(app.library.liked.error.is_some());
+        draw_page(&ctx, &mut app);
+        assert!(
+            app.backend.take_saved_tracks_requests().is_empty(),
+            "a failure waits for Retry"
+        );
+        app.reload(Page::ArtistLikedSongs("a1".into()));
+        assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
+        app.backend.shutdown();
     }
 
     #[test]

@@ -301,15 +301,12 @@ fn finish_entry_interaction(
 }
 
 fn liked_entry(app: &App) -> Entry {
-    let subtitle = match app.library.liked.total {
+    let liked_total = app.liked_songs_total();
+    let subtitle = match liked_total {
         Some(total) => app.locale.liked_song_count(total),
         None => gettext(app.locale, "Playlist").into_owned(),
     };
-    let grid_subtitle = app
-        .library
-        .liked
-        .total
-        .map_or_else(String::new, |total| app.locale.song_count(total));
+    let grid_subtitle = liked_total.map_or_else(String::new, |total| app.locale.song_count(total));
     Entry {
         image: None,
         grid_image: None,
