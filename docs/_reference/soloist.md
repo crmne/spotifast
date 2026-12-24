@@ -126,8 +126,9 @@ may prevent the downloaded program from running or reaching the audio service.
 ## Updates
 
 Soloist builds expire **90 days after their build date**, rather than after
-installation. Spotifast reads the build date from the executable. During its
-last 30 days it checks daily, while running, for a fresh download. It stages
+installation. Spotifast reads the build date from the executable. While
+running, it checks weekly for a fresh download, and daily during the build's
+last 30 days. It stages
 the replacement without interrupting music, then applies it when the player
 is inactive or Spotifast restarts. A paused active session also waits, to
 preserve its queue. If Spotify has not published a usable replacement, the
