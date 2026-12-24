@@ -7,7 +7,7 @@
 //! idle when nothing is happening.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use librespot_core::authentication::Credentials;
@@ -756,6 +756,110 @@ pub enum PlaylistCacheRows {
         previous_offset: u32,
         items: Vec<PlaylistItem>,
     },
+}
+
+/// An account snapshot waiting to be written.
+enum Snapshot {
+    Liked(crate::liked::Cache),
+    Library(crate::account_cache::Cache<Vec<Playlist>>),
+    Home(crate::account_cache::Cache<crate::model::HomeSnapshot>),
+}
+
+/// Work for the writer of the account snapshots, done in the order it was
+/// queued, so the command loop never waits for the disk.
+enum SnapshotJob {
+    /// Write the snapshot waiting for this file.
+    Write(std::path::PathBuf),
+    /// Remove every account's snapshots.
+    Purge([std::path::PathBuf; 3]),
+    /// Answers once everything queued before it is done.
+    Settled(tokio::sync::oneshot::Sender<()>),
+}
+
+/// The snapshots still to write, by file. A newer one takes the place of the
+/// one waiting for the same file, so a slow disk never holds more than one
+/// copy of a list that grows a page at a time.
+type WaitingSnapshots = Arc<Mutex<HashMap<std::path::PathBuf, Snapshot>>>;
+
+/// Queues work for [`store_snapshots`].
+struct Snapshots {
+    jobs: mpsc::UnboundedSender<SnapshotJob>,
+    waiting: WaitingSnapshots,
+}
+
+impl Snapshots {
+    fn new() -> (Self, mpsc::UnboundedReceiver<SnapshotJob>) {
+        let (jobs, receiver) = mpsc::unbounded_channel();
+        let waiting = WaitingSnapshots::default();
+        (Self { jobs, waiting }, receiver)
+    }
+
+    fn store(&self, path: std::path::PathBuf, snapshot: Snapshot) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
+        // The one it replaces already has its place in the queue.
+        if waiting.insert(path.clone(), snapshot).is_none() {
+            let _ = self.jobs.send(SnapshotJob::Write(path));
+        }
+    }
+
+    /// Resolves once the snapshots queued so far are written, so a read finds
+    /// them, and nothing of an account that signed out.
+    fn settled(&self) -> tokio::sync::oneshot::Receiver<()> {
+        let (done, settled) = tokio::sync::oneshot::channel();
+        let _ = self.jobs.send(SnapshotJob::Settled(done));
+        settled
+    }
+
+    /// Removes every account's snapshots, after the writes queued before it.
+    /// It returns once the removal was tried: nothing records that one is
+    /// still owed, so signing out must not move on with it only in memory.
+    async fn purge(&self, dirs: [std::path::PathBuf; 3]) {
+        let _ = self.jobs.send(SnapshotJob::Purge(dirs));
+        if self.settled().await.is_err() {
+            log::warn!("unable to remove the account snapshots: writer unavailable");
+        }
+    }
+}
+
+async fn store_snapshots(
+    mut jobs: mpsc::UnboundedReceiver<SnapshotJob>,
+    waiting: WaitingSnapshots,
+) {
+    while let Some(job) = jobs.recv().await {
+        let path = match job {
+            SnapshotJob::Write(path) => path,
+            SnapshotJob::Purge(dirs) => {
+                for dir in dirs {
+                    log_cache_removal(&dir, tokio::fs::remove_dir_all(&dir).await);
+                }
+                continue;
+            }
+            SnapshotJob::Settled(done) => {
+                let _ = done.send(());
+                continue;
+            }
+        };
+        let snapshot = waiting
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&path);
+        let (what, result) = match snapshot {
+            Some(Snapshot::Liked(cache)) => {
+                ("Liked Songs", crate::liked::write(&path, &cache).await)
+            }
+            Some(Snapshot::Library(cache)) => (
+                "the playlist list",
+                crate::account_cache::write(&path, &cache).await,
+            ),
+            Some(Snapshot::Home(cache)) => {
+                ("Home", crate::account_cache::write(&path, &cache).await)
+            }
+            None => continue,
+        };
+        if let Err(error) = result {
+            log::warn!("unable to store the cache of {what}: {error}");
+        }
+    }
 }
 
 /// Work for the playlist cache writer, done in the order it was queued.
@@ -2507,6 +2611,11 @@ impl Worker {
             self.events.clone(),
             self.waker.clone(),
         ));
+        let (snapshots, snapshot_jobs) = Snapshots::new();
+        let snapshot_writer = tokio::spawn(store_snapshots(
+            snapshot_jobs,
+            Arc::clone(&snapshots.waiting),
+        ));
         while let Some(command) = commands.recv().await {
             if self.restoring_proxy
                 && !matches!(
@@ -2764,18 +2873,19 @@ impl Worker {
                 }
                 Command::SignOut => {
                     self.stop_soloist().await;
+                    // No write for the account is left once it reads as
+                    // signed out.
+                    let _ = snapshots.settled().await;
                     self.sign_out();
                     if crate::soloist::forget(&self.dirs).await.is_err() {
                         self.emit(Event::Error("Could not remove Soloist pairing data. Check the application state directory's permissions.".into()));
                     }
                     // The account caches go in command order, so nothing a
-                    // sign-in after this stores goes with them. This loop
-                    // writes the snapshots, so they go now. The playlist
-                    // pages queue behind a page still being written and
-                    // ahead of the next account's.
-                    for dir in self.dirs.account_snapshot_dirs() {
-                        log_cache_removal(&dir, tokio::fs::remove_dir_all(&dir).await);
-                    }
+                    // sign-in after this stores goes with them. The
+                    // snapshots are gone before the next command. The
+                    // playlist pages queue behind a page still being
+                    // written and ahead of the next account's.
+                    snapshots.purge(self.dirs.account_snapshot_dirs()).await;
                     let purge = PlaylistCacheJob::Purge(self.dirs.playlist_cache_dir());
                     if cache_writes.send(purge).await.is_err() {
                         log::warn!("unable to remove the playlist caches: writer unavailable");
@@ -3157,7 +3267,9 @@ impl Worker {
                         let path = self.dirs.liked_songs_cache_file(&account_id);
                         let events = self.events.clone();
                         let waker = self.waker.clone();
+                        let settled = snapshots.settled();
                         tokio::spawn(async move {
+                            let _ = settled.await;
                             let cache = crate::liked::read(&path, &account_id).await;
                             let _ = events.send(Event::LikedSongsCache {
                                 account_id,
@@ -3175,9 +3287,7 @@ impl Worker {
                         .is_some_and(|account| account.as_str() == cache.account_id)
                     {
                         let path = self.dirs.liked_songs_cache_file(&cache.account_id);
-                        if let Err(error) = crate::liked::write(&path, &cache).await {
-                            log::warn!("unable to store Liked Songs cache: {error}");
-                        }
+                        snapshots.store(path, Snapshot::Liked(cache));
                     }
                 }
                 Command::LoadAccountCaches { generation } => {
@@ -3187,7 +3297,9 @@ impl Worker {
                         let home = self.dirs.home_cache_file(&account_id);
                         let events = self.events.clone();
                         let waker = self.waker.clone();
+                        let settled = snapshots.settled();
                         tokio::spawn(async move {
+                            let _ = settled.await;
                             let playlists = crate::account_cache::read(&library, &account_id).await;
                             let home = crate::account_cache::read(&home, &account_id).await;
                             let _ = events.send(Event::AccountCaches {
@@ -3207,9 +3319,7 @@ impl Worker {
                         .is_some_and(|account| account.as_str() == cache.account_id)
                     {
                         let path = self.dirs.library_cache_file(&cache.account_id);
-                        if let Err(error) = crate::account_cache::write(&path, &cache).await {
-                            log::warn!("unable to store the playlist list cache: {error}");
-                        }
+                        snapshots.store(path, Snapshot::Library(cache));
                     }
                 }
                 Command::StoreHomeCache(cache) => {
@@ -3219,9 +3329,7 @@ impl Worker {
                         .is_some_and(|account| account.as_str() == cache.account_id)
                     {
                         let path = self.dirs.home_cache_file(&cache.account_id);
-                        if let Err(error) = crate::account_cache::write(&path, &cache).await {
-                            log::warn!("unable to store the Home cache: {error}");
-                        }
+                        snapshots.store(path, Snapshot::Home(cache));
                     }
                 }
                 Command::AlbumTypes(uris) => self.fetch_album_types(uris),
@@ -3354,7 +3462,9 @@ impl Worker {
         self.stop_kept_player();
         self.stop_soloist().await;
         drop(cache_writes);
+        drop(snapshots);
         let _ = cache_writer.await;
+        let _ = snapshot_writer.await;
     }
 
     async fn stop_soloist(&mut self) {
@@ -8540,6 +8650,78 @@ mod authorization_tests {
             assert!(!dir.exists(), "{} was left behind", dir.display());
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn purging_snapshots_waits_until_they_are_gone() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-snapshot-purge-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let dirs = ["library", "home", "liked"].map(|name| root.join(name));
+        let (snapshots, jobs) = Snapshots::new();
+        let writer = tokio::spawn(store_snapshots(jobs, Arc::clone(&snapshots.waiting)));
+        let store = |account: &str| {
+            let path = dirs[0].join(format!("{account}.json"));
+            let cache = crate::account_cache::Cache::new(account.to_owned(), Vec::new());
+            snapshots.store(path.clone(), Snapshot::Library(cache));
+            path
+        };
+        for account in 0..20 {
+            store(&format!("old-{account}"));
+        }
+        for dir in &dirs[1..] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("old.json"), b"{}").unwrap();
+        }
+        // The removal is done when this returns, not only queued.
+        snapshots.purge(dirs.clone()).await;
+        assert!(dirs.iter().all(|dir| !dir.exists()));
+
+        let next = store("next");
+        drop(snapshots);
+        writer.await.unwrap();
+        assert!(next.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Snapshots stored while the disk is busy replace one another, so only
+    /// the newest of each file waits, and it is the one written.
+    #[tokio::test]
+    async fn only_the_newest_snapshot_of_a_file_waits() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-snapshot-newest-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let paths = ["one", "two"].map(|name| root.join(format!("{name}.json")));
+        let list = |held: usize| vec![Playlist::default(); held];
+        // The writer has not started, as when it still waits for the disk.
+        let (snapshots, jobs) = Snapshots::new();
+        for held in 1..=100 {
+            for path in &paths {
+                let cache = crate::account_cache::Cache::new("alice".into(), list(held));
+                snapshots.store(path.clone(), Snapshot::Library(cache));
+            }
+        }
+        assert_eq!(jobs.len(), paths.len());
+        assert_eq!(snapshots.waiting.lock().unwrap().len(), paths.len());
+
+        let writer = tokio::spawn(store_snapshots(jobs, Arc::clone(&snapshots.waiting)));
+        snapshots.settled().await.unwrap();
+        for path in &paths {
+            let held = crate::account_cache::read::<Vec<Playlist>>(path, "alice").await;
+            assert_eq!(held, Some(list(100)));
+        }
+        // One stored after that is written too.
+        let cache = crate::account_cache::Cache::new("alice".into(), list(3));
+        snapshots.store(paths[0].clone(), Snapshot::Library(cache));
+        drop(snapshots);
+        writer.await.unwrap();
+        let held = crate::account_cache::read::<Vec<Playlist>>(&paths[0], "alice").await;
+        assert_eq!(held, Some(list(3)));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// The account caches go in command order: an account that signs in
