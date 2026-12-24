@@ -15091,15 +15091,20 @@ mod tests {
         }
         let mut at = None;
         let mut before = 0.0;
-        let mut direction = 1.0;
+        // Half a step back once a step has passed the chip, or a chip that
+        // sits between two whole notches is never where it can be clicked.
+        let mut step: f32 = 1.0;
+        // Below the bar, which a Mac's window buttons make taller.
+        let top =
+            f64::from(crate::theme::top_bar_height() + crate::theme::titlebar_inset(&ctx)) + 4.0;
         for _ in 0..20 {
             let (offset, tree) = draw(&mut app, Vec::new());
             let Some(bounds) = chip_bounds(&tree) else {
-                draw(&mut app, wheel(direction));
+                draw(&mut app, wheel(step));
                 settle!();
                 continue;
             };
-            if bounds.y0 >= 60.0 && bounds.y1 <= 200.0 {
+            if bounds.y0 >= top && bounds.y1 <= 200.0 {
                 before = offset;
                 at = Some(egui::pos2(
                     ((bounds.x0 + bounds.x1) / 2.0) as f32,
@@ -15107,8 +15112,11 @@ mod tests {
                 ));
                 break;
             }
-            direction = if bounds.y0 < 60.0 { -1.0 } else { 1.0 };
-            draw(&mut app, wheel(direction));
+            let down = bounds.y0 >= top;
+            if down != (step > 0.0) {
+                step /= -2.0;
+            }
+            draw(&mut app, wheel(step));
             settle!();
         }
         let at = at.unwrap_or_else(|| panic!("no visible {singles:?} chip"));

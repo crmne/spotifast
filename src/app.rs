@@ -20508,7 +20508,9 @@ mod tests {
                         .x as f64
                 };
                 let page = panel("sidebar")..=f64::from(width) - panel("queue-panel");
-                let bar = f64::from(crate::theme::top_bar_height());
+                // A Mac's window buttons sit above the bar's own row.
+                let bar =
+                    f64::from(crate::theme::top_bar_height() + crate::theme::titlebar_inset(&ctx));
                 let mut controls: Vec<_> = tree
                     .unwrap()
                     .nodes
@@ -37425,6 +37427,7 @@ mod tests {
         }));
         for fullscreen in [false, true] {
             let mut app = headless_app();
+            app.motion.pin(false);
             let ctx = egui::Context::default();
             app.attach(&ctx);
             app.auth = AuthStatus::Connected {
@@ -37512,6 +37515,16 @@ mod tests {
                 delay > filling * 3,
                 "scrolled away (fullscreen={fullscreen}): {delay:?}"
             );
+
+            // With less motion asked for, a word lights up whole instead.
+            show(&mut app, true);
+            app.motion.pin(true);
+            let delay = settled(&mut app, Playback::Playing, 11_500, false);
+            assert!(
+                delay > filling * 3,
+                "less motion (fullscreen={fullscreen}): {delay:?}"
+            );
+            app.motion.pin(false);
 
             show(&mut app, false);
             let delay = settled(&mut app, Playback::Playing, 11_500, false);
