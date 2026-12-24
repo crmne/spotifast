@@ -926,6 +926,7 @@ from LRCLIB by its artist, title, album and length.
 A synced entry that times each word, as enhanced LRC files and many LRCLIB
 transcriptions do, fills the line as it is sung: the words already sung take
 the accent colour, the rest wait in the quiet one.
+When the system asks for less motion, each word lights up whole instead.
 Synced lyrics follow the playing line automatically. Scroll to pause following,
 choose **Follow** to resume it, or choose a line to jump to that part of the song.
 Scrolling to the end of synced lyrics removes the empty room once the lines

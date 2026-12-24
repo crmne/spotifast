@@ -202,6 +202,97 @@ fn word_fill(at_ms: u32, until_ms: u32, position_ms: u32) -> f32 {
     ((position_ms - at_ms) as f32 / (until_ms - at_ms) as f32).clamp(0.0, 1.0)
 }
 
+/// How long the last word of a line fills when nothing says where it ends.
+/// Without this, a word before a break would keep filling until the singer
+/// comes back.
+const LAST_WORD_MS: u32 = 1_500;
+
+/// When the word at `index` has filled: when the next word starts, or, for
+/// the last word, when the next line does at `until_ms`, `LAST_WORD_MS` at
+/// most. A word fills at once when the desktop asks for less motion.
+fn word_until(
+    line: &crate::lyrics::Line,
+    index: usize,
+    until_ms: Option<u32>,
+    reduced: bool,
+) -> u32 {
+    let at = line.words[index].at_ms;
+    if reduced {
+        return at;
+    }
+    match line.words.get(index + 1) {
+        Some(next) => next.at_ms,
+        None => until_ms.map_or(at, |until| until.min(at.saturating_add(LAST_WORD_MS))),
+    }
+}
+
+/// How often a word that is filling is drawn again.
+const FILL_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// How long until `line` looks different at `position_ms`: a frame while a
+/// word fills, the time to the next word before it starts, and `None` once
+/// every word has filled, or for a line that does not fill.
+fn next_fill(
+    line: &crate::lyrics::Line,
+    until_ms: Option<u32>,
+    position_ms: u32,
+    reduced: bool,
+) -> Option<std::time::Duration> {
+    if crate::bidi::is_rtl(&line.text) {
+        return None;
+    }
+    (0..line.words.len())
+        .filter_map(|index| {
+            let word = &line.words[index];
+            // A stamp with no word after it only ends the word before.
+            let sung = line.text.get(word.start..line.word_end(index));
+            if sung.is_none_or(|sung| sung.trim().is_empty()) {
+                return None;
+            }
+            if position_ms <= word.at_ms {
+                // A word starts to fill just past its stamp.
+                let wait = u64::from(word.at_ms - position_ms) + 1;
+                Some(std::time::Duration::from_millis(wait))
+            } else {
+                (position_ms < word_until(line, index, until_ms, reduced)).then_some(FILL_FRAME)
+            }
+        })
+        .min()
+}
+
+/// Asks for the frames a line filling word by word needs, and for no others:
+/// none while the song is paused or nobody can see the window, none for a
+/// line scrolled out of view (`sung_in_view`), and between words, after the
+/// last word and between lines only the one that starts the next word.
+fn repaint_while_filling(
+    ctx: &egui::Context,
+    app: &App,
+    now: &crate::app::NowPlaying,
+    lyrics: &crate::lyrics::Lyrics,
+    active: Option<usize>,
+    sung_in_view: bool,
+) {
+    if !now.playing || !lyrics.synced || app.visualiser_fps().is_none() {
+        return;
+    }
+    let next = lyrics.lines.get(active.map_or(0, |index| index + 1));
+    let next_at = next.and_then(|line| line.at_ms);
+    let filling = active
+        .filter(|_| sung_in_view)
+        .and_then(|index| lyrics.lines.get(index))
+        .and_then(|line| next_fill(line, next_at, now.position_ms, crate::motion::reduced(ctx)));
+    // The next line's first word fills from its start, so be there for it.
+    let next_line = next
+        .filter(|line| !line.words.is_empty())
+        .and(next_at)
+        .map(|at| {
+            std::time::Duration::from_millis(u64::from(at.saturating_sub(now.position_ms)) + 1)
+        });
+    if let Some(wait) = [filling, next_line].into_iter().flatten().min() {
+        ctx.request_repaint_after(wait);
+    }
+}
+
 /// The colours a sung line fills between: `quiet` until the song reaches a
 /// word, `bright` once it has.
 #[derive(Clone, Copy)]
@@ -231,14 +322,12 @@ fn sung_galley(
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap_width;
     job.wrap.break_anywhere = false;
+    let reduced = crate::motion::reduced(painter.ctx());
     let mut starts = 0;
     for (index, word) in line.words.iter().enumerate() {
         let until = line.word_end(index).min(line.text.len()).max(starts);
         let at = word.at_ms;
-        let next = line
-            .words
-            .get(index + 1)
-            .map_or(until_ms.unwrap_or(at), |next| next.at_ms);
+        let next = word_until(line, index, until_ms, reduced);
         let piece = line.text.get(starts..until)?;
         job.append(
             piece,
@@ -446,6 +535,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
     // line is quiet, regular text, the same before and after it has been
     // sung. A line takes 220 ms to light up or fade, as in omarchy-lyrics.
     let quiet = palette.text.gamma_multiply(0.45);
+    let mut sung_in_view = false;
     let scroll = crate::autoscroll::show(
         ui,
         "lyrics-scroll",
@@ -528,6 +618,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 if is_active {
                     sung_center = Some(rect.center().y);
                     sung_height = rect.height();
+                    sung_in_view = ui.clip_rect().intersects(rect);
                 }
                 last_bottom = rect.bottom();
                 if lyrics.synced
@@ -564,15 +655,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
         },
     );
     crate::autoscroll::lyrics(ui, scroll.id);
-    // A line that fills word by word moves between line changes, so the
-    // clock asks for frames of its own while it is sung.
-    if now.playing
-        && let Some(line) = active.and_then(|index| lyrics.lines.get(index))
-        && !line.words.is_empty()
-    {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(33));
-    }
+    repaint_while_filling(ui.ctx(), app, &now, &lyrics, active, sung_in_view);
     // Scrolling by hand means the reader wants to look elsewhere; the
     // Follow button in the header picks the song back up.
     if ui.rect_contains_pointer(scroll.inner_rect)
@@ -1293,6 +1376,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             0.42
         });
     ui.spacing_mut().scroll.fade.strength = 0.0;
+    let mut sung_in_view = false;
     egui::ScrollArea::vertical()
         .id_salt(("fullscreen-lyrics-scroll", &now.uri))
         .auto_shrink([false, false])
@@ -1381,6 +1465,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 if is_active {
                     sung_center = Some(rect.center().y);
                     sung_height = rect.height();
+                    sung_in_view = ui.clip_rect().intersects(rect);
                 }
                 last_bottom = rect.bottom();
                 if lyrics.synced
@@ -1433,15 +1518,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 next - now.position_ms,
             )));
     }
-    // A line that fills word by word moves between line changes, so the
-    // clock asks for frames of its own while it is sung.
-    if now.playing
-        && let Some(line) = active.and_then(|index| lyrics.lines.get(index))
-        && !line.words.is_empty()
-    {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(33));
-    }
+    repaint_while_filling(ui.ctx(), app, &now, &lyrics, active, sung_in_view);
 }
 
 #[cfg(test)]
@@ -1632,6 +1709,42 @@ mod tests {
         let under = |veil: u8| (180.0 * (1.0 - f32::from(veil) / 255.0)).round() as u8;
         let (whole, _) = super::backdrop_layers(Some(true));
         assert_eq!(whole, Some([under(120), under(170)]));
+    }
+
+    /// A line asks for frames only while one of its words is filling: before
+    /// a word it waits for it, and once they are all sung it is still.
+    #[test]
+    fn a_line_asks_for_frames_only_while_a_word_fills() {
+        let ms = std::time::Duration::from_millis;
+        let lines = crate::lyrics::parse_lrc(
+            "[00:10]<00:11>one <00:12>two <00:13> <00:15>three
+             [00:40]Whole line",
+        );
+        let at = |position| super::next_fill(&lines[0], Some(40_000), position, false);
+        // The line has started and its first word has not.
+        assert_eq!(at(10_000), Some(ms(1_001)));
+        assert_eq!(at(11_500), Some(super::FILL_FRAME));
+        assert_eq!(at(12_500), Some(super::FILL_FRAME));
+        // Stamped silence between two words.
+        assert_eq!(at(13_500), Some(ms(1_501)));
+        assert_eq!(at(15_500), Some(super::FILL_FRAME));
+        // The last word does not fill through the break that follows.
+        assert_eq!(at(16_500), None);
+        assert_eq!(at(30_000), None);
+        assert_eq!(super::next_fill(&lines[1], None, 41_000, false), None);
+    }
+
+    /// With less motion asked for, a word lights up whole as it is reached,
+    /// so the line needs one frame a word.
+    #[test]
+    fn less_motion_lights_each_word_at_once() {
+        let ms = std::time::Duration::from_millis;
+        let lines = crate::lyrics::parse_lrc("[00:10]<00:10>one <00:12>two");
+        let at = |position| super::next_fill(&lines[0], Some(20_000), position, true);
+        assert_eq!(at(10_500), Some(ms(1_501)));
+        assert_eq!(at(12_500), None);
+        let until = super::word_until(&lines[0], 0, Some(20_000), true);
+        assert_eq!(super::word_fill(10_000, until, 10_001), 1.0);
     }
 
     #[test]

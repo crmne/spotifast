@@ -36854,6 +36854,120 @@ mod tests {
         }
     }
 
+    /// Lyrics that time their words draw at the filling rate only while a
+    /// word fills in front of the reader: not while paused, minimised,
+    /// closed, scrolled away, before a line's first word or after its last.
+    #[test]
+    fn word_timed_lyrics_repaint_fast_only_while_a_word_fills() {
+        let filling = Duration::from_millis(33);
+        let mut lines = crate::lyrics::parse_lrc(
+            "[00:05]Before\n[00:10]<00:11>one <00:12>two <00:13>\n[00:20]Whole line",
+        );
+        lines.extend((0..80).map(|i| crate::lyrics::Line {
+            at_ms: Some(60_000 + i * 1000),
+            text: format!("Later line {i}"),
+            words: Vec::new(),
+        }));
+        for fullscreen in [false, true] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            app.auth = AuthStatus::Connected {
+                username: "alice".into(),
+            };
+            app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+            app.settings.sidebar_visible = false;
+            app.settings.player_bar_vis = crate::settings::PlayerBarVis::Off;
+            app.history = vec![Page::Search];
+            app.history_index = 0;
+            app.user = Some(User {
+                id: "alice".into(),
+                ..Default::default()
+            });
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: "spotify:track:words".into(),
+                title: "Timed".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            });
+            app.lyrics_uri = Some("spotify:track:words".into());
+            app.lyrics = Loadable::Loaded(Some(crate::lyrics::Lyrics {
+                lines: lines.clone(),
+                synced: true,
+                instrumental: false,
+            }));
+
+            let mut time = 0.0;
+            // The clock stands where it is put, so each case can settle.
+            let mut settled = |app: &mut App, playback, position_ms, minimized| {
+                app.local.playback = playback;
+                app.local.position_ms = position_ms;
+                let mut delay = Duration::ZERO;
+                for _ in 0..10 {
+                    time += 0.2;
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        time: Some(time),
+                        ..Default::default()
+                    };
+                    let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+                    viewport.fullscreen = Some(fullscreen);
+                    viewport.minimized = Some(minimized);
+                    let mut output = ctx.run_ui(input, |ui| {
+                        app.background_frame(ui.ctx());
+                        app.frame_ui(ui);
+                    });
+                    output.textures_delta.clear();
+                    delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                }
+                delay
+            };
+
+            let show = |app: &mut App, shown: bool| {
+                app.show_lyrics_panel = shown && !fullscreen;
+                app.lyrics_fullscreen = (shown && fullscreen).then_some(false);
+                app.lyrics_following = true;
+                app.lyrics_line_shown = None;
+            };
+            show(&mut app, true);
+            let fast = settled(&mut app, Playback::Playing, 11_500, false);
+            assert_eq!(fast, filling, "a word is filling (fullscreen={fullscreen})");
+            for (what, playback, position_ms, minimized) in [
+                ("paused", Playback::Paused, 11_500, false),
+                ("minimised", Playback::Playing, 11_500, true),
+                ("before the first word", Playback::Playing, 10_200, false),
+                ("once the line is sung", Playback::Playing, 13_500, false),
+                ("a line without words", Playback::Playing, 21_000, false),
+            ] {
+                let delay = settled(&mut app, playback, position_ms, minimized);
+                assert!(
+                    delay > filling * 3,
+                    "{what} (fullscreen={fullscreen}): {delay:?}"
+                );
+            }
+
+            // Reading on at the end of the song, the sung line out of view.
+            settled(&mut app, Playback::Playing, 130_000, false);
+            app.lyrics_following = false;
+            let delay = settled(&mut app, Playback::Playing, 11_500, false);
+            assert!(
+                delay > filling * 3,
+                "scrolled away (fullscreen={fullscreen}): {delay:?}"
+            );
+
+            show(&mut app, false);
+            let delay = settled(&mut app, Playback::Playing, 11_500, false);
+            assert!(
+                delay > filling * 3,
+                "closed (fullscreen={fullscreen}): {delay:?}"
+            );
+            app.backend.shutdown();
+        }
+    }
+
     fn headless_app() -> App {
         let root =
             std::env::temp_dir().join(format!("spotifast-volume-test-{}", std::process::id()));
