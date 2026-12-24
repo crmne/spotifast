@@ -367,7 +367,7 @@ pub fn populate(app: &mut App) {
     for playlist in &playlists {
         app.saved.insert(playlist.uri.clone(), true);
     }
-    app.library.playlists = Loadable::Loaded(playlists.clone());
+    *app.library.playlists = Loadable::Loaded(playlists.clone());
 
     let tracks: Vec<Track> = (0..40).map(track).collect();
     for (index, track) in tracks.iter().enumerate() {
@@ -1943,7 +1943,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             "folders" => {
                 use crate::player::RootlistEntry;
                 let uri = |index: usize| format!("spotify:playlist:pl{index}");
-                app.rootlist = vec![
+                *app.rootlist = vec![
                     RootlistEntry::FolderStart {
                         id: "f1".into(),
                         name: "Focus".into(),
@@ -2052,7 +2052,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 if let Some(track) = app.track_cache.get_mut("trk0") {
                     rename(track, titles[0]);
                 }
-                if let Loadable::Loaded(playlists) = &mut app.library.playlists {
+                if let Loadable::Loaded(playlists) = &mut *app.library.playlists {
                     let names = ["☕ Morning", "Gym 💪🏿", "🎄 Christmas"];
                     for (playlist, name) in playlists.iter_mut().skip(3).zip(names) {
                         playlist.name = name.to_string();
@@ -2128,7 +2128,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 if let Some(track) = app.track_cache.get_mut("trk0") {
                     rename(track, titles[0]);
                 }
-                if let Loadable::Loaded(playlists) = &mut app.library.playlists {
+                if let Loadable::Loaded(playlists) = &mut *app.library.playlists {
                     let names = [
                         "\u{901a}\u{52e4}\u{306e}BGM",
                         "\u{7761}\u{524d}\u{6b4c}\u{5355}",
@@ -3927,7 +3927,7 @@ mod tests {
         let (ctx, mut app) = accessible_app("library-folder-labels");
         app.locale = Locale::German;
         app.settings.sidebar_grid = true;
-        app.rootlist = vec![
+        *app.rootlist = vec![
             FolderStart {
                 id: "focus".into(),
                 name: "Focus".into(),
@@ -6242,7 +6242,7 @@ mod tests {
                 collaborative,
                 ..Default::default()
             };
-            app.library.playlists = Loadable::Loaded(vec![
+            *app.library.playlists = Loadable::Loaded(vec![
                 make("readonly", "Night locked", false, false),
                 make("owned", "Night drive", true, false),
                 make("shared", "Night together", false, true),
@@ -6344,7 +6344,7 @@ mod tests {
             },
             ..Default::default()
         };
-        app.library.playlists = Loadable::Loaded(vec![
+        *app.library.playlists = Loadable::Loaded(vec![
             make("drive", "Night drive"),
             make("day", "Daylight"),
             make("walk", "Night walk"),
@@ -6469,7 +6469,7 @@ mod tests {
             },
             ..Default::default()
         };
-        app.library.playlists =
+        *app.library.playlists =
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
         let item = PlayableItem::Track(track(0));
         app.playlist_pages.insert(
@@ -6573,7 +6573,7 @@ mod tests {
             },
             ..Default::default()
         };
-        app.library.playlists =
+        *app.library.playlists =
             Loadable::Loaded(vec![make("drive", "Night drive"), make("day", "Daylight")]);
         let click = |app: &mut App, label: &str, role: Role| {
             let tree = accessible_frame(&ctx, app, vec![]);
@@ -7680,7 +7680,7 @@ mod tests {
         app.album_pages.remove("alb0");
         app.artist_pages.remove("art0");
         app.show_pages.remove("sh0");
-        app.library.playlists = Loadable::Loaded(Vec::new());
+        *app.library.playlists = Loadable::Loaded(Vec::new());
         app.library.albums.items.clear();
         app.library.artists.items.clear();
         app.library.shows.items.clear();
@@ -11550,7 +11550,7 @@ mod tests {
     fn double_clicking_a_sidebar_folder_plays_nothing() {
         use crate::player::RootlistEntry;
         let (ctx, mut app) = accessible_app("sidebar-double-click-folder");
-        app.rootlist = vec![
+        *app.rootlist = vec![
             RootlistEntry::FolderStart {
                 id: "f1".into(),
                 name: "Focus".into(),
@@ -13768,7 +13768,7 @@ mod tests {
                 .iter()
                 .map(|playlist| playlist.uri.clone())
                 .collect();
-            app.library.playlists = Loadable::Loaded(playlists);
+            *app.library.playlists = Loadable::Loaded(playlists);
             let original = app.settings.sidebar_order.clone();
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
