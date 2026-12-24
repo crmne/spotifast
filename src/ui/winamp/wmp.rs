@@ -505,10 +505,7 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
             let (shapes, moving) = effect_shapes(app, rect, unit, now);
             // Bars have no alpha of their own: past halfway through a fade.
             if *alpha >= 128 {
-                for box2 in clip.iter() {
-                    let area = world(*box2, origin, unit).intersect(ui.clip_rect());
-                    ui.painter().with_clip_rect(area).extend(shapes.clone());
-                }
+                paint_clipped(ui, &shapes, clip, origin, unit);
             }
             moving || waiting
         }
@@ -520,10 +517,7 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
         } => {
             let rect = world(*area, origin, unit);
             let (shapes, moving) = wave_shapes(app, rect, *color, *alpha, unit);
-            for box2 in clip.iter() {
-                let area = world(*box2, origin, unit).intersect(ui.clip_rect());
-                ui.painter().with_clip_rect(area).extend(shapes.clone());
-            }
+            paint_clipped(ui, &shapes, clip, origin, unit);
             moving
         }
         Paint::Art {
@@ -567,6 +561,21 @@ fn draw(app: &mut App, ui: &mut Ui, paint: &Paint, origin: Pos2, unit: f32, now:
     }
 }
 
+/// Paints `shapes` through each box of a skin's clip. A round pane is a
+/// hundred thin boxes, so each gets only the shapes that reach into it.
+fn paint_clipped(ui: &Ui, shapes: &[Shape], clip: &[Box2], origin: Pos2, unit: f32) {
+    let bounds: Vec<Rect> = shapes.iter().map(Shape::visual_bounding_rect).collect();
+    for box2 in clip {
+        let area = world(*box2, origin, unit).intersect(ui.clip_rect());
+        let inside = shapes.iter().zip(&bounds);
+        ui.painter().with_clip_rect(area).extend(
+            inside
+                .filter(|(_, bounds)| bounds.intersects(area))
+                .map(|(shape, _)| shape.clone()),
+        );
+    }
+}
+
 fn draw_text(ui: &Ui, text: &TextPaint, clip: &[Box2], origin: Pos2, unit: f32) {
     let size = text.size_px * unit;
     let font = if text.mono {
@@ -579,19 +588,16 @@ fn draw_text(ui: &Ui, text: &TextPaint, clip: &[Box2], origin: Pos2, unit: f32) 
     let rect = world(text.area, origin, unit);
     let [r, g, b] = text.color;
     let color = Color32::from_rgba_unmultiplied(r, g, b, text.alpha);
+    let galley = if text.wrap {
+        let width = rect.width().max(1.0);
+        ui.painter().layout(text.text.clone(), font, color, width)
+    } else {
+        crate::bidi::layout_line(ui.painter(), text.text.clone(), font, color)
+    };
     for box2 in clip {
         let area = world(*box2, origin, unit).intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(area);
-        let galley = if text.wrap {
-            painter.layout(
-                text.text.clone(),
-                font.clone(),
-                color,
-                rect.width().max(1.0),
-            )
-        } else {
-            crate::bidi::layout_line(&painter, text.text.clone(), font.clone(), color)
-        };
+        let galley = galley.clone();
         let anchor = match text.align {
             -1 => Align2::LEFT_TOP,
             0 => Align2::CENTER_TOP,
