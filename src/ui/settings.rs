@@ -340,7 +340,10 @@ fn skin_note(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 }
 
 /// One kind of skin inside the mini player's section: a title that stands
-/// out, and what belongs to it underneath.
+/// out, and what belongs to it underneath. Its contents have an id of their
+/// own: the skins are listed on another thread, and their cards showing up
+/// must not change the ids of the settings below, or a click that lands in
+/// that frame is lost.
 fn skin_part(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -354,7 +357,7 @@ fn skin_part(
         theme::text(ui, title, theme::bold(18.0), palette.text);
     });
     ui.add_space(6.0);
-    add_contents(ui);
+    ui.push_id(title, add_contents);
     ui.add_space(14.0);
 }
 

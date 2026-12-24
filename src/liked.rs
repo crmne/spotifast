@@ -50,6 +50,9 @@ struct Change {
     /// Whether `item.added_at` was supplied by a Spotify server row.
     #[serde(default)]
     server_origin: bool,
+    /// Counts the likes made, for songs liked within one tick of the clock.
+    #[serde(default)]
+    order: u64,
 }
 
 struct Refresh {
@@ -137,6 +140,8 @@ pub struct LikedSongs {
     server: PagedList<SavedTrack>,
     refresh: Option<Refresh>,
     changes: BTreeMap<String, Change>,
+    /// The highest `Change::order` given out.
+    last_order: u64,
     refreshed_at: i64,
     saved_through: Option<u32>,
     synced: Option<Synced>,
@@ -163,6 +168,7 @@ impl LikedSongs {
             0
         };
         for (uri, change) in cache.changes {
+            self.last_order = self.last_order.max(change.order);
             self.changes.entry(uri).or_insert(change);
         }
         self.saved_through = Some(self.server.next_offset.unwrap_or(cache.total));
@@ -534,6 +540,14 @@ impl LikedSongs {
                     false,
                 )
             });
+        // An unlike that fails puts the song back where it was.
+        let order = match self.changes.get(&uri) {
+            Some(change) if !saved => change.order,
+            _ => {
+                self.last_order += 1;
+                self.last_order
+            }
+        };
         self.changes.insert(
             uri,
             Change {
@@ -542,6 +556,7 @@ impl LikedSongs {
                 confirmed: false,
                 confirmed_generation: self.generation,
                 server_origin,
+                order,
             },
         );
     }
@@ -645,7 +660,7 @@ impl LikedSongs {
             });
             match (change.saved, position) {
                 (true, None) => {
-                    additions.push(change.item.clone());
+                    additions.push(change);
                     counted.push(true);
                 }
                 (false, Some(position)) => {
@@ -656,7 +671,11 @@ impl LikedSongs {
             }
         }
         removed.sort_unstable();
-        additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        // Compared as times: as text, a fraction with fewer digits sorts
+        // after a longer one that is later.
+        additions.sort_by_cached_key(|change| {
+            std::cmp::Reverse((track_timestamp(&change.item), change.order))
+        });
         let shift = Shift {
             added: additions.len() as u32,
             removed,
@@ -673,7 +692,10 @@ impl LikedSongs {
             kept
         };
         let mut items = kept(0, &self.server.items);
-        items.splice(0..0, additions);
+        items.splice(
+            0..0,
+            additions.into_iter().map(|change| change.item.clone()),
+        );
         let windows = self
             .server
             .windows
@@ -1050,6 +1072,46 @@ mod tests {
         assert_eq!(view.items[0].track.uri, item(888).track.uri);
         assert_eq!(view.items[1].track.uri, item(999).track.uri);
         assert_eq!(view.items[2].track.uri, item(0).track.uri);
+    }
+
+    /// Songs liked together often share a tick of the clock, or differ only
+    /// in how many digits their times' fractions have. The last one liked
+    /// still shows on top.
+    #[test]
+    fn songs_liked_in_one_moment_show_the_last_one_first() {
+        let mut songs = loaded(50, 50);
+        for n in 900..908 {
+            songs.change(item(n).track.uri, true, item(n).track);
+        }
+        // An unlike Spotify refuses leaves the song where it was.
+        songs.change(item(902).track.uri, false, item(902).track);
+        songs.confirm(&item(902).track.uri, false, false);
+        let earlier = "2026-09-09T10:00:00.1234567Z";
+        let later = "2026-09-09T10:00:00.12345678Z";
+        let last_first = |range: std::ops::Range<u32>| range.rev().map(|n| item(n).track.uri);
+        // The time decides, and the order they were liked in settles a tie.
+        for (first_half, second_half, expected) in [
+            (later, later, last_first(900..908).collect::<Vec<_>>()),
+            (earlier, later, last_first(900..908).collect()),
+            (
+                later,
+                earlier,
+                last_first(900..904).chain(last_first(904..908)).collect(),
+            ),
+        ] {
+            for n in 900..908 {
+                let change = songs.changes.get_mut(&item(n).track.uri).unwrap();
+                change.item.added_at = Some(if n < 904 { first_half } else { second_half }.into());
+            }
+            songs.synced = None;
+            let mut view = PagedList::default();
+            songs.sync_view(&mut view);
+            let shown: Vec<String> = view.items[..8]
+                .iter()
+                .map(|item| item.track.uri.clone())
+                .collect();
+            assert_eq!(shown, expected, "{first_half} and {second_half}");
+        }
     }
 
     /// Syncs, then checks the view against a rebuild from scratch, so the

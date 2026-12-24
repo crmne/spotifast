@@ -5598,6 +5598,46 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The skins are listed on another thread, so their cards can show up in
+    /// the very frame a setting below them is clicked. The click still counts.
+    #[test]
+    fn skins_listed_late_leave_a_click_below_them_alone() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("skins-listed-late");
+        app.open(Page::Settings);
+        app.demo_windows_controls = true;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.winamp.choices_known() {
+            assert!(std::time::Instant::now() < deadline, "no skins listed");
+            accessible_frame(&ctx, &mut app, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // As before the list came in.
+        let listed = std::mem::take(&mut app.winamp.choices);
+        assert!(!listed.is_empty());
+        for _ in 0..4 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let name = "Show the mini player in taskbar";
+        let control = accessible_node(&tree, name, Role::CheckBox);
+        assert!(app.settings.winamp_show_taskbar);
+        assert!(app.winamp.choices.is_empty(), "listed again too early");
+        app.winamp.choices = listed;
+        let tree = accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                control,
+                egui::accesskit::Action::Click,
+                None,
+            )],
+        );
+        assert_eq!(accessible_node(&tree, name, Role::CheckBox), control);
+        assert!(!app.settings.winamp_show_taskbar);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn the_windows_taskbar_setting_keeps_its_choice_without_closing_settings() {
         use egui::accesskit::Role;
