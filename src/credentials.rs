@@ -1160,7 +1160,10 @@ impl Lease {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner());
                 lease.check()?;
-                lease.store.write_marker(lease.slot, false)?;
+                // The marker already says so on every start but the first.
+                if marker.is_none() {
+                    lease.store.write_marker(lease.slot, false)?;
+                }
                 let warning = lease.store.remove_legacy(lease.slot).err();
                 return Ok(Loaded {
                     grant: Some(record.grant),

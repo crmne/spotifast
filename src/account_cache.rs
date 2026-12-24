@@ -32,12 +32,21 @@ pub async fn read<T: DeserializeOwned>(path: &std::path::Path, account: &str) ->
     (cache.version == VERSION && cache.account_id == account).then_some(cache.data)
 }
 
+/// Writes `bytes` unless the file already holds them. A refresh mostly finds
+/// what the last one did, and a write waits for the disk.
+pub(crate) fn replace(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|held| held == bytes) {
+        return Ok(());
+    }
+    fastframe_file::write(path, bytes)
+}
+
 /// Replaces the snapshot atomically, so a failed write leaves the previous
 /// one readable.
 pub async fn write<T: Serialize>(path: &std::path::Path, cache: &Cache<T>) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(cache).map_err(std::io::Error::other)?;
     let path = path.to_owned();
-    tokio::task::spawn_blocking(move || fastframe_file::write(&path, bytes))
+    tokio::task::spawn_blocking(move || crate::account_cache::replace(&path, &bytes))
         .await
         .map_err(std::io::Error::other)?
 }
@@ -79,6 +88,27 @@ mod tests {
         );
         assert_eq!(read::<Vec<Playlist>>(&path, "someone-else").await, None);
         assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unchanged_bytes_leave_the_file_alone() {
+        let root = root("unchanged");
+        let path = root.join("home.json");
+        let written = |path: &std::path::Path| {
+            let file = std::fs::metadata(path).unwrap();
+            file.modified().unwrap()
+        };
+        replace(&path, b"one").unwrap();
+        // Any time but now shows whether the file is written again.
+        let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(past).unwrap();
+        replace(&path, b"one").unwrap();
+        assert_eq!(written(&path), past);
+        replace(&path, b"two").unwrap();
+        assert_ne!(written(&path), past);
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
         let _ = std::fs::remove_dir_all(root);
     }
 
