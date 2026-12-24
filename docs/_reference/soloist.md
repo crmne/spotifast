@@ -198,19 +198,20 @@ Starting a collection at a chosen row goes
 through the existing Spotify playback request, retaining its context and
 position; it does not skip through earlier songs or shorten the playlist.
 Liked Songs is the exception: Soloist cannot load it as a context, so
-when the whole Liked Songs collection starts on Soloist, Spotifast waits
-for every page to load and then hands it all of Liked Songs as a list,
-starting on the chosen song even with shuffle on. With shuffle on,
-Spotifast sends the start request first and enables shuffle afterwards, so
-starting the list does not reset shuffle to off; the chosen song remains
-the starting song. Spotify then reports no context for that play, and the
-list stops at its end. Liked Songs started before every page has loaded,
-from the sidebar or Home, loads the remaining pages and starts once they
-have arrived, unless you pause, skip or choose a device first. If loading
-cannot finish, such as offline or when a page fails, Spotifast plays the
-songs it has and says why the rest are missing. Sorted or filtered Liked Songs
-views still play their shown rows as a plain list, capped at 500 songs from
-the chosen row.
+Spotifast hands it a list of the Liked Songs loaded so far, starting on the
+chosen song even with shuffle on. It starts at once instead of waiting for a
+large library to load, and loads more pages behind the song for the next play.
+The list holds up to 1,500 songs: the ones from the chosen song on, or with
+shuffle on, songs drawn from all the loaded ones. With shuffle on, Spotifast
+sends the start request first and enables shuffle afterwards, so starting the
+list does not reset shuffle to off; the chosen song remains the starting song.
+Spotify then reports no context for that play, and the list stops at its end.
+Liked Songs started before any song has loaded, such as from the sidebar right
+after launch, starts once the first ones arrive, unless you pause, skip or
+choose a device first. If more cannot be loaded, such as offline, Spotifast
+plays the songs it has and says why the rest are missing. Sorted or filtered
+Liked Songs views still play their shown rows as a plain list, capped at 500
+songs from the chosen row.
 When none can be loaded, Spotifast says why instead of playing.
 A song played on its own, such as one from a search or the `play-uri` and
 `play-search` commands, goes to Soloist's
@@ -395,7 +396,8 @@ those names alone do not establish an integration.
 Soloist runs with `--verbose`, which names each file it opens. What it prints
 goes to `soloist-output.log` in its private folder for your account, with your
 key, your account name, your home folder, long identifiers and URL queries
-replaced, and each start replaces the file. On Linux Spotifast reads it through
+replaced. Each start replaces the file and keeps the one before it as
+`soloist-output.previous.log`. On Linux Spotifast reads it through
 a terminal, which makes Soloist write each line as it happens. It is not
 part of `spotifast.log`. Read it before sharing it: it comes from Spotify's
 program, and Spotifast cannot say what else it contains.
