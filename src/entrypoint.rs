@@ -518,7 +518,7 @@ pub(crate) fn run() -> eframe::Result<()> {
     // opened from the tray later reads the fonts then, with any installed in
     // the meantime.
     if !start_hidden {
-        prewarm(settings.winamp_window);
+        prewarm(settings.winamp_window && settings.playlist_open);
     }
     if let Some(name) = cli.device_name {
         settings.device_name = name;
@@ -829,6 +829,8 @@ fn start_hidden(requested: bool, link: bool, demo: bool, receipt: bool) -> bool 
 /// Starts reading what the first window needs from the desktop, so it is
 /// ready, or nearly, by the time the window asks. Each is read once per
 /// process, and a caller that comes early waits for the read under way.
+/// `playlist_face` is for an open Winamp playlist; the rest of the Winamp
+/// window needs that face only for a title its skin has no letters for.
 fn prewarm(playlist_face: bool) {
     let warm = move || {
         spotifast::theme::text_rendering();
