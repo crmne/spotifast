@@ -1344,7 +1344,7 @@ pub async fn subscriber_only_episodes(
         return Ok(Vec::new());
     }
     let response = session.spclient().get_extended_metadata(request).await?;
-    Ok(subscriber_only_in(&response))
+    Ok(subscriber_only_in(&response, uris))
 }
 
 fn episode_access_request(uris: &[String]) -> BatchedEntityRequest {
@@ -1365,7 +1365,9 @@ fn episode_access_request(uris: &[String]) -> BatchedEntityRequest {
     request
 }
 
-fn subscriber_only_in(response: &BatchedExtensionResponse) -> Vec<String> {
+/// The episodes among `asked` that a good answer locks. An answer that failed,
+/// is empty, does not parse, or names something else locks nothing.
+fn subscriber_only_in(response: &BatchedExtensionResponse, asked: &[String]) -> Vec<String> {
     let mut locked = Vec::new();
     for array in &response.extended_metadata {
         if array.extension_kind.enum_value() != Ok(ExtensionKind::EPISODE_ACCESS)
@@ -1377,10 +1379,11 @@ fn subscriber_only_in(response: &BatchedExtensionResponse) -> Vec<String> {
             if !matches!(data.header.status_code, 0 | 200) {
                 continue;
             }
-            if data
-                .extension_data
-                .as_ref()
-                .is_some_and(|any| locked_by_paywall(&any.value))
+            if asked.contains(&data.entity_uri)
+                && data
+                    .extension_data
+                    .as_ref()
+                    .is_some_and(|any| locked_by_paywall(&any.value))
             {
                 locked.push(data.entity_uri.clone());
             }
@@ -3962,7 +3965,19 @@ mod tests {
                 Some(vec![0x08, 0x01]),
             ),
         ]);
-        assert_eq!(subscriber_only_in(&answers), vec![locked.to_string()]);
+        let asked: Vec<String> = ["locked", "subscribed", "free", "odd"]
+            .map(|id| format!("spotify:episode:{id}"))
+            .to_vec();
+        assert_eq!(
+            subscriber_only_in(&answers, &asked),
+            vec![locked.to_string()]
+        );
+        // Neither an answer nobody asked for nor an empty one locks anything.
+        assert!(subscriber_only_in(&answers, &asked[1..]).is_empty());
+        assert!(subscriber_only_in(&BatchedExtensionResponse::new(), &asked).is_empty());
+        let empty = [None, Some(Vec::new())]
+            .map(|bytes| answer(ExtensionKind::EPISODE_ACCESS, locked, 200, bytes));
+        assert!(subscriber_only_in(&response(empty), &asked).is_empty());
 
         // A failed metadata provider locks nothing.
         let mut failed = answer(
@@ -3972,7 +3987,7 @@ mod tests {
             Some(vec![0x08, 0x01]),
         );
         failed.header.mut_or_insert_default().provider_error_status = 503;
-        assert!(subscriber_only_in(&response([failed])).is_empty());
+        assert!(subscriber_only_in(&response([failed]), &asked).is_empty());
 
         let request = episode_access_request(&[locked.into(), "spotify:track:song".into()]);
         assert_eq!(

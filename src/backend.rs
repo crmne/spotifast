@@ -48,6 +48,9 @@ const ALBUM_TYPE_BATCH: usize = 50;
 const AUDIOBOOK_BATCH: usize = 50;
 // Episodes asked about in one extended-metadata request.
 const EPISODE_ACCESS_BATCH: usize = 50;
+/// How long one batch may take. librespot tries a failing request again by
+/// itself, so without a limit one batch could keep asking for minutes.
+const EPISODE_ACCESS_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long resolving a radio station and its songs may take.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -2213,6 +2216,32 @@ fn receiver_snapshot(
             cast
         }
     }
+}
+
+/// Asks about `uris` one batch at a time and returns the episodes only
+/// subscribers can play. It stops at the first batch that fails or takes too
+/// long, so a session in trouble is not asked over and over; every episode
+/// without an answer stays playable.
+async fn subscriber_only_in_batches<F, Answer>(uris: &[String], ask: F) -> Vec<String>
+where
+    F: Fn(Vec<String>) -> Answer,
+    Answer: std::future::Future<Output = anyhow::Result<Vec<String>>>,
+{
+    let mut locked = Vec::new();
+    for batch in uris.chunks(EPISODE_ACCESS_BATCH) {
+        match tokio::time::timeout(EPISODE_ACCESS_TIMEOUT, ask(batch.to_vec())).await {
+            Ok(Ok(found)) => locked.extend(found),
+            Ok(Err(error)) => {
+                log::debug!("episode access lookup failed: {error:#}");
+                break;
+            }
+            Err(_) => {
+                log::debug!("episode access lookup timed out");
+                break;
+            }
+        }
+    }
+    locked
 }
 
 impl Worker {
@@ -4945,8 +4974,9 @@ impl Worker {
     }
 
     /// Asks the streaming session which waiting episodes are for a podcast's
-    /// subscribers only. Without a session they wait; a failed answer leaves
-    /// them playable.
+    /// subscribers only. Without a session they wait. Episodes a failed
+    /// request asked about, and those after them, stay playable and are not
+    /// asked about again this session.
     fn start_episode_access_lookup(&mut self) {
         let Some(engine) = self.engine.clone() else {
             return;
@@ -4960,13 +4990,11 @@ impl Worker {
         let session_generation = *self.session.borrow();
         let commands = self.commands.clone();
         tokio::spawn(async move {
-            let mut locked = Vec::new();
-            for chunk in uris.chunks(EPISODE_ACCESS_BATCH) {
-                match session_reads::subscriber_only_episodes(engine.session(), chunk).await {
-                    Ok(found) => locked.extend(found),
-                    Err(error) => log::debug!("episode access lookup failed: {error:#}"),
-                }
-            }
+            let locked = subscriber_only_in_batches(&uris, |batch| {
+                let session = engine.session().clone();
+                async move { session_reads::subscriber_only_episodes(&session, &batch).await }
+            })
+            .await;
             let _ = commands.send(Command::EpisodeAccessResolved {
                 session_generation,
                 locked,
@@ -10789,6 +10817,43 @@ mod tests {
         assert!(!stalled_bulk_page(&page(true), false));
         assert!(!stalled_bulk_page(&page(false), true));
         assert!(!stalled_bulk_page(&ApiRequest::Me, true));
+    }
+
+    /// Episodes are asked about 50 at a time, and a failed or hanging batch
+    /// ends the lookup: what was answered counts, the rest stays playable.
+    #[tokio::test(start_paused = true)]
+    async fn episode_access_is_asked_in_batches_and_stops_at_a_failure() {
+        let uris: Vec<String> = (0..170).map(|n| format!("spotify:episode:{n}")).collect();
+        #[derive(Clone, Copy)]
+        enum Second {
+            Answers,
+            Fails,
+            Hangs,
+        }
+        for (second, batches, found) in [
+            (Second::Answers, vec![50, 50, 50, 20], 4),
+            (Second::Fails, vec![50, 50], 1),
+            (Second::Hangs, vec![50, 50], 1),
+        ] {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let locked = subscriber_only_in_batches(&uris, |batch| {
+                asked.borrow_mut().push(batch.len());
+                let turn = asked.borrow().len();
+                async move {
+                    match second {
+                        Second::Fails if turn == 2 => anyhow::bail!("503"),
+                        Second::Hangs if turn == 2 => std::future::pending().await,
+                        _ => Ok(vec![batch[0].clone()]),
+                    }
+                }
+            })
+            .await;
+            assert_eq!(asked.into_inner(), batches);
+            assert_eq!(locked.len(), found);
+            assert_eq!(locked[0], "spotify:episode:0");
+        }
+        let none = subscriber_only_in_batches(&[], |_| async { panic!("nothing to ask") }).await;
+        assert!(none.is_empty());
     }
 
     #[tokio::test]

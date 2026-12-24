@@ -896,6 +896,13 @@ checks while the app session is active. If the engine reconnects, an
 interrupted check may be tried again; if metadata is unavailable, its label
 stays `Single`.
 
+The same endpoint, asked for `EPISODE_ACCESS`, says which podcast episodes on
+Home, a podcast's page, in search and among saved episodes only the podcast's
+subscribers can play. One request covers up to 50 episodes, and each episode
+is asked about once while the account stays signed in. A request that fails,
+or takes longer than 20 seconds, ends that check. An episode Spotify does not
+clearly mark stays playable.
+
 The engine discovers access points through `apresolve.spotify.com` and
 connects over TCP in the resolver's preference order: port 4070 first,
 falling back to 443 and 80. Only outbound connections are needed; no
