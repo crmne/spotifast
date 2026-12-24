@@ -9241,17 +9241,23 @@ impl App {
 
     /// Resolves user IDs that do not have a cached display name.
     pub fn request_user_names(&mut self, ids: Vec<String>) {
-        let unknown: Vec<String> = ids
-            .into_iter()
-            .filter(|id| !self.user_names.contains_key(id))
-            .collect();
-        if unknown.is_empty() {
-            return;
+        let unknown = self.note_unknown_users(ids);
+        if !unknown.is_empty() {
+            self.backend.send(Command::UserNames(unknown));
         }
-        for id in &unknown {
-            self.user_names.insert(id.clone(), None);
+    }
+
+    /// The people of `ids` not asked about yet, each once: one person
+    /// usually added many of the rows.
+    fn note_unknown_users(&mut self, ids: Vec<String>) -> Vec<String> {
+        let mut unknown = Vec::new();
+        for id in ids {
+            if !self.user_names.contains_key(&id) {
+                self.user_names.insert(id.clone(), None);
+                unknown.push(id);
+            }
         }
-        self.backend.send(Command::UserNames(unknown));
+        unknown
     }
 
     /// Asks again for the user names whose lookup failed, each after a wait
@@ -33382,6 +33388,17 @@ mod tests {
         app.on_network_restored();
         app.tint_for(Some(url));
         assert!(app.accent_pending.contains(url), "the network came back");
+    }
+
+    #[test]
+    fn each_unknown_person_is_asked_about_once() {
+        let mut app = headless_app();
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            app.note_unknown_users(ids(&["a", "a", "b", "a"])),
+            ["a", "b"]
+        );
+        assert_eq!(app.note_unknown_users(ids(&["b", "c"])), ["c"]);
     }
 
     /// Two lookups of one adder can overlap; the one that found nothing

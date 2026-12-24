@@ -5410,18 +5410,36 @@ impl Worker {
         };
         let events = self.events.clone();
         let waker = self.waker.clone();
+        /// How many people's names one command asks for at the same time.
+        const USER_NAMES_AT_ONCE: usize = 4;
         tokio::spawn(async move {
-            for id in ids {
-                let event = match session_reads::user_profile(engine.session(), &id).await {
-                    Some(profile) => Event::UserName {
-                        id,
-                        name: profile.name,
-                        image: profile.image_url,
-                    },
-                    None => Event::UserNameFailed { id },
+            // A shared playlist names dozens of people; a few at a time
+            // brings them soon without a burst.
+            let mut ids = ids.into_iter();
+            let mut reads = tokio::task::JoinSet::new();
+            loop {
+                while reads.len() < USER_NAMES_AT_ONCE
+                    && let Some(id) = ids.next()
+                {
+                    let session = engine.session().clone();
+                    reads.spawn(async move {
+                        match session_reads::user_profile(&session, &id).await {
+                            Some(profile) => Event::UserName {
+                                id,
+                                name: profile.name,
+                                image: profile.image_url,
+                            },
+                            None => Event::UserNameFailed { id },
+                        }
+                    });
+                }
+                let Some(read) = reads.join_next().await else {
+                    return;
                 };
-                let _ = events.send(event);
-                waker.wake();
+                if let Ok(event) = read {
+                    let _ = events.send(event);
+                    waker.wake();
+                }
             }
         });
     }
