@@ -15047,7 +15047,10 @@ mod tests {
         for _ in 0..4 {
             draw(&mut app, Vec::new());
         }
-        let wheel = |notches: f32| {
+        // As far on every system: a notch goes a third as far on a Mac.
+        let wheel = |steps: f32| {
+            let notch = ctx.options(|options| options.input_options.line_scroll_speed);
+            let notches = steps * 120.0 / notch;
             vec![
                 egui::Event::PointerMoved(egui::pos2(550.0, 400.0)),
                 egui::Event::MouseWheel {
