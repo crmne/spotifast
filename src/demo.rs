@@ -2156,6 +2156,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
 }
 
 #[cfg(test)]
+mod perf;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::AppOptions;
