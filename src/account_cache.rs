@@ -104,6 +104,8 @@ mod tests {
         let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(past).unwrap();
+        // Windows does not replace a file that is still open.
+        drop(file);
         replace(&path, b"one").unwrap();
         assert_eq!(written(&path), past);
         replace(&path, b"two").unwrap();
