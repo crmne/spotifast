@@ -90,7 +90,7 @@ fn catalogs_cover_the_template_and_preserve_named_placeholders() {
                 }
                 if matches!(
                     source.msgid(),
-                    "Sleep timer" | "End of track" | "Cancel timer" | "min"
+                    "Sleep timer" | "End of track" | "Cancel timer"
                 ) {
                     assert!(
                         !text.contains('?'),

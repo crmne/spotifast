@@ -1342,8 +1342,11 @@ fn item_menu_at(
             rows: vec![(index, uri.clone())],
         });
     }
-    if item.is_track() {
+    // The timer pauses what plays now, so only that item's menu offers it.
+    if app.current_track_uri().as_deref() == Some(uri.as_str()) {
         sleep_timer_menu(ui, app);
+    }
+    if item.is_track() {
         let saved = app.is_saved(&uri).unwrap_or(false);
         let (icon, text) = if saved {
             (
@@ -1568,7 +1571,7 @@ fn item_menu_at(
     }
 }
 
-/// Controls the current playback, regardless of which song opened the menu.
+/// Sets, shows and cancels the sleep timer, in the menu of what is playing.
 fn sleep_timer_menu(ui: &mut MenuUi<'_>, app: &mut App) {
     let palette = app.palette;
     let locale = app.locale;
@@ -1588,12 +1591,9 @@ fn sleep_timer_menu(ui: &mut MenuUi<'_>, app: &mut App) {
     menu_submenu(ui, &palette, Some(Icon::Clock), &label, |ui| {
         ui.ui().set_min_width(200.0);
         for minutes in [5_u64, 10, 15, 30, 45, 60] {
-            if menu_item(
-                ui,
-                &palette,
-                None,
-                &format!("{minutes} {}", gettext(locale, "min")),
-            ) {
+            // Translators: A length of time, abbreviated. Keep {minutes}.
+            let label = gettext(locale, "{minutes} min").replace("{minutes}", &minutes.to_string());
+            if menu_item(ui, &palette, None, &label) {
                 app.actions.push(Action::SetSleepTimer(Some(minutes * 60)));
             }
         }
@@ -2966,9 +2966,6 @@ pub(crate) fn row_clicks(
                 } => Some(playlist),
                 _ => None,
             };
-            if row.item.is_track() {
-                sleep_timer_menu(ui, app);
-            }
             picked_menu(ui, app, row.picked_songs, row.picked_positions, editable);
         } else {
             item_menu_at(

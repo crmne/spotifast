@@ -6633,6 +6633,59 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The sleep timer pauses what is playing, so the menu of that song, or
+    /// that episode, offers it and no other menu does.
+    #[test]
+    fn only_the_playing_items_menu_offers_the_sleep_timer() {
+        let (ctx, mut app) = accessible_app("sleep-timer-menu");
+        let menu = |app: &mut App, item: &PlayableItem| {
+            let mut painted = Vec::new();
+            // A menu's first frame only measures it.
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 620.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        crate::ui::widgets::open_menu(ui, |ui| {
+                            crate::ui::widgets::item_menu(ui, app, item, None, None)
+                        });
+                    },
+                );
+                output.textures_delta.clear();
+                painted = menu_text(&output);
+            }
+            painted
+                .into_iter()
+                .map(|(text, _)| text)
+                .find(|text| text.starts_with("Sleep timer"))
+        };
+        let playing = app.now_playing_item().expect("the player bar's song");
+        let other = PlayableItem::Track(track(7));
+        assert_ne!(playing.uri(), other.uri());
+        let offered = Some("Sleep timer".to_string());
+        assert_eq!(menu(&mut app, &playing), offered);
+        assert_eq!(menu(&mut app, &other), None);
+
+        app.apply(Action::SleepAtTrackEnd, &ctx);
+        let running = Some("Sleep timer: End of track".to_string());
+        assert_eq!(menu(&mut app, &playing), running);
+        assert_eq!(menu(&mut app, &other), None);
+
+        // The timer stays within reach when an episode plays.
+        let episode = PlayableItem::Episode(crate::api::models::Episode {
+            uri: playing.uri().to_string(),
+            name: "Episode".into(),
+            ..Default::default()
+        });
+        assert_eq!(menu(&mut app, &episode), running);
+        app.backend.shutdown();
+    }
+
     #[test]
     fn play_next_menus_queue_the_chosen_rows_only_for_local_playback() {
         for multiple in [false, true] {
