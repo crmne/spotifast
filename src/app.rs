@@ -50084,8 +50084,9 @@ mod tests {
         app.receive_liked_cache("alice", app.liked_songs.generation, Some(cache));
         assert_eq!(app.backend.take_saved_tracks_requests(), [0]);
         let counted = app.locale.song_count(200);
+        let shows_count = |said: &[String]| said.iter().any(|text| text.contains(&counted));
         let sidebar = draw_page(&ctx, &mut app);
-        assert!(sidebar.contains(&counted), "{sidebar:?}");
+        assert!(shows_count(&sidebar), "{sidebar:?}");
         answer_liked(&mut app, artist_liked_page(0, 150));
         app.open(Page::Artist("a3".into()));
         app.open(Page::Artist("a1".into()));
@@ -50094,7 +50095,7 @@ mod tests {
         assert_eq!(app.liked_songs_total(), None);
         // Nor does the sidebar keep the count it showed before.
         let sidebar = draw_page(&ctx, &mut app);
-        assert!(!sidebar.contains(&counted), "{sidebar:?}");
+        assert!(!shows_count(&sidebar), "{sidebar:?}");
 
         app.open(Page::ArtistLikedSongs("a1".into()));
         for offset in [0, 50, 100] {
