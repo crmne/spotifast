@@ -27,6 +27,18 @@ fn list_playlists(app: &mut App, playlists: Vec<Playlist>) {
     }
 }
 
+/// A cover to draw in place of the demo's, which are on the network.
+fn cover() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(300, 300, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
 fn big_app(name: &str) -> (egui::Context, App) {
     let root = std::env::temp_dir().join(format!("spotifast-perf-{name}-{}", std::process::id()));
     let ctx = egui::Context::default();
@@ -47,6 +59,7 @@ fn big_app(name: &str) -> (egui::Context, App) {
             autostart: false,
         },
     );
+    app.backend.art().stand_in(cover());
     app.attach(&ctx);
     populate(&mut app);
     app.reveal_theme_changes = false;
@@ -357,10 +370,14 @@ fn single_steps() {
         .collect();
     report("step: open a playlist cold", opened);
     first("like one song", &mut |ctx, app, turn| {
-        // The demo account has saved some of the first 40 songs already.
-        let uri = track(40 + turn).uri;
+        // Liked Songs already holds every song below `SONGS`.
+        let song = track(SONGS + turn);
+        let uri = song.uri.clone();
+        app.track_cache.insert(format!("trk{}", SONGS + turn), song);
         assert_ne!(app.is_saved(&uri), Some(true));
+        let held = app.library.liked.items.len();
         app.apply(Action::ToggleSaved(uri), ctx);
+        assert_eq!(app.library.liked.items.len(), held + 1);
     });
     first("go home and back", &mut |_, app, turn| {
         app.open(if turn % 2 == 0 {
@@ -395,6 +412,18 @@ fn single_steps() {
 #[test]
 #[ignore = "a benchmark"]
 fn startup_reads() {
+    // Another benchmark in this process may have read them already.
+    const FRESH: &str = "SPOTIFAST_PERF_FRESH_PROCESS";
+    if std::env::var_os(FRESH).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["demo::perf::startup_reads", "--exact"])
+            .args(["--ignored", "--nocapture"])
+            .env(FRESH, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let once = |name: &str, read: &mut dyn FnMut()| {
         let started = Instant::now();
         read();

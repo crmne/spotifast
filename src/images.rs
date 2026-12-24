@@ -140,6 +140,9 @@ struct Inner {
     cache_dir: PathBuf,
     /// Local files found to hold no cover, so they are not read again.
     coverless: Mutex<HashSet<String>>,
+    /// Stands for any artwork not on disk, so a test never asks the network.
+    #[cfg(test)]
+    stand_in: Mutex<Option<Arc<[u8]>>>,
 }
 
 #[derive(Clone)]
@@ -159,8 +162,16 @@ impl ArtLoader {
                 runtime,
                 cache_dir,
                 coverless: Mutex::new(HashSet::new()),
+                #[cfg(test)]
+                stand_in: Mutex::new(None),
             }),
         }
+    }
+
+    /// Answers every artwork not on disk with `picture`, not the network.
+    #[cfg(test)]
+    pub fn stand_in(&self, picture: Vec<u8>) {
+        *self.inner.stand_in.lock().unwrap() = Some(picture.into());
     }
 
     /// The image loader that scales this loader's artwork for painting.
@@ -526,6 +537,10 @@ impl Inner {
         let bytes: Arc<[u8]> = match cached {
             Some(bytes) if !bytes.is_empty() => Arc::from(bytes),
             _ => {
+                #[cfg(test)]
+                if let Some(picture) = self.stand_in.lock().unwrap().clone() {
+                    return Ok(picture);
+                }
                 // Read before asking: a discard while the request is out may
                 // be of the same bad bytes this response brings.
                 let discarded = self.discarded(url);
