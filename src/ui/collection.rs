@@ -3904,6 +3904,7 @@ fn liked_rows(app: &mut App) -> (Arc<Vec<TableItem>>, Arc<Vec<usize>>) {
     if let Some(cached) = app.table_rows.get_mut(&page) {
         cached.playlist_positions = Some(Arc::clone(&positions));
         cached.playlist_raw_count = from_top;
+        cached.playlist_duration_ms = total_duration(&items);
     }
     (items, positions)
 }
@@ -3932,6 +3933,7 @@ fn extend_liked_rows(app: &mut App, revision: u64, names: u64) -> Option<LikedRo
     let positions = cached.playlist_positions.as_mut()?;
     Arc::make_mut(positions).splice(held..held, held..from_top);
     let positions = Arc::clone(positions);
+    cached.playlist_duration_ms += total_duration(&rows);
     Arc::make_mut(&mut cached.items).splice(held..held, rows);
     cached.playlist_raw_count = from_top;
     cached.generation = revision;
@@ -3965,7 +3967,12 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_default();
     let locale = app.locale;
     let count_text = if app.library.liked.is_complete() {
-        songs_and_duration(locale, total, total_duration(&items))
+        let cached = app.table_rows.get(&Page::LikedSongs);
+        let duration = cached.map_or_else(
+            || total_duration(&items),
+            |cached| cached.playlist_duration_ms,
+        );
+        songs_and_duration(locale, total, duration)
     } else {
         song_count(locale, total)
     };
@@ -4027,17 +4034,18 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         actions_row(app, ui, actions, Some(&mut filter));
     }
     ui.data_mut(|data| data.insert_temp(filter_id, filter.clone()));
-    let uris: Arc<[String]> = items
-        .iter()
-        .map(|(item, _, _)| item.uri().to_string())
-        .collect::<Vec<_>>()
-        .into();
     let context = match collection_uri {
         Some(uri) => RowContext::Context {
             uri,
             editable_playlist: None,
         },
-        None => RowContext::Uris(uris),
+        None => RowContext::Uris(
+            items
+                .iter()
+                .map(|(item, _, _)| item.uri().to_string())
+                .collect::<Vec<_>>()
+                .into(),
+        ),
     };
     let loading = app.library.liked.loading;
     let error = app.library.liked.error.clone();
