@@ -855,12 +855,18 @@ msgid ""
 "Secret portal backend answered. Enable one, such as GNOME Keyring or "
 "KWallet, to keep the key."
 msgstr ""
+"Soloist sẽ dùng khóa này cho đến khi thoát Spotifast, nhưng không thể lưu "
+"khóa: không có backend nào của cổng Secret phản hồi. Hãy bật một backend, "
+"chẳng hạn như GNOME Keyring hoặc KWallet, để giữ khóa."
 
 #: src/app.rs:4083
 msgid ""
 "Soloist will use this key until Spotifast quits, but can't save it: the "
 "system credential store is unavailable. Unlock or enable it to keep the key."
 msgstr ""
+"Soloist sẽ dùng khóa này cho đến khi thoát Spotifast, nhưng không thể lưu "
+"khóa: kho thông tin xác thực hệ thống không khả dụng. Hãy mở khóa hoặc bật "
+"kho này để giữ khóa."
 
 #: src/app.rs:4377
 #, rust-format
@@ -1267,6 +1273,8 @@ msgstr "Không thể thay đổi chế độ lặp lại"
 msgid ""
 "Spotify is rate limiting requests or having an outage; try again in a moment."
 msgstr ""
+"Spotify đang giới hạn số lượng yêu cầu hoặc gặp sự cố; vui lòng thử lại sau "
+"giây lát."
 
 #: src/app.rs:19232
 msgid "Choose a device from the devices menu first."
@@ -2241,6 +2249,8 @@ msgstr "Giới thiệu"
 msgid ""
 "Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
 msgstr ""
+"Được xây dựng bằng Rust, egui, fastframe và librespot. Không liên kết với "
+"Spotify."
 
 #: src/ui/settings.rs:2509
 msgid "Check for updates"
@@ -4026,6 +4036,8 @@ msgid ""
 "Installed from the Fedora COPR, which no longer gets new versions. Move to "
 "Spotifast's package repository with this command:"
 msgstr ""
+"Đã cài đặt từ Fedora COPR, nơi không còn nhận phiên bản mới. Chuyển sang kho "
+"gói của Spotifast bằng lệnh này:"
 
 #. Translators: a command to copy follows.
 #: src/ui/update.rs:298
@@ -4033,6 +4045,8 @@ msgid ""
 "Installed from a downloaded package. Add Spotifast's package repository, "
 "which updates it with the rest of your system, with this command:"
 msgstr ""
+"Đã cài đặt từ gói tải về. Thêm kho gói của Spotifast, để cập nhật ứng dụng "
+"cùng với phần còn lại của hệ thống, bằng lệnh này:"
 
 #. Translators: a command to copy follows.
 #: src/ui/update.rs:303
@@ -4363,49 +4377,3 @@ msgstr ""
 "Spotifast cần trình điều khiển đồ họa hỗ trợ OpenGL 2.0 trở lên, nhưng máy "
 "tính hoặc máy ảo này không có. Hãy cài đặt trình điều khiển đồ họa hoặc bật "
 "tăng tốc GPU cho máy ảo. Mở {url} để đọc thêm?"
-
-#, rust-format
-#~ msgid "Sort by {column}"
-#~ msgstr "Sắp xếp theo {column}"
-
-#~ msgid "Sort by playlist order"
-#~ msgstr "Sắp xếp theo thứ tự danh sách phát"
-
-#~ msgid "Original order, reversed"
-#~ msgstr "Thứ tự gốc, đảo ngược"
-
-#~ msgctxt "column heading"
-#~ msgid "TITLE"
-#~ msgstr "TIÊU ĐỀ"
-
-#~ msgctxt "column heading"
-#~ msgid "ALBUM"
-#~ msgstr "ALBUM"
-
-#~ msgctxt "column heading"
-#~ msgid "ADDED BY"
-#~ msgstr "NGƯỜI THÊM"
-
-#~ msgctxt "column heading"
-#~ msgid "DATE ADDED"
-#~ msgstr "NGÀY THÊM"
-
-#~ msgctxt "column heading"
-#~ msgid "PLAYS"
-#~ msgstr "LƯỢT PHÁT"
-
-#~ msgid "Built with Rust, egui, and librespot. Not affiliated with Spotify."
-#~ msgstr ""
-#~ "Được xây dựng bằng Rust, egui và librespot. Không liên kết với Spotify."
-
-#~ msgid "Installed from the Fedora COPR. Update it with this command:"
-#~ msgstr "Đã cài đặt từ Fedora COPR. Cập nhật bằng lệnh này:"
-
-#~ msgid ""
-#~ "Installed from a DEB package. Download the new one, then install it with "
-#~ "this command:"
-#~ msgstr "Đã cài đặt từ gói DEB. Tải gói mới về, rồi cài đặt bằng lệnh này:"
-
-#~ msgid ""
-#~ "Installed from an RPM package. Install the new one with this command:"
-#~ msgstr "Đã cài đặt từ gói RPM. Cài đặt gói mới bằng lệnh này:"
