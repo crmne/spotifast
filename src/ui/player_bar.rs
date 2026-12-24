@@ -751,11 +751,13 @@ fn transport_id(ui: &mut egui::Ui, name: &'static str) -> egui::Id {
 }
 
 /// Whether the transport draws its loading spinner in place of play/pause.
-/// A song already playing keeps its pause control while another play is
-/// pending: a request queued behind a connecting engine must not take away
-/// the control for what is sounding now.
-pub(crate) fn transport_shows_spinner(loading: bool, pending: bool, playing: bool) -> bool {
-    !playing && (loading || pending)
+/// It spins from a press of Play or a song pick until Spotify reacts. A play
+/// held for a connecting engine keeps the pause control instead: the wait may
+/// be long, and Pause is what cancels it (#1324).
+pub(crate) fn transport_shows_spinner(app: &App, now: Option<&NowPlaying>) -> bool {
+    let playing = now.is_some_and(|now| now.playing);
+    let loading = now.is_some_and(|now| now.loading);
+    (loading || app.any_play_pending()) && !(playing && app.play_held())
 }
 
 fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
@@ -772,7 +774,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     let cy = region.center().y - 8.0;
     let enabled = now.is_some_and(|now| now.can_control) || app.is_connected();
     let playing = now.is_some_and(|now| now.playing);
-    let loading = now.is_some_and(|now| now.loading);
     let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
     let repeat = now.map(|now| now.repeat).unwrap_or_default();
     let dim = if enabled {
@@ -844,7 +845,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     }
 
     let disc = slot(widths[2]);
-    if transport_shows_spinner(loading, app.any_play_pending(), playing) {
+    if transport_shows_spinner(app, now) {
         let mut cell = centered(ui, disc);
         theme::circle_spinner(
             &mut cell,
@@ -1473,20 +1474,5 @@ mod player_bar_tint_tests {
     fn the_full_screen_button_goes_when_the_bar_is_tight() {
         assert!(full_screen_button_fits(320.0));
         assert!(!full_screen_button_fits(200.0));
-    }
-}
-
-#[cfg(test)]
-mod transport_tests {
-    use super::transport_shows_spinner;
-
-    /// A restored song that is already playing keeps its pause control
-    /// while a play waits for the engine (#1324).
-    #[test]
-    fn a_playing_song_keeps_its_pause_button_while_a_play_is_pending() {
-        assert!(!transport_shows_spinner(false, true, true));
-        assert!(transport_shows_spinner(false, true, false));
-        assert!(!transport_shows_spinner(true, false, true));
-        assert!(transport_shows_spinner(true, false, false));
     }
 }

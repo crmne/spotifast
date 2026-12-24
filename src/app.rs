@@ -3158,6 +3158,11 @@ impl App {
         self.pending_fresh() && !self.pending_play_keys.is_empty()
     }
 
+    /// Whether a play waits for this computer's player or Soloist to connect.
+    pub(crate) fn play_held(&self) -> bool {
+        self.queued_play.is_some()
+    }
+
     /// Puts the demo in the state of a restored song that is playing while
     /// another play waits for the engine, for the player bar's capture.
     #[cfg(feature = "demo")]
@@ -24351,16 +24356,88 @@ mod tests {
         assert!(app.any_play_pending());
         assert!(now.playing);
         assert!(!crate::ui::player_bar::transport_shows_spinner(
-            now.loading,
-            app.any_play_pending(),
-            now.playing,
+            &app,
+            Some(&now),
         ));
     }
 
-    /// A cached preview of a requested song is still loading, but while a
-    /// song is already playing the bar must keep its pause control (#1324).
+    /// Play and a song pick spin until Spotify reacts, though both show as
+    /// playing at once. The same pick held for a connecting engine keeps the
+    /// pause control, which cancels it (#1324).
     #[test]
-    fn a_requested_track_preview_keeps_the_pause_control_while_playing() {
+    fn only_a_held_play_takes_the_spinner_away() {
+        let spins = |app: &App| {
+            let now = app.now_playing().expect("a song is showing");
+            assert!(now.playing, "a play shows as playing at once");
+            crate::ui::player_bar::transport_shows_spinner(app, Some(&now))
+        };
+        let song = |id: &str| Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        let mut app = headless_app();
+        app.track_cache.insert("picked".into(), song("picked"));
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("remote1".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                is_playing: false,
+                item: Some(PlayableItem::Track(song("paused"))),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.toggle_play();
+        assert!(spins(&app), "Play on another device spins");
+        app.start_play(
+            PlayRequest::tracks(vec!["spotify:track:picked".into()]),
+            false,
+        );
+        assert!(!app.play_held());
+        assert!(spins(&app), "a song picked on another device spins");
+        app.backend.shutdown();
+
+        let local = |connected| {
+            let mut app = headless_app();
+            app.track_cache.insert("picked".into(), song("picked"));
+            app.local = LocalState {
+                connected,
+                playback: Playback::Playing,
+                track: Some(crate::player::LocalTrack {
+                    uri: "spotify:track:playing".into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                }),
+                track_sequence: 1,
+                ..Default::default()
+            };
+            assert_eq!(app.target(), Target::Local);
+            app.start_play(
+                PlayRequest::tracks(vec!["spotify:track:picked".into()]),
+                false,
+            );
+            app
+        };
+        let mut app = local(true);
+        assert!(!app.play_held());
+        assert!(spins(&app), "a song picked on this computer spins");
+        app.backend.shutdown();
+        let mut app = local(false);
+        assert!(app.play_held(), "the engine is still connecting");
+        assert!(!spins(&app), "a held pick can be paused");
+        app.backend.shutdown();
+    }
+
+    /// A requested song is still loading: its preview spins, unless the
+    /// request is held for a connecting engine (#1324).
+    #[test]
+    fn a_requested_track_preview_keeps_the_pause_control_only_while_held() {
         let mut app = headless_app();
         app.remote = Some(RemoteSnapshot {
             state: PlaybackState {
@@ -24400,11 +24477,17 @@ mod tests {
         assert_eq!(now.uri, "spotify:track:requested");
         assert!(now.loading, "the requested song is still loading");
         assert!(now.playing, "another song is already playing");
-        assert!(!crate::ui::player_bar::transport_shows_spinner(
-            now.loading,
-            app.any_play_pending(),
-            now.playing,
-        ));
+        assert!(
+            crate::ui::player_bar::transport_shows_spinner(&app, Some(&now)),
+            "a song picked in ordinary use spins until it starts"
+        );
+        app.queued_play = Some(PlayRequest::tracks(vec!["spotify:track:requested".into()]));
+        let now = app.now_playing().expect("the requested song is showing");
+        assert!(now.loading && now.playing);
+        assert!(
+            !crate::ui::player_bar::transport_shows_spinner(&app, Some(&now)),
+            "a pick held for a connecting engine keeps the pause control"
+        );
     }
 
     /// A pause on another device cancels a play still waiting for this
