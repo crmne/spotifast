@@ -3803,7 +3803,11 @@ impl App {
                                 None
                             }
                         });
-                        *self.rootlist = rootlist.entries;
+                        // Returning to the window asks again, mostly for
+                        // the same entries, which leave the sidebar's rows.
+                        if *self.rootlist != rootlist.entries {
+                            *self.rootlist = rootlist.entries;
+                        }
                         self.editable_by_grant = rootlist.editable;
                         if let Some(account_id) = account_id {
                             self.rootlist_cache = Some(CachedRootlist {
@@ -48895,6 +48899,24 @@ mod tests {
             .map(|(id, _)| id)
             .collect();
         assert_eq!(editable, ["shared", "mine"]);
+
+        // #when Spotify answers with the same entries again
+        let revision = app.rootlist.revision();
+        let again = |name: &str| {
+            let uri = format!("spotify:playlist:{name}");
+            vec![Event::Rootlist {
+                result: Ok(crate::player::Rootlist {
+                    entries: vec![crate::player::RootlistEntry::Playlist(uri)],
+                    editable: Default::default(),
+                }),
+            }]
+        };
+        app.handle_backend_events(again("shared"));
+
+        // #then the sidebar keeps its rows, and other entries replace them
+        assert_eq!(app.rootlist.revision(), revision);
+        app.handle_backend_events(again("mine"));
+        assert_ne!(app.rootlist.revision(), revision);
     }
 
     /// The player bar menu offers removal only while the playing track
