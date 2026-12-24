@@ -14815,8 +14815,7 @@ impl App {
     }
 
     /// Records `uri` as queued by hand, without its row in the queue. `item`
-    /// is what shows for it, which for a local file can be another file of
-    /// the same length.
+    /// is what shows for it.
     fn note_queued_song(&mut self, uri: &str, item: PlayableItem) {
         self.pending_queue_adds.push(PendingQueueAdd {
             item,
@@ -14969,10 +14968,17 @@ impl App {
     /// [`optimistic_queue_item`](Self::optimistic_queue_item) for each of
     /// `songs`, reading every place a song may be known from once.
     fn optimistic_queue_items(&self, songs: &[(String, String)]) -> Vec<PlayableItem> {
+        // A local URI's id is its duration, so the track under it may be
+        // another file of the same length.
+        let cached = |uri: &str| {
+            util::uri_id(uri)
+                .and_then(|id| self.track_cache.get(id))
+                .filter(|track| track.answers_to(uri))
+        };
         let mut wanted: HashSet<&str> = songs
             .iter()
             .map(|(uri, _)| uri.as_str())
-            .filter(|uri| !util::uri_id(uri).is_some_and(|id| self.track_cache.contains_key(id)))
+            .filter(|uri| cached(uri).is_none())
             .collect();
         let mut known: HashMap<&str, PlayableItem> = HashMap::new();
         let queued = self
@@ -15016,9 +15022,14 @@ impl App {
         songs
             .iter()
             .map(|(uri, label)| {
-                let cached = util::uri_id(uri).and_then(|id| self.track_cache.get(id));
-                if let Some(track) = cached {
-                    return PlayableItem::Track(track.clone());
+                if let Some(track) = cached(uri) {
+                    // Spotify may play another copy of the song. The row
+                    // keeps the URI that was queued, which is how it is
+                    // told apart from the songs that follow by themselves.
+                    return PlayableItem::Track(crate::api::models::Track {
+                        uri: uri.clone(),
+                        ..track.clone()
+                    });
                 }
                 let named = || {
                     PlayableItem::Track(crate::api::models::Track {
@@ -27409,17 +27420,44 @@ mod tests {
         });
         app.local_files = Some(("/music".into(), Arc::new(HashMap::from(files).into())));
         app.backend.take_player_commands();
+        app.queue = loaded_queue("spotify:track:abc", &["spotify:track:next"]);
 
         app.queue_one(song("One"), "One".into(), false);
         app.queue_many(vec![
             (song("Two"), "Two".into()),
             (song("Three"), "Three".into()),
+            ("spotify:track:four".into(), "Four".into()),
         ]);
-        let asked = ["One", "Two", "Three"].map(song);
+        let four = "spotify:track:four".to_string();
+        let asked = [song("One"), song("Two"), song("Three"), four];
         assert_eq!(app.manual_queue, asked);
         assert_eq!(app.backend.take_queued_tracks(), asked);
+        // The rows name the files asked for, so all four count as queued by
+        // hand and keep their controls.
+        let rows = &app.queue.get().unwrap().queue;
+        let names: Vec<&str> = rows.iter().map(PlayableItem::name).collect();
+        assert_eq!(names[..4], ["One", "Two", "Three", "Four"]);
+        assert_eq!(App::end_of_queued_rows(rows, &app.manual_queue), 4);
         app.resync_local_queue();
         assert_eq!(app.backend.take_queued_tracks(), asked);
+    }
+
+    /// Spotify can answer for a song with another copy of it. The row shows
+    /// its details and stays the song that was queued.
+    #[test]
+    fn a_queued_song_with_another_copy_cached_keeps_its_own_uri() {
+        let mut app = headless_app();
+        let copy: Track = serde_json::from_value(serde_json::json!({
+            "id": "copy",
+            "uri": "spotify:track:copy",
+            "name": "Held",
+            "linked_from": { "id": "asked", "uri": "spotify:track:asked" },
+        }))
+        .unwrap();
+        app.track_cache.insert("asked".into(), copy);
+        let asked = "spotify:track:asked";
+        let shown = app.optimistic_queue_item(asked, "x");
+        assert_eq!((shown.uri(), shown.name()), (asked, "Held"));
     }
 
     /// A selected list row loads without shuffle, then enables shuffle.
