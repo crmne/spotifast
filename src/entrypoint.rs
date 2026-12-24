@@ -485,6 +485,7 @@ pub(crate) fn run() -> eframe::Result<()> {
         log::warn!("unable to set the Dock icon: {error}");
     }
     let mut settings = settings::Settings::load(&dirs.settings_file());
+    prewarm(settings.winamp_window);
     // An update an earlier run downloaded installs now, before anything
     // opens, when it installs on its own. The helper relaunches the new
     // version with this launch's link and options; it shows the window,
@@ -819,6 +820,25 @@ fn relaunch_arguments(link: Option<&str>, device_name: Option<&str>, verbose: bo
 /// after an update, which shows what it installed.
 fn start_hidden(requested: bool, link: bool, demo: bool, receipt: bool) -> bool {
     requested && !link && !demo && !receipt
+}
+
+/// Starts reading what the first window needs from the desktop, so it is
+/// ready, or nearly, by the time the window asks. Each is read once per
+/// process, and a caller that comes early waits for the read under way.
+fn prewarm(playlist_face: bool) {
+    let warm = move || {
+        spotifast::theme::text_rendering();
+        fastframe_fonts::system::fallbacks();
+        if playlist_face {
+            spotifast::system_fonts::pledit_face();
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("prewarm".into())
+        .spawn(warm)
+    {
+        log::debug!("unable to read the fonts ahead: {error}");
+    }
 }
 
 fn main_geometry(app: &app::App) -> Geometry {
