@@ -603,11 +603,11 @@ msgstr "Buka di Spotify"
 
 #: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
 msgid "End of track"
-msgstr ""
+msgstr "Akhir lagu"
 
 #: src/ui/widgets.rs:1608
 msgid "Sleep timer"
-msgstr ""
+msgstr "Pengatur waktu tidur"
 
 #. Translators: A length of time, abbreviated. Keep {minutes}.
 #: src/ui/widgets.rs:1614 src/util.rs:52
@@ -617,7 +617,7 @@ msgstr "{minutes} mnt"
 
 #: src/ui/widgets.rs:1632
 msgid "Cancel timer"
-msgstr ""
+msgstr "Batalkan pengatur waktu"
 
 #: src/ui/widgets.rs:1664
 msgid "Shuffle play"
@@ -677,11 +677,11 @@ msgstr[0] "{name} + {count} lainnya"
 
 #: src/ui/widgets.rs:3470
 msgid "Scroll left"
-msgstr ""
+msgstr "Gulir ke kiri"
 
 #: src/ui/widgets.rs:3477
 msgid "Scroll right"
-msgstr ""
+msgstr "Gulir ke kanan"
 
 #: src/ui/widgets.rs:3656 src/app.rs:19292 src/app.rs:19306
 msgid "Network connection error. Check your connection."
@@ -1167,7 +1167,7 @@ msgstr "{name} ditambahkan ke antrean"
 
 #: src/app.rs:15204
 msgid "This episode is only for the podcast's subscribers."
-msgstr ""
+msgstr "Episode ini hanya untuk pelanggan podcast ini."
 
 #: src/app.rs:15556
 msgid "The clipboard has no Spotify song links"
@@ -2891,18 +2891,18 @@ msgstr "Penggemar juga suka"
 #: src/ui/artist.rs:445
 #, rust-format
 msgid "Liked songs by {artist}"
-msgstr ""
+msgstr "Lagu {artist} yang disukai"
 
 #: src/ui/artist.rs:534
 msgid "No liked songs by this artist."
-msgstr ""
+msgstr "Belum ada lagu artis ini yang disukai."
 
 #. Translators: {count} is the number of liked songs by this artist.
 #: src/ui/artist.rs:586
 #, rust-format
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
-msgstr[0] ""
+msgstr[0] "Anda menyukai {count} lagu"
 
 #: src/ui/artist.rs:687
 msgid "Release countdown"
@@ -3003,7 +3003,7 @@ msgstr "Playlist publik"
 
 #: src/ui/collection.rs:3683
 msgid "Private Playlist"
-msgstr ""
+msgstr "Playlist pribadi"
 
 #: src/ui/collection.rs:3789
 msgid "Save to Your Library"
@@ -3156,7 +3156,7 @@ msgstr "Tetap tambahkan"
 
 #: src/ui/dialogs.rs:164
 msgid "Skip duplicates"
-msgstr ""
+msgstr "Lewati duplikat"
 
 #: src/ui/dialogs.rs:226
 msgid "This account cannot play music here"
@@ -3299,7 +3299,7 @@ msgstr "Podcast Anda"
 #: src/ui/home.rs:713
 #, rust-format
 msgid "Subscribers only • {show}"
-msgstr ""
+msgstr "Khusus pelanggan • {show}"
 
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:718
@@ -3427,7 +3427,7 @@ msgstr "Tampilkan atau sembunyikan bilah sisi"
 #. Translators: The hint in the text field of the box Ctrl+K opens.
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
-msgstr ""
+msgstr "Buka halaman, playlist, atau pencarian terbaru"
 
 #: src/ui/keys.rs:384
 msgid "Back or forward"
@@ -3707,15 +3707,15 @@ msgstr "Pulihkan"
 #: src/ui/palette.rs:154
 #, rust-format
 msgid "Search Spotify for “{query}”"
-msgstr ""
+msgstr "Cari “{query}” di Spotify"
 
 #: src/ui/palette.rs:168
 msgid "Go to"
-msgstr ""
+msgstr "Buka"
 
 #: src/ui/palette.rs:169
 msgid "Your playlists"
-msgstr ""
+msgstr "Playlist Anda"
 
 #: src/ui/palette.rs:170 src/ui/search.rs:121
 msgid "Recent searches"
@@ -3877,7 +3877,7 @@ msgstr "Ikuti podcast"
 
 #: src/ui/show.rs:380
 msgid "Only for the podcast's subscribers"
-msgstr ""
+msgstr "Hanya untuk pelanggan podcast ini"
 
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:424

@@ -602,11 +602,11 @@ msgstr "Mở trong Spotify"
 
 #: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
 msgid "End of track"
-msgstr ""
+msgstr "Hết bài hát"
 
 #: src/ui/widgets.rs:1608
 msgid "Sleep timer"
-msgstr ""
+msgstr "Hẹn giờ ngủ"
 
 #. Translators: A length of time, abbreviated. Keep {minutes}.
 #: src/ui/widgets.rs:1614 src/util.rs:52
@@ -616,7 +616,7 @@ msgstr "{minutes} phút"
 
 #: src/ui/widgets.rs:1632
 msgid "Cancel timer"
-msgstr ""
+msgstr "Hủy hẹn giờ"
 
 #: src/ui/widgets.rs:1664
 msgid "Shuffle play"
@@ -676,11 +676,11 @@ msgstr[0] "{name} + {count} bài khác"
 
 #: src/ui/widgets.rs:3470
 msgid "Scroll left"
-msgstr ""
+msgstr "Cuộn sang trái"
 
 #: src/ui/widgets.rs:3477
 msgid "Scroll right"
-msgstr ""
+msgstr "Cuộn sang phải"
 
 #: src/ui/widgets.rs:3656 src/app.rs:19292 src/app.rs:19306
 msgid "Network connection error. Check your connection."
@@ -1165,7 +1165,7 @@ msgstr "Đã thêm {name} vào hàng đợi"
 
 #: src/app.rs:15204
 msgid "This episode is only for the podcast's subscribers."
-msgstr ""
+msgstr "Tập này chỉ dành cho người đăng ký podcast."
 
 #: src/app.rs:15556
 msgid "The clipboard has no Spotify song links"
@@ -2888,18 +2888,18 @@ msgstr "Người hâm mộ cũng thích"
 #: src/ui/artist.rs:445
 #, rust-format
 msgid "Liked songs by {artist}"
-msgstr ""
+msgstr "Bài hát đã thích của {artist}"
 
 #: src/ui/artist.rs:534
 msgid "No liked songs by this artist."
-msgstr ""
+msgstr "Chưa thích bài hát nào của nghệ sĩ này."
 
 #. Translators: {count} is the number of liked songs by this artist.
 #: src/ui/artist.rs:586
 #, rust-format
 msgid "You've liked {count} song"
 msgid_plural "You've liked {count} songs"
-msgstr[0] ""
+msgstr[0] "Bạn đã thích {count} bài hát"
 
 #: src/ui/artist.rs:687
 msgid "Release countdown"
@@ -2966,7 +2966,7 @@ msgstr "Làm mới"
 #: src/ui/collection.rs:846
 msgctxt "column heading"
 msgid "ARTIST"
-msgstr ""
+msgstr "NGHỆ SĨ"
 
 #: src/ui/collection.rs:1012
 msgid "Sort by duration"
@@ -2984,7 +2984,7 @@ msgstr "Các bài hát đã thêm sẽ xuất hiện tại đây."
 #: src/ui/collection.rs:2560
 #, rust-format
 msgid "Disc {number}"
-msgstr ""
+msgstr "Đĩa {number}"
 
 #: src/ui/collection.rs:3058 src/ui/home.rs:931
 msgid "Your top songs"
@@ -3000,7 +3000,7 @@ msgstr "Danh sách phát công khai"
 
 #: src/ui/collection.rs:3683
 msgid "Private Playlist"
-msgstr ""
+msgstr "Danh sách phát riêng tư"
 
 #: src/ui/collection.rs:3789
 msgid "Save to Your Library"
@@ -3153,7 +3153,7 @@ msgstr "Vẫn thêm"
 
 #: src/ui/dialogs.rs:164
 msgid "Skip duplicates"
-msgstr ""
+msgstr "Bỏ qua bài trùng lặp"
 
 #: src/ui/dialogs.rs:226
 msgid "This account cannot play music here"
@@ -3296,7 +3296,7 @@ msgstr "Podcast của bạn"
 #: src/ui/home.rs:713
 #, rust-format
 msgid "Subscribers only • {show}"
-msgstr ""
+msgstr "Chỉ dành cho người đăng ký • {show}"
 
 #. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
 #: src/ui/home.rs:718
@@ -3424,7 +3424,7 @@ msgstr "Hiện hoặc ẩn thanh bên"
 #. Translators: The hint in the text field of the box Ctrl+K opens.
 #: src/ui/keys.rs:382 src/ui/palette.rs:462
 msgid "Go to a page, playlist or recent search"
-msgstr ""
+msgstr "Đi tới trang, danh sách phát hoặc tìm kiếm gần đây"
 
 #: src/ui/keys.rs:384
 msgid "Back or forward"
@@ -3704,15 +3704,15 @@ msgstr "Khôi phục"
 #: src/ui/palette.rs:154
 #, rust-format
 msgid "Search Spotify for “{query}”"
-msgstr ""
+msgstr "Tìm “{query}” trên Spotify"
 
 #: src/ui/palette.rs:168
 msgid "Go to"
-msgstr ""
+msgstr "Đi tới"
 
 #: src/ui/palette.rs:169
 msgid "Your playlists"
-msgstr ""
+msgstr "Danh sách phát của bạn"
 
 #: src/ui/palette.rs:170 src/ui/search.rs:121
 msgid "Recent searches"
@@ -3876,7 +3876,7 @@ msgstr "Theo dõi podcast"
 
 #: src/ui/show.rs:380
 msgid "Only for the podcast's subscribers"
-msgstr ""
+msgstr "Chỉ dành cho người đăng ký podcast"
 
 #. Translators: {duration} is the time left in an episode, such as "12 min".
 #: src/ui/show.rs:424
