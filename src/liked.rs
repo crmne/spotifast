@@ -1,6 +1,6 @@
 //! Account-scoped Liked Songs metadata and optimistic edits.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -441,8 +441,14 @@ impl LikedSongs {
             } else {
                 None
             };
+            let mut listed: HashMap<String, usize> = HashMap::new();
+            for (index, item) in self.server.items.iter().enumerate() {
+                if self.changes.contains_key(&item.track.uri) {
+                    listed.entry(item.track.uri.clone()).or_insert(index);
+                }
+            }
             self.changes.retain(|uri, change| {
-                let server_item = self.server.items.iter().find(|item| &item.track.uri == uri);
+                let server_item = listed.get(uri).map(|index| &self.server.items[*index]);
                 let change_ts = track_timestamp(&change.item);
                 let retired = change.confirmed
                     && change.confirmed_generation < self.generation
@@ -514,36 +520,52 @@ impl LikedSongs {
     }
 
     pub fn change(&mut self, uri: String, saved: bool, track: Track) {
+        self.change_many(vec![(uri, track)], saved);
+    }
+
+    /// Saves or removes songs, each given with the details to show for one
+    /// Spotify has not listed.
+    pub fn change_many(&mut self, songs: Vec<(String, Track)>, saved: bool) {
         self.synced = None;
-        let (item, server_origin) = self
-            .server
-            .loaded()
-            .find(|item| item.track.uri == uri)
-            .map(|item| (item.clone(), true))
-            .or_else(|| {
-                self.changes
-                    .get(&uri)
-                    .map(|change| (change.item.clone(), change.server_origin))
-            })
-            .unwrap_or_else(|| {
-                (
-                    SavedTrack {
-                        added_at: Some(jiff::Timestamp::now().to_string()),
-                        track,
-                    },
-                    false,
-                )
-            });
-        self.changes.insert(
-            uri,
-            Change {
-                saved,
-                item,
-                confirmed: false,
-                confirmed_generation: self.generation,
-                server_origin,
-            },
-        );
+        let mut listed: HashMap<&str, Option<&SavedTrack>> =
+            songs.iter().map(|(uri, _)| (uri.as_str(), None)).collect();
+        for item in self.server.loaded() {
+            if let Some(first @ None) = listed.get_mut(item.track.uri.as_str()) {
+                *first = Some(item);
+            }
+        }
+        let listed: Vec<Option<SavedTrack>> = songs
+            .iter()
+            .map(|(uri, _)| listed[uri.as_str()].cloned())
+            .collect();
+        for ((uri, track), listed) in songs.into_iter().zip(listed) {
+            let (item, server_origin) = listed
+                .map(|item| (item, true))
+                .or_else(|| {
+                    self.changes
+                        .get(&uri)
+                        .map(|change| (change.item.clone(), change.server_origin))
+                })
+                .unwrap_or_else(|| {
+                    (
+                        SavedTrack {
+                            added_at: Some(jiff::Timestamp::now().to_string()),
+                            track,
+                        },
+                        false,
+                    )
+                });
+            self.changes.insert(
+                uri,
+                Change {
+                    saved,
+                    item,
+                    confirmed: false,
+                    confirmed_generation: self.generation,
+                    server_origin,
+                },
+            );
+        }
     }
 
     pub fn confirm(&mut self, uri: &str, saved: bool, success: bool) {
@@ -629,27 +651,40 @@ impl LikedSongs {
         true
     }
 
+    /// Where Spotify's list holds each changed song, the first copy of it.
+    fn changed_positions(&self) -> HashMap<&str, u32> {
+        let mut positions = HashMap::new();
+        if self.changes.is_empty() {
+            return positions;
+        }
+        let changed: HashSet<&str> = self.changes.keys().map(String::as_str).collect();
+        let windows = self.server.windows.iter();
+        for (start, items) in std::iter::once((&0, &self.server.items)).chain(windows) {
+            for (position, item) in (*start..).zip(items) {
+                if let Some(uri) = changed.get(item.track.uri.as_str()) {
+                    positions.entry(*uri).or_insert(position);
+                }
+            }
+        }
+        positions
+    }
+
     /// The server rows with the edits made here: new songs above them, and
     /// songs unliked left out.
     fn shown(&self) -> Shown {
         let mut additions = Vec::new();
         let mut counted = Vec::new();
         let mut removed = Vec::new();
+        let positions = self.changed_positions();
         for (uri, change) in &self.changes {
-            let holds = |items: &[SavedTrack]| items.iter().position(|x| &x.track.uri == uri);
-            let position = holds(&self.server.items).or_else(|| {
-                self.server
-                    .windows
-                    .iter()
-                    .find_map(|(start, items)| Some(*start as usize + holds(items)?))
-            });
+            let position = positions.get(uri.as_str()).copied();
             match (change.saved, position) {
                 (true, None) => {
                     additions.push(change.item.clone());
                     counted.push(true);
                 }
                 (false, Some(position)) => {
-                    removed.push(position as u32);
+                    removed.push(position);
                     counted.push(false);
                 }
                 _ => {}
@@ -662,15 +697,14 @@ impl LikedSongs {
             removed,
         };
         let kept = |start: u32, items: &[SavedTrack]| {
-            let mut kept = items.to_vec();
-            for removed in shift.removed.iter().rev() {
-                if let Some(index) = removed.checked_sub(start)
-                    && (index as usize) < kept.len()
-                {
-                    kept.remove(index as usize);
-                }
-            }
-            kept
+            // Both run in order, so one pass takes every removed row out.
+            let first = shift.removed.partition_point(|removed| *removed < start);
+            let mut removed = shift.removed[first..].iter().copied().peekable();
+            (start..)
+                .zip(items)
+                .filter(|(position, _)| removed.next_if_eq(position).is_none())
+                .map(|(_, item)| item.clone())
+                .collect::<Vec<_>>()
         };
         let mut items = kept(0, &self.server.items);
         items.splice(0..0, additions);
@@ -918,6 +952,48 @@ mod tests {
         assert_eq!(restored.request_offset(), None);
         assert!(!restored.fresh(10_901));
         assert!(!restored.fresh(9_999));
+    }
+
+    /// Many songs changed at once show what changing each one does, for songs
+    /// from the top, in a window further down, and not listed at all.
+    #[test]
+    fn changing_many_songs_matches_changing_each() {
+        for saved in [false, true] {
+            let windowed = || {
+                let mut songs = loaded(100, 1_000);
+                let window = (400..450).map(item).collect();
+                songs.server.windows.insert(400, window);
+                songs.change("spotify:track:7".into(), !saved, item(7).track);
+                songs
+            };
+            let picked = [3, 4, 7, 99, 400, 425, 449, 2_000, 3];
+            let (mut together, mut each) = (windowed(), windowed());
+            let songs = picked.map(|n| (format!("spotify:track:{n}"), item(n).track));
+            for (uri, track) in songs.clone() {
+                each.change(uri, saved, track);
+            }
+            together.change_many(songs.into(), saved);
+            let view = |songs: &mut LikedSongs| {
+                let mut view = PagedList::default();
+                songs.sync_view(&mut view);
+                let uris = |items: &[SavedTrack]| -> Vec<String> {
+                    items.iter().map(|item| item.track.uri.clone()).collect()
+                };
+                let windows: Vec<_> = view
+                    .windows
+                    .iter()
+                    .map(|(start, items)| (*start, uris(items)))
+                    .collect();
+                (uris(&view.items), windows, view.total)
+            };
+            let shown = view(&mut together);
+            assert_eq!(shown, view(&mut each));
+            if !saved {
+                assert_eq!(shown.0.len(), 96, "3, 4, 7 and 99 are gone");
+                assert_eq!(shown.1[0].0, 396, "the window moves up with them");
+                assert_eq!(shown.1[0].1.len(), 47);
+            }
+        }
     }
 
     #[test]

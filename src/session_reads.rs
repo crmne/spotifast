@@ -778,8 +778,20 @@ pub(crate) fn same_playlist_uri(a: &str, b: &str) -> bool {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct LocalUriParts {
+/// What [`same_playlist_uri`] compares, for looking many songs up at once:
+/// two URIs name the same song exactly when their keys are equal.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum PlaylistUriKey<'a> {
+    Local(LocalUriParts),
+    Uri(&'a str),
+}
+
+pub(crate) fn playlist_uri_key(uri: &str) -> PlaylistUriKey<'_> {
+    local_uri_parts(uri).map_or(PlaylistUriKey::Uri(uri), PlaylistUriKey::Local)
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct LocalUriParts {
     artist: Vec<u8>,
     album: Vec<u8>,
     track: Vec<u8>,
@@ -2848,6 +2860,26 @@ mod tests {
         );
         // `%2B` (literal '+') must not match '+' (space).
         assert_eq!(removal_indices(&list, &[removed(literal_plus, 1, 1)]), None);
+        // The key to look songs up by agrees with the comparison.
+        let spelled = [
+            TRACK,
+            session_local,
+            web_local,
+            literal_plus,
+            "spotify:local:%FE:Album:Song:10",
+            "spotify:local:%FF:Album:Song:10",
+            "spotify:local:broken",
+            "",
+        ];
+        for a in spelled {
+            for b in spelled {
+                assert_eq!(
+                    playlist_uri_key(a) == playlist_uri_key(b),
+                    same_playlist_uri(a, b),
+                    "{a} and {b}"
+                );
+            }
+        }
         // Distinct non-UTF-8 byte sequences must not collapse together.
         assert!(!same_playlist_uri(
             "spotify:local:%FE:Album:Song:10",
