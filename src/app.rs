@@ -50052,6 +50052,51 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The length of Liked Songs is kept with its rows. It counts the songs
+    /// of each page as it arrives and drops a song that is unliked.
+    #[test]
+    fn the_length_of_liked_songs_follows_its_rows() {
+        const TOTAL: u32 = 150;
+        let (mut app, _) = app_with_old_liked_cache("liked-length", 50, TOTAL);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open(Page::LikedSongs);
+        app.receive_liked_cache("alice", app.liked_songs.generation, None);
+        let kept = |app: &App| app.table_rows[&Page::LikedSongs].playlist_duration_ms;
+        let length = |app: &App| -> u64 {
+            let songs = app.library.liked.loaded();
+            songs.map(|song| u64::from(song.track.duration_ms)).sum()
+        };
+        let mut before = 0;
+        for offset in [0, 50, 100] {
+            if offset > 0 {
+                app.load_more(Page::LikedSongs);
+            }
+            assert_eq!(app.backend.take_saved_tracks_requests(), [offset]);
+            let mut page = artist_liked_page(offset, TOTAL);
+            for (index, song) in page.items.iter_mut().enumerate() {
+                song.track.duration_ms = 1_000 * (offset + index as u32 + 1);
+            }
+            answer_liked(&mut app, page);
+            draw_page(&ctx, &mut app);
+            assert!(kept(&app) > before);
+            assert_eq!(kept(&app), length(&app));
+            before = kept(&app);
+        }
+        assert_eq!(before, (1..=u64::from(TOTAL)).sum::<u64>() * 1_000);
+
+        let song = app.library.liked.items[9].track.clone();
+        let unlike = Action::SetSavedMany {
+            uris: vec![song.uri],
+            saved: false,
+        };
+        app.apply(unlike, &ctx);
+        draw_page(&ctx, &mut app);
+        assert_eq!(kept(&app), before - u64::from(song.duration_ms));
+        assert_eq!(kept(&app), length(&app));
+        app.backend.shutdown();
+    }
+
     /// Songs unliked elsewhere leave the artist page without a count and
     /// without another request; only their list reads the songs again.
     #[test]
