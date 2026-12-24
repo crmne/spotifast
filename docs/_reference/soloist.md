@@ -19,8 +19,8 @@ remembered across launches and updates; existing Soloist listeners continue
 straight into the app. An interrupted setup resumes on the next launch.
 Soloist is Spotify's separate software, downloaded from Spotify when you
 choose to enable it. It supports lossless playback. Its API does not report
-the audio format actually delivered, but its log does: while it plays here, a
-badge in the player bar shows what Soloist reports for the playing song.
+the audio format actually delivered, but its log does: while it plays here, the
+player bar shows what Soloist reports under the playing song's artist.
 
 ## Setup
 
@@ -188,13 +188,13 @@ account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.
 
-The badge in the player bar shows the codec Soloist reports for the playing
-song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
+The line under the artist in the player bar shows the codec Soloist reports for
+the playing song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
 bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent
 colour. The bit depth follows from Spotify's quality tier and the file's
-bitrate. Hovering the badge lists the bitrate, the quality tier, the decoded
+bitrate. Hovering it lists the bitrate, the quality tier, the decoded
 and output formats and whether normalization is on. It appears only while
-Soloist on this computer plays, and gives way first in a narrow window.
+Soloist on this computer plays.
 
 Its
 [startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)

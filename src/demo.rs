@@ -7539,12 +7539,12 @@ mod tests {
         app.backend.shutdown();
     }
 
-    /// Over the format badge only the badge's own tooltip shows. The badge
-    /// takes no clicks, so egui calls the empty space behind it hovered as
-    /// well, and its tooltip used to cover the badge's (#1512).
+    /// The format sits under the artist, clear of the heart, and only its own
+    /// tooltip shows over it: the one of the visualizer behind it used to
+    /// cover it (#1512).
     #[cfg(feature = "demo")]
     #[test]
-    fn the_format_badge_shows_its_own_tooltip() {
+    fn the_format_sits_under_the_artist_with_its_own_tooltip() {
         let (ctx, mut app) = accessible_app("player-bar-badge-tooltip");
         apply_flags(&mut app, None, Some("soloist-playing"));
         app.soloist_audio = true;
@@ -7579,19 +7579,31 @@ mod tests {
         }
         let found = draw(&mut app, empty);
         assert!(shows(&found, tip), "{found:?}");
-        let badge = found
-            .iter()
-            .find(|(text, _)| text.starts_with("FLAC"))
-            .unwrap_or_else(|| panic!("the format badge is drawn: {found:?}"))
-            .1
-            .center();
+        let now = app.now_playing().unwrap();
+        let line = |words: &str| {
+            found
+                .iter()
+                .find(|(text, _)| text.starts_with(words))
+                .unwrap_or_else(|| panic!("{words} is drawn: {found:?}"))
+                .1
+        };
+        let artist = line(&now.artists[0].name);
+        let format = line("FLAC");
+        assert!(
+            format.top() >= artist.bottom() - 1.0,
+            "{format:?} {artist:?}"
+        );
+        assert!((format.left() - artist.left()).abs() < 1.0);
+        let bar = 800.0 - crate::theme::PLAYER_BAR_HEIGHT;
+        assert!(line(&now.title).top() > bar && format.bottom() < 800.0);
+        let badge = format.center();
 
-        // #when the pointer rests on the badge
+        // #when the pointer rests on the format
         for _ in 0..3 {
             draw(&mut app, badge);
         }
 
-        // #then the badge explains itself, and only itself
+        // #then the format explains itself, and only itself
         let found = draw(&mut app, badge);
         assert!(shows(&found, "Sample rate"), "{found:?}");
         assert!(!shows(&found, tip), "{found:?}");
