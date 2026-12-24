@@ -14370,6 +14370,17 @@ impl App {
             .any(|pending| pending.item.uri() == uri && pending.at.elapsed() < QUEUE_ADD_DEBOUNCE)
     }
 
+    /// The songs [`queued_moments_ago`](Self::queued_moments_ago) answers
+    /// yes for, to check many at once.
+    fn recently_queued(&mut self) -> HashSet<String> {
+        self.expire_pending_queue_adds();
+        self.pending_queue_adds
+            .iter()
+            .filter(|pending| pending.at.elapsed() < QUEUE_ADD_DEBOUNCE)
+            .map(|pending| pending.item.uri().to_string())
+            .collect()
+    }
+
     fn queue_album(&mut self, uri: String, label: String) {
         if self
             .last_album_queue
@@ -14707,20 +14718,29 @@ impl App {
             .into_iter()
             .filter(|(uri, _)| self.can_queue(uri))
             .collect();
-        let repeats: Vec<bool> = songs
-            .iter()
-            .map(|(uri, _)| self.queued_moments_ago(uri))
+        let recent = self.recently_queued();
+        let songs: Vec<(String, String)> = songs
+            .into_iter()
+            .filter(|(uri, _)| !recent.contains(uri))
             .collect();
-        let mut count = 0;
-        for ((uri, label), repeat) in songs.into_iter().zip(repeats) {
-            if !repeat {
-                self.queue_one(uri, label, false);
-                count += 1;
-            }
+        if songs.is_empty() {
+            return;
         }
-        if count > 0 {
-            self.queued_toast(count);
+        let count = songs.len();
+        let items = self.optimistic_queue_items(&songs);
+        for ((uri, _), item) in songs.into_iter().zip(&items) {
+            let pending_start = self.pending_queue_adds.len();
+            self.note_queued_song(item.clone());
+            self.send_queued_song(uri, pending_start);
         }
+        // The rows follow one another after those already queued, whose end
+        // is where `end_of_queued_rows` put it before these were added.
+        let added = self.manual_queue.len() - count;
+        if let Loadable::Loaded(queue) = &mut self.queue {
+            let at = Self::end_of_queued_rows(&queue.queue, &self.manual_queue[..added]);
+            queue.queue.splice(at..at, items);
+        }
+        self.queued_toast(count);
     }
 
     fn queued_toast(&mut self, count: usize) {
@@ -14770,6 +14790,11 @@ impl App {
             // Translators: {name} is a song, episode, album, or playlist name.
             self.toast(gettext(self.locale, "{name} added to queue").replace("{name}", &label));
         }
+        self.send_queued_song(uri, pending_start);
+    }
+
+    /// Sends one song already shown as queued to whatever plays it.
+    fn send_queued_song(&mut self, uri: String, pending_start: usize) {
         // Queue tracks, episodes and local files directly on the active
         // local engine. Other targets and item types use the Web API.
         if engine_queues(&uri) && self.queue_locally_reorderable() {
@@ -14782,19 +14807,23 @@ impl App {
 
     fn show_queued_song(&mut self, uri: &str, label: &str) {
         let item = self.optimistic_queue_item(uri, label);
+        if let Loadable::Loaded(queue) = &mut self.queue {
+            let at = Self::end_of_queued_rows(&queue.queue, &self.manual_queue);
+            queue.queue.insert(at, item.clone());
+        }
+        self.note_queued_song(item);
+    }
+
+    /// Records a song as queued by hand, without its row in the queue.
+    fn note_queued_song(&mut self, item: PlayableItem) {
+        let uri = item.uri().to_string();
         self.pending_queue_adds.push(PendingQueueAdd {
-            item: item.clone(),
+            item,
             at: Instant::now(),
             manual_index: self.manual_queue.len(),
             write: None,
         });
-        if let Loadable::Loaded(queue) = &self.queue {
-            let at = Self::end_of_queued_rows(&queue.queue, &self.manual_queue);
-            if let Loadable::Loaded(queue) = &mut self.queue {
-                queue.queue.insert(at, item);
-            }
-        }
-        self.manual_queue.push(uri.to_string());
+        self.manual_queue.push(uri);
         self.session_dirty = true;
     }
 
@@ -14936,33 +14965,34 @@ impl App {
         }
     }
 
-    /// Queue row built from cached details or a temporary label.
-    fn optimistic_queue_item(&self, uri: &str, label: &str) -> PlayableItem {
-        let cached = util::uri_id(uri)
-            .and_then(|id| self.track_cache.get(id))
-            .cloned();
-        if let Some(track) = cached {
-            return PlayableItem::Track(track);
-        }
-        if let Some(item) = self.queue.get().and_then(|queue| {
-            queue
-                .currently_playing
-                .iter()
-                .chain(&queue.queue)
-                .find(|item| item.uri() == uri)
-        }) {
-            return item.clone();
-        }
-        if let Some(item) = self
+    /// [`optimistic_queue_item`](Self::optimistic_queue_item) for each of
+    /// `songs`, reading every place a song may be known from once.
+    fn optimistic_queue_items(&self, songs: &[(String, String)]) -> Vec<PlayableItem> {
+        let mut wanted: HashSet<&str> = songs
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .filter(|uri| !util::uri_id(uri).is_some_and(|id| self.track_cache.contains_key(id)))
+            .collect();
+        let mut known: HashMap<&str, PlayableItem> = HashMap::new();
+        let queued = self
+            .queue
+            .get()
+            .into_iter()
+            .flat_map(|queue| queue.currently_playing.iter().chain(&queue.queue));
+        let listed = self
             .playlist_pages
             .values()
             .flat_map(|page| &page.items.items)
-            .filter_map(PlaylistItem::playable)
-            .find(|item| item.uri() == uri)
-        {
-            return item.clone();
+            .filter_map(PlaylistItem::playable);
+        for item in queued.chain(listed) {
+            if wanted.is_empty() {
+                break;
+            }
+            if let Some(uri) = wanted.take(item.uri()) {
+                known.insert(uri, item.clone());
+            }
         }
-        let known = self
+        let tracks = self
             .album_pages
             .values()
             .flat_map(|page| &page.tracks.items)
@@ -14973,16 +15003,37 @@ impl App {
                     .get()
                     .into_iter()
                     .flat_map(|results| results.tracks.iter().flat_map(|page| &page.items)),
-            )
-            .find(|track| track.uri == uri);
-        if let Some(track) = known {
-            return PlayableItem::Track(track.clone());
+            );
+        for track in tracks {
+            if wanted.is_empty() {
+                break;
+            }
+            if let Some(uri) = wanted.take(track.uri.as_str()) {
+                known.insert(uri, PlayableItem::Track(track.clone()));
+            }
         }
-        PlayableItem::Track(crate::api::models::Track {
-            uri: uri.to_string(),
-            name: label.to_string(),
-            ..Default::default()
-        })
+        songs
+            .iter()
+            .map(|(uri, label)| {
+                let cached = util::uri_id(uri).and_then(|id| self.track_cache.get(id));
+                if let Some(track) = cached {
+                    return PlayableItem::Track(track.clone());
+                }
+                let named = || {
+                    PlayableItem::Track(crate::api::models::Track {
+                        uri: uri.clone(),
+                        name: label.clone(),
+                        ..Default::default()
+                    })
+                };
+                known.entry(uri).or_insert_with(named).clone()
+            })
+            .collect()
+    }
+
+    fn optimistic_queue_item(&self, uri: &str, label: &str) -> PlayableItem {
+        self.optimistic_queue_items(&[(uri.to_string(), label.to_string())])
+            .remove(0)
     }
 
     fn expire_pending_queue_adds(&mut self) {
@@ -15237,10 +15288,12 @@ impl App {
         let holds = |row: &crate::api::models::PlaylistItem, uri: &str| {
             row.playable().is_some_and(|item| item.uri() == uri)
         };
-        let exact_rows = items.and_then(|items| {
+        let exact_rows = || {
+            let items = items?;
             if positions.is_empty() || positions.len() != uris.len() {
                 return None;
             }
+            let copies = (items.base_offset == 0).then(|| earlier_copies(&items.items));
             uris.iter()
                 .zip(positions)
                 .map(|(uri, &position)| {
@@ -15249,22 +15302,13 @@ impl App {
                     holds(row, uri).then(|| crate::session_reads::RemovedRow {
                         uri: uri.clone(),
                         position: Some(position),
-                        copy: (items.base_offset == 0).then(|| {
-                            items.items[..local_index]
-                                .iter()
-                                .filter(|row| {
-                                    row.playable().is_some_and(|item| {
-                                        crate::session_reads::same_playlist_uri(item.uri(), uri)
-                                    })
-                                })
-                                .count() as u32
-                        }),
+                        copy: copies.as_ref().map(|copies| copies[local_index]),
                     })
                 })
                 .collect::<Option<Vec<_>>>()
-        });
+        };
         if has_local {
-            if let Some(rows) = exact_rows {
+            if let Some(rows) = exact_rows() {
                 return Some(rows);
             }
             if !positions.is_empty() && positions.len() == uris.len() {
@@ -15292,14 +15336,19 @@ impl App {
             }
             return None;
         }
-        let items = items.filter(|items| items.base_offset == 0)?;
-        let repeated = uris
+        let loaded = items.filter(|items| items.base_offset == 0)?;
+        let removed: HashSet<&str> = uris.iter().map(String::as_str).collect();
+        let mut seen = HashSet::new();
+        let repeated = loaded
+            .items
             .iter()
-            .any(|uri| items.items.iter().filter(|row| holds(row, uri)).count() > 1);
+            .filter_map(|row| row.playable())
+            .map(PlayableItem::uri)
+            .any(|uri| removed.contains(uri) && !seen.insert(uri));
         if !repeated {
             return None;
         }
-        exact_rows
+        exact_rows()
     }
 
     /// Removes `rows` from the screen now and from Spotify through the
@@ -15328,43 +15377,47 @@ impl App {
         }
         self.prepare_playlist_mutation(&playlist_id);
         if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
+            use crate::session_reads::playlist_uri_key;
+            let removed_songs: HashSet<_> =
+                rows.iter().map(|row| playlist_uri_key(&row.uri)).collect();
             let before = page.items.items.len();
             if by_position {
                 let base = page.items.base_offset;
-                for row in &rows {
-                    if let Some(index) = row.position.and_then(|pos| pos.checked_sub(base))
-                        && page.items.items.get(index as usize).is_some_and(|item| {
-                            item.playable().is_some_and(|playable| {
-                                crate::session_reads::same_playlist_uri(&row.uri, playable.uri())
-                            })
-                        })
-                    {
-                        page.items.items.remove(index as usize);
-                    }
-                }
-                page.items.revision = page.items.revision.wrapping_add(1);
+                let taken: HashSet<usize> = rows
+                    .iter()
+                    .filter_map(|row| {
+                        let index = row.position?.checked_sub(base)? as usize;
+                        let playable = page.items.items.get(index)?.playable()?;
+                        crate::session_reads::same_playlist_uri(&row.uri, playable.uri())
+                            .then_some(index)
+                    })
+                    .collect();
+                let mut index = 0;
+                page.items.retain(|_| {
+                    index += 1;
+                    !taken.contains(&(index - 1))
+                });
             } else {
                 page.items.retain(|item| {
                     item.playable().is_none_or(|playable| {
-                        !rows.iter().any(|row| {
-                            crate::session_reads::same_playlist_uri(&row.uri, playable.uri())
-                        })
+                        !removed_songs.contains(&playlist_uri_key(playable.uri()))
                     })
                 });
             }
             let removed = (before - page.items.items.len()) as u32;
-            let items = &page.items.items;
-            page.local_additions.retain(|uri| {
-                !rows
-                    .iter()
-                    .any(|row| crate::session_reads::same_playlist_uri(&row.uri, uri))
-                    || (by_position
-                        && items.iter().any(|row| {
-                            row.playable().is_some_and(|item| {
-                                crate::session_reads::same_playlist_uri(item.uri(), uri)
-                            })
-                        }))
-            });
+            if !page.local_additions.is_empty() {
+                let left: HashSet<_> = by_position
+                    .then_some(&page.items.items)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(PlaylistItem::playable)
+                    .map(|item| playlist_uri_key(item.uri()))
+                    .collect();
+                page.local_additions.retain(|uri| {
+                    let key = playlist_uri_key(uri);
+                    !removed_songs.contains(&key) || left.contains(&key)
+                });
+            }
             page.items.total = page.items.total.map(|total| total.saturating_sub(removed));
             page.items.next_offset = page
                 .items
@@ -15564,11 +15617,21 @@ impl App {
             found: HashMap::new(),
             missing: HashSet::new(),
         };
+        // The first copy of each song, as a search from the top would find.
+        let mut copied: HashMap<String, PlayableItem> = HashMap::new();
+        if !self.copied_songs.is_empty() {
+            let pasted: HashSet<&str> = paste.uris.iter().map(String::as_str).collect();
+            for item in &self.copied_songs {
+                if pasted.contains(item.uri()) && !copied.contains_key(item.uri()) {
+                    copied.insert(item.uri().to_string(), item.clone());
+                }
+            }
+        }
         for uri in paste.uris.clone() {
             if paste.found.contains_key(&uri) || paste.missing.contains(&uri) {
                 continue;
             }
-            if let Some(item) = self.known_song(&uri) {
+            if let Some(item) = copied.remove(&uri).or_else(|| self.known_song(&uri)) {
                 paste.found.insert(uri, item);
             } else if let Some(id) = uri.strip_prefix("spotify:track:").map(str::to_string) {
                 if self.track_requests.insert(id.clone()) {
@@ -15583,11 +15646,8 @@ impl App {
         self.finish_pastes();
     }
 
-    /// A song this app has already shown, by its URI.
+    /// A song this app still holds the details of, by its URI.
     fn known_song(&mut self, uri: &str) -> Option<PlayableItem> {
-        if let Some(item) = self.copied_songs.iter().find(|item| item.uri() == uri) {
-            return Some(item.clone());
-        }
         let id = uri.strip_prefix("spotify:track:")?;
         self.read_cached_track(id).map(PlayableItem::Track)
     }
@@ -16198,51 +16258,47 @@ impl App {
                     .into_iter()
                     .filter(|item| self.can_queue(item.uri()))
                     .collect();
-                let repeats: Vec<bool> = items
-                    .iter()
-                    .map(|item| self.queued_moments_ago(item.uri()))
+                let recent = self.recently_queued();
+                let items: Vec<PlayableItem> = items
+                    .into_iter()
+                    .filter(|item| !recent.contains(item.uri()))
                     .collect();
-                let mut inserted = 0;
-                for (item, repeat) in items.into_iter().zip(repeats) {
-                    if repeat {
-                        continue;
-                    }
-                    let uri = item.uri().to_string();
-                    let at = (position + inserted).min(self.manual_queue.len());
+                let inserted = items.len();
+                if inserted > 0 {
+                    let at = position.min(self.manual_queue.len());
                     // Inserting here shifts every later manual_queue row
-                    // right by one; keep pending additions pointing at their
-                    // own song rather than the one now sitting in their slot.
+                    // right; keep pending additions pointing at their own
+                    // song rather than the one now sitting in their slot.
                     for addition in &mut self.pending_queue_adds {
                         if addition.manual_index >= at {
-                            addition.manual_index += 1;
+                            addition.manual_index += inserted;
                         }
                     }
-                    self.pending_queue_adds.push(PendingQueueAdd {
-                        item: item.clone(),
-                        at: Instant::now(),
-                        manual_index: at,
-                        write: None,
-                    });
+                    self.pending_queue_adds.extend(items.iter().zip(at..).map(
+                        |(item, manual_index)| PendingQueueAdd {
+                            item: item.clone(),
+                            at: Instant::now(),
+                            manual_index,
+                            write: None,
+                        },
+                    ));
+                    self.manual_queue
+                        .splice(at..at, items.iter().map(|item| item.uri().to_string()));
                     if let Loadable::Loaded(queue) = &mut self.queue {
-                        queue.queue.insert(at.min(queue.queue.len()), item);
+                        let at = at.min(queue.queue.len());
+                        queue.queue.splice(at..at, items);
                     }
-                    self.manual_queue.insert(at, uri);
-                    inserted += 1;
-                }
-                if inserted > 0 {
                     self.session_dirty = true;
                     self.queued_toast(inserted);
                     self.resync_local_queue();
                 }
             }
             Action::SetSavedMany { uris, saved } => {
-                let mut changed_tracks = false;
                 for uri in &uris {
                     self.set_saved_state(uri.clone(), saved);
                     self.saved_writes.insert(uri.clone(), saved);
-                    changed_tracks |= self.change_liked_song(uri, saved);
                 }
-                if changed_tracks {
+                if self.change_liked_songs(&uris, saved) {
                     self.sync_liked_songs();
                     self.ensure_liked_songs();
                 }
@@ -16359,12 +16415,13 @@ impl App {
                     .and_then(|playlist| playlist.snapshot_id.clone());
                 self.prepare_playlist_mutation(&playlist_id);
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
+                    let gone: HashSet<&str> = uris.iter().map(String::as_str).collect();
                     page.local_additions
-                        .retain(|uri| !uris.iter().any(|removed| removed == uri));
+                        .retain(|uri| !gone.contains(uri.as_str()));
                     let before = page.items.items.len();
                     page.items.retain(|item| {
                         item.playable()
-                            .is_none_or(|playable| !uris.iter().any(|uri| uri == playable.uri()))
+                            .is_none_or(|playable| !gone.contains(playable.uri()))
                     });
                     let removed = (before - page.items.items.len()) as u32;
                     page.items.total = page.items.total.map(|total| total.saturating_sub(removed));
@@ -18849,68 +18906,119 @@ impl App {
     }
 
     fn change_liked_song(&mut self, uri: &str, saved: bool) -> bool {
-        let Some(id) = uri.strip_prefix("spotify:track:") else {
+        self.change_liked_songs(std::slice::from_ref(&uri), saved)
+    }
+
+    /// Saves or removes songs in Liked Songs at once. `false` when none of
+    /// `uris` is a song.
+    fn change_liked_songs(&mut self, uris: &[impl AsRef<str>], saved: bool) -> bool {
+        let songs: Vec<(&str, &str)> = uris
+            .iter()
+            .map(AsRef::as_ref)
+            .filter_map(|uri| Some((uri, uri.strip_prefix("spotify:track:")?)))
+            .collect();
+        if songs.is_empty() {
             return false;
-        };
+        }
         self.liked_songs.seed(&self.library.liked);
-        let track = self
-            .track_cache
-            .get(id)
-            .cloned()
-            .or_else(|| {
-                self.library
-                    .liked
-                    .loaded()
-                    .find(|item| item.track.uri == uri)
-                    .map(|item| item.track.clone())
-            })
-            .or_else(|| {
-                self.now_playing_item().and_then(|item| match item {
-                    PlayableItem::Track(track) if track.uri == uri => Some(track),
-                    _ => None,
-                })
-            })
-            .or_else(|| {
-                self.table_rows.values().find_map(|table| {
-                    table.items.iter().find_map(|(item, _, _)| match item {
-                        PlayableItem::Track(track) if track.uri == uri => Some(track.clone()),
-                        _ => None,
-                    })
-                })
-            })
-            .or_else(|| {
-                self.home
-                    .top_tracks
-                    .get()
-                    .and_then(|tracks| tracks.iter().find(|track| track.uri == uri).cloned())
-            })
-            .or_else(|| {
+        let known = self.known_tracks(&songs);
+        let mut changes = Vec::with_capacity(songs.len());
+        for (uri, id) in songs {
+            let track = known.get(uri).cloned();
+            if saved && track.is_none() && self.track_requests.insert(id.to_string()) {
+                self.backend.api(ApiRequest::Track { id: id.to_string() });
+            }
+            let track = track.unwrap_or_else(|| Track {
+                uri: uri.to_string(),
+                id: Some(id.to_string()),
+                name: gettext(self.locale, "Loading…").into_owned(),
+                ..Default::default()
+            });
+            changes.push((uri.to_string(), track));
+        }
+        self.liked_songs.change_many(changes, saved);
+        true
+    }
+
+    /// The details held for `songs`, given as URI and id, from the first
+    /// place that has each. Every place is read once however many are asked.
+    fn known_tracks(&self, songs: &[(&str, &str)]) -> HashMap<String, Track> {
+        let mut known = HashMap::new();
+        let mut wanted = HashSet::new();
+        for (uri, id) in songs {
+            match self.track_cache.get(*id) {
+                Some(track) => {
+                    known.insert((*uri).to_string(), track.clone());
+                }
+                None => {
+                    wanted.insert(*uri);
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return known;
+        }
+        let playing = self.now_playing_item();
+        fn track_of(item: &PlayableItem) -> Option<&Track> {
+            match item {
+                PlayableItem::Track(track) => Some(track),
+                _ => None,
+            }
+        }
+        let places = self
+            .library
+            .liked
+            .loaded()
+            .map(|item| &item.track)
+            .chain(playing.iter().filter_map(track_of))
+            .chain(
+                self.table_rows
+                    .values()
+                    .flat_map(|table| table.items.iter())
+                    .filter_map(|(item, _, _)| track_of(item)),
+            )
+            .chain(self.home.top_tracks.get().into_iter().flatten())
+            .chain(
                 self.search
                     .results
                     .get()
                     .and_then(|results| results.tracks.as_ref())
-                    .and_then(|tracks| tracks.items.iter().find(|track| track.uri == uri).cloned())
-            })
-            .or_else(|| {
-                self.artist_pages.values().find_map(|page| {
-                    page.top_tracks
-                        .get()
-                        .and_then(|tracks| tracks.iter().find(|track| track.uri == uri).cloned())
-                })
-            });
-        let missing = track.is_none();
-        let track = track.unwrap_or_else(|| Track {
-            uri: uri.to_string(),
-            id: Some(id.to_string()),
-            name: gettext(self.locale, "Loading…").into_owned(),
-            ..Default::default()
-        });
-        self.liked_songs.change(uri.to_string(), saved, track);
-        if saved && missing && self.track_requests.insert(id.to_string()) {
-            self.backend.api(ApiRequest::Track { id: id.to_string() });
+                    .into_iter()
+                    .flat_map(|tracks| &tracks.items),
+            )
+            .chain(
+                self.artist_pages
+                    .values()
+                    .filter_map(|page| page.top_tracks.get())
+                    .flatten(),
+            );
+        for track in places {
+            if wanted.remove(track.uri.as_str()) {
+                known.insert(track.uri.clone(), track.clone());
+                if wanted.is_empty() {
+                    break;
+                }
+            }
         }
-        true
+        known
     }
+}
+
+/// How many rows above each one hold the same song.
+fn earlier_copies(rows: &[PlaylistItem]) -> Vec<u32> {
+    let mut seen: HashMap<_, u32> = HashMap::new();
+    rows.iter()
+        .map(|row| {
+            let Some(item) = row.playable() else {
+                return 0;
+            };
+            let count = seen
+                .entry(crate::session_reads::playlist_uri_key(item.uri()))
+                .or_default();
+            *count += 1;
+            *count - 1
+        })
+        .collect()
 }
 
 /// Whether a cached song still needs its album: none at all, or the
@@ -30169,6 +30277,92 @@ mod tests {
                 addition.item.uri(),
                 "pending addition must still name the song at its own index"
             );
+        }
+    }
+
+    /// Queued songs show the details held anywhere, and otherwise the label
+    /// they came with, the first one when a song repeats.
+    #[test]
+    fn queued_songs_show_the_details_held_anywhere() {
+        let track = |id: &str| Track {
+            uri: format!("spotify:track:{id}"),
+            name: format!("held {id}"),
+            ..Default::default()
+        };
+        let mut app = headless_app();
+        app.track_cache.insert("cached".into(), track("cached"));
+        app.queue = Loadable::Loaded(crate::api::models::Queue {
+            currently_playing: None,
+            queue: vec![PlayableItem::Track(track("queued"))],
+        });
+        app.library.liked.items = vec![SavedTrack {
+            added_at: None,
+            track: track("liked"),
+        }];
+        let mut page = AlbumPage::default();
+        page.tracks.items = vec![track("album")];
+        app.album_pages.insert("album".into(), page);
+        let songs: Vec<(String, String)> = [
+            ("liked", "x"),
+            ("new", "first"),
+            ("cached", "x"),
+            ("album", "x"),
+            ("queued", "x"),
+            ("new", "second"),
+        ]
+        .map(|(id, label)| (format!("spotify:track:{id}"), label.to_string()))
+        .into();
+        let shown = app.optimistic_queue_items(&songs);
+        let names: Vec<&str> = shown.iter().map(PlayableItem::name).collect();
+        assert_eq!(
+            names,
+            [
+                "held liked",
+                "first",
+                "held cached",
+                "held album",
+                "held queued",
+                "first"
+            ]
+        );
+    }
+
+    /// Songs dropped together land in order at their place, and every pending
+    /// addition below them still names its own song.
+    #[test]
+    fn inserting_many_keeps_their_order_and_the_pending_additions() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:playing".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.queue = loaded_queue("spotify:track:playing", &["spotify:track:ctx"]);
+        assert!(app.queue_locally_reorderable());
+        let ctx = egui::Context::default();
+        let song = |name: &str| (format!("spotify:track:{name}"), name.to_string());
+        app.apply(
+            Action::QueueMany {
+                songs: vec![song("m0"), song("m1")],
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::InsertInQueue {
+                items: ["n0", "n1", "m0", "n0"]
+                    .map(|name| queued_song(&format!("spotify:track:{name}")))
+                    .into(),
+                position: 1,
+            },
+            &ctx,
+        );
+        // The song queued a moment ago is the same ask twice, as before.
+        let queued = ["m0", "n0", "n1", "n0", "m1"].map(|name| song(name).0);
+        assert_eq!(app.manual_queue, queued);
+        assert_eq!(queue_uris(&app).1[..5], queued);
+        assert_eq!(app.pending_queue_adds.len(), 5);
+        for addition in &app.pending_queue_adds {
+            assert_eq!(app.manual_queue[addition.manual_index], addition.item.uri());
         }
     }
 
@@ -43199,6 +43393,44 @@ mod tests {
                 ..Default::default()
             },
         );
+    }
+
+    /// Removing many picked rows at once leaves what removing them one by
+    /// one from the bottom does, whatever repeats the list holds.
+    #[test]
+    fn removing_many_rows_matches_removing_them_one_at_a_time() {
+        let uris: Vec<String> = (0..60)
+            .map(|row| match row % 7 {
+                0 => "spotify:track:repeated".into(),
+                3 => "spotify:local:An+Artist:Album:Song:10".into(),
+                5 => "spotify:local:An%20Artist:Album:Song:10".into(),
+                _ => format!("spotify:track:{row}"),
+            })
+            .collect();
+        let listed: Vec<&str> = uris.iter().map(String::as_str).collect();
+        let picked: Vec<usize> = (0..60).filter(|row| row % 3 != 1).collect();
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        playlist_with_rows(&mut app, &listed);
+        let positions: Vec<u32> = picked.iter().map(|row| *row as u32).collect();
+        let removed: Vec<String> = picked.iter().map(|row| uris[*row].clone()).collect();
+        let sent = app
+            .session_rows_to_remove("edit", &removed, &positions)
+            .expect("the rows are loaded");
+        for (row, sent) in picked.iter().zip(&sent) {
+            let copies = uris[..*row]
+                .iter()
+                .filter(|uri| crate::session_reads::same_playlist_uri(uri, &uris[*row]))
+                .count();
+            assert_eq!(sent.copy, Some(copies as u32), "row {row}");
+        }
+        app.remove_playlist_rows("edit".into(), sent);
+        let mut left = uris.clone();
+        for row in picked.iter().rev() {
+            left.remove(*row);
+        }
+        assert_eq!(row_uris(&app), left);
+        assert_eq!(app.playlist_pages["edit"].items.total, Some(20));
     }
 
     fn row_uris(app: &App) -> Vec<String> {
