@@ -766,11 +766,11 @@ mod tests {
         assert_eq!(format_total_ms(Locale::Hungarian, 7_980_000), "2 hr 13 min");
         assert_eq!(format_episode_ms(Locale::Hungarian, 2_280_000), "38 min");
         for (added, expected) in [
-            ("2026-08-31T11:59:59Z", "1 másodperccel ezelött"),
-            ("2026-08-31T11:58:00Z", "2 perccel ezelött"),
-            ("2026-08-31T07:00:00Z", "5 órával ezelött"),
-            ("2026-08-30T12:00:00Z", "1 nappal ezelött"),
-            ("2026-08-17T12:00:00Z", "2 héttel ezelött"),
+            ("2026-08-31T11:59:59Z", "1 másodperccel ezelőtt"),
+            ("2026-08-31T11:58:00Z", "2 perccel ezelőtt"),
+            ("2026-08-31T07:00:00Z", "5 órával ezelőtt"),
+            ("2026-08-30T12:00:00Z", "1 nappal ezelőtt"),
+            ("2026-08-17T12:00:00Z", "2 héttel ezelőtt"),
         ] {
             assert_eq!(
                 format_relative_date(Locale::Hungarian, added, now),
