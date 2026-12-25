@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use librespot_connect::{
-    ConnectConfig, LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack,
-    Spirc,
+    ConnectConfig, LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlaybackSnapshot,
+    PlayingTrack, Spirc,
 };
 use librespot_core::{
     FileId, SpotifyUri,
@@ -242,6 +242,36 @@ pub struct LoadSpec {
     pub autoplay: bool,
 }
 
+/// what to pick up on the next session: everything Connect knew when the
+/// session dropped, queue and shuffled order included, or just the song when
+/// an engine is replaced on purpose.
+#[derive(Clone, Debug)]
+pub enum PlaybackResume {
+    Session(Arc<PlaybackSnapshot>),
+    Track(LoadSpec),
+}
+
+impl PlaybackResume {
+    /// the same playback from where a kept player has got to by `now`.
+    fn caught_up(self, now: Option<&Interrupted>) -> Self {
+        let Some(now) = now else {
+            return self;
+        };
+        match self {
+            Self::Session(snapshot) => {
+                Self::Session(Arc::new(snapshot.at_position(now.position_ms, now.playing)))
+            }
+            Self::Track(mut spec) => {
+                if spec.uris.first() == Some(&now.uri) {
+                    spec.position_ms = now.position_ms;
+                    spec.play = now.playing;
+                }
+                Self::Track(spec)
+            }
+        }
+    }
+}
+
 impl LoadSpec {
     fn context_options(&self, current_repeat: RepeatMode) -> LoadContextOptions {
         if self.autoplay {
@@ -283,6 +313,41 @@ pub enum EngineEvent {
 
 pub type Notify = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 
+/// the parts of an engine that outlive its session. librespot's player goes
+/// on with what it has already fetched when the session drops, so the next
+/// engine takes it over and a short drop is not heard at all.
+#[derive(Clone)]
+pub struct KeptPlayer {
+    player: Arc<Player>,
+    mixer: Arc<dyn Mixer>,
+    state: Arc<Mutex<LocalState>>,
+}
+
+impl KeptPlayer {
+    pub fn stop(&self) {
+        self.player.stop();
+    }
+
+    /// Pauses or plays the song while there is no session to ask; false when
+    /// it has none.
+    pub fn toggle(&self) -> bool {
+        match self.now() {
+            Some(now) if now.playing => self.player.pause(),
+            Some(_) => self.player.play(),
+            None => return false,
+        }
+        true
+    }
+
+    /// The song it still has and where that is, or `None`.
+    pub fn now(&self) -> Option<Interrupted> {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .interrupted()
+    }
+}
+
 pub struct Engine {
     player: Arc<Player>,
     spirc: Arc<Spirc>,
@@ -296,12 +361,14 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Connects to Spotify and announces this device on Spotify Connect.
+    /// Connects to Spotify and announces this device on Spotify Connect. A
+    /// player `kept` from a dropped session plays on through this one.
     pub async fn connect(
         config: &EngineConfig,
         credentials: Credentials,
         cache: Cache,
         notify: Notify,
+        kept: Option<KeptPlayer>,
     ) -> Result<Self> {
         let device_id = config.device_id();
         let session_config = SessionConfig {
@@ -309,6 +376,88 @@ impl Engine {
             autoplay: Some(config.autoplay),
             ..SessionConfig::default()
         };
+        let session = Session::new(session_config, Some(cache));
+        let taken_over = kept.is_some();
+        let KeptPlayer {
+            player,
+            mixer,
+            state,
+        } = match kept {
+            Some(kept) => kept,
+            None => Self::start_player(config, &session, &notify)?,
+        };
+
+        let connect_config = ConnectConfig {
+            name: config.device_name.clone(),
+            device_type: DeviceType::Computer,
+            initial_volume: config.initial_volume,
+            disable_volume: false,
+            volume_steps: 64,
+            ..ConnectConfig::default()
+        };
+        let (spirc, spirc_task) = Spirc::new(
+            connect_config,
+            session.clone(),
+            credentials,
+            Arc::clone(&player),
+            Arc::clone(&mixer),
+        )
+        .await
+        .context("unable to connect to Spotify")?;
+        if taken_over {
+            // before Spirc's task runs, so all it loads comes through the new
+            // session.
+            player.set_session(session.clone());
+        }
+
+        {
+            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
+            current.connected = true;
+            current.username = session.username();
+            notify(EngineEvent::State(current.clone()));
+        }
+
+        let shutting_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let interrupted: Arc<Mutex<Option<Interrupted>>> = Arc::default();
+        let ended_flag = Arc::clone(&shutting_down);
+        let ended_notify = Arc::clone(&notify);
+        let ended_state = Arc::clone(&state);
+        let ended_interrupted = Arc::clone(&interrupted);
+        tokio::spawn(async move {
+            spirc_task.await;
+            let shut_down = ended_flag.load(std::sync::atomic::Ordering::SeqCst);
+            {
+                let mut current = ended_state.lock().unwrap_or_else(|p| p.into_inner());
+                // Kept before the state is marked stopped, so a reconnect
+                // knows what to pick up.
+                *ended_interrupted.lock().unwrap_or_else(|p| p.into_inner()) =
+                    current.interrupted();
+                session_ended(&mut current, shut_down);
+                ended_notify(EngineEvent::State(current.clone()));
+            }
+            if !shut_down {
+                ended_notify(EngineEvent::SessionEnded);
+            }
+        });
+
+        Ok(Self {
+            player,
+            spirc: Arc::new(spirc),
+            session,
+            mixer,
+            device_id,
+            state,
+            interrupted,
+            shutting_down,
+        })
+    }
+
+    /// A new player with the mixer, output and state it plays through.
+    fn start_player(
+        config: &EngineConfig,
+        session: &Session,
+        notify: &Notify,
+    ) -> Result<KeptPlayer> {
         let player_config = PlayerConfig {
             bitrate: config.bitrate(),
             gapless: config.gapless,
@@ -334,78 +483,61 @@ impl Engine {
             volume: config.initial_volume,
             ..LocalState::default()
         }));
-        let session = Session::new(session_config, Some(cache));
         let (sink_builder, volume) =
-            sink_builder(config, Arc::clone(&state), Arc::clone(&notify), &mixer);
+            sink_builder(config, Arc::clone(&state), Arc::clone(notify), &mixer);
         let player = Player::new(player_config, session.clone(), volume, sink_builder);
         let events = player.get_player_event_channel();
-        tokio::spawn(run_events(events, Arc::clone(&state), Arc::clone(&notify)));
-
-        let connect_config = ConnectConfig {
-            name: config.device_name.clone(),
-            device_type: DeviceType::Computer,
-            initial_volume: config.initial_volume,
-            disable_volume: false,
-            volume_steps: 64,
-            ..ConnectConfig::default()
-        };
-        let (spirc, spirc_task) = Spirc::new(
-            connect_config,
-            session.clone(),
-            credentials,
-            Arc::clone(&player),
-            Arc::clone(&mixer),
-        )
-        .await
-        .context("unable to connect to Spotify")?;
-
-        {
-            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
-            current.connected = true;
-            current.username = session.username();
-            notify(EngineEvent::State(current.clone()));
-        }
-
-        let shutting_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let interrupted: Arc<Mutex<Option<Interrupted>>> = Arc::default();
-        let ended_flag = Arc::clone(&shutting_down);
-        let ended_notify = Arc::clone(&notify);
-        let ended_state = Arc::clone(&state);
-        let ended_interrupted = Arc::clone(&interrupted);
-        tokio::spawn(async move {
-            spirc_task.await;
-            {
-                let mut current = ended_state.lock().unwrap_or_else(|p| p.into_inner());
-                // Kept before the state is marked stopped, so a reconnect
-                // knows what to pick up.
-                *ended_interrupted.lock().unwrap_or_else(|p| p.into_inner()) =
-                    current.interrupted();
-                current.connected = false;
-                current.playback = Playback::Stopped;
-                current.position_at = None;
-                ended_notify(EngineEvent::State(current.clone()));
-            }
-            if !ended_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                ended_notify(EngineEvent::SessionEnded);
-            }
-        });
-
-        Ok(Self {
+        tokio::spawn(run_events(events, Arc::clone(&state), Arc::clone(notify)));
+        Ok(KeptPlayer {
             player,
-            spirc: Arc::new(spirc),
-            session,
             mixer,
-            device_id,
             state,
-            interrupted,
-            shutting_down,
         })
+    }
+
+    /// The player, for the engine that replaces this one after its session
+    /// dropped. `None` while the session still stands: an engine replaced on
+    /// purpose has to let go of the player.
+    pub fn keep_player(&self) -> Option<KeptPlayer> {
+        let connected = self
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .connected;
+        (!connected).then(|| KeptPlayer {
+            player: Arc::clone(&self.player),
+            mixer: Arc::clone(&self.mixer),
+            state: Arc::clone(&self.state),
+        })
+    }
+
+    /// What the engine that replaces this one should pick up.
+    pub fn resume_point(&self) -> Option<PlaybackResume> {
+        if let Some(snapshot) = self.spirc.disconnected_playback() {
+            return Some(PlaybackResume::Session(snapshot));
+        }
+        self.interrupted().map(|interrupted| {
+            PlaybackResume::Track(LoadSpec {
+                uris: vec![interrupted.uri],
+                position_ms: interrupted.position_ms,
+                play: interrupted.playing,
+                ..LoadSpec::default()
+            })
+        })
+    }
+
+    /// Picks playback up, from where the song a player was kept with is now.
+    pub fn resume(&self, resume: PlaybackResume, kept: Option<&KeptPlayer>) -> Result<()> {
+        match resume.caught_up(kept.and_then(KeptPlayer::now).as_ref()) {
+            PlaybackResume::Session(snapshot) => Ok(self.spirc.restore_playback(snapshot)?),
+            PlaybackResume::Track(spec) => self.command(PlayerCommand::Load(spec)),
+        }
     }
 
     /// What to resume after this engine is replaced: what was playing when
     /// its session ended, or what is playing now if the session still
     /// stands and the engine is being restarted anyway.
-    pub fn interrupted(&self) -> Option<Interrupted> {
+    fn interrupted(&self) -> Option<Interrupted> {
         let ended = self
             .interrupted
             .lock()
@@ -591,6 +723,16 @@ impl Engine {
     }
 }
 
+/// The session is gone, but librespot's player is not: a song playing or
+/// paused stays as it is for the next session, unless the end was asked for.
+fn session_ended(state: &mut LocalState, shut_down: bool) {
+    state.connected = false;
+    if shut_down || !matches!(state.playback, Playback::Playing | Playback::Paused) {
+        state.playback = Playback::Stopped;
+        state.position_at = None;
+    }
+}
+
 pub(crate) struct Heard {
     state: Arc<Mutex<LocalState>>,
 }
@@ -772,10 +914,7 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         }
         PlayerEvent::Unavailable { track_id, .. } => set(
             &mut state.error,
-            Some(format!(
-                "This item isn't available: {}",
-                track_id.to_uri()
-            )),
+            Some(format!("This item isn't available: {}", track_id.to_uri())),
         ),
         // the player stops by itself after this one: Spotify refuses keys to an
         // account for a while, so the songs behind it would fare no better.
@@ -1042,6 +1181,59 @@ mod tests {
         state.playback = Playback::Playing;
         state.track = None;
         assert!(state.interrupted().is_none());
+    }
+
+    #[test]
+    fn a_dropped_session_keeps_the_song_and_a_shutdown_stops_it() {
+        let song = |playback| LocalState {
+            connected: true,
+            playback,
+            track: Some(LocalTrack {
+                uri: "spotify:track:left".into(),
+                ..LocalTrack::default()
+            }),
+            position_ms: 61_000,
+            ..LocalState::default()
+        };
+        for playback in [Playback::Playing, Playback::Paused] {
+            let mut dropped = song(playback);
+            session_ended(&mut dropped, false);
+            assert!(!dropped.connected);
+            assert_eq!(dropped.playback, playback);
+
+            let mut shut = song(playback);
+            session_ended(&mut shut, true);
+            assert_eq!(shut.playback, Playback::Stopped);
+        }
+        // a song that never started has nothing fetched to go on with.
+        let mut loading = song(Playback::Loading);
+        session_ended(&mut loading, false);
+        assert_eq!(loading.playback, Playback::Stopped);
+    }
+
+    #[test]
+    fn a_kept_song_is_picked_up_where_it_has_got_to() {
+        let spec = LoadSpec {
+            uris: vec!["spotify:track:left".into()],
+            position_ms: 42_000,
+            play: true,
+            ..LoadSpec::default()
+        };
+        let caught_up =
+            |now: Option<&Interrupted>| match PlaybackResume::Track(spec.clone()).caught_up(now) {
+                PlaybackResume::Track(spec) => spec,
+                PlaybackResume::Session(_) => panic!("a track pickup stays one"),
+            };
+        let mut now = Interrupted {
+            uri: "spotify:track:left".into(),
+            position_ms: 47_500,
+            playing: false,
+        };
+        let picked = caught_up(Some(&now));
+        assert_eq!((picked.position_ms, picked.play), (47_500, false));
+        now.uri = "spotify:track:other".into();
+        assert_eq!(caught_up(Some(&now)), spec);
+        assert_eq!(caught_up(None), spec);
     }
 
     /// the official client's request, cover included; librespot adds its own

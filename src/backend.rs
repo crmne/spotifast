@@ -20,11 +20,14 @@ use crate::api::{
 use crate::images::{ArtLoader, accent_color};
 use crate::paths::AppDirs;
 use crate::player::{
-    Engine, EngineConfig, EngineEvent, Heard, LoadSpec, LocalState, PlayerCommand,
+    Engine, EngineConfig, EngineEvent, Heard, KeptPlayer, LocalState, PlaybackResume, PlayerCommand,
 };
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// librespot tries several access points in turn, each with its own timeout,
+/// and still has to log in after that.
+const ENGINE_CONNECT_TIMEOUT: Duration = Duration::from_secs(75);
 const PREMIUM_NEEDED: &str = "Playing music needs Spotify Premium.";
 pub const PLAYLIST_PAGE_SIZE: u32 = 50;
 
@@ -791,7 +794,10 @@ struct Worker {
     engine_retry_quiet: bool,
     /// What the engine was playing when it went down, to load again once
     /// the next one is up.
-    resume: Option<LoadSpec>,
+    resume: Option<PlaybackResume>,
+    /// the player of an engine whose session dropped, still going on what it
+    /// had fetched, for the next engine to take over.
+    kept_player: Option<KeptPlayer>,
     /// Runtime-only provider health; it resets when Woofer restarts.
     plugin_health: crate::plugins::manager::PluginHealth,
 }
@@ -837,6 +843,7 @@ impl Worker {
             engine_retry_generation: 0,
             engine_retry_quiet: false,
             resume: None,
+            kept_player: None,
             plugin_health: crate::plugins::manager::PluginHealth::default(),
         }
     }
@@ -868,7 +875,7 @@ impl Worker {
                 Command::StartPlayback => self.start_playback(),
                 Command::RestartEngine(config) => {
                     self.engine_config = config;
-                    self.reconnect_engine();
+                    self.restart_engine();
                 }
                 Command::Player(command) => match &self.engine {
                     Some(engine) => {
@@ -876,6 +883,12 @@ impl Worker {
                             self.emit(Event::Error(format!("Playback error: {error}")));
                         }
                     }
+                    // between sessions the kept player still takes a pause.
+                    None if command == PlayerCommand::Toggle
+                        && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
+                    None if self.kept_player.is_some() => self.emit(Event::Error(
+                        "Local playback is reconnecting to Spotify. Try again in a moment".into(),
+                    )),
                     None => self.emit(Event::Error(
                         "Local playback isn't set up on this computer yet".into(),
                     )),
@@ -955,6 +968,7 @@ impl Worker {
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
         }
+        self.stop_kept_player();
     }
 
     // ---- Web API sign-in --------------------------------------------------
@@ -1229,6 +1243,7 @@ impl Worker {
         self.engine_busy = false;
         self.engine_retry_quiet = false;
         self.resume = None;
+        self.stop_kept_player();
         if let Some(task) = self.engine_task.take() {
             task.abort();
         }
@@ -1298,30 +1313,53 @@ impl Worker {
         }
     }
 
-    /// Reconnect the engine after its session dropped or audio settings
-    /// changed. Whatever was playing comes back at the same spot on the new
-    /// session, so a dropped connection is a pause of a few seconds rather
-    /// than silence.
+    /// Replaces the engine because its settings changed. The song has to stop
+    /// for that, and comes back at the same spot.
+    fn restart_engine(&mut self) {
+        // a connection still in flight has the old settings.
+        if self.has_saved_credential()
+            && let Some(task) = self.engine_task.take()
+        {
+            task.abort();
+            self.engine_attempt += 1;
+            self.engine_busy = false;
+        }
+        self.stop_kept_player();
+        self.replace_engine(false);
+    }
+
+    /// Lets go of a player nothing is going to pick up.
+    fn stop_kept_player(&mut self) {
+        if let Some(player) = self.kept_player.take() {
+            player.stop();
+        }
+    }
+
+    /// Reconnects the engine after its session dropped. The song plays on from
+    /// what is already fetched, and the new session takes it over together
+    /// with the queue, so a short drop is not heard.
     fn reconnect_engine(&mut self) {
+        self.replace_engine(true);
+    }
+
+    fn replace_engine(&mut self, keep_player: bool) {
         if !self.signed_in {
             return;
         }
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
-            self.resume = engine.interrupted().map(|interrupted| LoadSpec {
-                uris: vec![interrupted.uri],
-                position_ms: interrupted.position_ms,
-                play: interrupted.playing,
-                autoplay: false,
-                ..LoadSpec::default()
-            });
-            engine.shutdown();
+            self.resume = engine.resume_point();
+            self.kept_player = keep_player.then(|| engine.keep_player()).flatten();
+            if self.kept_player.is_none() {
+                engine.shutdown();
+            }
         }
         let now = Instant::now();
         self.reconnects
             .retain(|attempt| now.duration_since(*attempt) < Duration::from_secs(600));
         if self.reconnects.len() >= 6 {
             self.resume = None;
+            self.stop_kept_player();
             self.emit(Event::Playback(LocalPlayback::Failed(
                 "Local playback keeps dropping. Re-enable it from Settings.".into(),
             )));
@@ -1495,6 +1533,7 @@ impl Worker {
         let notify = self.engine_notify();
         let commands = self.commands.clone();
         let attempt = self.engine_attempt;
+        let kept = self.kept_player.clone();
         let task = tokio::spawn(async move {
             let cache = match config.open_cache() {
                 Ok(cache) => cache,
@@ -1508,8 +1547,8 @@ impl Worker {
                 }
             };
             let connected = tokio::time::timeout(
-                Duration::from_secs(45),
-                Engine::connect(&config, credentials, cache, notify),
+                ENGINE_CONNECT_TIMEOUT,
+                Engine::connect(&config, credentials, cache, notify, kept),
             )
             .await;
             let outcome = match connected {
@@ -1548,13 +1587,10 @@ impl Worker {
                 let device_id = engine.device_id().to_string();
                 let engine = Arc::new(engine);
                 self.heard = Some(engine.heard());
-                if let Some(spec) = self.resume.take() {
-                    log::info!(
-                        "picking {} up again at {} ms on the new session",
-                        spec.uris.join(" "),
-                        spec.position_ms
-                    );
-                    if let Err(error) = engine.command(PlayerCommand::Load(spec)) {
+                let kept = self.kept_player.take();
+                if let Some(resume) = self.resume.take() {
+                    log::info!("picking playback up again on the new session");
+                    if let Err(error) = engine.resume(resume, kept.as_ref()) {
                         log::warn!("unable to pick playback up again: {error}");
                     }
                 }
@@ -1563,16 +1599,25 @@ impl Worker {
                 self.emit(Event::Playback(LocalPlayback::Ready { device_id }));
             }
             None => {
-                self.resume = None;
                 let message = error.unwrap_or_else(|| "Local playback is unavailable".into());
                 self.credential_rejected = is_terminal_connect_error(&message);
                 // a dropped or reset connection is not a rejected grant: keep
                 // trying the saved credential in the background.
-                if self.signed_in
+                let retrying = self.signed_in
                     && !is_terminal_connect_error(&message)
-                    && self.has_saved_credential()
-                {
+                    && self.has_saved_credential();
+                if retrying {
                     self.schedule_engine_retry();
+                }
+                // a song still playing out the drop carries on through the
+                // retries. anything else would start up out of nowhere.
+                let playing_on = self
+                    .kept_player
+                    .as_ref()
+                    .is_some_and(|kept| kept.now().is_some());
+                if !(retrying && playing_on) {
+                    self.resume = None;
+                    self.stop_kept_player();
                 }
                 if !quiet {
                     self.emit(Event::Playback(LocalPlayback::Failed(message)));
@@ -1597,6 +1642,7 @@ impl Worker {
     fn on_account_checked(&mut self, premium: Option<bool>) {
         self.premium = premium;
         if premium == Some(false) {
+            self.stop_kept_player();
             self.carry_volume();
             if let Some(engine) = self.engine.take() {
                 engine.shutdown();
@@ -2664,6 +2710,7 @@ struct CachedPlaylist {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::LoadSpec;
 
     /// A worker over a throwaway directory, with its event stream in hand.
     fn test_worker(
@@ -2752,7 +2799,7 @@ mod tests {
         let hanging = runtime.spawn(std::future::pending::<()>());
         worker.engine_task = Some(hanging.abort_handle());
         worker.engine_busy = true;
-        worker.resume = Some(LoadSpec::default());
+        worker.resume = Some(PlaybackResume::Track(LoadSpec::default()));
         let attempt = worker.engine_attempt;
 
         worker.sign_out();
