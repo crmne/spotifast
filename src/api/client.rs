@@ -194,15 +194,24 @@ impl PlayRequest {
         self
     }
 
-    fn body(&self) -> Value {
-        let mut body = serde_json::Map::new();
-        // the web api accepts lone tracks and episodes only as uris.
-        // after autoplay, resume the named track rather than the old context.
-        let single_item = self
-            .context_uri
+    /// The web api accepts lone tracks and episodes only as uris. After
+    /// autoplay, the named track resumes rather than the old context.
+    fn single_item(&self) -> Option<&str> {
+        self.context_uri
             .as_deref()
             .filter(|uri| matches!(crate::util::uri_kind(uri), Some("track" | "episode")))
-            .map(|context| self.offset_uri.as_deref().unwrap_or(context));
+            .map(|context| self.offset_uri.as_deref().unwrap_or(context))
+    }
+
+    /// Spotify makes a new context of a plain list of songs, and that context
+    /// starts with shuffle off.
+    fn resets_shuffle(&self) -> bool {
+        self.context_uri.is_none() || self.single_item().is_some()
+    }
+
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        let single_item = self.single_item();
         if let Some(item) = single_item {
             body.insert("uris".into(), json!([item]));
         } else if let Some(context) = &self.context_uri {
@@ -537,6 +546,32 @@ impl ApiClient {
             body.as_ref(),
         )
         .await?;
+        Ok(())
+    }
+
+    /// Starts `request` shuffled. Shuffle goes on first, so the start is
+    /// already random, unless the start would only reset it or what plays now
+    /// forbids it, as autoplay's radio does: then it follows the start.
+    pub async fn shuffle_play(&self, device_id: Option<&str>, request: &PlayRequest) -> Result<()> {
+        if !request.resets_shuffle() {
+            match self.set_shuffle(true, device_id).await {
+                Err(ApiError::Status {
+                    status: 403,
+                    message,
+                }) if message
+                    .to_ascii_lowercase()
+                    .contains("restriction violated") => {}
+                shuffled => {
+                    shuffled?;
+                    return self.play(device_id, Some(request)).await;
+                }
+            }
+        }
+        self.play(device_id, Some(request)).await?;
+        // playing is what was asked for; unshuffled beats not at all.
+        if let Err(error) = self.set_shuffle(true, device_id).await {
+            log::warn!("unable to shuffle after starting: {error}");
+        }
         Ok(())
     }
 
@@ -1103,6 +1138,15 @@ mod tests {
             request.body(),
             json!({ "uris": ["spotify:track:b"], "position_ms": 42_000 })
         );
+    }
+
+    /// lists and lone songs are sent as `uris`, whose new context starts
+    /// unshuffled, so shuffle has to come after them.
+    #[test]
+    fn only_a_real_context_can_be_shuffled_before_it_starts() {
+        assert!(!PlayRequest::context("spotify:playlist:p").resets_shuffle());
+        assert!(PlayRequest::context("spotify:track:t").resets_shuffle());
+        assert!(PlayRequest::tracks(vec!["spotify:track:t".into()]).resets_shuffle());
     }
 
     #[test]

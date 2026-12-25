@@ -3882,6 +3882,9 @@ impl App {
             Target::Remote(Some(device_id)) => {
                 self.queued_play = None;
                 if shuffle {
+                    // a list starts unshuffled for a moment; a poll landing
+                    // then is not the listener turning shuffle off.
+                    self.shuffle_set_at = Some(Instant::now());
                     self.backend.api(ApiRequest::ShufflePlay {
                         device_id: Some(device_id),
                         play: request,
