@@ -849,6 +849,13 @@ pub struct App {
     /// should be written shortly, not only at exit.
     pub session_dirty: bool,
     last_session_save: Instant,
+    /// Legacy remembered-state entries migrated from `settings.json` that
+    /// remain written there until `session.json` is durably saved.
+    pending_legacy_settings: serde_json::Map<String, serde_json::Value>,
+    /// Set on the file-writer thread when writing `session.json` succeeds.
+    session_saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set by `Writer::write_or` when writing `session.json` fails.
+    session_write_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Frames left to re-send the Winamp window's always-on-top level after the
     /// window opens. X11 window managers drop `_NET_WM_STATE_ABOVE` set before
     /// the window is mapped, so the creation-time level does not stick; a level
@@ -1567,6 +1574,23 @@ fn link_recording(
     recording_uris.entry(key).or_default().insert(uri);
 }
 
+fn new_file_writer_with(
+    session_path: PathBuf,
+    session_saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    write: impl Fn(&std::path::Path, &[u8], fastframe_file::Access) -> std::io::Result<()>
+    + Send
+    + Sync
+    + 'static,
+) -> fastframe_file::Writer {
+    fastframe_file::Writer::with_write(move |path, contents, access| {
+        let result = write(path, contents, access);
+        if result.is_ok() && path == session_path {
+            session_saved.store(true, std::sync::atomic::Ordering::Release);
+        }
+        result
+    })
+}
+
 impl App {
     pub fn new(waker: &Waker, dirs: AppDirs, mut settings: Settings, options: AppOptions) -> Self {
         let milkdrop_backdrop = settings.lyrics_milkdrop;
@@ -1585,7 +1609,22 @@ impl App {
             Err(error) => crate::settings::ProxyConfig::Invalid(error),
         };
         let mut session = SessionState::load(&dirs.session_file());
-        let session_migrated = session.migrate_from_settings(&dirs.settings_file());
+        let pending_legacy_settings = session.migrate_from_settings(&dirs.settings_file());
+        let session_saved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            pending_legacy_settings.is_empty(),
+        ));
+        let session_write_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let files = new_file_writer_with(
+            dirs.session_file(),
+            std::sync::Arc::clone(&session_saved),
+            |path, contents, access| {
+                fastframe_file::write_with(path, access, |file| {
+                    use std::io::Write as _;
+                    file.write_all(contents)
+                })
+            },
+        );
+        let session_migrated = !pending_legacy_settings.is_empty();
         let volume = session.volume.unwrap_or(SessionState::DEFAULT_VOLUME);
         let engine_config = engine_config(
             &dirs,
@@ -1761,6 +1800,9 @@ impl App {
             remote_poll_seq: 0,
             session_dirty: session_migrated,
             last_session_save: Instant::now(),
+            pending_legacy_settings,
+            session_saved,
+            session_write_failed,
             winamp_level_reassert: 0,
             page_scroll: None,
             restore_scroll: None,
@@ -1814,7 +1856,7 @@ impl App {
             liked_recheck_at: None,
             home: HomeData::default(),
             plays,
-            files: fastframe_file::Writer::new(),
+            files,
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
@@ -6591,7 +6633,25 @@ impl App {
         }
         let mut saved = self.settings.clone();
         self.applied_proxy_preferences.apply_to(&mut saved);
-        if let Some(text) = saved.encode() {
+        if !self.pending_legacy_settings.is_empty() {
+            if self
+                .session_saved
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                self.pending_legacy_settings.clear();
+            } else if self
+                .session_write_failed
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                self.session_dirty = true;
+            }
+        }
+        let encoded = if self.pending_legacy_settings.is_empty() {
+            saved.encode()
+        } else {
+            saved.encode_with_legacy(&self.pending_legacy_settings)
+        };
+        if let Some(text) = encoded {
             self.files.write(
                 &self.dirs.settings_file(),
                 text,
@@ -16688,6 +16748,11 @@ impl App {
             Action::EndSearchRun => self.search.edit_run += 1,
             Action::ForgetSearch(query) => {
                 self.search_history.retain(|entry| entry != &query);
+                if let Some(serde_json::Value::Array(entries)) =
+                    self.pending_legacy_settings.get_mut("search_history")
+                {
+                    entries.retain(|entry| entry.as_str() != Some(query.as_str()));
+                }
                 self.session_dirty = true;
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
@@ -18593,8 +18658,8 @@ impl App {
 
     /// Persist state when a window closes (to the tray or for good).
     pub fn save_state(&mut self) {
-        self.save_settings();
         self.save_session();
+        self.save_settings();
     }
 
     /// Write the restorable session: page, recents, resume point, sorts.
@@ -18664,10 +18729,12 @@ impl App {
                 }),
             };
             if let Some(text) = session.encode() {
-                self.files.write(
+                let failed = std::sync::Arc::clone(&self.session_write_failed);
+                self.files.write_or(
                     &self.dirs.session_file(),
                     text,
                     fastframe_file::Access::Default,
+                    move || failed.store(true, std::sync::atomic::Ordering::Release),
                 );
             }
         }
@@ -18687,7 +18754,17 @@ impl App {
             self.settings.winamp_window = true;
             self.settings_dirty = true;
         }
-        self.save_state();
+        if !self.pending_legacy_settings.is_empty()
+            && !self
+                .session_saved
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.save_session();
+            self.flush_files();
+            self.save_settings();
+        } else {
+            self.save_state();
+        }
         self.flush_files();
         self.backend.shutdown();
     }
@@ -46938,6 +47015,200 @@ mod tests {
             Ok(password) => assert_eq!(password, "dummy-legacy-secret"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => panic!("could not read the legacy proxy password: {error}"),
+        }
+    }
+
+    #[test]
+    fn migrated_settings_stay_in_settings_file_until_session_write_succeeds() {
+        let seed = test_app("legacy-session-durability");
+        let dirs = seed.dirs.clone();
+        drop(seed);
+        let root = dirs.config.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::create_dir_all(&dirs.state).unwrap();
+        std::fs::write(
+            dirs.settings_file(),
+            r#"{"theme":"dark","volume":12345,"art_expanded":true,"sidebar_width":280.0,"search_history":["rock","jazz"]}"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&dirs.settings_file());
+        let mut app = App::new(
+            &Waker::default(),
+            dirs,
+            settings,
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.offline = false;
+        assert!(!app.pending_legacy_settings.is_empty());
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+
+        let session_path = app.dirs.session_file();
+        let failing_session_path = session_path.clone();
+        app.files = new_file_writer_with(
+            session_path.clone(),
+            std::sync::Arc::clone(&app.session_saved),
+            move |path, contents, access| {
+                if path == failing_session_path {
+                    Err(std::io::Error::other("disk full"))
+                } else {
+                    fastframe_file::write_with(path, access, |file| {
+                        use std::io::Write as _;
+                        file.write_all(contents)
+                    })
+                }
+            },
+        );
+
+        // Saving settings before any session write must keep legacy keys.
+        app.settings.theme = ThemeChoice::Light;
+        app.save_settings();
+        app.flush_files();
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(app.dirs.settings_file()).unwrap())
+                .unwrap();
+        assert_eq!(kept["theme"], "light");
+        assert_eq!(kept["volume"], 12345);
+        assert_eq!(kept["art_expanded"], true);
+        assert_eq!(kept["sidebar_width"], 280.0);
+        assert_eq!(kept["search_history"], serde_json::json!(["rock", "jazz"]));
+
+        // A failed session write leaves legacy keys in settings.json and
+        // re-marks session_dirty on the next settings save.
+        app.save_session();
+        app.flush_files();
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        assert!(
+            app.session_write_failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        app.save_settings();
+        app.flush_files();
+        assert!(app.session_dirty);
+        let kept_after_fail: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(app.dirs.settings_file()).unwrap())
+                .unwrap();
+        for key in ["volume", "art_expanded", "sidebar_width", "search_history"] {
+            assert!(
+                kept_after_fail.get(key).is_some(),
+                "legacy key {key} must survive failed session write"
+            );
+        }
+
+        // Once session.json succeeds, the next settings save removes them.
+        app.files = new_file_writer_with(
+            session_path,
+            std::sync::Arc::clone(&app.session_saved),
+            |path, contents, access| {
+                fastframe_file::write_with(path, access, |file| {
+                    use std::io::Write as _;
+                    file.write_all(contents)
+                })
+            },
+        );
+        app.save_session();
+        app.flush_files();
+        assert!(app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        let session = SessionState::load(&app.dirs.session_file());
+        assert_eq!(session.volume, Some(12345));
+        assert_eq!(session.art_expanded, Some(true));
+        assert_eq!(session.sidebar_width, Some(280.0));
+        assert_eq!(
+            session.search_history,
+            Some(vec!["rock".to_string(), "jazz".to_string()])
+        );
+
+        app.save_settings();
+        app.flush_files();
+        let cleaned: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(app.dirs.settings_file()).unwrap())
+                .unwrap();
+        assert_eq!(cleaned["theme"], "light");
+        for key in ["volume", "art_expanded", "sidebar_width", "search_history"] {
+            assert!(
+                cleaned.get(key).is_none(),
+                "legacy key {key} should be removed after session write"
+            );
+        }
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn shutdown_cleans_legacy_settings_only_after_session_write_succeeds() {
+        for fail_session in [false, true] {
+            let name = if fail_session {
+                "legacy-shutdown-fail"
+            } else {
+                "legacy-shutdown-ok"
+            };
+            let seed = test_app(name);
+            let dirs = seed.dirs.clone();
+            drop(seed);
+            let root = dirs.config.parent().unwrap().to_path_buf();
+            std::fs::create_dir_all(&dirs.config).unwrap();
+            std::fs::create_dir_all(&dirs.state).unwrap();
+            let settings_path = dirs.settings_file();
+            let session_path = dirs.session_file();
+            std::fs::write(
+                &settings_path,
+                r#"{"theme":"dark","volume":23456,"art_expanded":true,"search_history":["jazz"]}"#,
+            )
+            .unwrap();
+            let settings = Settings::load(&settings_path);
+            let mut app = App::new(
+                &Waker::default(),
+                dirs,
+                settings,
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            app.offline = false;
+            if fail_session {
+                let failing_session_path = session_path.clone();
+                app.files = new_file_writer_with(
+                    session_path.clone(),
+                    std::sync::Arc::clone(&app.session_saved),
+                    move |path, contents, access| {
+                        if path == failing_session_path {
+                            Err(std::io::Error::other("disk full"))
+                        } else {
+                            fastframe_file::write_with(path, access, |file| {
+                                use std::io::Write as _;
+                                file.write_all(contents)
+                            })
+                        }
+                    },
+                );
+            }
+            app.shutdown();
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+            if fail_session {
+                assert_eq!(saved["volume"], 23456);
+                assert_eq!(saved["art_expanded"], true);
+                assert_eq!(saved["search_history"], serde_json::json!(["jazz"]));
+            } else {
+                let session = SessionState::load(&session_path);
+                assert_eq!(session.volume, Some(23456));
+                assert_eq!(session.art_expanded, Some(true));
+                assert_eq!(session.search_history, Some(vec!["jazz".to_string()]));
+                for key in ["volume", "art_expanded", "search_history"] {
+                    assert!(
+                        saved.get(key).is_none(),
+                        "legacy key {key} should be removed after successful shutdown save"
+                    );
+                }
+            }
+            let _ = std::fs::remove_dir_all(root);
         }
     }
 

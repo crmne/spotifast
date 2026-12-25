@@ -233,12 +233,12 @@ The last good playlist folder tree is kept in `session.json`, scoped to the
 account that supplied it. This keeps folders visible when local playback is
 temporarily unavailable. Live session data is still required for edit grants.
 
-Remembered interface state — local playback volume, sidebar and side-panel
+Remembered interface state (local playback volume, sidebar and side-panel
 widths, expanded cover art, recent searches, and when the "Spotify is being
-slow" banner was last shown or dismissed — is kept in `session.json` rather
+slow" banner was last shown or dismissed) is kept in `session.json` rather
 than `settings.json`, so `settings.json` holds only preferences. Values left
 in an older `settings.json` are carried into `session.json` the first time it
-loads.
+loads, and remain in `settings.json` until `session.json` is saved.
 
 The library's playlist list is stored under `library/` in the cache
 directory, one JSON file per account. It is shown as soon as the account is

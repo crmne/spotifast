@@ -700,6 +700,30 @@ impl Settings {
             .ok()
     }
 
+    /// Encodes settings while keeping migrated remembered-state keys until
+    /// `session.json` is durably written.
+    pub(crate) fn encode_with_legacy(
+        &self,
+        legacy: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        if legacy.is_empty() {
+            return self.encode();
+        }
+        let mut value = serde_json::to_value(self)
+            .map_err(|error| log::warn!("unable to encode settings: {error}"))
+            .ok()?;
+        if let Some(object) = value.as_object_mut() {
+            for (key, entry) in legacy {
+                if !object.contains_key(key) {
+                    object.insert(key.clone(), entry.clone());
+                }
+            }
+        }
+        serde_json::to_string_pretty(&value)
+            .map_err(|error| log::warn!("unable to encode settings: {error}"))
+            .ok()
+    }
+
     /// Writes the settings and waits for the disk. The app saves through
     /// its [`fastframe_file::Writer`] instead.
     pub fn save(&self, path: &Path) {
@@ -1975,21 +1999,25 @@ impl SessionState {
     }
 
     /// Carries remembered state once from an older `settings.json` into any
-    /// fields `session.json` has not recorded yet. Returns whether any field
-    /// was migrated.
-    pub fn migrate_from_settings(&mut self, settings_path: &Path) -> bool {
+    /// fields `session.json` has not recorded yet. Returns the raw entries
+    /// that were migrated so they can stay in `settings.json` until
+    /// `session.json` is written.
+    pub fn migrate_from_settings(
+        &mut self,
+        settings_path: &Path,
+    ) -> serde_json::Map<String, serde_json::Value> {
         let Ok(text) = std::fs::read_to_string(settings_path) else {
-            return false;
+            return serde_json::Map::new();
         };
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) else {
-            return false;
+            return serde_json::Map::new();
         };
         fn carry<T: serde::de::DeserializeOwned>(
             slot: &mut Option<T>,
             map: &serde_json::Map<String, serde_json::Value>,
             key: &str,
-            migrated: &mut bool,
+            migrated: &mut serde_json::Map<String, serde_json::Value>,
         ) {
             if slot.is_some() {
                 return;
@@ -1998,10 +2026,10 @@ impl SessionState {
                 && let Ok(parsed) = serde_json::from_value(value.clone())
             {
                 *slot = Some(parsed);
-                *migrated = true;
+                migrated.insert(key.to_string(), value.clone());
             }
         }
-        let mut migrated = false;
+        let mut migrated = serde_json::Map::new();
         carry(&mut self.volume, &map, "volume", &mut migrated);
         carry(&mut self.art_expanded, &map, "art_expanded", &mut migrated);
         carry(
@@ -2195,7 +2223,18 @@ mod session_tests {
         let migrated = session.migrate_from_settings(&path);
         let _ = std::fs::remove_dir_all(root);
 
-        assert!(migrated);
+        assert_eq!(migrated.len(), 7);
+        for key in [
+            "volume",
+            "art_expanded",
+            "sidebar_width",
+            "lyrics_width",
+            "queue_width",
+            "search_history",
+            "slow_app_banner",
+        ] {
+            assert!(migrated.contains_key(key), "expected migrated key {key}");
+        }
         assert_eq!(session.volume, Some(12345));
         assert_eq!(session.art_expanded, Some(true));
         assert_eq!(session.sidebar_width, Some(280.0));
@@ -2246,8 +2285,29 @@ mod session_tests {
         let migrated = session.migrate_from_settings(&path);
         let _ = std::fs::remove_dir_all(root);
 
-        assert!(!migrated);
+        assert!(migrated.is_empty());
         assert_eq!(session, original);
+    }
+
+    #[test]
+    fn settings_encode_with_legacy_preserves_legacy_keys_without_overwriting() {
+        let settings = super::Settings {
+            theme: super::ThemeChoice::Light,
+            ..Default::default()
+        };
+        let empty = serde_json::Map::new();
+        assert_eq!(settings.encode_with_legacy(&empty), settings.encode());
+
+        let mut legacy = serde_json::Map::new();
+        legacy.insert("volume".into(), serde_json::json!(12345));
+        legacy.insert("search_history".into(), serde_json::json!(["rock"]));
+        legacy.insert("theme".into(), serde_json::json!("dark"));
+
+        let encoded: serde_json::Value =
+            serde_json::from_str(&settings.encode_with_legacy(&legacy).unwrap()).unwrap();
+        assert_eq!(encoded["theme"], "light");
+        assert_eq!(encoded["volume"], 12345);
+        assert_eq!(encoded["search_history"], serde_json::json!(["rock"]));
     }
 
     #[test]
