@@ -481,7 +481,7 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let mut filter = ui
         .data(|data| data.get_temp::<String>(filter_id))
         .unwrap_or_default();
-    let needle = filter.trim().to_lowercase();
+    let needle = crate::util::search_key(filter.trim());
     let sort = app.table_sorts.get(&key).copied();
     let table_view = prepare_table_view(
         ui,

@@ -737,7 +737,7 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
 /// collapsed folders remain reachable. Liked Songs belongs to the account.
 fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<Entry>) {
     let liked = liked_entry(app);
-    if needle.is_empty() || liked.name.to_lowercase().contains(needle) {
+    if needle.is_empty() || crate::util::search_key(&liked.name).contains(needle) {
         entries.push(liked);
     }
     let user_id = app.user_id().filter(|id| !id.is_empty());
@@ -758,7 +758,7 @@ fn playlist_rows(app: &App, sort: LibrarySort, needle: &str, entries: &mut Vec<E
             if app.settings.library_by_you && !user_id.is_some_and(|id| playlist.owned_by(id)) {
                 continue;
             }
-            if !needle.is_empty() && !playlist.name.to_lowercase().contains(needle) {
+            if !needle.is_empty() && !crate::util::search_key(&playlist.name).contains(needle) {
                 continue;
             }
             entries.push(playlist_entry(
@@ -1267,7 +1267,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         }
     }
 
-    let needle = app.library.filter.trim().to_lowercase();
+    let needle = crate::util::search_key(app.library.filter.trim());
     let mut entries: Vec<Entry> = Vec::new();
     let art = EntryArt::of(app);
     let mut loading = false;
@@ -1286,11 +1286,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             for saved in &app.library.albums.items {
                 let album = &saved.album;
                 if !needle.is_empty()
-                    && !album.name.to_lowercase().contains(&needle)
+                    && !crate::util::search_key(&album.name).contains(&needle)
                     && !album
                         .artists
                         .iter()
-                        .any(|a| a.name.to_lowercase().contains(&needle))
+                        .any(|a| crate::util::search_key(&a.name).contains(&needle))
                 {
                     continue;
                 }
@@ -1323,7 +1323,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         }
         Filter::Artists => {
             for artist in &app.library.artists.items {
-                if !needle.is_empty() && !artist.name.to_lowercase().contains(&needle) {
+                if !needle.is_empty() && !crate::util::search_key(&artist.name).contains(&needle) {
                     continue;
                 }
                 entries.push(Entry {
@@ -1357,7 +1357,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 if app.audiobook_shows.contains(&show.uri) {
                     continue;
                 }
-                if !needle.is_empty() && !show.name.to_lowercase().contains(&needle) {
+                if !needle.is_empty() && !crate::util::search_key(&show.name).contains(&needle) {
                     continue;
                 }
                 entries.push(Entry {

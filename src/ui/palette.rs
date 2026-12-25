@@ -134,16 +134,16 @@ fn go_to(locale: Locale) -> Vec<(String, Page)> {
     ]
 }
 
-/// Whether a row goes with the typed text: case-insensitively, anywhere in its
-/// name, as the sidebar's own Library search does.
+/// Whether a row goes with the typed text, whatever its case and accents,
+/// anywhere in its name, as the sidebar's own Library search does.
 fn matches(label: &str, needle: &str) -> bool {
-    needle.is_empty() || label.to_lowercase().contains(needle)
+    needle.is_empty() || crate::util::search_key(label).contains(needle)
 }
 
 /// The rows shown for the typed text, in group order, with the search fallback
 /// last when nothing matched and something was typed.
 fn matching(app: &App, query: &str) -> Vec<Row> {
-    let needle = query.trim().to_lowercase();
+    let needle = crate::util::search_key(query.trim());
     let mut shown: Vec<Row> = rows(app)
         .into_iter()
         .filter(|row| matches(&row.label, &needle))
@@ -702,6 +702,13 @@ mod tests {
             ["Home"],
             "surrounding space is ignored"
         );
+        app.locale = Locale::Turkish;
+        assert_eq!(
+            shown(&matching(&app, "sanatcilar")),
+            ["Sanatçılar"],
+            "a name is found without typing its accents"
+        );
+        app.locale = Locale::English;
         let expected: Vec<String> = matching(&app, "")
             .into_iter()
             .filter(|row| row.label.to_lowercase().contains('e'))

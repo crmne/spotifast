@@ -231,6 +231,9 @@ urlencoding = "2"
 jiff = "1.0"
 mdns-sd = "0.21"
 unicode-bidi = "0.3"
+# Takes the accents off letters, so filters match "Beyoncé" when "beyonce" is
+# typed (`util.rs`). Already in the tree through reqwest's idna.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 hmac = "0.12"
 pbkdf2 = "0.12"
 aes = "0.8"

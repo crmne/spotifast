@@ -1735,7 +1735,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
 fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let palette = app.palette;
     let locale = app.locale;
-    let needle = table.filter.trim().to_lowercase();
+    let needle = crate::util::search_key(table.filter.trim());
     let sort = app.table_sorts.get(&table.page).copied();
     let entry = prepare_table_view(
         ui,
@@ -2776,7 +2776,7 @@ fn next_sort(sort: Option<TableSort>, column: SortColumn) -> Option<TableSort> {
 }
 
 /// The indices of `items` as a view presents them: filtered by `needle`
-/// (already lowercased), then ordered by `sort`. Sorting by plays reads
+/// (already a `search_key`), then ordered by `sort`. Sorting by plays reads
 /// `play_counts`; a song without a count sorts after every counted one.
 fn view_indices(
     items: &[TableItem],
@@ -2807,7 +2807,7 @@ fn view_indices(
                 ),
                 PlayableItem::Episode(episode) => episode.name.clone(),
             };
-            haystack.to_lowercase().contains(needle)
+            crate::util::search_key(&haystack).contains(needle)
         })
         .map(|(index, _)| index)
         .collect();
@@ -3224,7 +3224,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
             playlist_hero(app, ui, playlist, images, byline, collaborative);
             let owned = playlist.owned_by(&user_id);
             let saved = app.is_saved(&playlist.uri).unwrap_or(false);
-            let needle = page.filter.trim().to_lowercase();
+            let needle = crate::util::search_key(page.filter.trim());
             let sort = app
                 .table_sorts
                 .get(&Page::Playlist(id.to_string()))
@@ -3994,7 +3994,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
     let mut filter = ui
         .data(|data| data.get_temp::<String>(filter_id))
         .unwrap_or_default();
-    let needle = filter.trim().to_lowercase();
+    let needle = crate::util::search_key(filter.trim());
     let sort = app.table_sorts.get(&Page::LikedSongs).copied();
     let table_view = prepare_table_view(
         ui,
@@ -5845,6 +5845,24 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_song_is_found_without_typing_its_accents() {
+        let mut items = make_test_tracks();
+        let PlayableItem::Track(track) = &mut items[2].0 else {
+            panic!("the test rows are songs");
+        };
+        track.name = "İstanbul".into();
+
+        for typed in ["istanbul", "İstanbul", "ISTANBUL"] {
+            let needle = crate::util::search_key(typed);
+            assert_eq!(
+                view_indices(&items, &HashMap::new(), &needle, None),
+                [2],
+                "{typed} should find İstanbul"
+            );
+        }
     }
 
     #[test]

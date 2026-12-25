@@ -506,6 +506,13 @@ updates itself when you own it and can write to its folder, such as
 links to the release instead. AppImage updaters such as AppImageUpdate and
 Gear Lever work as well, from the update information inside it.
 
+## Filters and accents
+
+The filters for playlists, Liked Songs, Your Library, Settings, the playlist
+picker and the `Ctrl+K` box ignore case and accents: `istanbul` finds
+"İstanbul" and `beyonce` finds "Beyoncé". Search on Spotify follows Spotify's
+own rules.
+
 ## Library order
 
 Select **By You** under Playlists to show only playlists owned by your signed-in
