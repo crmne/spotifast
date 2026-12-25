@@ -52,6 +52,12 @@ struct Cli {
     #[arg(long, value_name = "MS", default_value_t = 6000)]
     demo_shot_delay: u64,
 
+    /// Point, click, and type before the shot, such as
+    /// `click 640 400, move 700 420, wheel -3, key Tab`. In points.
+    #[cfg(feature = "demo")]
+    #[arg(long, value_name = "STEPS", value_parser = demo_input)]
+    demo_input: Option<DemoInput>,
+
     /// Open the demo window at this size instead, such as `760x520`.
     #[cfg(feature = "demo")]
     #[arg(long, value_name = "WxH", value_parser = window_size)]
@@ -470,6 +476,8 @@ fn main() -> eframe::Result<()> {
         path,
         due: std::time::Instant::now() + std::time::Duration::from_millis(cli.demo_shot_delay),
         asked: false,
+        input: cli.demo_input.clone().unwrap_or_default(),
+        stepped: None,
     });
     let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(app)));
 
@@ -750,6 +758,82 @@ struct Shot {
     path: std::path::PathBuf,
     due: std::time::Instant,
     asked: bool,
+    /// What is left of `--demo-input`, one entry to a beat.
+    input: DemoInput,
+    stepped: Option<std::time::Instant>,
+}
+
+#[cfg(feature = "demo")]
+type DemoInput = std::collections::VecDeque<egui::Event>;
+
+/// Between two of the demo's own inputs, and after the last of them, so
+/// what they open has time to arrive.
+#[cfg(feature = "demo")]
+const DEMO_BEAT: std::time::Duration = std::time::Duration::from_millis(80);
+#[cfg(feature = "demo")]
+const DEMO_REST: std::time::Duration = std::time::Duration::from_millis(900);
+
+#[cfg(feature = "demo")]
+fn demo_input(text: &str) -> Result<DemoInput, String> {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+    let mut events = DemoInput::new();
+    let modifiers = Modifiers::NONE;
+    for step in text.split(',').map(str::trim) {
+        let mut words = step.split_whitespace();
+        let verb = words.next().unwrap_or_default();
+        let rest: Vec<&str> = words.collect();
+        let number = |index: usize| {
+            let word = rest.get(index).copied().unwrap_or_default();
+            word.parse::<f32>()
+                .map_err(|_| format!("`{step}` needs a number"))
+        };
+        let button = match verb {
+            "move" => None,
+            "click" => Some(PointerButton::Primary),
+            "right" => Some(PointerButton::Secondary),
+            "wheel" => {
+                events.push_back(Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, number(0)?),
+                    phase: egui::TouchPhase::Move,
+                    modifiers,
+                });
+                continue;
+            }
+            "key" => {
+                let name = rest.first().copied().unwrap_or_default();
+                let key = egui::Key::from_name(name).ok_or(format!("no key `{name}`"))?;
+                for pressed in [true, false] {
+                    events.push_back(Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
+                continue;
+            }
+            "type" => {
+                events.push_back(Event::Text(rest.join(" ")));
+                continue;
+            }
+            _ => return Err(format!("no step `{verb}`")),
+        };
+        let pos = pos2(number(0)?, number(1)?);
+        events.push_back(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            if let Some(button) = button {
+                events.push_back(Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                });
+            }
+        }
+    }
+    Ok(events)
 }
 
 #[cfg(feature = "demo")]
@@ -763,7 +847,9 @@ impl Shell {
         // asked for: art still has to load and the request has to be issued.
         ctx.request_repaint();
 
-        if !shot.asked && std::time::Instant::now() >= shot.due {
+        let settled =
+            shot.input.is_empty() && shot.stepped.is_none_or(|at| at.elapsed() >= DEMO_REST);
+        if !shot.asked && settled && std::time::Instant::now() >= shot.due {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             shot.asked = true;
         }
@@ -797,6 +883,33 @@ impl Shell {
 }
 
 impl eframe::App for Shell {
+    /// Plays `--demo-input` once the art has arrived. The real pointer
+    /// is left out from then on, wherever it happens to be.
+    #[cfg(feature = "demo")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Some(shot) = self.shot.as_mut() else {
+            return;
+        };
+        if shot.input.is_empty() && shot.stepped.is_none() {
+            return;
+        }
+        raw.focused = true;
+        raw.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::PointerMoved(_) | egui::Event::PointerGone
+            )
+        });
+        let now = std::time::Instant::now();
+        if now >= shot.due
+            && shot.stepped.is_none_or(|at| now - at >= DEMO_BEAT)
+            && let Some(event) = shot.input.pop_front()
+        {
+            raw.events.push(event);
+            shot.stepped = Some(now);
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(app) = self.app.as_mut() {
             #[cfg(target_os = "macos")]
