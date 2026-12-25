@@ -628,6 +628,11 @@ impl App {
         // of the size underneath, so it is carried over here.
         self.last_window_size = self.session_window_size.take().or(self.last_window_size);
         self.last_window_pos = self.session_window_pos.take().or(self.last_window_pos);
+        // eframe opens the window already maximised, and windows only takes an
+        // ordinary size from one that isn't.
+        if self.window_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        }
         if let Some(size) = self.last_window_size {
             // Clamp to a sane range so a stale session never creates an
             // unusable window; the OS will further clamp to the monitor.
@@ -647,8 +652,6 @@ impl App {
                 )));
             }
         }
-        // last, because giving a maximised window a size takes it out of that
-        // state.
         if self.window_maximized {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
@@ -5583,7 +5586,8 @@ mod tests {
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
         let at = |wanted: egui::ViewportCommand| commands.iter().position(|c| *c == wanted);
         let size = at(egui::ViewportCommand::InnerSize(egui::vec2(1024.0, 768.0)));
-        assert!(size.is_some());
+        assert!(at(egui::ViewportCommand::Maximized(false)).is_some());
+        assert!(at(egui::ViewportCommand::Maximized(false)) < size);
         assert!(size < at(egui::ViewportCommand::Maximized(true)));
     }
 

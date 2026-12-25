@@ -358,8 +358,8 @@ A pass over the signed-in app on Windows, adding no new surfaces.
   librespot offers it.
 - A volume set while nothing plays here is applied when playback starts.
   librespot ignores it until then.
-- On Windows the app alone remembers the window. The size of a maximised
-  window is no longer saved as its ordinary size.
+- The size of a maximised window is no longer saved as its ordinary size, so
+  it reopens maximised and has a smaller size to go back to.
 - A second launch reaches the running instance before it opens the log, which
   it used to wipe.
 - `--demo-input` plays clicks and keys before a `--demo-shot`.
