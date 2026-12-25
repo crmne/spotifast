@@ -363,3 +363,5 @@ A pass over the signed-in app on Windows, adding no new surfaces.
 - A second launch reaches the running instance before it opens the log, which
   it used to wipe.
 - `--demo-input` plays clicks and keys before a `--demo-shot`.
+- Spotify can accept a private playlist and keep it public, both when it is
+  made and when it is edited. Woofer says so when the playlist comes back.

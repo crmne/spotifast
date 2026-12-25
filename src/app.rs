@@ -256,6 +256,9 @@ pub struct App {
     /// How to put back what was last taken out of a playlist, offered once
     /// Spotify confirms it is gone.
     playlist_undo: Option<(String, Vec<(u32, String)>)>,
+    /// The playlist last asked to be private, until Spotify has said whether
+    /// it is.
+    asked_private: Option<String>,
     pub accents: HashMap<String, Color32>,
     accent_pending: HashSet<String>,
 
@@ -507,6 +510,7 @@ impl App {
             saved: HashMap::new(),
             saved_pending: HashSet::new(),
             playlist_undo: None,
+            asked_private: None,
             accents: HashMap::new(),
             accent_pending: HashSet::new(),
             dialog: None,
@@ -2750,6 +2754,16 @@ impl App {
                 }
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
                     page.playlist.refresh(result);
+                    // spotify can accept the request and keep it public.
+                    if let Some(playlist) = page.playlist.get()
+                        && self.asked_private.take_if(|asked| *asked == id).is_some()
+                        && playlist.public == Some(true)
+                    {
+                        let name = playlist.name.clone();
+                        self.toast_error(format!(
+                            "Spotify kept {name} public. You can make it private in Spotify's own app."
+                        ));
+                    }
                 }
                 self.try_adopt_playlist_cache(&id);
             }
@@ -2859,20 +2873,32 @@ impl App {
             ApiResponse::PlaylistCreated(result) => {
                 self.playlist_busy = false;
                 match result {
-                    Ok(playlist) => {
+                    Ok(mut playlist) => {
                         self.toast(format!("Created {}", playlist.name));
+                        // spotify leaves out the name of who just made it.
+                        if playlist.owner.display_name.is_none()
+                            && let Some(user) = &self.user
+                        {
+                            playlist.owner.display_name = Some(user.name().to_string());
+                        }
                         if let Some(playlists) = self.library.playlists.get_mut() {
                             playlists.insert(0, playlist.clone());
                         }
                         self.saved.insert(playlist.uri.clone(), true);
-                        if let Some(Dialog::CreatePlaylist { add_uris, .. }) = self.dialog.take()
-                            && !add_uris.is_empty()
+                        if let Some(Dialog::CreatePlaylist {
+                            add_uris, public, ..
+                        }) = self.dialog.take()
                         {
-                            self.backend.api(ApiRequest::AddToPlaylist {
-                                playlist_id: playlist.id.clone(),
-                                playlist_name: playlist.name.clone(),
-                                uris: add_uris,
-                            });
+                            if !public {
+                                self.asked_private = Some(playlist.id.clone());
+                            }
+                            if !add_uris.is_empty() {
+                                self.backend.api(ApiRequest::AddToPlaylist {
+                                    playlist_id: playlist.id.clone(),
+                                    playlist_name: playlist.name.clone(),
+                                    uris: add_uris,
+                                });
+                            }
                         }
                         self.open(Page::Playlist(playlist.id));
                     }
@@ -4616,6 +4642,7 @@ impl App {
             } => {
                 self.dialog = None;
                 self.playlist_busy = true;
+                self.asked_private = (!public).then(|| id.clone());
                 self.backend.api(ApiRequest::UpdatePlaylist {
                     id,
                     name: Some(name),
@@ -5959,6 +5986,43 @@ mod tests {
         assert_eq!(app.holds("spotify:track:t1"), Some(true));
         assert_eq!(app.holds("spotify:album:a1"), Some(true));
         assert_eq!(app.holds("spotify:album:a2"), None);
+    }
+
+    /// Spotify can accept "private" and leave the playlist public. Whoever
+    /// asked has to hear about it, once.
+    #[test]
+    fn a_playlist_that_stays_public_says_so() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.toasts.clear();
+        let list = app.library.playlists.get_mut().expect("the playlists");
+        let mut playlist = list.remove(0);
+        playlist.owner.display_name = None;
+        playlist.public = Some(true);
+        let id = playlist.id.clone();
+        app.dialog = Some(Dialog::CreatePlaylist {
+            name: playlist.name.clone(),
+            public: false,
+            add_uris: Vec::new(),
+        });
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(playlist.clone())));
+        let owner = app.user.as_ref().expect("the listener").name().to_string();
+        let list = app.library.playlists.get().expect("the playlists");
+        assert_eq!(list[0].owner_name(), owner);
+
+        let warnings = |app: &App| {
+            let errors = app.toasts.iter().filter(|t| t.kind == ToastKind::Error);
+            errors.count()
+        };
+        for _ in 0..2 {
+            let generation = app.playlist_pages.entry(id.clone()).or_default().generation;
+            app.handle_api(ApiResponse::Playlist {
+                id: id.clone(),
+                generation,
+                result: Ok(playlist.clone()),
+            });
+            assert_eq!(warnings(&app), 1);
+        }
     }
 
     #[test]

@@ -414,16 +414,22 @@ fn contents(app: &mut App, ui: &mut egui::Ui, ground: egui::Color32) {
                 super::widgets::error_row(ui, app, error, retry);
             }
             if entries.is_empty() && !loading && error.is_none() {
+                let words = if !needle.is_empty() {
+                    "No matches."
+                } else {
+                    match filter {
+                        Filter::Playlists => "Playlists you make or follow stand here.",
+                        Filter::Albums => "Albums you save stand here.",
+                        Filter::Artists => "Artists you follow stand here.",
+                        Filter::Podcasts => "Podcasts you follow stand here.",
+                    }
+                };
                 ui.add_space(12.0);
-                theme::subtle(
-                    ui,
-                    &palette,
-                    if needle.is_empty() {
-                        "Nothing here yet."
-                    } else {
-                        "No matches."
-                    },
-                );
+                // in line with the rows it stands in for.
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    theme::subtle(ui, &palette, words);
+                });
             }
             // While something is in hand, find where it hangs up front:
             // neighbours shift before that row draws, so the spot cannot
