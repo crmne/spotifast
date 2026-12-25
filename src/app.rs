@@ -352,6 +352,15 @@ fn eased_position(clock: &ShownClock, target_ms: u32, now: Instant) -> f64 {
     shown.clamp(0.0, f64::from(u32::MAX))
 }
 
+/// The play leading the Recent tab and its row, kept while a request shows
+/// its own song there.
+struct RecentLead {
+    play: Option<(String, Option<u64>)>,
+    row: Option<crate::api::models::PlayHistory>,
+    /// The engine's count of loaded tracks when the request was made.
+    sequence: u64,
+}
+
 /// The row a song was started from, so a list holding that song more than
 /// once marks only the copy that was chosen.
 struct PlayedRow {
@@ -935,6 +944,17 @@ pub struct App {
     /// either side changes rather than every frame, and shared so that
     /// drawing it never copies the list.
     pub recents_view: std::sync::Arc<[crate::api::models::PlayHistory]>,
+    /// The Recent row of the song playing now, dated when it started.
+    recent_playing: Option<crate::api::models::PlayHistory>,
+    /// The play that row stands for: its song and, on this computer, the
+    /// engine's count of loaded tracks, so a song played again is new.
+    recent_play: Option<(String, Option<u64>)>,
+    /// When the request that dated that row was made, so a song chosen
+    /// again on another device is dated anew.
+    recent_request: Option<Instant>,
+    /// What those two held before a request whose song has yet to start,
+    /// shown again if it never does.
+    recent_before: Option<RecentLead>,
     pub recents_generation: u64,
     pub queue_tab: QueueTab,
     pub search: SearchState,
@@ -1807,6 +1827,10 @@ impl App {
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
+            recent_playing: None,
+            recent_play: None,
+            recent_request: None,
+            recent_before: None,
             recents_generation: 0,
             queue_tab: session
                 .queue_tab
@@ -12294,6 +12318,7 @@ impl App {
             .is_some_and(|intent| matches!(intent.confirmation, TrackConfirmation::Remote { .. }))
         {
             self.intent_track = None;
+            self.undo_recent_request();
         }
         let hint = remote_error_hint(
             error.status(),
@@ -12474,7 +12499,95 @@ impl App {
 
     /// Merges local and Spotify history for the Recent tab.
     fn rebuild_recents(&mut self) {
-        self.recents_view = crate::history::merged(self.plays.plays(), &self.recents.items).into();
+        self.recents_view = crate::history::recent_rows(
+            self.plays.plays(),
+            &self.recents.items,
+            self.recent_playing.as_ref(),
+        )
+        .into();
+    }
+
+    /// Leads the Recent tab with the song playing now, as the queue
+    /// shows it, from the moment it is chosen. The history records it only
+    /// once it has played long enough to count.
+    fn show_playing_in_recents(&mut self) {
+        let requested = self.requested_track_preview();
+        if requested.is_none() {
+            self.settle_recent_request();
+        }
+        // On another device a song chosen again plays under the same name,
+        // so its request is what makes it a new play.
+        let request = requested
+            .as_ref()
+            .and(self.intent_track.as_ref())
+            .map(|intent| intent.at);
+        let chosen = request.is_some() && request != self.recent_request;
+        let playing = requested
+            .or_else(|| self.now_playing_live())
+            .filter(|now| !now.uri.is_empty());
+        let play = playing.as_ref().map(|now| {
+            (
+                now.uri.clone(),
+                now.local.then_some(self.local.track_sequence),
+            )
+        });
+        if play == self.recent_play && !chosen {
+            return;
+        }
+        // A song held paused since before is not played now: only one that
+        // plays, or one just chosen, leads with a new date.
+        if playing
+            .as_ref()
+            .is_some_and(|now| !now.playing && !now.loading)
+        {
+            return;
+        }
+        if request.is_some() && self.recent_before.is_none() {
+            self.recent_before = Some(RecentLead {
+                play: self.recent_play.take(),
+                row: self.recent_playing.take(),
+                sequence: self.local.track_sequence,
+            });
+        }
+        self.recent_play = play;
+        self.recent_request = request.or(self.recent_request);
+        self.recent_playing = playing.map(|now| crate::api::models::PlayHistory {
+            track: crate::history::played_track(&now),
+            played_at: Some(jiff::Timestamp::now().to_string()),
+            context: None,
+        });
+        self.rebuild_recents();
+    }
+
+    /// Once a request is over, its Recent row stays only if its song started,
+    /// even if it has been paused since.
+    fn settle_recent_request(&mut self) {
+        let Some(before) = &self.recent_before else {
+            return;
+        };
+        // On this computer a song chosen again counts as a new load. Another
+        // device does not say, but reports a request that failed.
+        let started = self.now_playing_live().is_some_and(|now| {
+            self.recent_play
+                .as_ref()
+                .is_some_and(|(uri, _)| *uri == now.uri)
+                && (!now.local || self.local.track_sequence != before.sequence)
+        });
+        if started {
+            self.recent_before = None;
+        } else {
+            self.undo_recent_request();
+        }
+    }
+
+    /// Shows the Recent row from before a request that failed, with the date
+    /// it had.
+    fn undo_recent_request(&mut self) {
+        if let Some(before) = self.recent_before.take() {
+            self.recent_play = before.play;
+            self.recent_playing = before.row;
+            self.rebuild_recents();
+        }
     }
 
     /// Adds a page of play history to the Recents tab.
@@ -17891,6 +18004,7 @@ impl App {
             self.sync_milkdrop_pane(ctx);
         }
         self.apply_actions(ctx);
+        self.show_playing_in_recents();
         self.sync_media_controls(ctx);
         self.sync_window_title(ctx);
         self.remember_geometry(ctx);
@@ -46590,7 +46704,7 @@ mod tests {
             listening.playing_since = Some(Instant::now() - Duration::from_secs(21));
             app.note_listening();
             assert_eq!(app.plays.plays().len(), sequence as usize);
-            assert_eq!(app.recents_view.len(), sequence as usize);
+            assert_eq!(app.recents_view.len(), 1, "one row for a song heard again");
 
             // Seeking or pausing the same play cannot count it again.
             let mut paused = app.local.clone();
@@ -46606,6 +46720,263 @@ mod tests {
         }
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(state_dir);
+    }
+
+    /// The Recent tab shows the song playing now from its start, as the
+    /// queue does, before the history records it.
+    #[test]
+    fn recent_shows_the_playing_song_at_once() {
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.plays = crate::history::History::default();
+        app.handle_local(LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track_sequence: 1,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:now".into(),
+                title: "Just started".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        app.show_playing_in_recents();
+        assert!(app.plays.is_empty(), "not counted yet");
+        assert_eq!(app.recents_view.len(), 1);
+        assert_eq!(app.recents_view[0].track.uri, "spotify:track:now");
+        assert_eq!(app.recents_view[0].track.name, "Just started");
+        app.backend.shutdown();
+    }
+
+    /// A song held paused since before keeps the date it was played, and a
+    /// song played here again from its start is dated anew.
+    #[test]
+    fn recent_dates_a_song_played_again_but_not_one_held_paused() {
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.plays = crate::history::History::default();
+        let track = crate::player::LocalTrack {
+            uri: "spotify:track:again".into(),
+            title: "Again".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        let state = |playback, track_sequence| LocalState {
+            connected: true,
+            playback,
+            track_sequence,
+            track: Some(track.clone()),
+            ..Default::default()
+        };
+        let yesterday: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let played = crate::api::models::Track {
+            uri: track.uri.clone(),
+            name: track.title.clone(),
+            ..Default::default()
+        };
+        app.plays.record(played.clone(), yesterday);
+        app.rebuild_recents();
+        let shown = |app: &App| app.recents_view[0].played_at.clone();
+        let last = |app: &App| app.plays.plays()[0].played_at.clone();
+
+        app.handle_local(state(Playback::Paused, 1));
+        app.show_playing_in_recents();
+        assert_eq!(app.recents_view.len(), 1);
+        assert_eq!(shown(&app), last(&app), "held paused");
+
+        app.handle_local(state(Playback::Playing, 1));
+        app.show_playing_in_recents();
+        assert_ne!(shown(&app), last(&app), "played now");
+
+        // The play counts after it started; heard again from its start, the
+        // row is the new play rather than the one just counted.
+        let started: jiff::Timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
+        if let Some(row) = app.recent_playing.as_mut() {
+            row.played_at = Some(started.to_string());
+        }
+        let counted: jiff::Timestamp = "2026-01-02T00:00:30Z".parse().unwrap();
+        app.plays.record(played, counted);
+        app.rebuild_recents();
+        assert_eq!(shown(&app), last(&app), "the counted play stands");
+        app.handle_local(state(Playback::Playing, 2));
+        app.show_playing_in_recents();
+        assert_eq!(
+            app.recents_view.len(),
+            1,
+            "one row for the song heard again"
+        );
+        assert_ne!(shown(&app), last(&app), "heard again");
+        app.backend.shutdown();
+    }
+
+    /// A song that fails to start leaves the Recent tab, and the one still
+    /// playing leads it again with the date it had, on another device and on
+    /// this computer.
+    #[test]
+    fn a_failed_request_gives_recent_back_to_the_playing_song() {
+        let before = "2026-01-01T00:00:00Z";
+        let track = |id: &str| crate::api::models::Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            ..Default::default()
+        };
+        let check = |app: &mut App, chosen: &str, fail: &dyn Fn(&mut App)| {
+            app.plays = crate::history::History::default();
+            app.track_cache.insert("chosen".into(), track("chosen"));
+            app.show_playing_in_recents();
+            app.recent_playing.as_mut().unwrap().played_at = Some(before.into());
+            app.rebuild_recents();
+            app.track_cache.insert("playing".into(), track("playing"));
+            let chosen = format!("spotify:track:{chosen}");
+            app.expect_track(chosen.clone(), 0);
+            app.show_playing_in_recents();
+            assert_eq!(app.recents_view[0].track.uri, chosen);
+            assert_ne!(app.recents_view[0].played_at.as_deref(), Some(before));
+            fail(app);
+            app.show_playing_in_recents();
+            assert_eq!(app.recents_view.len(), 1);
+            assert_eq!(app.recents_view[0].track.uri, "spotify:track:playing");
+            assert_eq!(app.recents_view[0].played_at.as_deref(), Some(before));
+        };
+
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.selected_device = Some("speaker".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("speaker".into()),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                item: Some(crate::api::models::PlayableItem::Track(track("playing"))),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        for chosen in ["chosen", "playing"] {
+            check(&mut app, chosen, &|app| {
+                app.handle_api(ApiResponse::Remote {
+                    action: RemoteAction::Play,
+                    result: Err(crate::api::ApiError::RateLimited),
+                });
+            });
+        }
+        app.backend.shutdown();
+
+        let mut app = headless_app();
+        app.remote = None;
+        app.selected_device = None;
+        app.local = LocalState {
+            connected: true,
+            playback: Playback::Playing,
+            track_sequence: 1,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:playing".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        // The engine never loads the song, so its request runs out.
+        for chosen in ["chosen", "playing"] {
+            check(&mut app, chosen, &|app| {
+                app.intent_track.as_mut().unwrap().at = Instant::now() - PLAYBACK_HOLD;
+            });
+        }
+
+        // A song that started keeps its row, paused at once or not.
+        app.expect_track("spotify:track:chosen".into(), 0);
+        app.show_playing_in_recents();
+        let dated = app.recents_view[0].played_at.clone();
+        app.handle_local(LocalState {
+            playback: Playback::Paused,
+            track_sequence: 2,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:chosen".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            }),
+            ..app.local.clone()
+        });
+        app.show_playing_in_recents();
+        assert_eq!(app.recents_view[0].track.uri, "spotify:track:chosen");
+        assert_eq!(app.recents_view[0].played_at, dated);
+        app.backend.shutdown();
+    }
+
+    /// On another device, a song chosen while another is held paused leaves
+    /// the Recent tab when it fails to start, and a song chosen again is
+    /// dated anew at once.
+    #[test]
+    fn recent_follows_requests_on_another_device() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.selected_device = Some("speaker".into());
+        app.plays = crate::history::History::default();
+        let track = |id: &str| crate::api::models::Track {
+            id: Some(id.into()),
+            uri: format!("spotify:track:{id}"),
+            name: id.into(),
+            ..Default::default()
+        };
+        for id in ["held", "chosen"] {
+            app.track_cache.insert(id.into(), track(id));
+        }
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(crate::api::models::Device {
+                    id: Some("speaker".into()),
+                    name: "Speaker".into(),
+                    is_active: true,
+                    ..Default::default()
+                }),
+                item: Some(crate::api::models::PlayableItem::Track(track("held"))),
+                is_playing: false,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        let shown = |app: &App| {
+            app.recents_view
+                .first()
+                .map(|row| (row.track.uri.clone(), row.played_at.clone()))
+        };
+
+        app.expect_track("spotify:track:chosen".into(), 0);
+        app.show_playing_in_recents();
+        assert_eq!(shown(&app).unwrap().0, "spotify:track:chosen");
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Err(crate::api::ApiError::Status {
+                status: 502,
+                message: "Bad Gateway".into(),
+            }),
+        });
+        app.show_playing_in_recents();
+        assert_eq!(shown(&app), None, "the chosen song never started");
+
+        let remote = app.remote.as_mut().unwrap();
+        remote.state.item = Some(crate::api::models::PlayableItem::Track(track("chosen")));
+        remote.state.is_playing = true;
+        app.show_playing_in_recents();
+        let before = "2026-01-01T00:00:00Z";
+        if let Some(row) = app.recent_playing.as_mut() {
+            row.played_at = Some(before.into());
+        }
+        app.rebuild_recents();
+        app.expect_track("spotify:track:chosen".into(), 0);
+        app.show_playing_in_recents();
+        let (uri, at) = shown(&app).unwrap();
+        assert_eq!(uri, "spotify:track:chosen");
+        assert_ne!(at.as_deref(), Some(before), "chosen again");
+        assert_eq!(app.recents_view.len(), 1);
+        app.backend.shutdown();
     }
 
     #[test]
