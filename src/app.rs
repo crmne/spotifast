@@ -31,11 +31,23 @@ const REMOTE_POLL_IDLE: Duration = Duration::from_secs(20);
 /// The shortest regular gap between playback polls, which spend the Web API
 /// quota every install shares.
 const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
+/// The gap while the playback session is up. Spotify pushes every change on
+/// another device there and each push polls, so this is only a safety net.
+const REMOTE_POLL_PUSHED: Duration = Duration::from_secs(60);
+/// Least time between polls that pushes ask for: a turned volume knob or a
+/// scrubbed song pushes several a second.
+const REMOTE_PUSH_SPACING: Duration = Duration::from_secs(1);
+/// The longest the logic sleeps in the tray with nothing due.
+const HEADLESS_SLEEP: Duration = Duration::from_secs(2);
+/// The shortest, which a play still pending keeps to.
+const HEADLESS_TICK: Duration = Duration::from_millis(150);
 /// How long after a command to another device, or a switch to one, polls are
 /// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
 /// optimistic holds run out.
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
-const REMOTE_FRESH: Duration = Duration::from_secs(60);
+/// How long an answer about another device is believed: past the longest gap
+/// between polls, or its song would vanish for a moment before each one.
+const REMOTE_FRESH: Duration = Duration::from_secs(90);
 /// How old the saved resume point may grow while music plays.
 const SESSION_REFRESH: Duration = Duration::from_secs(30);
 /// How far into a song Previous restarts it rather than stepping back,
@@ -206,6 +218,21 @@ pub struct App {
     pub local: LocalState,
     pub remote: Option<RemoteSnapshot>,
     remote_polled_at: Instant,
+    /// The next poll is due now, whatever the interval.
+    remote_poll_wanted: bool,
+    /// When Spotify pushed a change that no poll has asked about yet.
+    remote_pushed_at: Option<Instant>,
+    /// The chosen device once a poll has seen it playing. Only from then on
+    /// does another device playing mean that playback moved there.
+    selected_played: Option<String>,
+    /// The last play sent to another device, until it is answered.
+    remote_play: Option<(String, PlayRequest)>,
+    /// A play its device could not be found for, waiting for the device list
+    /// to say whether that device is gone.
+    refused_play: Option<(String, PlayRequest)>,
+    /// The song count at which playback was asked over from another device:
+    /// until the engine reports a new song, its last one is old news.
+    local_transfer_sequence: Option<u64>,
     remote_poll_pending: bool,
     /// When another device last accepted a command or a switch from here.
     remote_command_at: Option<Instant>,
@@ -471,7 +498,13 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             local: LocalState::default(),
             remote: None,
-            remote_polled_at: Instant::now() - REMOTE_POLL_IDLE,
+            remote_polled_at: Instant::now(),
+            remote_poll_wanted: true,
+            remote_pushed_at: None,
+            selected_played: None,
+            remote_play: None,
+            refused_play: None,
+            local_transfer_sequence: None,
             remote_poll_pending: false,
             remote_command_at: None,
             remote_poll_seq: 0,
@@ -784,7 +817,7 @@ impl App {
     }
 
     pub fn now_playing(&self) -> Option<NowPlaying> {
-        if self.local.is_active() {
+        if self.local.is_active() && self.local_transfer_sequence.is_none() {
             let track = self.local.track.as_ref()?;
             let cached = track
                 .uri
@@ -1009,6 +1042,12 @@ impl App {
                     }
                 }
                 Event::Local(state) => self.handle_local(*state),
+                Event::RemoteChanged => {
+                    self.remote_pushed_at.get_or_insert_with(Instant::now);
+                }
+                Event::RemoteVolume { device_id, volume } => {
+                    self.handle_remote_volume(&device_id, volume);
+                }
                 Event::Api(response) => self.handle_api(*response),
                 Event::Accent { url, color } => {
                     self.accent_pending.remove(&url);
@@ -1212,6 +1251,10 @@ impl App {
     }
 
     fn reset_data(&mut self) {
+        self.remote_play = None;
+        self.refused_play = None;
+        self.selected_played = None;
+        self.local_transfer_sequence = None;
         self.library = Library::default();
         self.home = HomeData::default();
         self.playlist_pages.clear();
@@ -1228,7 +1271,28 @@ impl App {
         self.search.committed.clear();
     }
 
+    /// A volume turned on the device playing elsewhere, shown without a poll.
+    fn handle_remote_volume(&mut self, device_id: &str, volume: u16) {
+        if self.remote_poll_pending {
+            // the answer on its way may still carry the volume from before.
+            self.remote_pushed_at.get_or_insert_with(Instant::now);
+        }
+        if let Some(device) = self
+            .remote
+            .as_mut()
+            .and_then(|remote| remote.state.device.as_mut())
+            // some devices have no id in the Web API; the push names the one
+            // that plays, so it is them.
+            && device.id.as_deref().is_none_or(|id| id == device_id)
+        {
+            device.volume_percent = Some(volume_to_percent(volume));
+        }
+    }
+
     fn handle_local(&mut self, state: LocalState) {
+        if self.local_transfer_sequence != Some(state.track_sequence) {
+            self.local_transfer_sequence = None;
+        }
         let track_changed = state.track != self.local.track;
         let reconnected = state.connected && !self.local.connected;
         if state.shuffle != self.local.shuffle
@@ -1553,8 +1617,7 @@ impl App {
         }
 
         if self.is_connected() && !self.offline {
-            let interval = self.remote_poll_interval();
-            if !self.remote_poll_pending && self.remote_polled_at.elapsed() >= interval {
+            if self.remote_poll_due_in().is_some_and(|due| due.is_zero()) {
                 self.poll_remote(false);
             }
             if let Some(due) = self.remote_recheck_at
@@ -1571,8 +1634,7 @@ impl App {
             {
                 self.refresh_devices();
             }
-            let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if self.queue_visible()
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -1594,7 +1656,7 @@ impl App {
 
         if self.last_eviction.elapsed() > Duration::from_secs(20) {
             self.last_eviction = now;
-            self.backend.art().evict_stale(ctx);
+            self.backend.art().evict(ctx);
         }
         self.sync_skin(ctx);
         if self.settings_dirty && self.last_settings_save.elapsed() > Duration::from_secs(2) {
@@ -1987,6 +2049,7 @@ impl App {
             return;
         }
         self.library.playlists = Loadable::Loading;
+        self.library.playlists_asked = Some(0);
         self.backend.api(ApiRequest::MyPlaylists { offset: 0 });
     }
 
@@ -2299,6 +2362,9 @@ impl App {
             return;
         }
         self.remote_poll_pending = true;
+        self.remote_poll_wanted = false;
+        // this read covers every push up to now.
+        self.remote_pushed_at = None;
         self.remote_polled_at = Instant::now();
         self.remote_poll_seq += 1;
         self.backend.api(ApiRequest::PlaybackState {
@@ -2447,8 +2513,32 @@ impl App {
                         {
                             self.selected_device = None;
                         }
+                        if let Some((device_id, request)) = self.refused_play.take() {
+                            self.optimistic_playing = None;
+                            self.clear_play_pending();
+                            let listed = self
+                                .devices
+                                .iter()
+                                .any(|device| device.id.as_deref() == Some(device_id.as_str()));
+                            if listed {
+                                self.toast_error(
+                                    "That device isn't answering. Try again, or pick another one",
+                                );
+                            } else {
+                                // the last poll may still name it as playing.
+                                self.remote = None;
+                                self.toast("That device left Spotify, so this plays here");
+                                self.play_request(request, false);
+                            }
+                        }
                     }
-                    Err(error) => self.toast_error(format!("Couldn't list devices: {error}")),
+                    Err(error) => {
+                        if self.refused_play.take().is_some() {
+                            self.optimistic_playing = None;
+                            self.clear_play_pending();
+                        }
+                        self.toast_error(format!("Couldn't list devices: {error}"));
+                    }
                 }
             }
             ApiResponse::PlaybackState { seq, result } => {
@@ -2474,6 +2564,7 @@ impl App {
                             state,
                             received_at: Instant::now(),
                         });
+                        self.follow_takeover();
                         if let (Some(previous), Some(current)) = (
                             previous_shuffle,
                             self.remote
@@ -2687,9 +2778,14 @@ impl App {
                     self.home.discover = std::mem::take(&mut self.home.discover_pending);
                 }
             }
+            // a page an earlier load asked for no longer continues this list;
+            // taking it repeated playlists or replaced the whole list.
+            ApiResponse::MyPlaylists { offset, .. }
+                if self.library.playlists_asked != Some(offset) => {}
             ApiResponse::MyPlaylists { offset, result } => match result {
                 Ok(page) => {
                     let next_offset = page.next_offset();
+                    self.library.playlists_asked = next_offset;
                     match &mut self.library.playlists {
                         Loadable::Loaded(existing) if offset > 0 => existing.extend(page.items),
                         slot => *slot = Loadable::Loaded(page.items),
@@ -2704,6 +2800,7 @@ impl App {
                     }
                 }
                 Err(error) => {
+                    self.library.playlists_asked = None;
                     if offset == 0 {
                         self.library.playlists = Loadable::Failed(error.to_string());
                     } else {
@@ -3192,6 +3289,18 @@ impl App {
                 }
             }
             ApiResponse::Remote { action, result } => {
+                let refused = (action == RemoteAction::Play)
+                    .then(|| self.remote_play.take())
+                    .flatten();
+                if let (Err(error), Some(play)) = (&result, refused)
+                    && error.status() == Some(404)
+                {
+                    // the device may have left Spotify since it was chosen;
+                    // its list says, and then the song belongs here.
+                    self.refused_play = Some(play);
+                    self.refresh_devices();
+                    return;
+                }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
                 }
@@ -3238,8 +3347,9 @@ impl App {
     }
 
     /// The regular gap between playback polls: never shorter than
-    /// `REMOTE_POLL_MIN`, except within `REMOTE_COMMAND_WINDOW` of a command
-    /// or a switch to another device.
+    /// `REMOTE_POLL_MIN`, or `REMOTE_POLL_PUSHED` while the playback session
+    /// pushes other devices' changes, except within `REMOTE_COMMAND_WINDOW` of
+    /// a command or a switch to another device.
     fn remote_poll_interval(&self) -> Duration {
         let base = match self.target() {
             Target::Local if self.local.is_active() => REMOTE_POLL_IDLE,
@@ -3250,14 +3360,107 @@ impl App {
             .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
         {
             Duration::ZERO
+        } else if self.local.connected {
+            REMOTE_POLL_PUSHED
         } else {
             REMOTE_POLL_MIN
         };
         base.max(floor)
     }
 
+    /// How long until playback should be polled; `None` while an answer is
+    /// still out, which wakes the app itself when it lands.
+    fn remote_poll_due_in(&self) -> Option<Duration> {
+        if !self.is_connected() || self.offline || self.remote_poll_pending {
+            return None;
+        }
+        if self.remote_poll_wanted {
+            return Some(Duration::ZERO);
+        }
+        let since = self.remote_polled_at.elapsed();
+        let regular = self.remote_poll_interval().saturating_sub(since);
+        Some(match self.remote_pushed_at {
+            Some(_) => regular.min(REMOTE_PUSH_SPACING.saturating_sub(since)),
+            None => regular,
+        })
+    }
+
     fn poll_remote_soon(&mut self) {
-        self.remote_polled_at = Instant::now() - REMOTE_POLL_IDLE + Duration::from_millis(700);
+        self.remote_poll_wanted = true;
+    }
+
+    /// Moves the controls along when playback leaves the chosen device for
+    /// another one, as it does when someone switches on their phone.
+    fn follow_takeover(&mut self) {
+        let Some(playing) = self
+            .remote
+            .as_ref()
+            .filter(|remote| remote.state.is_playing)
+            .and_then(|remote| remote.state.device.as_ref()?.id.clone())
+        else {
+            return;
+        };
+        if self.selected_device.is_none() || self.local_device_id.as_ref() == Some(&playing) {
+            return;
+        }
+        if self.selected_device == self.selected_played {
+            self.selected_device = Some(playing.clone());
+        }
+        if self.selected_device.as_ref() == Some(&playing) {
+            self.selected_played = Some(playing);
+        }
+    }
+
+    /// Asks for the next pass that playback, a pending play or a poll needs.
+    /// eframe skips drawing a hidden or minimised window but still runs its
+    /// logic, so this belongs to the logic or such a window falls asleep.
+    fn schedule_next_pass(&self, ctx: &egui::Context) {
+        if let Some(due) = self.next_pass() {
+            ctx.request_repaint_after(due);
+        }
+    }
+
+    /// The soonest anything needs the logic to run again without an event to
+    /// wake it.
+    fn next_pass(&self) -> Option<Duration> {
+        let when = |needed: bool, after: Duration| needed.then_some(after);
+        let recheck = self
+            .remote_recheck_at
+            .filter(|_| self.is_connected() && !self.offline)
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        [
+            when(
+                self.now_playing().is_some_and(|now| now.playing),
+                Duration::from_millis(250),
+            ),
+            when(self.any_play_pending(), Duration::from_millis(120)),
+            // open lists refresh on their own clock.
+            when(
+                self.is_connected() && (self.show_devices || self.queue_visible()),
+                REMOTE_POLL_ACTIVE,
+            ),
+            when(self.settings_dirty || self.session_dirty, HEADLESS_SLEEP),
+            self.remote_poll_due_in(),
+            recheck,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// How long the app may sleep in the tray. The timers in `tick` that have
+    /// no pass of their own still get one every `HEADLESS_SLEEP`.
+    pub fn headless_wait(&self) -> Duration {
+        self.next_pass()
+            .unwrap_or(HEADLESS_SLEEP)
+            .clamp(HEADLESS_TICK, HEADLESS_SLEEP)
+    }
+
+    /// Whether the queue is on screen somewhere.
+    fn queue_visible(&self) -> bool {
+        self.show_queue_panel
+            || matches!(self.page(), Page::Queue)
+            || (self.settings.winamp_window && self.settings.playlist_open)
     }
 
     fn check_for_updates(&mut self, manual: bool) {
@@ -3881,7 +4084,12 @@ impl App {
             }
             Target::Remote(Some(device_id)) => {
                 self.queued_play = None;
+                self.refused_play = None;
+                self.remote_play = Some((device_id.clone(), request.clone()));
                 if shuffle {
+                    // a list starts unshuffled for a moment; a poll landing
+                    // then is not the listener turning shuffle off.
+                    self.shuffle_set_at = Some(Instant::now());
                     self.backend.api(ApiRequest::ShufflePlay {
                         device_id: Some(device_id),
                         play: request,
@@ -3924,15 +4132,18 @@ impl App {
         let mut uris = Vec::new();
         let mut adders: Vec<String> = Vec::new();
         if let Some(page) = self.playlist_pages.get_mut(id) {
-            let Some(snapshot_now) = page
-                .playlist
-                .get()
-                .and_then(|playlist| playlist.snapshot_id.clone())
-            else {
+            let Some((snapshot_now, count_now)) = page.playlist.get().and_then(|playlist| {
+                let count = playlist.track_count();
+                playlist.snapshot_id.clone().map(|held| (held, count))
+            }) else {
                 return;
             };
+            // a matching snapshot is not enough: rows saved while an edit was
+            // on its way can carry it too, and then the count disagrees.
             match &page.pending_cache {
-                Some((held, _)) if *held == snapshot_now => {}
+                Some((held, items))
+                    if *held == snapshot_now
+                        && count_now.is_none_or(|count| count as usize == items.len()) => {}
                 Some(_) => {
                     // The playlist changed since; the cache is history.
                     page.pending_cache = None;
@@ -4211,44 +4422,24 @@ impl App {
         if Some(device_id.as_str()) == self.local_device_id.as_deref() {
             self.selected_device = None;
             self.show_devices = false;
-            let was_playing = self.now_playing().is_some_and(|now| now.playing);
-            self.backend.player(PlayerCommand::Activate);
-            if let Some(remote) = self.remote_fresh()
-                && let Some(item) = &remote.state.item
-            {
-                let uri = item.uri().to_string();
-                let position = {
-                    let base = remote.state.progress_ms.unwrap_or(0);
-                    if remote.state.is_playing {
-                        base + remote.received_at.elapsed().as_millis() as u32
-                    } else {
-                        base
-                    }
-                };
-                let mut request = match &remote.state.context {
-                    Some(context) if !context.uri.is_empty() => {
-                        PlayRequest::context(context.uri.clone()).starting_at_uri(uri)
-                    }
-                    _ => PlayRequest::tracks(vec![uri]),
-                };
-                request.position_ms = position;
-                self.backend.player(PlayerCommand::Load(LoadSpec {
-                    context_uri: request.context_uri,
-                    uris: request.uris,
-                    offset_uri: request.offset_uri,
-                    offset_index: None,
-                    position_ms: request.position_ms,
-                    play: was_playing,
-                    shuffle: None,
-                    repeat: Some(RepeatMode::from_api(&remote.state.repeat_state)),
-                    autoplay: false,
-                }));
+            if !self.local.is_active() {
+                // Connect hands over the whole session. Rebuilding it from the
+                // last poll lost the queue and could start an older song.
+                self.local_transfer_sequence = Some(self.local.track_sequence);
+                self.local_list = None;
+                self.queued_play = None;
+                self.intent_track = None;
+                self.assumed_context = None;
+                self.optimistic_playing = None;
+                self.clear_play_pending();
+                self.backend.player(PlayerCommand::Transfer);
             }
             self.poll_remote_soon();
             return;
         }
         let play = self.now_playing().is_some_and(|now| now.playing);
         self.selected_device = Some(device_id.clone());
+        self.selected_played = None;
         // a song waiting for this computer goes to the chosen device instead.
         if !self.local_ready
             && let Some(request) = self.queued_play.take()
@@ -4928,6 +5119,7 @@ impl App {
         self.tick(ctx);
         self.apply_actions(ctx);
         self.sync_media_controls();
+        self.schedule_next_pass(ctx);
     }
 
     pub fn frame_ui(&mut self, ui: &mut egui::Ui) {
@@ -4961,19 +5153,11 @@ impl App {
             }
         }
 
-        let playing = self.now_playing().is_some_and(|now| now.playing);
-        if playing {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
-        if self.any_play_pending() {
-            ctx.request_repaint_after(Duration::from_millis(120));
-        }
-        if self.is_connected() {
-            ctx.request_repaint_after(REMOTE_POLL_ACTIVE);
-        }
+        // what was just clicked may need a pass sooner than the logic knew.
+        self.schedule_next_pass(ctx);
         if ctx.input(|input| input.viewport().close_requested())
             && !self.quit_requested
             && !self.switch_intent
@@ -5549,6 +5733,73 @@ mod tests {
         app
     }
 
+    fn playlist_page(ids: &[&str], offset: u32, more: bool) -> crate::api::models::Page<Playlist> {
+        crate::api::models::Page {
+            items: ids
+                .iter()
+                .map(|id| Playlist {
+                    id: (*id).into(),
+                    uri: format!("spotify:playlist:{id}"),
+                    ..Playlist::default()
+                })
+                .collect(),
+            total: 3,
+            limit: 2,
+            offset,
+            next: more.then(|| "more".to_string()),
+        }
+    }
+
+    /// following or editing a playlist reads the library again from the top.
+    /// a page the earlier load asked for must not land in the new list.
+    #[test]
+    fn a_playlist_page_from_before_a_reload_is_not_taken() {
+        let mut app = headless_app();
+        let answer = |app: &mut App, ids: &[&str], offset, more| {
+            app.handle_api(ApiResponse::MyPlaylists {
+                offset,
+                result: Ok(playlist_page(ids, offset, more)),
+            });
+        };
+        app.load_playlists();
+        answer(&mut app, &["a", "b"], 0, true);
+        app.load_playlists();
+        answer(&mut app, &["c"], 2, false);
+        assert!(app.library.playlists.is_loading(), "the old page is late");
+        answer(&mut app, &["n", "a"], 0, true);
+        answer(&mut app, &["b"], 2, false);
+        answer(&mut app, &["b"], 2, false);
+        let ids: Vec<&str> = app
+            .library
+            .playlists
+            .get()
+            .expect("loaded")
+            .iter()
+            .map(|playlist| playlist.id.as_str())
+            .collect();
+        assert_eq!(ids, ["n", "a", "b"]);
+    }
+
+    /// rows saved under the right snapshot but short of the live count are
+    /// not the playlist.
+    #[test]
+    fn a_cached_playlist_must_match_the_live_song_count() {
+        for (total, adopted) in [(1, false), (0, true)] {
+            let mut app = headless_app();
+            let page = app.playlist_pages.entry("p".into()).or_default();
+            page.playlist = Loadable::Loaded(Playlist {
+                id: "p".into(),
+                snapshot_id: Some("now".into()),
+                items_count: Some(crate::api::models::TrackCount { total }),
+                ..Playlist::default()
+            });
+            page.pending_cache = Some(("now".into(), Vec::new()));
+            app.try_adopt_playlist_cache("p");
+            assert_eq!(app.playlist_pages["p"].cache_complete, adopted);
+            assert!(app.playlist_pages["p"].pending_cache.is_none());
+        }
+    }
+
     /// with nothing playing elsewhere a song belongs to this computer, even
     /// before its player is up: it waits instead of asking for a device.
     #[test]
@@ -6088,6 +6339,144 @@ mod tests {
         app.remote_command_at =
             Some(Instant::now() - REMOTE_COMMAND_WINDOW - Duration::from_secs(1));
         assert!(app.remote_poll_interval() >= REMOTE_POLL_MIN);
+        app.remote_command_at = None;
+        app.local.connected = true;
+        assert_eq!(app.remote_poll_interval(), REMOTE_POLL_PUSHED);
+        assert!(REMOTE_FRESH > REMOTE_POLL_PUSHED);
+        app.backend.shutdown();
+    }
+
+    fn signed_in_app() -> App {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app
+    }
+
+    fn playing_on(device: &str, playing: bool) -> PlaybackState {
+        PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: playing,
+            ..Default::default()
+        }
+    }
+
+    /// a push polls at once, a burst folds into one more poll a second later,
+    /// and nothing spins while an answer is out.
+    #[test]
+    fn a_pushed_change_polls_at_once_and_a_burst_waits_its_turn() {
+        let mut app = signed_in_app();
+        app.poll_remote(true);
+        app.remote_pushed_at = Some(Instant::now());
+        assert_eq!(app.remote_poll_due_in(), None, "wait for the answer");
+        app.remote_poll_pending = false;
+        let wait = app.remote_poll_due_in().unwrap();
+        assert!(!wait.is_zero() && wait <= REMOTE_PUSH_SPACING, "{wait:?}");
+        app.remote_polled_at = Instant::now() - REMOTE_PUSH_SPACING;
+        assert_eq!(app.remote_poll_due_in(), Some(Duration::ZERO));
+        app.poll_remote(true);
+        assert!(app.remote_pushed_at.is_none(), "the poll covers the push");
+        app.backend.shutdown();
+    }
+
+    /// the logic alone keeps a hidden window awake, and with nothing playing
+    /// it sleeps until the next poll rather than ticking.
+    #[test]
+    fn the_logic_wakes_for_what_is_due_and_no_sooner() {
+        let mut app = signed_in_app();
+        app.settings_dirty = false;
+        app.session_dirty = false;
+        app.local.connected = true;
+        app.poll_remote(true);
+        app.remote_poll_pending = false;
+        assert!(app.next_pass().unwrap() > Duration::from_secs(50));
+        assert_eq!(app.headless_wait(), HEADLESS_SLEEP);
+        app.local.track = Some(crate::player::LocalTrack::default());
+        app.local.playback = Playback::Playing;
+        assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
+        app.poll_remote_soon();
+        assert_eq!(app.headless_wait(), HEADLESS_TICK);
+        app.backend.shutdown();
+    }
+
+    /// a switch made on a phone takes the controls along, but a report from
+    /// before our own choice never undoes it.
+    #[test]
+    fn controls_follow_the_device_that_took_over() {
+        let mut app = signed_in_app();
+        let report = |app: &mut App, device: &str, playing| {
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(playing_on(device, playing))),
+            });
+        };
+        app.transfer("speaker".into());
+        report(&mut app, "phone", true);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        report(&mut app, "speaker", true);
+        report(&mut app, "phone", false);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        report(&mut app, "phone", true);
+        assert_eq!(app.target(), Target::Remote(Some("phone".into())));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_play_for_a_device_that_left_starts_here() {
+        for still_listed in [false, true] {
+            let mut app = signed_in_app();
+            app.local.connected = true;
+            app.selected_device = Some("speaker".into());
+            let songs = vec!["spotify:track:a".into(), "spotify:track:b".into()];
+            app.play_request(PlayRequest::tracks(songs), false);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.refused_play.is_some());
+            let devices = if still_listed {
+                vec!["speaker"]
+            } else {
+                vec![]
+            };
+            app.handle_api(ApiResponse::Devices(Ok(devices
+                .into_iter()
+                .map(|id| crate::api::models::Device {
+                    id: Some(id.into()),
+                    ..Default::default()
+                })
+                .collect())));
+            assert!(app.refused_play.is_none());
+            assert_eq!(app.selected_device.is_some(), still_listed);
+            assert_eq!(app.local_list.is_some(), !still_listed, "played here");
+            app.backend.shutdown();
+        }
+    }
+
+    /// until the handed-over song reports, the engine's last one stays hidden.
+    #[test]
+    fn taking_playback_back_does_not_flash_the_last_local_song() {
+        let mut app = signed_in_app();
+        app.local_device_id = Some("here".into());
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:old".into(),
+            ..Default::default()
+        });
+        app.transfer("here".into());
+        let mut state = app.local.clone();
+        state.playback = Playback::Loading;
+        app.handle_local(state.clone());
+        assert!(app.now_playing().is_none());
+        state.track_sequence += 1;
+        app.handle_local(state);
+        assert!(app.now_playing().is_some());
         app.backend.shutdown();
     }
 

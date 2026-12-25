@@ -79,11 +79,18 @@ impl Limiter {
             return;
         }
         let threshold_db = to_db(full_scale) + THRESHOLD_DB;
+        // below the knee the target is exactly unity, so ordinary audio needs
+        // no logarithm and power per frame.
+        let knee_start = from_db(threshold_db - KNEE_DB / 2.0);
         for frame in samples.chunks_mut(2) {
             let peak = frame
                 .iter()
                 .fold(0.0f64, |loudest, sample| loudest.max(sample.abs()));
-            let target = from_db(-reduction_db(to_db(peak) - threshold_db));
+            let target = if peak.max(1e-12) < knee_start {
+                1.0
+            } else {
+                from_db(-reduction_db(to_db(peak) - threshold_db))
+            };
             let smoothing = if target < self.gain {
                 self.attack
             } else {
@@ -179,6 +186,38 @@ mod tests {
         assert!(held < 0.3);
         limiter.process(&mut tone(0.1, 441), 1.0);
         assert!(limiter.gain > held && limiter.gain < 1.0);
+    }
+
+    /// skipping the decibels below the knee changes no sample, on either
+    /// side of its edge and for full scales other than one.
+    #[test]
+    fn the_fast_path_answers_like_the_decibel_formula() {
+        for full_scale in [1.0, 4.0, 0.25] {
+            let threshold_db = to_db(full_scale) + THRESHOLD_DB;
+            let knee = from_db(threshold_db - KNEE_DB / 2.0);
+            let mut limiter = Limiter::new(RATE);
+            let mut gain = 1.0;
+            for level in [
+                0.0,
+                0.5 * knee,
+                knee * 0.999,
+                knee * 1.001,
+                4.0 * full_scale,
+                0.0,
+            ] {
+                limiter.process(&mut tone(level, 512), full_scale);
+                let target = from_db(-reduction_db(to_db(level) - threshold_db));
+                for _ in 0..512 {
+                    let smoothing = if target < gain {
+                        limiter.attack
+                    } else {
+                        limiter.release
+                    };
+                    gain += (target - gain) * smoothing;
+                }
+                assert!((limiter.gain - gain).abs() < 1e-12, "at {level}");
+            }
+        }
     }
 
     #[test]

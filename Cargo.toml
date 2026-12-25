@@ -38,8 +38,9 @@ egui_extras = { version = "0.36", features = ["image", "svg"] }
 # question.
 skrifa = "0.44"
 memmap2 = "0.9"
-# bmp is for Winamp skins, whose bitmaps are BMP files.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp"] }
+# bmp is for Winamp skins, whose bitmaps are BMP files. webp is for the
+# playlist covers Spotify's CDN serves that way.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
 # Inflating the zip a Winamp skin comes as (src/skin/zip.rs). Already
 # compiled for reqwest's gzip support, so this adds no code to the build.
 flate2 = "1"
@@ -50,15 +51,7 @@ tiny-skia = "0.11"
 # Spotify playback and Connect. rustls everywhere so the client links one TLS
 # stack and builds without OpenSSL on every platform.
 #
-# librespot-core depends on hyper-proxy2 for HTTP proxy support, whose only
-# published release (0.1.0) pins rustls 0.22 and so drags in rustls-webpki
-# 0.102, which carries advisories against its CRL and name-constraint
-# handling. Woofer never configures a proxy (SessionConfig.proxy stays
-# None), so that TLS client is compiled in but never used to verify anything.
-# Every connection this app actually makes (the Web API through reqwest, and
-# librespot's own sessions) goes through rustls 0.23 with a patched
-# rustls-webpki. Removing the old copy needs a release of hyper-proxy2, or a
-# librespot that stops depending on it.
+# The crates come from the fork pinned under [patch.crates-io] below.
 librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-playback = { version = "0.8", default-features = false, features = ["rodio-backend", "rustls-tls-native-roots"] }
 librespot-connect = { version = "0.8", default-features = false }
@@ -75,6 +68,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 # mpris-server dependency happens to turn it on, which is why leaving it out
 # built there and nowhere else.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
+# reads the dealer's stream of Connect pushes; librespot hands it out as a
+# futures stream, so this is already compiled.
+futures-util = { version = "0.3", default-features = false }
 sha1 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"
@@ -127,6 +123,27 @@ tokio = { version = "1", features = ["test-util"] }
 [features]
 # Sample data and screenshot flags; never part of a release build.
 demo = []
+
+[patch.crates-io]
+# crmne/librespot `spotifast-dev`, which upstream plays through: librespot's dev
+# branch plus fixes still waiting there. What Woofer needs from it: audio keys
+# asked for one at a time, with a back-off and a clean stop when Spotify refuses
+# one (the released crate skips through the whole queue), the start of the next
+# songs fetched ahead, a player that outlives a dropped session with its queue,
+# IPv6 and IPv4 raced under the connect timeout, and a full Connect transfer.
+# All seven come from one commit so a single copy is built; drop this when a
+# librespot release has them.
+librespot-audio = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+librespot-connect = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+librespot-core = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+librespot-metadata = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+librespot-oauth = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+librespot-playback = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b" }
+# hyper-proxy2's unreleased move to rustls 0.23. librespot links it for proxies
+# Woofer never configures, and the released one brings a second TLS stack whose
+# rustls-webpki 0.102 has open advisories.
+hyper-proxy2 = { git = "https://github.com/crmne/hyper-proxy2", rev = "efca4811371ddae81c06be168de54194938d70b1" }
 
 [profile.release]
 lto = "thin"

@@ -533,7 +533,14 @@ impl SessionState {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(text) = serde_json::to_string(self) {
-            let _ = std::fs::write(path, text);
+            // written aside and moved into place, so a crash mid-write cannot
+            // leave half a file and lose the recent searches and resume point.
+            let temporary = path.with_extension("json.tmp");
+            let written =
+                std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, path));
+            if let Err(error) = written {
+                log::warn!("unable to save the session to {}: {error}", path.display());
+            }
         }
     }
 }

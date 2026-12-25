@@ -86,13 +86,13 @@ pub enum TokenProvider {
 impl TokenProvider {
     async fn access_token(&self) -> Result<String> {
         match self {
-            Self::Web(tokens) => tokens.access_token(false).await,
+            Self::Web(tokens) => tokens.access_token(None).await,
         }
     }
 
-    async fn invalidate(&self) {
+    async fn invalidate(&self, rejected: &str) {
         let Self::Web(tokens) = self;
-        let _ = tokens.access_token(true).await;
+        let _ = tokens.access_token(Some(rejected)).await;
     }
 }
 
@@ -120,9 +120,11 @@ impl WebTokens {
     }
 
     /// A valid access token, refreshing first when it is close to expiry or
-    /// `force` asks for a fresh one after a 401.
-    async fn access_token(&self, force: bool) -> Result<String> {
+    /// when `rejected`, the token a 401 refused, is still the current one. a
+    /// request that finds it already replaced reuses the new one.
+    async fn access_token(&self, rejected: Option<&str>) -> Result<String> {
         let mut guard = self.token.lock().await;
+        let force = rejected.is_some_and(|token| token == guard.access_token);
         if force || guard.needs_refresh() {
             let client_id = guard.client_id.clone();
             let refresh_token = guard.refresh_token.clone();
@@ -192,15 +194,24 @@ impl PlayRequest {
         self
     }
 
-    fn body(&self) -> Value {
-        let mut body = serde_json::Map::new();
-        // the web api accepts lone tracks and episodes only as uris.
-        // after autoplay, resume the named track rather than the old context.
-        let single_item = self
-            .context_uri
+    /// The web api accepts lone tracks and episodes only as uris. After
+    /// autoplay, the named track resumes rather than the old context.
+    fn single_item(&self) -> Option<&str> {
+        self.context_uri
             .as_deref()
             .filter(|uri| matches!(crate::util::uri_kind(uri), Some("track" | "episode")))
-            .map(|context| self.offset_uri.as_deref().unwrap_or(context));
+            .map(|context| self.offset_uri.as_deref().unwrap_or(context))
+    }
+
+    /// Spotify makes a new context of a plain list of songs, and that context
+    /// starts with shuffle off.
+    fn resets_shuffle(&self) -> bool {
+        self.context_uri.is_none() || self.single_item().is_some()
+    }
+
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        let single_item = self.single_item();
         if let Some(item) = single_item {
             body.insert("uris".into(), json!([item]));
         } else if let Some(context) = &self.context_uri {
@@ -347,12 +358,14 @@ impl ApiClient {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            self.wait_for_cooldown().await;
             let permit = self
                 .limiter
                 .acquire()
                 .await
                 .map_err(|_| ApiError::NotSignedIn)?;
+            // after the permit: a 429 answered while this request queued has
+            // extended the cooldown, and sending now would only earn another.
+            self.wait_for_cooldown().await;
             self.activity.begin();
             let activity = ActivityGuard(&self.activity);
             let token = provider.access_token().await?;
@@ -372,7 +385,7 @@ impl ApiClient {
             if status == StatusCode::UNAUTHORIZED && attempt == 1 {
                 drop(activity);
                 drop(permit);
-                provider.invalidate().await;
+                provider.invalidate(&token).await;
                 continue;
             }
             if status == StatusCode::TOO_MANY_REQUESTS && attempt <= RATE_LIMIT_RETRIES {
@@ -533,6 +546,32 @@ impl ApiClient {
             body.as_ref(),
         )
         .await?;
+        Ok(())
+    }
+
+    /// Starts `request` shuffled. Shuffle goes on first, so the start is
+    /// already random, unless the start would only reset it or what plays now
+    /// forbids it, as autoplay's radio does: then it follows the start.
+    pub async fn shuffle_play(&self, device_id: Option<&str>, request: &PlayRequest) -> Result<()> {
+        if !request.resets_shuffle() {
+            match self.set_shuffle(true, device_id).await {
+                Err(ApiError::Status {
+                    status: 403,
+                    message,
+                }) if message
+                    .to_ascii_lowercase()
+                    .contains("restriction violated") => {}
+                shuffled => {
+                    shuffled?;
+                    return self.play(device_id, Some(request)).await;
+                }
+            }
+        }
+        self.play(device_id, Some(request)).await?;
+        // playing is what was asked for; unshuffled beats not at all.
+        if let Err(error) = self.set_shuffle(true, device_id).await {
+            log::warn!("unable to shuffle after starting: {error}");
+        }
         Ok(())
     }
 
@@ -1044,6 +1083,23 @@ fn same_song(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// several requests refused with one old token share a single refresh:
+    /// whoever comes second finds the new token and uses it.
+    #[tokio::test]
+    async fn a_token_already_replaced_is_not_refreshed_again() {
+        let tokens = WebTokens::new(
+            reqwest::Client::new(),
+            crate::auth::StoredToken {
+                access_token: "new".into(),
+                expires_at: u64::MAX,
+                ..Default::default()
+            },
+            std::path::PathBuf::from("unused"),
+            ApiSource::Shared,
+        );
+        assert_eq!(tokens.access_token(Some("old")).await.unwrap(), "new");
+    }
+
     #[test]
     fn version_notes_do_not_make_a_new_song() {
         assert!(same_song("Creep", "Creep - Remastered 2008"));
@@ -1082,6 +1138,15 @@ mod tests {
             request.body(),
             json!({ "uris": ["spotify:track:b"], "position_ms": 42_000 })
         );
+    }
+
+    /// lists and lone songs are sent as `uris`, whose new context starts
+    /// unshuffled, so shuffle has to come after them.
+    #[test]
+    fn only_a_real_context_can_be_shuffled_before_it_starts() {
+        assert!(!PlayRequest::context("spotify:playlist:p").resets_shuffle());
+        assert!(PlayRequest::context("spotify:track:t").resets_shuffle());
+        assert!(PlayRequest::tracks(vec!["spotify:track:t".into()]).resets_shuffle());
     }
 
     #[test]

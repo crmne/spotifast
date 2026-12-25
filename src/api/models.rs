@@ -179,7 +179,7 @@ impl Album {
     pub fn year(&self) -> Option<&str> {
         self.release_date
             .as_deref()
-            .map(|date| &date[..date.len().min(4)])
+            .map(|date| date.get(..4).unwrap_or(date))
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -350,10 +350,15 @@ pub struct Playlist {
 
 impl Playlist {
     pub fn track_total(&self) -> u32 {
+        self.track_count().unwrap_or(0)
+    }
+
+    /// How many rows Spotify says it holds, when it said so at all.
+    pub fn track_count(&self) -> Option<u32> {
         self.items_count
             .as_ref()
             .or(self.tracks.as_ref())
-            .map_or(0, |count| count.total)
+            .map(|count| count.total)
     }
 
     pub fn owner_name(&self) -> &str {
@@ -662,6 +667,21 @@ mod tests {
         assert_eq!(modern.items.len(), 1);
         assert_eq!(modern.items[0].playable().unwrap().name(), "Ep");
         assert!(!modern.items[0].playable().unwrap().is_track());
+    }
+
+    #[test]
+    fn an_albums_year_survives_a_malformed_date() {
+        let year = |date: &str| {
+            let album = Album {
+                release_date: Some(date.into()),
+                ..Album::default()
+            };
+            album.year().map(str::to_string)
+        };
+        assert_eq!(year("2024-03-15").as_deref(), Some("2024"));
+        assert_eq!(year("20").as_deref(), Some("20"));
+        // the fourth byte sits inside a character here, which used to panic.
+        assert_eq!(year("작년").as_deref(), Some("작년"));
     }
 
     #[test]

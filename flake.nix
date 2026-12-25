@@ -106,7 +106,11 @@
             pname = "woofer";
             version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             src = self;
-            cargoLock.lockFile = ./Cargo.lock;
+            # git dependencies are pinned to a commit, so they need no hash here.
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              allowBuiltinFetchGit = true;
+            };
 
             nativeBuildInputs =
               with pkgs;
