@@ -483,6 +483,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     visuals.widgets.open.bg_fill = palette.surface_hover;
     visuals.widgets.open.weak_bg_fill = palette.surface_hover;
     visuals.text_cursor.stroke = Stroke::new(2.0, palette.accent);
+    visuals.text_cursor.blink = false;
     visuals.grid.striped = false;
     visuals.table.striped = false;
     visuals.slider_trailing_fill = true;
@@ -511,7 +512,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         bar_inner_margin: 3.0,
         bar_outer_margin: 2.0,
         dormant_background_opacity: 0.0,
-        dormant_handle_opacity: 0.0,
+        dormant_handle_opacity: 0.35,
         active_background_opacity: 0.0,
         active_handle_opacity: 0.55,
         interact_handle_opacity: 0.85,

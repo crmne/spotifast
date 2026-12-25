@@ -540,7 +540,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             mask: None,
         };
         if milkdrop::show(app, &mut below, focused) {
-            crate::theme::visualiser_frame(&ctx, Some(app.milkdrop_pane_fps()));
+            crate::theme::visualiser_frame(&ctx, app.milkdrop_pane_frame_fps());
         }
     }
     #[cfg(not(feature = "milkdrop"))]
@@ -548,8 +548,17 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     if vis_moving {
         crate::theme::visualiser_frame(&ctx, app.visualiser_fps());
-    } else if now.is_some() || app.winamp.marquee_scrolling() {
-        ctx.request_repaint_after(Duration::from_millis(220));
+    } else if !shaded && app.budget != crate::power::Budget::Background {
+        if app.winamp.marquee_scrolling() {
+            ctx.request_repaint_after(Duration::from_millis(220));
+        } else if now
+            .as_ref()
+            .is_some_and(|now| !stopped(Some(now)) && !now.playing && !now.loading)
+        {
+            // Paused time display blinks at 2 Hz; wake on the next half-second edge.
+            let wait = (0.5 - time.rem_euclid(0.5)).max(0.01);
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
     }
 }
 
@@ -1128,6 +1137,9 @@ fn visualiser(app: &mut App, view: &mut View, now: Option<&NowPlaying>, area: Ar
                 view.fill(area.x + x, area.y + y, 1, 1, color(1));
             }
         }
+    }
+    if app.visualiser_fps().is_none() {
+        return false;
     }
     let row_at = |row: u8| u32::from(row) * area.height / u32::from(vis::ROWS);
     let sounding = app.visualizer_sounding(now);

@@ -671,98 +671,105 @@ pub(crate) fn run() -> eframe::Result<()> {
         let thumbbar_enabled = desktop_surfaces && options.viewport.taskbar != Some(false);
         #[cfg(target_os = "linux")]
         let hide_from_taskbar = options.viewport.taskbar == Some(false);
-        // Without the wgpu feature OpenGL is the only renderer, so there is
-        // one try and each of these is asked for once. When it cannot draw,
-        // fastframe-graphics says why in a native dialog rather than letting
-        // the app quit without a word.
-        let mut options = Some(options);
-        let mut creator: Option<eframe::AppCreator<'_>> = Some(Box::new(move |cc| {
-            if let Some(gl) = &cc.gl {
-                use eframe::glow::HasContext;
-                // eframe has made this window's GL context current
-                // before calling the app creator. These identify the
-                // renderer actually selected, which may differ from
-                // the listed GPU.
-                unsafe {
-                    log::info!(
-                        "OpenGL renderer: {}; vendor: {}; version: {}",
-                        gl.get_parameter_string(eframe::glow::RENDERER),
-                        gl.get_parameter_string(eframe::glow::VENDOR),
-                        gl.get_parameter_string(eframe::glow::VERSION)
-                    );
-                }
-            }
-            let mut app = lease.take(&cc.egui_ctx);
-            // Built once per window, before the first frame; the
-            // handler wakes the loop so a menu pick is not held until
-            // the next repaint.
-            #[cfg(target_os = "macos")]
-            {
-                spotifast::mac_touchbar_crash_guard::install();
-                spotifast::mac_menu::init();
-                let ctx = cc.egui_ctx.clone();
-                spotifast::mac_menu::set_waker(move || ctx.request_repaint());
 
-                spotifast::notch::init();
-                let ctx_notch = cc.egui_ctx.clone();
-                spotifast::notch::set_waker(move || ctx_notch.request_repaint());
-            }
-            {
-                use raw_window_handle::HasDisplayHandle;
-                if let Ok(display) = cc.display_handle() {
-                    app.window_level_supported =
-                        spotifast::window::supports_window_level(display.as_raw());
-                    app.taskbar_hiding_supported =
-                        spotifast::window::supports_hiding_from_taskbar(display.as_raw());
-                }
-            }
-            // winit hides a taskbar button on Windows only; X11 is
-            // asked here, while the window is still unmapped.
-            #[cfg(target_os = "linux")]
-            if hide_from_taskbar {
-                use raw_window_handle::HasWindowHandle;
-                if let Ok(handle) = cc.window_handle() {
-                    spotifast::window::skip_x11_taskbar(handle.as_raw());
-                }
-            }
-            app.attach(&cc.egui_ctx);
-            #[cfg(windows)]
-            let thumbbar = {
-                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                let mut toolbar = spotifast::thumbbar::ThumbBar::new();
-                if thumbbar_enabled
-                    && let Ok(handle) = cc.window_handle()
-                    && let RawWindowHandle::Win32(window) = handle.as_raw()
+        let started = std::rc::Rc::new(std::cell::Cell::new(false));
+        let creator_started = std::rc::Rc::clone(&started);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::runner::run(options, move |egui_ctx, window, gl| {
+                creator_started.set(true);
                 {
-                    let wake = creator_waker.clone();
-                    // The shell and toolbar share this window's thread
-                    // and lifetime; the toolbar is detached on shell
-                    // drop.
-                    unsafe { toolbar.attach(window.hwnd.get(), move || wake.wake()) };
+                    use egui_glow::glow::HasContext as _;
+                    unsafe {
+                        log::info!(
+                            "OpenGL renderer: {}; vendor: {}; version: {}",
+                            gl.get_parameter_string(egui_glow::glow::RENDERER),
+                            gl.get_parameter_string(egui_glow::glow::VENDOR),
+                            gl.get_parameter_string(egui_glow::glow::VERSION)
+                        );
+                    }
                 }
-                toolbar
-            };
-            Ok(Box::new(Shell {
-                app,
-                recovery_checked: false,
+                let mut app = lease.take(egui_ctx);
+                #[cfg(target_os = "macos")]
+                {
+                    spotifast::mac_touchbar_crash_guard::install();
+                    spotifast::mac_menu::init();
+                    let ctx = egui_ctx.clone();
+                    spotifast::mac_menu::set_waker(move || ctx.request_repaint());
+
+                    spotifast::notch::init();
+                    let ctx_notch = egui_ctx.clone();
+                    spotifast::notch::set_waker(move || ctx_notch.request_repaint());
+                }
+                {
+                    use raw_window_handle::HasDisplayHandle as _;
+                    if let Ok(display) = window.display_handle() {
+                        app.window_level_supported =
+                            spotifast::window::supports_window_level(display.as_raw());
+                        app.taskbar_hiding_supported =
+                            spotifast::window::supports_hiding_from_taskbar(display.as_raw());
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                if hide_from_taskbar {
+                    use raw_window_handle::HasWindowHandle as _;
+                    if let Ok(handle) = window.window_handle() {
+                        spotifast::window::skip_x11_taskbar(handle.as_raw());
+                    }
+                }
+                app.attach(egui_ctx);
                 #[cfg(windows)]
-                thumbbar,
-                #[cfg(feature = "demo")]
-                shot: creator_shot.clone(),
-                #[cfg(feature = "demo")]
-                drag: demo_drag,
-                stalls: fastframe_shell::StallWatch::default(),
-                screen_asked: None,
-            }))
+                let thumbbar = {
+                    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+                    let mut toolbar = spotifast::thumbbar::ThumbBar::new();
+                    if thumbbar_enabled
+                        && let Ok(handle) = window.window_handle()
+                        && let RawWindowHandle::Win32(win) = handle.as_raw()
+                    {
+                        let wake = creator_waker.clone();
+                        unsafe { toolbar.attach(win.hwnd.get(), move || wake.wake()) };
+                    }
+                    toolbar
+                };
+                Box::new(Shell {
+                    app,
+                    recovery_checked: false,
+                    #[cfg(windows)]
+                    thumbbar,
+                    #[cfg(feature = "demo")]
+                    shot: creator_shot.clone(),
+                    #[cfg(feature = "demo")]
+                    drag: demo_drag,
+                    stalls: fastframe_shell::StallWatch::default(),
+                    screen_asked: None,
+                })
+            })
         }));
-        fastframe_graphics::Graphics::new("Spotifast")
-            .help(spotifast::window::DOWNLOAD_PAGE)
-            .dialog(move |trouble| spotifast::window::no_window_dialog(locale, trouble))
-            .run_native(
-                || options.take().expect("one try opens the window"),
-                || creator.take().expect("one try opens the window"),
-            )
-            .inspect_err(|error| log::error!("Native window failed: {error}"))
+        let result = match outcome {
+            Ok(res) => res,
+            Err(payload) if !started.get() => {
+                let text = payload
+                    .downcast_ref::<&str>()
+                    .map(|text| (*text).to_owned())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "a panic without a message".to_owned());
+                let message = format!("the renderer failed while opening the window: {text}");
+                fastframe_graphics::Graphics::new("Spotifast")
+                    .help(spotifast::window::DOWNLOAD_PAGE)
+                    .dialog(move |trouble| spotifast::window::no_window_dialog(locale, trouble))
+                    .explain(&message);
+                Err(eframe::Error::AppCreation(message.into()))
+            }
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        result.inspect_err(|error| {
+            if !started.get() && fastframe_graphics::is_graphics_failure(error) {
+                fastframe_graphics::Graphics::new("Spotifast")
+                    .help(spotifast::window::DOWNLOAD_PAGE)
+                    .dialog(move |trouble| spotifast::window::no_window_dialog(locale, trouble))
+                    .explain(error);
+            }
+            log::error!("Native window failed: {error}");
+        })
     })
 }
 
@@ -1375,6 +1382,43 @@ struct Shell {
     screen_asked: Option<(Option<egui::Rect>, std::time::Instant)>,
 }
 
+/// Moves a window restored on no connected monitor back onto the primary one.
+fn recover_offscreen_window(ctx: &egui::Context, window: &winit::window::Window) {
+    if window.is_minimized() == Some(true) {
+        return;
+    }
+    let Ok(position) = window.outer_position() else {
+        return;
+    };
+    let size = window.outer_size();
+    let rect = |x: i32, y: i32, width: u32, height: u32| {
+        egui::Rect::from_min_size(
+            egui::pos2(x as f32, y as f32),
+            egui::vec2(width as f32, height as f32),
+        )
+    };
+    let monitors: Vec<_> = window
+        .primary_monitor()
+        .into_iter()
+        .chain(window.available_monitors())
+        .map(|monitor| {
+            let (pos, sz) = (monitor.position(), monitor.size());
+            rect(pos.x, pos.y, sz.width, sz.height)
+        })
+        .collect();
+    let Some(target) = fastframe_shell::window::recovered_position(
+        rect(position.x, position.y, size.width, size.height),
+        &monitors,
+    ) else {
+        return;
+    };
+    log::warn!("the restored window was on no connected monitor; moving it to the primary one");
+    let pixels_per_point = ctx.input(|input| input.pixels_per_point);
+    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+        target / pixels_per_point,
+    ));
+}
+
 impl Shell {
     /// Asks the monitor showing the window how often it refreshes, for the
     /// visualizers' frame-rate dial: whenever the window moves, and
@@ -1382,7 +1426,7 @@ impl Shell {
     /// and Wayland names the monitor only once the window is on it. A
     /// monitor with no usable answer clears the window's rate rather than
     /// keeping the last screen's, so the dial falls back to MilkDrop's.
-    fn read_screen_hz(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    fn read_screen_hz(&mut self, ctx: &egui::Context, window: &winit::window::Window) {
         let place = ctx.input(|input| input.viewport().outer_rect);
         if let Some((asked, when)) = self.screen_asked
             && asked == place
@@ -1391,23 +1435,23 @@ impl Shell {
             return;
         }
         self.screen_asked = Some((place, std::time::Instant::now()));
-        self.app.screen_hz = frame
-            .winit_window()
-            .and_then(|window| window.current_monitor())
+        self.app.screen_hz = window
+            .current_monitor()
             .and_then(|monitor| monitor.refresh_rate_millihertz())
             .and_then(spotifast::milkdrop::screen_hz)
             .unwrap_or(0);
     }
 
     /// One pass of the window's logic, run under the stall watch.
-    fn run_logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn run_logic(&mut self, ctx: &egui::Context, window: &winit::window::Window) {
         // A window restored where no monitor shows it any more (a display
         // unplugged since) comes back onto one.
         if !std::mem::replace(&mut self.recovery_checked, true) {
-            fastframe_shell::window::recover_offscreen(ctx, frame);
+            recover_offscreen_window(ctx, window);
             self.app.leave_restored_full_screen(ctx);
         }
-        self.read_screen_hz(ctx, frame);
+        self.read_screen_hz(ctx, window);
+        self.app.window_occluded = ctx.input(|input| input.viewport().occluded.unwrap_or(false));
         let app = &mut *self.app;
         #[cfg(windows)]
         for command in self.thumbbar.drain_commands() {
@@ -1549,14 +1593,7 @@ impl Shell {
     }
 }
 
-impl eframe::App for Shell {
-    /// egui's memory stays out of every profile: its options carry a zoom,
-    /// which would be restored over the app's own (settings.zoom) and would
-    /// scale the remembered window geometry the new window opens with.
-    fn persist_egui_memory(&self) -> bool {
-        false
-    }
-
+impl crate::runner::LowGpuApp for Shell {
     #[cfg(feature = "demo")]
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if let Some(drag) = self.drag.as_mut() {
@@ -1573,30 +1610,66 @@ impl eframe::App for Shell {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, window: &winit::window::Window) {
         // Taken out for the pass, so the logic can borrow the whole shell.
         let mut stalls = std::mem::take(&mut self.stalls);
-        stalls.logic(|| self.run_logic(ctx, frame));
+        stalls.logic(|| self.run_logic(ctx, window));
         self.stalls = stalls;
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _window: &winit::window::Window) {
         let mut stalls = std::mem::take(&mut self.stalls);
         stalls.ui(|| self.draw(ui));
         self.stalls = stalls;
     }
 
     /// The mini player's window is see-through where the skin leaves it
-    /// out; the big window paints itself over eframe's own ground.
+    /// out; the big window paints itself over its own ground.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if self.app.settings.winamp_window {
             [0.0; 4]
         } else {
-            egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
+            self.app.palette.window.to_normalized_gamma_f32()
         }
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn is_animating(&self) -> bool {
+        #[cfg(feature = "demo")]
+        if self.shot.is_some() || self.drag.is_some() {
+            return true;
+        }
+        let now = self.app.now_playing();
+        let sounding = self.app.visualizer_sounding(now.as_ref());
+        let playing = now.as_ref().is_some_and(|n| n.playing);
+        if self.app.settings.winamp_window {
+            let vis_on = self.app.settings.vis != spotifast::settings::VisMode::Off
+                && self.app.visualiser_fps().is_some()
+                && (sounding || !self.app.winamp.analyser.settled());
+            #[cfg(feature = "milkdrop")]
+            let framed = self.app.milkdrop_framed()
+                && self.app.milkdrop_pane_frame_fps().is_some()
+                && playing;
+            #[cfg(not(feature = "milkdrop"))]
+            let framed = false;
+            return vis_on || framed;
+        }
+        let player_bar_vis = self.app.settings.player_bar_vis
+            != spotifast::settings::PlayerBarVis::Off
+            && self.app.visualiser_fps().is_some()
+            && (sounding || !self.app.player_bar_analyser.settled());
+        #[cfg(feature = "milkdrop")]
+        let lyrics_milkdrop = self.app.milkdrop_pane_frame_fps().is_some()
+            && playing
+            && (self.app.milkdrop_behind_lyrics() || self.app.lyrics_fullscreen.is_some());
+        #[cfg(not(feature = "milkdrop"))]
+        let lyrics_milkdrop = {
+            let _ = playing;
+            false
+        };
+        player_bar_vis || lyrics_milkdrop
+    }
+
+    fn on_exit(&mut self, _gl: Option<&egui_glow::glow::Context>) {
         let app = &mut *self.app;
         app.save_state();
         app.flush_files();

@@ -151,7 +151,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
             if let Some(parts) = data.countdown(now) {
                 ui.add_space(12.0);
                 countdown(ui, parts, locale, hero_text);
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
+                if app.budget != crate::power::Budget::Background {
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
             }
         });
     });

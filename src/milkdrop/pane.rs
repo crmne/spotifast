@@ -103,6 +103,10 @@ pub struct Stream {
     opened: bool,
     /// The last start found no presets in the folder.
     no_presets: bool,
+    /// Whether the previous tick held the child frozen. Used to grant a one-pass
+    /// grace period when unfreezing after a hidden/covered spell so the UI pass
+    /// can refresh `shown` before `LINGER` stops the retained child.
+    frozen: bool,
     /// What to answer in a test of what is drawn over the picture.
     #[cfg(test)]
     pub(crate) answer: Option<Picture>,
@@ -131,6 +135,7 @@ impl Stream {
             glow: 0.0,
             opened: false,
             no_presets: false,
+            frozen: false,
             #[cfg(test)]
             answer: None,
         }
@@ -239,15 +244,34 @@ impl Stream {
         }
     }
 
+    /// Whether the pane currently has a starting or running child process.
+    pub fn is_active(&self) -> bool {
+        !matches!(self.phase, Phase::Off)
+    }
+
     /// Starts and stops the child to match what has been shown, and hands
     /// it the settings. Runs each logic pass, with or without a window. While
     /// `frozen` the child keeps its picture and draws nothing, even if no
     /// paint comes along to ask for it.
     pub fn tick(&mut self, presets: &Path, fps: u32, seconds: u32, frozen: bool) {
         let now = Instant::now();
-        if frozen && let Phase::Running(running) = &mut self.phase {
-            // Quiet because it was told to be, not hung.
-            running.framed = running.framed.map(|_| now);
+        let was_frozen = std::mem::replace(&mut self.frozen, frozen);
+        if was_frozen && !frozen && self.shown.is_some() {
+            // Uncovering runs `logic` before `ui`: refresh `shown` once on the
+            // unfreeze transition so `ui` can draw the retained picture and
+            // refresh `shown` itself before `LINGER` stops the child.
+            self.shown = Some(now);
+        }
+        if (frozen || was_frozen)
+            && let Phase::Running(running) = &mut self.phase
+        {
+            // Quiet because it was told to be, not hung. Refresh `started` too
+            // while frozen before the first frame arrives (without marking a
+            // frame as received), and reset once on unfreeze before `settle`.
+            match &mut running.framed {
+                Some(at) => *at = now,
+                None => running.started = now,
+            }
         }
         self.settle(now);
         let wanted = frozen
@@ -359,6 +383,7 @@ impl Stream {
         self.tap.set_pane_shm(None);
         self.texture = None;
         self.size = [0, 0];
+        self.frozen = false;
         if let Phase::Running(running) = std::mem::replace(&mut self.phase, Phase::Off) {
             let Running { mut process, .. } = *running;
             let reaped = std::thread::Builder::new()
@@ -667,6 +692,80 @@ mod tests {
         stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE);
         stream.tick(&dir, 60, 10, false);
         assert!(!child.frozen(), "and playing again lets it go on");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Uncovering a window runs `logic` (which unfreezes the stream) before
+    /// `ui` calls `show`. The retained child must survive that first visible
+    /// logic pass rather than being killed by the stale `shown` timestamp.
+    #[test]
+    fn unfreezing_after_linger_preserves_the_child_until_ui_draws() {
+        let (mut stream, dir) = stream("unfreeze-grace", "exec cat >/dev/null");
+        let ctx = egui::Context::default();
+        assert!(run_until(&mut stream, &ctx, &dir, |stream| matches!(
+            stream.phase,
+            Phase::Running(_)
+        )));
+        let child = Frames::open(&stream.frames_path).unwrap();
+        child.publish([320, 240], |pixels| pixels.fill(0x80));
+        stream.show(&ctx, [320.0, 240.0], 1, frames::PANE_SIDE);
+        assert!(stream.is_active());
+
+        // Covered for longer than both LINGER and HUNG while frozen with no
+        // intervening logic tick (e.g. paused local playback polling every 20 s).
+        stream.shown = Some(Instant::now() - LINGER * 2);
+        stream.tick(&dir, 60, 10, true);
+        assert!(matches!(stream.phase, Phase::Running(_)));
+        assert!(child.frozen());
+        if let Phase::Running(running) = &mut stream.phase {
+            running.framed = Some(Instant::now() - HUNG * 2);
+        }
+
+        // Uncover: `logic` ticks with `frozen = false` BEFORE `ui` calls `show`.
+        stream.tick(&dir, 60, 10, false);
+        assert!(
+            matches!(stream.phase, Phase::Running(_)),
+            "child must survive both LINGER and HUNG across the first visible logic pass"
+        );
+        assert!(!child.frozen());
+        assert!(
+            stream.texture.is_some(),
+            "retained texture must survive until UI draws"
+        );
+        assert_eq!(stream.failures, 0);
+
+        // Hang detection remains active after resuming.
+        if let Phase::Running(running) = &mut stream.phase {
+            running.framed = Some(Instant::now() - HUNG * 2);
+        }
+        stream.tick(&dir, 60, 10, false);
+        assert!(matches!(stream.phase, Phase::Off));
+        assert_eq!(stream.failures, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Freezing a pane before its child has published its first frame must
+    /// suspend the pre-frame hang watchdog while covered, without marking a
+    /// frame as received.
+    #[test]
+    fn staying_frozen_before_first_frame_does_not_trigger_hang_watchdog() {
+        let (mut stream, dir) = stream("frozen-pre-frame", "exec cat >/dev/null");
+        let ctx = egui::Context::default();
+        assert!(run_until(&mut stream, &ctx, &dir, |stream| matches!(
+            stream.phase,
+            Phase::Running(_)
+        )));
+        if let Phase::Running(running) = &mut stream.phase {
+            assert!(running.framed.is_none());
+            running.started = Instant::now() - HUNG * 2;
+        }
+        stream.tick(&dir, 60, 10, true);
+        assert!(
+            matches!(&stream.phase, Phase::Running(running) if running.framed.is_none()),
+            "frozen child must survive past HUNG before its first frame without faking framed"
+        );
+        assert_eq!(stream.failures, 0);
+        assert!(stream.retry.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

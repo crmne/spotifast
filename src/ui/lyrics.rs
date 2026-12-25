@@ -1059,7 +1059,7 @@ fn milkdrop_backdrop(app: &mut App, ui: &mut egui::Ui, rect: Rect) -> bool {
         .with_clip_rect(rect)
         .image(texture, rect, UV, tint);
     if app.now_playing().is_some_and(|now| now.playing) {
-        theme::visualiser_frame(&ctx, Some(app.milkdrop_pane_fps()));
+        theme::visualiser_frame(&ctx, app.milkdrop_pane_frame_fps());
     }
     true
 }
@@ -1082,7 +1082,7 @@ pub fn immersive(app: &mut App, ui: &mut egui::Ui) -> bool {
         Picture::None => app.actions.push(Action::LeaveImmersive),
     }
     if app.now_playing().is_some_and(|now| now.playing) {
-        theme::visualiser_frame(&ctx, Some(app.milkdrop_pane_fps()));
+        theme::visualiser_frame(&ctx, app.milkdrop_pane_frame_fps());
     }
     let moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
     let now = ctx.input(|input| input.time);
