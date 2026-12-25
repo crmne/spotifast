@@ -514,6 +514,9 @@ pub struct SessionState {
     pub window_size: Option<[f32; 2]>,
     /// Last window outer position, to restore on next launch.
     pub window_pos: Option<[f32; 2]>,
+    /// Whether the window was maximised; the size and position above are
+    /// the ones it goes back to.
+    pub window_maximized: bool,
     /// Whether the queue panel was open.
     pub queue_open: Option<bool>,
     /// Last outer position of the Winamp window.

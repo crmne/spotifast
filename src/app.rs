@@ -319,6 +319,7 @@ pub struct App {
     /// Last observed window geometry, updated each frame for saving.
     last_window_size: Option<[f32; 2]>,
     last_window_pos: Option<[f32; 2]>,
+    window_maximized: bool,
     last_eviction: Instant,
     pub sign_in_url: Option<String>,
     /// The verified personal Web API application, when acceleration is ready.
@@ -540,6 +541,7 @@ impl App {
             session_window_pos: session.window_pos,
             last_window_size: None,
             last_window_pos: None,
+            window_maximized: session.window_maximized,
             last_eviction: Instant::now(),
             sign_in_url: None,
             web_app: None,
@@ -619,7 +621,11 @@ impl App {
             }
             return;
         }
-        if let Some(size) = self.session_window_size.take() {
+        // the frames that follow may all be maximised ones, which say nothing
+        // of the size underneath, so it is carried over here.
+        self.last_window_size = self.session_window_size.take().or(self.last_window_size);
+        self.last_window_pos = self.session_window_pos.take().or(self.last_window_pos);
+        if let Some(size) = self.last_window_size {
             // Clamp to a sane range so a stale session never creates an
             // unusable window; the OS will further clamp to the monitor.
             if (400.0..=3000.0).contains(&size[0]) && (300.0..=2000.0).contains(&size[1]) {
@@ -628,7 +634,7 @@ impl App {
                 )));
             }
         }
-        if let Some(pos) = self.session_window_pos.take() {
+        if let Some(pos) = self.last_window_pos {
             // On Wayland this is a no-op. Validate against a large virtual
             // desktop so a window that was on a now-disconnected monitor
             // doesn't open off-screen.
@@ -637,6 +643,11 @@ impl App {
                     pos[0], pos[1],
                 )));
             }
+        }
+        // last, because giving a maximised window a size takes it out of that
+        // state.
+        if self.window_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
         // egui's consensus wheel speed is 40 points per line, about a third
         // of what every other player scrolls per notch; trackpads report
@@ -4953,12 +4964,7 @@ impl App {
         self.sync_media_controls();
 
         if !self.settings.winamp_window && !self.switch_intent {
-            if let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
-                self.last_window_size = Some([rect.width(), rect.height()]);
-            }
-            if let Some(rect) = ctx.input(|input| input.viewport().outer_rect) {
-                self.last_window_pos = Some([rect.min.x, rect.min.y]);
-            }
+            self.note_window(ctx);
         }
 
         let playing = self.now_playing().is_some_and(|now| now.playing);
@@ -4983,6 +4989,41 @@ impl App {
             // the outer loop recreates a window on demand. No compositor
             // tricks: this works the same on every desktop.
             self.hide_intent = true;
+        }
+    }
+
+    /// Remembers where the window stands, for the next one. A maximised or
+    /// minimised window keeps the size and position it will go back to.
+    fn note_window(&mut self, ctx: &egui::Context) {
+        let window = ctx.input(|input| input.viewport().clone());
+        if window.minimized == Some(true) || window.fullscreen == Some(true) {
+            return;
+        }
+        self.window_maximized = window.maximized == Some(true);
+        if self.window_maximized {
+            return;
+        }
+        // earlier versions saved a maximised window as an ordinary one of
+        // that size, hanging over the edges of the screen.
+        if cfg!(windows)
+            && let (Some(inner), Some(screen)) = (window.inner_rect, window.monitor_size)
+            && inner.width() >= screen.x
+            && inner.height() >= screen.y * 0.9
+        {
+            let size = egui::vec2(1240.0, 800.0).min(screen * 0.8);
+            let at = inner.center() - size / 2.0;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            self.last_window_size = Some(size.into());
+            self.last_window_pos = Some(at.into());
+            return;
+        }
+        if let Some(rect) = window.inner_rect {
+            self.last_window_size = Some([rect.width(), rect.height()]);
+        }
+        if let Some(rect) = window.outer_rect {
+            self.last_window_pos = Some([rect.min.x, rect.min.y]);
         }
     }
 
@@ -5129,6 +5170,7 @@ impl App {
                     .collect(),
                 window_size: self.last_window_size.or(self.session_window_size),
                 window_pos: self.last_window_pos.or(self.session_window_pos),
+                window_maximized: self.window_maximized,
                 queue_open: Some(self.show_queue_panel),
                 winamp_pos: self.winamp.last_pos.or(self.winamp.restore_pos),
             }
@@ -5418,6 +5460,35 @@ mod tests {
         );
 
         assert_eq!(app.playing_context_uri(), None);
+    }
+
+    /// Quitting while maximised must not turn the maximised size into the
+    /// window's ordinary one.
+    #[test]
+    fn a_maximised_window_keeps_the_size_it_goes_back_to() {
+        let mut app = headless_app();
+        app.last_window_size = Some([1024.0, 768.0]);
+        app.last_window_pos = Some([100.0, 150.0]);
+        let full = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1032.0));
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.maximized = Some(true);
+        window.inner_rect = Some(full);
+        window.outer_rect = Some(full);
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(input, |ui| app.note_window(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(app.window_maximized);
+        assert_eq!(app.last_window_size, Some([1024.0, 768.0]));
+
+        let mut output = ctx.run_ui(Default::default(), |ui| app.attach(ui.ctx()));
+        output.textures_delta.clear();
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        let at = |wanted: egui::ViewportCommand| commands.iter().position(|c| *c == wanted);
+        let size = at(egui::ViewportCommand::InnerSize(egui::vec2(1024.0, 768.0)));
+        assert!(size.is_some());
+        assert!(size < at(egui::ViewportCommand::Maximized(true)));
     }
 
     #[test]

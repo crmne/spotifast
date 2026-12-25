@@ -711,6 +711,9 @@ fn native_options(fullscreen: bool, mini: Option<MiniWindow>) -> eframe::NativeO
             .with_fullscreen(fullscreen),
     };
     eframe::NativeOptions {
+        // the app keeps the window's place itself. eframe's copy would open a
+        // maximised window with no smaller size to go back to.
+        persist_window: !cfg!(windows),
         viewport,
         // A Wayland compositor stops sending frame callbacks to a hidden
         // window; waiting for vsync there would block the event loop.
