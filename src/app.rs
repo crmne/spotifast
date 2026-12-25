@@ -222,6 +222,17 @@ pub struct App {
     remote_poll_wanted: bool,
     /// When Spotify pushed a change that no poll has asked about yet.
     remote_pushed_at: Option<Instant>,
+    /// The chosen device once a poll has seen it playing. Only from then on
+    /// does another device playing mean that playback moved there.
+    selected_played: Option<String>,
+    /// The last play sent to another device, until it is answered.
+    remote_play: Option<(String, PlayRequest)>,
+    /// A play its device could not be found for, waiting for the device list
+    /// to say whether that device is gone.
+    refused_play: Option<(String, PlayRequest)>,
+    /// The song count at which playback was asked over from another device:
+    /// until the engine reports a new song, its last one is old news.
+    local_transfer_sequence: Option<u64>,
     remote_poll_pending: bool,
     /// When another device last accepted a command or a switch from here.
     remote_command_at: Option<Instant>,
@@ -490,6 +501,10 @@ impl App {
             remote_polled_at: Instant::now(),
             remote_poll_wanted: true,
             remote_pushed_at: None,
+            selected_played: None,
+            remote_play: None,
+            refused_play: None,
+            local_transfer_sequence: None,
             remote_poll_pending: false,
             remote_command_at: None,
             remote_poll_seq: 0,
@@ -802,7 +817,7 @@ impl App {
     }
 
     pub fn now_playing(&self) -> Option<NowPlaying> {
-        if self.local.is_active() {
+        if self.local.is_active() && self.local_transfer_sequence.is_none() {
             let track = self.local.track.as_ref()?;
             let cached = track
                 .uri
@@ -1236,6 +1251,10 @@ impl App {
     }
 
     fn reset_data(&mut self) {
+        self.remote_play = None;
+        self.refused_play = None;
+        self.selected_played = None;
+        self.local_transfer_sequence = None;
         self.library = Library::default();
         self.home = HomeData::default();
         self.playlist_pages.clear();
@@ -1271,6 +1290,9 @@ impl App {
     }
 
     fn handle_local(&mut self, state: LocalState) {
+        if self.local_transfer_sequence != Some(state.track_sequence) {
+            self.local_transfer_sequence = None;
+        }
         let track_changed = state.track != self.local.track;
         let reconnected = state.connected && !self.local.connected;
         if state.shuffle != self.local.shuffle
@@ -2491,8 +2513,32 @@ impl App {
                         {
                             self.selected_device = None;
                         }
+                        if let Some((device_id, request)) = self.refused_play.take() {
+                            self.optimistic_playing = None;
+                            self.clear_play_pending();
+                            let listed = self
+                                .devices
+                                .iter()
+                                .any(|device| device.id.as_deref() == Some(device_id.as_str()));
+                            if listed {
+                                self.toast_error(
+                                    "That device isn't answering. Try again, or pick another one",
+                                );
+                            } else {
+                                // the last poll may still name it as playing.
+                                self.remote = None;
+                                self.toast("That device left Spotify, so this plays here");
+                                self.play_request(request, false);
+                            }
+                        }
                     }
-                    Err(error) => self.toast_error(format!("Couldn't list devices: {error}")),
+                    Err(error) => {
+                        if self.refused_play.take().is_some() {
+                            self.optimistic_playing = None;
+                            self.clear_play_pending();
+                        }
+                        self.toast_error(format!("Couldn't list devices: {error}"));
+                    }
                 }
             }
             ApiResponse::PlaybackState { seq, result } => {
@@ -2518,6 +2564,7 @@ impl App {
                             state,
                             received_at: Instant::now(),
                         });
+                        self.follow_takeover();
                         if let (Some(previous), Some(current)) = (
                             previous_shuffle,
                             self.remote
@@ -3242,6 +3289,18 @@ impl App {
                 }
             }
             ApiResponse::Remote { action, result } => {
+                let refused = (action == RemoteAction::Play)
+                    .then(|| self.remote_play.take())
+                    .flatten();
+                if let (Err(error), Some(play)) = (&result, refused)
+                    && error.status() == Some(404)
+                {
+                    // the device may have left Spotify since it was chosen;
+                    // its list says, and then the song belongs here.
+                    self.refused_play = Some(play);
+                    self.refresh_devices();
+                    return;
+                }
                 if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
                     self.clear_play_pending();
                 }
@@ -3328,6 +3387,28 @@ impl App {
 
     fn poll_remote_soon(&mut self) {
         self.remote_poll_wanted = true;
+    }
+
+    /// Moves the controls along when playback leaves the chosen device for
+    /// another one, as it does when someone switches on their phone.
+    fn follow_takeover(&mut self) {
+        let Some(playing) = self
+            .remote
+            .as_ref()
+            .filter(|remote| remote.state.is_playing)
+            .and_then(|remote| remote.state.device.as_ref()?.id.clone())
+        else {
+            return;
+        };
+        if self.selected_device.is_none() || self.local_device_id.as_ref() == Some(&playing) {
+            return;
+        }
+        if self.selected_device == self.selected_played {
+            self.selected_device = Some(playing.clone());
+        }
+        if self.selected_device.as_ref() == Some(&playing) {
+            self.selected_played = Some(playing);
+        }
     }
 
     /// Asks for the next pass that playback, a pending play or a poll needs.
@@ -4003,6 +4084,8 @@ impl App {
             }
             Target::Remote(Some(device_id)) => {
                 self.queued_play = None;
+                self.refused_play = None;
+                self.remote_play = Some((device_id.clone(), request.clone()));
                 if shuffle {
                     // a list starts unshuffled for a moment; a poll landing
                     // then is not the listener turning shuffle off.
@@ -4339,44 +4422,24 @@ impl App {
         if Some(device_id.as_str()) == self.local_device_id.as_deref() {
             self.selected_device = None;
             self.show_devices = false;
-            let was_playing = self.now_playing().is_some_and(|now| now.playing);
-            self.backend.player(PlayerCommand::Activate);
-            if let Some(remote) = self.remote_fresh()
-                && let Some(item) = &remote.state.item
-            {
-                let uri = item.uri().to_string();
-                let position = {
-                    let base = remote.state.progress_ms.unwrap_or(0);
-                    if remote.state.is_playing {
-                        base + remote.received_at.elapsed().as_millis() as u32
-                    } else {
-                        base
-                    }
-                };
-                let mut request = match &remote.state.context {
-                    Some(context) if !context.uri.is_empty() => {
-                        PlayRequest::context(context.uri.clone()).starting_at_uri(uri)
-                    }
-                    _ => PlayRequest::tracks(vec![uri]),
-                };
-                request.position_ms = position;
-                self.backend.player(PlayerCommand::Load(LoadSpec {
-                    context_uri: request.context_uri,
-                    uris: request.uris,
-                    offset_uri: request.offset_uri,
-                    offset_index: None,
-                    position_ms: request.position_ms,
-                    play: was_playing,
-                    shuffle: None,
-                    repeat: Some(RepeatMode::from_api(&remote.state.repeat_state)),
-                    autoplay: false,
-                }));
+            if !self.local.is_active() {
+                // Connect hands over the whole session. Rebuilding it from the
+                // last poll lost the queue and could start an older song.
+                self.local_transfer_sequence = Some(self.local.track_sequence);
+                self.local_list = None;
+                self.queued_play = None;
+                self.intent_track = None;
+                self.assumed_context = None;
+                self.optimistic_playing = None;
+                self.clear_play_pending();
+                self.backend.player(PlayerCommand::Transfer);
             }
             self.poll_remote_soon();
             return;
         }
         let play = self.now_playing().is_some_and(|now| now.playing);
         self.selected_device = Some(device_id.clone());
+        self.selected_played = None;
         // a song waiting for this computer goes to the chosen device instead.
         if !self.local_ready
             && let Some(request) = self.queued_play.take()
@@ -6291,6 +6354,17 @@ mod tests {
         app
     }
 
+    fn playing_on(device: &str, playing: bool) -> PlaybackState {
+        PlaybackState {
+            device: Some(crate::api::models::Device {
+                id: Some(device.into()),
+                ..Default::default()
+            }),
+            is_playing: playing,
+            ..Default::default()
+        }
+    }
+
     /// a push polls at once, a burst folds into one more poll a second later,
     /// and nothing spins while an answer is out.
     #[test]
@@ -6326,6 +6400,83 @@ mod tests {
         assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
         app.poll_remote_soon();
         assert_eq!(app.headless_wait(), HEADLESS_TICK);
+        app.backend.shutdown();
+    }
+
+    /// a switch made on a phone takes the controls along, but a report from
+    /// before our own choice never undoes it.
+    #[test]
+    fn controls_follow_the_device_that_took_over() {
+        let mut app = signed_in_app();
+        let report = |app: &mut App, device: &str, playing| {
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(playing_on(device, playing))),
+            });
+        };
+        app.transfer("speaker".into());
+        report(&mut app, "phone", true);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        report(&mut app, "speaker", true);
+        report(&mut app, "phone", false);
+        assert_eq!(app.selected_device.as_deref(), Some("speaker"));
+        report(&mut app, "phone", true);
+        assert_eq!(app.target(), Target::Remote(Some("phone".into())));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_play_for_a_device_that_left_starts_here() {
+        for still_listed in [false, true] {
+            let mut app = signed_in_app();
+            app.local.connected = true;
+            app.selected_device = Some("speaker".into());
+            let songs = vec!["spotify:track:a".into(), "spotify:track:b".into()];
+            app.play_request(PlayRequest::tracks(songs), false);
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status: 404,
+                    message: "Device not found".into(),
+                }),
+            });
+            assert!(app.refused_play.is_some());
+            let devices = if still_listed {
+                vec!["speaker"]
+            } else {
+                vec![]
+            };
+            app.handle_api(ApiResponse::Devices(Ok(devices
+                .into_iter()
+                .map(|id| crate::api::models::Device {
+                    id: Some(id.into()),
+                    ..Default::default()
+                })
+                .collect())));
+            assert!(app.refused_play.is_none());
+            assert_eq!(app.selected_device.is_some(), still_listed);
+            assert_eq!(app.local_list.is_some(), !still_listed, "played here");
+            app.backend.shutdown();
+        }
+    }
+
+    /// until the handed-over song reports, the engine's last one stays hidden.
+    #[test]
+    fn taking_playback_back_does_not_flash_the_last_local_song() {
+        let mut app = signed_in_app();
+        app.local_device_id = Some("here".into());
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:old".into(),
+            ..Default::default()
+        });
+        app.transfer("here".into());
+        let mut state = app.local.clone();
+        state.playback = Playback::Loading;
+        app.handle_local(state.clone());
+        assert!(app.now_playing().is_none());
+        state.track_sequence += 1;
+        app.handle_local(state);
+        assert!(app.now_playing().is_some());
         app.backend.shutdown();
     }
 

@@ -37,6 +37,7 @@ use librespot_playback::{
     player::{Player, PlayerEvent},
 };
 use librespot_protocol::connect::{Cluster, ClusterUpdate};
+use librespot_protocol::player::PlayerState;
 use sha1::{Digest, Sha1};
 
 use crate::sink::{ErrorHook, RodioSink};
@@ -169,6 +170,8 @@ impl LocalTrack {
 pub struct LocalState {
     pub playback: Playback,
     pub track: Option<LocalTrack>,
+    /// counts the songs started, so the same song coming on again is news.
+    pub track_sequence: u64,
     pub position_ms: u32,
     /// When `position_ms` was observed; `None` while not advancing.
     pub position_at: Option<Instant>,
@@ -304,7 +307,9 @@ pub enum PlayerCommand {
     Shuffle(bool),
     Repeat(RepeatMode),
     Load(LoadSpec),
-    Activate,
+    /// Take the whole Connect session over from the device that has it, queue
+    /// and position included.
+    Transfer,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -838,7 +843,16 @@ impl Engine {
         match command {
             PlayerCommand::Toggle => spirc.play_pause()?,
             PlayerCommand::Next => spirc.next()?,
-            PlayerCommand::Previous => spirc.prev()?,
+            PlayerCommand::Previous => {
+                let state = spirc.watch_player_state();
+                let first = Option::as_ref(&*state.borrow()).is_some_and(at_first_song);
+                if first {
+                    // librespot stops when there is no song to go back to.
+                    spirc.set_position_ms(0)?;
+                } else {
+                    spirc.prev()?;
+                }
+            }
             PlayerCommand::Seek(position_ms) => spirc.set_position_ms(position_ms)?,
             PlayerCommand::Volume(volume) => self.note_volume(volume, false)?,
             PlayerCommand::VolumePreview(volume) => self.note_volume(volume, true)?,
@@ -857,7 +871,7 @@ impl Engine {
                     spirc.repeat_track(true)?;
                 }
             },
-            PlayerCommand::Activate => spirc.activate()?,
+            PlayerCommand::Transfer => spirc.transfer(None)?,
             PlayerCommand::Load(spec) => {
                 let playing_track = spec
                     .offset_uri
@@ -886,6 +900,15 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Whether librespot's Previous has no song to go back to. A delimiter marks
+/// where the context's songs ended, and is stepped over as librespot does.
+fn at_first_song(state: &PlayerState) -> bool {
+    !state
+        .prev_tracks
+        .iter()
+        .any(|track| !track.uid.starts_with("delimiter"))
 }
 
 /// The session is gone, but librespot's player is not: a song playing or
@@ -1073,9 +1096,10 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
             true
         }
         PlayerEvent::TrackChanged { audio_item } => {
-            let mut changed = set(&mut state.track, Some(local_track(&audio_item)));
-            changed |= set(&mut state.error, None);
-            changed
+            state.track = Some(local_track(&audio_item));
+            state.track_sequence = state.track_sequence.wrapping_add(1);
+            state.error = None;
+            true
         }
         PlayerEvent::Unavailable { track_id, .. } => set(
             &mut state.error,
@@ -1615,6 +1639,33 @@ mod tests {
             )
         };
         assert_eq!(told_after(ours(0, 30_000), ours(5_000, 95_000)), None);
+    }
+
+    /// librespot stops when Previous finds no song before the current one,
+    /// so the engine restarts the song instead, as Spotify's players do. A
+    /// delimiter alone is not a song: librespot steps over it.
+    #[test]
+    fn previous_restarts_the_first_song_rather_than_stopping() {
+        use librespot_protocol::player::ProvidedTrack;
+        let state = |before: &[(&str, &str)]| {
+            let mut state = PlayerState::new();
+            state.prev_tracks = before
+                .iter()
+                .map(|(uri, uid)| ProvidedTrack {
+                    uri: (*uri).into(),
+                    uid: (*uid).into(),
+                    ..Default::default()
+                })
+                .collect();
+            state
+        };
+
+        let song = ("spotify:track:a", "a");
+        let delimiter = ("spotify:delimiter", "delimiter0");
+        assert!(at_first_song(&state(&[])), "the playlist's first song");
+        assert!(at_first_song(&state(&[delimiter])));
+        assert!(!at_first_song(&state(&[song])));
+        assert!(!at_first_song(&state(&[song, delimiter])));
     }
 
     /// the official client's request, cover included; librespot adds its own
