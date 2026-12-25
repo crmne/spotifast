@@ -132,6 +132,9 @@ pub enum Page {
     Album(String),
     Artist(String),
     ArtistLikedSongs(String),
+    User(String),
+    Followers(String),
+    Following(String),
     Show(String),
     /// Spotify's radio seeded by a song, playlist, album, or artist, by the
     /// seed's URI.
@@ -156,6 +159,9 @@ impl Page {
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
             Page::ArtistLikedSongs(id) => format!("artist-liked:{id}"),
+            Page::User(id) => format!("user:{id}"),
+            Page::Followers(id) => format!("followers:{id}"),
+            Page::Following(id) => format!("following:{id}"),
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
@@ -183,6 +189,9 @@ impl Page {
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
                     "artist-liked" => Page::ArtistLikedSongs(id.into()),
+                    "user" => Page::User(crate::link::user_id(id)?),
+                    "followers" => Page::Followers(crate::link::user_id(id)?),
+                    "following" => Page::Following(crate::link::user_id(id)?),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
@@ -201,6 +210,7 @@ impl Page {
             "playlist" => Page::Playlist(id),
             "album" => Page::Album(id),
             "artist" => Page::Artist(id),
+            "user" if parts.next().is_none() => Page::User(crate::link::user_id(&id)?),
             "show" => Page::Show(id),
             _ => return None,
         })
@@ -1107,6 +1117,72 @@ impl DiscographyFilter {
     }
 }
 
+/// Only the most recently opened person's data is kept. All three screens
+/// share it, and late responses carry the generation of the original read.
+#[derive(Default)]
+pub struct ProfilePage {
+    /// The account id as in its URI, percent-encoded.
+    pub id: String,
+    pub generation: u64,
+    pub has_session: bool,
+    pub own: bool,
+    pub view: Loadable<crate::session_reads::ProfileView>,
+    pub top_artists: Loadable<Vec<Artist>>,
+    pub top_tracks: Loadable<Vec<Track>>,
+    pub filter: Option<bool>, // Some(true) selects artists, Some(false) profiles.
+    /// Followers the listener's own presses added (or took away) since the
+    /// read, so the count moves with the Follow button.
+    pub follow_change: i64,
+    /// The first read generation asked after Spotify took the last press,
+    /// whose count therefore holds it.
+    pub follow_counted_from: Option<u64>,
+    /// A newer read of the profile on show is on its way.
+    pub rereading: bool,
+}
+
+impl ProfilePage {
+    pub fn user_uri(&self) -> String {
+        format!("spotify:user:{}", self.id)
+    }
+
+    /// Whether `me` follows this person: `saved`, Spotify's answer, once
+    /// it has come; until then whether the followers list holds them.
+    pub fn followed_by(&self, me: Option<&str>, saved: Option<bool>) -> bool {
+        saved.unwrap_or_else(|| Self::lists(self.view.get().map(|v| &v.followers), me))
+    }
+
+    /// Whether this person follows `me`; false when the list is hidden.
+    pub fn follows(&self, me: Option<&str>) -> bool {
+        Self::lists(self.view.get().map(|v| &v.following), me)
+    }
+
+    /// Takes back the listener's presses from the count once the read on
+    /// show was asked after Spotify took them, so its count holds them. An
+    /// earlier read may predate them, and its lists, read apart from the
+    /// count, say nothing of the count: a hidden list never holds anyone.
+    pub fn settle_follow_change(&mut self) {
+        if self
+            .follow_counted_from
+            .is_some_and(|from| self.generation >= from)
+        {
+            self.follow_change = 0;
+            self.follow_counted_from = None;
+        }
+    }
+
+    fn lists(entries: Option<&Vec<crate::session_reads::ProfileEntry>>, me: Option<&str>) -> bool {
+        // Ids on a page are kept encoded, as in their URIs.
+        let Some(me) = me.map(crate::link::encode_user_id) else {
+            return false;
+        };
+        entries.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|e| matches!(&e.page, Page::User(id) if *id == me))
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct ArtistPage {
     pub artist: Loadable<Artist>,
@@ -1540,6 +1616,7 @@ pub enum Action {
     /// next query starts a new run of typing.
     EndSearchRun,
     ForgetSearch(String),
+    FilterPeople(Option<bool>),
     SetSearchFilter(SearchFilter),
     SetTopPeriod(TopPeriod),
     FocusSearch,

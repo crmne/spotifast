@@ -4446,6 +4446,76 @@ msgstr ""
 "PC o máquina virtual no lo ofrece. Instala el controlador gráfico o activa "
 "la aceleración por GPU de la máquina virtual. ¿Abrir {url} para saber más?"
 
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} playlist pública"
+msgstr[1] "{count} playlists públicas"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} siguiendo"
+msgstr[1] "{count} siguiendo"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Te sigue"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Perfil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Editar perfil en Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Playlists públicas"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Seguidores"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Siguiendo"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Conecta Spotify para ver este perfil."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Solo visible para ti"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Artistas más escuchados este mes"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Canciones más escuchadas este mes"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify no pudo mostrar esta lista."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "No hay ninguna lista pública que mostrar."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Perfiles"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Ir a cualquier parte"
 

@@ -4221,3 +4221,72 @@ msgid ""
 "virtual machine does not provide one. Install the graphics driver, or turn "
 "on GPU acceleration for the virtual machine. Open {url} to read more?"
 msgstr ""
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr ""
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr ""
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr ""
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr ""
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr ""
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr ""
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr ""
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr ""
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr ""
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr ""
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr ""
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr ""
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr ""

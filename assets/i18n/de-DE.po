@@ -4467,6 +4467,76 @@ msgstr ""
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
 
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} öffentliche Playlist"
+msgstr[1] "{count} öffentliche Playlists"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} Folge ich"
+msgstr[1] "{count} Folge ich"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Folgt dir"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Profil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Profil in Spotify bearbeiten"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Öffentliche Playlists"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Follower"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Folge ich"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Verbinde Spotify, um dieses Profil zu sehen."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Nur für dich sichtbar"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Top-Künstler dieses Monats"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Top-Songs dieses Monats"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify konnte diese Liste nicht anzeigen."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Keine öffentliche Liste vorhanden."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Profile"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Zu allem springen"
 

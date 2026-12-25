@@ -4446,6 +4446,76 @@ msgstr ""
 "controlador gráfico ou ative a aceleração por GPU da máquina virtual. Abrir "
 "{url} para saber mais?"
 
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} playlist pública"
+msgstr[1] "{count} playlists públicas"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "{count} a seguir"
+msgstr[1] "{count} a seguir"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Segue-te"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Perfil"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Editar perfil no Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Playlists públicas"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Seguidores"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "A seguir"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Liga o Spotify para veres este perfil."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Visível só para ti"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Artistas mais ouvidos este mês"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Músicas mais ouvidas este mês"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "O Spotify não conseguiu mostrar esta lista."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Nenhuma lista pública para mostrar."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Perfis"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Ir para qualquer lugar"
 

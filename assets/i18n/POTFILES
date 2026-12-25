@@ -27,6 +27,7 @@ src/ui/login.rs
 src/ui/mod.rs
 src/ui/palette.rs
 src/ui/prerelease.rs
+src/ui/profile.rs
 src/ui/radio.rs
 src/ui/search.rs
 src/ui/show.rs

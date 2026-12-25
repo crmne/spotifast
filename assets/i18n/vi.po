@@ -4377,3 +4377,70 @@ msgstr ""
 "Spotifast cần trình điều khiển đồ họa hỗ trợ OpenGL 2.0 trở lên, nhưng máy "
 "tính hoặc máy ảo này không có. Hãy cài đặt trình điều khiển đồ họa hoặc bật "
 "tăng tốc GPU cho máy ảo. Mở {url} để đọc thêm?"
+
+#. Translators: {count} is how many public playlists the listener has.
+#: src/ui/profile.rs:49
+#, rust-format
+msgid "{count} public playlist"
+msgid_plural "{count} public playlists"
+msgstr[0] "{count} danh sách phát công khai"
+
+#. Translators: {count} is how many people and artists the
+#. listener follows; English uses the same word for one and many.
+#: src/ui/profile.rs:83
+#, rust-format
+msgid "{count} following"
+msgid_plural "{count} following"
+msgstr[0] "Đang theo dõi {count}"
+
+#: src/ui/profile.rs:92
+msgid "Follows you"
+msgstr "Đang theo dõi bạn"
+
+#: src/ui/profile.rs:106 src/ui/profile.rs:308 src/ui/topbar.rs:512
+msgid "Profile"
+msgstr "Hồ sơ"
+
+#: src/ui/profile.rs:133
+msgid "Edit profile in Spotify"
+msgstr "Chỉnh sửa hồ sơ trong Spotify"
+
+#: src/ui/profile.rs:202 src/ui/profile.rs:225
+msgid "Public playlists"
+msgstr "Danh sách phát công khai"
+
+#: src/ui/profile.rs:236 src/ui/profile.rs:421
+msgid "Followers"
+msgstr "Người theo dõi"
+
+#: src/ui/profile.rs:244 src/ui/profile.rs:423
+msgid "Following"
+msgstr "Đang theo dõi"
+
+#: src/ui/profile.rs:259
+msgid "Connect Spotify to see this profile."
+msgstr "Kết nối Spotify để xem hồ sơ này."
+
+#: src/ui/profile.rs:339
+msgid "Only visible to you"
+msgstr "Chỉ mình bạn thấy"
+
+#: src/ui/profile.rs:347 src/ui/profile.rs:369
+msgid "Top artists this month"
+msgstr "Nghệ sĩ hàng đầu tháng này"
+
+#: src/ui/profile.rs:373 src/ui/profile.rs:394
+msgid "Top tracks this month"
+msgstr "Bài hát hàng đầu tháng này"
+
+#: src/ui/profile.rs:443
+msgid "Spotify could not show this list."
+msgstr "Spotify không thể hiển thị danh sách này."
+
+#: src/ui/profile.rs:448
+msgid "No public list to show."
+msgstr "Không có danh sách công khai nào để hiển thị."
+
+#: src/ui/profile.rs:460
+msgid "Profiles"
+msgstr "Hồ sơ"
