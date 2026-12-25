@@ -240,6 +240,10 @@ A release is not the tag alone. Do these in order:
    https://spotifast.rocks/download/ names the new version. Push no docs
    change to `main` between the tag and the published release, since that
    deploy would build `/` from the new tag early.
+   GitHub Pages ignores a second deploy of the same commit while reporting
+   success, and the push of the release commit already deployed it. If the
+   page still names the old version, push the next commit to `main` and run
+   the Docs workflow on it (`gh workflow run docs.yml`).
 5. Update the Homebrew cask in the maintainer's tap and the AUR package from
    the release's `checksums.txt`. The packaging workflow handles configured
    destinations when `PUBLISH_HOMEBREW` and `PUBLISH_AUR` are enabled. Otherwise
