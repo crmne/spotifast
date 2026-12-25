@@ -42,7 +42,7 @@ msgstr "Kedvelt dalok"
 
 #: src/ui/sidebar.rs:388
 msgid "Library order"
-msgstr "Könyvtár rendezése"
+msgstr "Könyvtár sorrendje"
 
 #: src/ui/sidebar.rs:391 src/ui/home.rs:529 src/ui/home.rs:540
 #: src/ui/home.rs:568
@@ -379,7 +379,7 @@ msgstr "Hangerő-kiegyenlítés"
 
 #: src/ui/queue.rs:80 src/ui/queue.rs:227
 msgid "Recent"
-msgstr "Legutóbbi"
+msgstr "Legutóbbiak"
 
 #: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:403
 #: src/ui/friends.rs:65 src/ui/mod.rs:735 src/window.rs:35
@@ -392,7 +392,7 @@ msgstr "Mentés lejátszási listaként"
 
 #: src/ui/queue.rs:315
 msgid "Clear queue"
-msgstr "Várólista törlése"
+msgstr "Várólista ürítése"
 
 #: src/ui/queue.rs:392
 msgid "Playing from"
@@ -400,7 +400,7 @@ msgstr "Lejátszás innen"
 
 #: src/ui/queue.rs:412
 msgid "Now playing"
-msgstr "Most játszott"
+msgstr "Most szól"
 
 #: src/ui/queue.rs:462
 msgid "Nothing queued"
@@ -610,7 +610,7 @@ msgstr "Dal címe"
 
 #: src/ui/widgets.rs:1573
 msgid "Artist and song title"
-msgstr "Előadó és a dal címe"
+msgstr "Előadó és dalcím"
 
 #: src/ui/widgets.rs:1587 src/ui/widgets.rs:1745 src/ui/prerelease.rs:279
 msgid "Open in Spotify"
@@ -622,7 +622,7 @@ msgstr "A szám vége"
 
 #: src/ui/widgets.rs:1608
 msgid "Sleep timer"
-msgstr "Elalvásidőzítő"
+msgstr "Elalvási időzítő"
 
 #. Translators: A length of time, abbreviated. Keep {minutes}.
 #: src/ui/widgets.rs:1614 src/util.rs:52
@@ -813,13 +813,13 @@ msgstr "A lejátszás újracsatlakozik. Próbáld újra, ha már készen áll."
 
 #: src/app.rs:3647
 msgid "The audio cache folder is a symbolic link."
-msgstr "A hangtár gyorsítótárának mappája szimbolikus hivatkozás."
+msgstr "A hanggyorsítótár mappája szimbolikus link."
 
 #. Translators: {error} describes a filesystem or playback error.
 #: src/app.rs:3654
 #, rust-format
 msgid "Couldn't clear audio cache: {error}"
-msgstr "Nem sikerült törölni a hangok gyorsítótárát: {error}"
+msgstr "Nem sikerült törölni a hanggyorsítótárat: {error}"
 
 #. Translators: {name} is the name of a speaker or other playback device.
 #: src/app.rs:3718
@@ -929,8 +929,8 @@ msgstr "Podcast"
 #, rust-format
 msgid "Added {count} MilkDrop preset"
 msgid_plural "Added {count} MilkDrop presets"
-msgstr[0] "{count} MilkDrop előbeállítás hozzáadva"
-msgstr[1] "{count} MilkDrop előbeállítás hozzáadva"
+msgstr[0] "{count} MilkDrop-előbeállítás hozzáadva"
+msgstr[1] "{count} MilkDrop-előbeállítás hozzáadva"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:5844
@@ -940,13 +940,13 @@ msgstr "Nem sikerült lekérni az előbeállításokat: {error}"
 
 #: src/app.rs:5937
 msgid "Downloading MilkDrop preset packs"
-msgstr "MilkDrop előbeállítás csomagok letöltése"
+msgstr "MilkDrop-előbeállításcsomagok letöltése"
 
 #. Translators: {folder} is a folder path and {error} is an error message.
 #: src/app.rs:6143
 #, rust-format
 msgid "Couldn't open {folder}: {error}"
-msgstr "Nem sikerült megnyitni ezt: {folder}: {error}"
+msgstr "Nem sikerült megnyitni a(z) {folder} mappát: {error}"
 
 #. Translators: {skin} is the name of a Winamp skin.
 #: src/app.rs:6434
@@ -981,7 +981,7 @@ msgstr ""
 
 #: src/app.rs:8939
 msgid "Queue cleared"
-msgstr "Várólista törölve"
+msgstr "Várólista kiürítve"
 
 #. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
 #: src/app.rs:8969 src/app.rs:35462
@@ -1061,7 +1061,7 @@ msgstr "Eltávolítva a Kedvelt dalok közül"
 
 #: src/app.rs:11217
 msgid "Following artist"
-msgstr "Előadó követése"
+msgstr "Mostantól követed az előadót"
 
 #: src/app.rs:11218
 msgid "Unfollowed artist"
@@ -1276,7 +1276,7 @@ msgstr "Nem sikerült szüneteltetni"
 
 #: src/app.rs:19175
 msgid "Couldn't skip"
-msgstr "Nem sikerült átugrani"
+msgstr "Nem sikerült továbblépni"
 
 #: src/app.rs:19176
 msgid "Couldn't go back"
@@ -1284,7 +1284,7 @@ msgstr "Nem sikerült visszalépni"
 
 #: src/app.rs:19177
 msgid "Couldn't seek"
-msgstr "Nem sikerült a lejátszás pozíciójára ugrani"
+msgstr "Nem sikerült a kívánt pozícióra ugrani"
 
 #: src/app.rs:19178
 msgid "Couldn't change the volume"
@@ -1390,8 +1390,8 @@ msgstr ""
 #, rust-format
 msgid "{count} song in {folder}"
 msgid_plural "{count} songs in {folder}"
-msgstr[0] "{folder} mappában {count} dal"
-msgstr[1] "{folder} mappában {count} dal"
+msgstr[0] "{count} dal itt: {folder}"
+msgstr[1] "{count} dal itt: {folder}"
 
 #. Translators: {folder} is a folder on this computer.
 #: src/ui/settings.rs:416
@@ -1430,7 +1430,7 @@ msgstr "Spotify Soloist"
 
 #: src/ui/settings.rs:510
 msgid "Playback lossless setup key download updates"
-msgstr "Lejátszás, veszteségmentes, beállítás, kulcs, letöltés, frissítések"
+msgstr "Lejátszás veszteségmentes beállítás kulcs letöltés frissítések"
 
 #: src/ui/settings.rs:525
 msgid "Open folder"
@@ -1502,7 +1502,7 @@ msgstr "Spotify Free – a helyi lejátszáshoz Premium szükséges"
 #: src/ui/settings.rs:625
 #, rust-format
 msgid "Connected as {username}"
-msgstr "Csatlakoztatva mint {username}"
+msgstr "Bejelentkezve: {username}"
 
 #: src/ui/settings.rs:658 src/ui/login.rs:386
 msgid "Client ID"
@@ -1515,7 +1515,7 @@ msgstr "Beállítási útmutató"
 #: src/ui/settings.rs:712
 msgctxt "playback status"
 msgid "Ready"
-msgstr "Kész"
+msgstr "Készen áll"
 
 #: src/ui/settings.rs:713
 msgid "This computer is a Spotify Connect device."
@@ -1631,11 +1631,11 @@ msgstr "A hangos és halk számok hangerejét hasonló szinten tartja."
 
 #: src/ui/settings.rs:795
 msgid "Keep playing similar songs when your music ends."
-msgstr "A zene végén hasonló dalok lejátszásának folytatása."
+msgstr "Ha véget ér a zene, hasonló dalokkal folytatódik a lejátszás."
 
 #: src/ui/settings.rs:799
 msgid "Play tracks without silence between them."
-msgstr "A számok közötti szünet nélküli lejátszás."
+msgstr "A számok szünet nélkül követik egymást."
 
 #: src/ui/settings.rs:806
 msgid ""
@@ -1674,13 +1674,13 @@ msgstr "Lejátszási beállítások alkalmazva"
 
 #: src/ui/settings.rs:831 src/ui/settings.rs:1078
 msgid "MacBook notch widget"
-msgstr "MacBook-sziget widget"
+msgstr "Widget a MacBook kijelzőbevágásánál"
 
 #: src/ui/settings.rs:834
 msgid "Show interactive Now Playing widget when hovering over the notch."
 msgstr ""
-"Az interaktív Most játszott widget megjelenítése, amikor az egérmutató a "
-"kamerakivágás fölé kerül."
+"Interaktív „Most szól” widget megjelenítése, amikor az egérmutató a "
+"kijelzőbevágás fölé kerül."
 
 #: src/ui/settings.rs:838
 msgid "Local files"
@@ -1721,7 +1721,7 @@ msgstr "Nagyon magas · 320 kbps"
 #: src/ui/settings.rs:1010
 msgctxt "tray icon"
 msgid "Colour"
-msgstr "Szín"
+msgstr "Színes"
 
 #: src/ui/settings.rs:1011
 msgctxt "tray icon"
@@ -1787,7 +1787,7 @@ msgstr "Lejátszósáv-vizualizáció"
 
 #: src/ui/settings.rs:1212
 msgid "Click player bar to change visualizer"
-msgstr "Kattints a lejátszósávra a vizualizáció megváltoztatásához"
+msgstr "Vizualizáció váltása a lejátszósávra kattintva"
 
 #: src/ui/settings.rs:1221
 msgid "Light mode theme"
@@ -1828,8 +1828,8 @@ msgstr "Nyelv"
 msgid ""
 "System follows your computer's language. Untranslated text stays in English."
 msgstr ""
-"A rendszer a számítógép nyelvét használja. A le nem fordított szövegek "
-"angolul maradnak."
+"A „Rendszer” beállítás a számítógép nyelvét követi. A le nem fordított "
+"szövegek angolul maradnak."
 
 #: src/ui/settings.rs:1267
 msgid "Use the current cover's colour on pages and the player bar."
@@ -2812,7 +2812,7 @@ msgstr "Válogatás"
 
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
-msgstr "Ezeken szerepel"
+msgstr "Közreműködések"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"
@@ -3075,7 +3075,7 @@ msgstr "{number}. lemez"
 
 #: src/ui/collection.rs:3058 src/ui/home.rs:931
 msgid "Your top songs"
-msgstr "Legnépszerűbb dalaid"
+msgstr "Legtöbbet hallgatott dalaid"
 
 #: src/ui/collection.rs:3676
 msgid "Collaborative Playlist"
@@ -3150,7 +3150,7 @@ msgstr "Csatlakozás…"
 
 #: src/ui/devices.rs:209
 msgid "On your network, click to connect"
-msgstr "Kattints a csatlakozáshoz a hálózatodon"
+msgstr "A hálózatodon van, kattints a csatlakozáshoz"
 
 #: src/ui/devices.rs:253
 msgid "System default"
@@ -3300,10 +3300,10 @@ msgid_plural ""
 "“{first}”, “{second}”, and {count} more are already in “{playlist}”. Add "
 "them anyway?"
 msgstr[0] ""
-"„{first}”, „{second}” és még {count} elem már szerepel ebben: „{playlist}”. "
+"„{first}”, „{second}” és még {count} dal már szerepel ebben: „{playlist}”. "
 "Ennek ellenére hozzáadod őket?"
 msgstr[1] ""
-"„{first}”, „{second}” és még {count} elem már szerepel ebben: „{playlist}”. "
+"„{first}”, „{second}” és még {count} dal már szerepel ebben: „{playlist}”. "
 "Ennek ellenére hozzáadod őket?"
 
 #: src/ui/dialogs.rs:400
@@ -3373,7 +3373,7 @@ msgstr "Neked készült"
 
 #: src/ui/home.rs:378
 msgid "Your top mixes"
-msgstr "Legnépszerűbb mixeid"
+msgstr "Legjobb mixeid"
 
 #: src/ui/home.rs:400 src/ui/new_releases.rs:25
 msgid "New releases"
@@ -3409,11 +3409,11 @@ msgstr "Új • {show}"
 
 #: src/ui/home.rs:778 src/ui/home.rs:789 src/ui/home.rs:805
 msgid "Your top artists"
-msgstr "Legnépszerűbb előadóid"
+msgstr "Legtöbbet hallgatott előadóid"
 
 #: src/ui/home.rs:932
 msgid "Show more top songs"
-msgstr "További népszerű dalok megjelenítése"
+msgstr "További sokat hallgatott dalok"
 
 #: src/ui/home.rs:1010
 msgid "Recommended for you"
@@ -3434,7 +3434,7 @@ msgstr "Előző vagy következő"
 
 #: src/ui/keys.rs:310
 msgid "Seek 10 seconds"
-msgstr "Ugrás 10 sec-cel"
+msgstr "Ugrás 10 másodperccel"
 
 #: src/ui/keys.rs:314
 msgid "Volume up or down"
@@ -3507,12 +3507,12 @@ msgstr "Lejátszási lista: a beillesztett dalhivatkozások hozzáadása"
 #. Translators: Keep the key names. Only the word "or" is translated.
 #: src/ui/keys.rs:369
 msgid "Cmd+F  or  /"
-msgstr "Cmd+F vagy /"
+msgstr "Cmd+F  vagy  /"
 
 #. Translators: Keep the key names. Only the word "or" is translated.
 #: src/ui/keys.rs:372
 msgid "Ctrl+F  or  /"
-msgstr "Ctrl+F vagy /"
+msgstr "Ctrl+F  vagy  /"
 
 #: src/ui/keys.rs:378
 msgid "Show or hide the sidebar"
@@ -3550,7 +3550,7 @@ msgstr "MilkDrop a minilejátszó alatt"
 #. Translators: Keep the key name F. Translate "or" and "double-click".
 #: src/ui/keys.rs:416
 msgid "F  or  double-click"
-msgstr "F vagy dupla kattintás"
+msgstr "F  vagy  dupla kattintás"
 
 #: src/ui/keys.rs:417
 msgid "MilkDrop: fill the screen"
@@ -4178,11 +4178,11 @@ msgstr "Vissza a nagy ablakhoz (Cmd+Shift+M)"
 
 #: src/ui/winamp/mod.rs:664
 msgid "Roll the window down"
-msgstr "Ablak felgördítése"
+msgstr "Ablak legördítése"
 
 #: src/ui/winamp/mod.rs:834
 msgid "Roll the window up"
-msgstr "Ablak legördítése"
+msgstr "Ablak felgördítése"
 
 #: src/ui/winamp/mod.rs:899
 msgid "Choose a skin"
@@ -4273,7 +4273,7 @@ msgstr "Összes eltávolítása"
 
 #: src/ui/winamp/playlist.rs:696
 msgid "You can only clear this computer's queue."
-msgstr "Csak ennek a számítógépnek a várólistáját törölheted."
+msgstr "Csak ennek a számítógépnek a várólistáját ürítheted."
 
 #. Translators: Selects every song in the list.
 #: src/ui/winamp/playlist.rs:707
@@ -4404,40 +4404,40 @@ msgstr "{year}. {month}"
 #, rust-format
 msgid "{count} second ago"
 msgid_plural "{count} seconds ago"
-msgstr[0] "{count} second ezelőtt"
-msgstr[1] "{count} seconds ezelőtt"
+msgstr[0] "{count} másodperccel ezelőtt"
+msgstr[1] "{count} másodperccel ezelőtt"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:174
 #, rust-format
 msgid "{count} minute ago"
 msgid_plural "{count} minutes ago"
-msgstr[0] "{count} minute ezelőtt"
-msgstr[1] "{count} minutes ezelőtt"
+msgstr[0] "{count} perccel ezelőtt"
+msgstr[1] "{count} perccel ezelőtt"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:184
 #, rust-format
 msgid "{count} hour ago"
 msgid_plural "{count} hours ago"
-msgstr[0] "{count} hour ezelőtt"
-msgstr[1] "{count} hours ezelőtt"
+msgstr[0] "{count} órával ezelőtt"
+msgstr[1] "{count} órával ezelőtt"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:192
 #, rust-format
 msgid "{count} day ago"
 msgid_plural "{count} days ago"
-msgstr[0] "{count} day ezelőtt"
-msgstr[1] "{count} days ezelőtt"
+msgstr[0] "{count} nappal ezelőtt"
+msgstr[1] "{count} nappal ezelőtt"
 
 #. Translators: How long ago a song was added. Keep {count}.
 #: src/util.rs:199
 #, rust-format
 msgid "{count} week ago"
 msgid_plural "{count} weeks ago"
-msgstr[0] "{count} week ezelőtt"
-msgstr[1] "{count} weeks ezelőtt"
+msgstr[0] "{count} héttel ezelőtt"
+msgstr[1] "{count} héttel ezelőtt"
 
 #: src/util.rs:351
 msgid "Good morning"
@@ -4473,7 +4473,7 @@ msgid ""
 msgstr ""
 "Windows on ARM rendszeren a Spotifast által használt OpenGL-t a Microsoft "
 "OpenCL, OpenGL & Vulkan Compatibility Pack biztosítja. Megnyitod a Microsoft "
-"Store oldalát a telepítéséhez vagy javításához?"
+"Store-oldalát a telepítéséhez vagy javításához?"
 
 #. Translators: Keep {url} exactly as written. It becomes the address
 #. of the Spotifast download page.
