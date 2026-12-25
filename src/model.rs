@@ -1246,6 +1246,7 @@ pub struct DragEntry {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
+    SampleConnections(Box<crate::sample_connections::View>),
     /// A page's header cover, enlarged. Clicking anywhere or Esc closes it.
     CoverArt {
         /// The largest artwork Spotify has.
@@ -1318,6 +1319,17 @@ pub enum LyricsPosition {
 /// Actions emitted while drawing and applied afterward to avoid borrow conflicts.
 #[derive(Clone, Debug)]
 pub enum Action {
+    /// Opens a song's or recording's sample connections. From inside the
+    /// view, a different recording keeps the one left behind for Back.
+    SampleConnections(crate::sample_connections::Query),
+    /// Returns the sample view to the recording explored before this one.
+    SampleBack,
+    SamplePicture {
+        request: u64,
+        target: crate::sample_connections::images::Target,
+    },
+    /// Opens a contributor's Spotify page, by their MusicBrainz ID.
+    SampleArtist(String),
     Open(Page),
     /// Opens the radio of a song shown in a list, after caching the row's
     /// song so the page has its name and cover (#644).
