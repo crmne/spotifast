@@ -86,13 +86,13 @@ pub enum TokenProvider {
 impl TokenProvider {
     async fn access_token(&self) -> Result<String> {
         match self {
-            Self::Web(tokens) => tokens.access_token(false).await,
+            Self::Web(tokens) => tokens.access_token(None).await,
         }
     }
 
-    async fn invalidate(&self) {
+    async fn invalidate(&self, rejected: &str) {
         let Self::Web(tokens) = self;
-        let _ = tokens.access_token(true).await;
+        let _ = tokens.access_token(Some(rejected)).await;
     }
 }
 
@@ -120,9 +120,11 @@ impl WebTokens {
     }
 
     /// A valid access token, refreshing first when it is close to expiry or
-    /// `force` asks for a fresh one after a 401.
-    async fn access_token(&self, force: bool) -> Result<String> {
+    /// when `rejected`, the token a 401 refused, is still the current one. a
+    /// request that finds it already replaced reuses the new one.
+    async fn access_token(&self, rejected: Option<&str>) -> Result<String> {
         let mut guard = self.token.lock().await;
+        let force = rejected.is_some_and(|token| token == guard.access_token);
         if force || guard.needs_refresh() {
             let client_id = guard.client_id.clone();
             let refresh_token = guard.refresh_token.clone();
@@ -347,12 +349,14 @@ impl ApiClient {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            self.wait_for_cooldown().await;
             let permit = self
                 .limiter
                 .acquire()
                 .await
                 .map_err(|_| ApiError::NotSignedIn)?;
+            // after the permit: a 429 answered while this request queued has
+            // extended the cooldown, and sending now would only earn another.
+            self.wait_for_cooldown().await;
             self.activity.begin();
             let activity = ActivityGuard(&self.activity);
             let token = provider.access_token().await?;
@@ -372,7 +376,7 @@ impl ApiClient {
             if status == StatusCode::UNAUTHORIZED && attempt == 1 {
                 drop(activity);
                 drop(permit);
-                provider.invalidate().await;
+                provider.invalidate(&token).await;
                 continue;
             }
             if status == StatusCode::TOO_MANY_REQUESTS && attempt <= RATE_LIMIT_RETRIES {
@@ -1043,6 +1047,23 @@ fn same_song(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// several requests refused with one old token share a single refresh:
+    /// whoever comes second finds the new token and uses it.
+    #[tokio::test]
+    async fn a_token_already_replaced_is_not_refreshed_again() {
+        let tokens = WebTokens::new(
+            reqwest::Client::new(),
+            crate::auth::StoredToken {
+                access_token: "new".into(),
+                expires_at: u64::MAX,
+                ..Default::default()
+            },
+            std::path::PathBuf::from("unused"),
+            ApiSource::Shared,
+        );
+        assert_eq!(tokens.access_token(Some("old")).await.unwrap(), "new");
+    }
 
     #[test]
     fn version_notes_do_not_make_a_new_song() {
