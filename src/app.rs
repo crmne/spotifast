@@ -852,10 +852,12 @@ pub struct App {
     /// Legacy remembered-state entries migrated from `settings.json` that
     /// remain written there until `session.json` is durably saved.
     pending_legacy_settings: serde_json::Map<String, serde_json::Value>,
-    /// Set on the file-writer thread when writing `session.json` succeeds.
+    /// Set when a `session.json` write succeeds.
     session_saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Set by `Writer::write_or` when writing `session.json` fails.
     session_write_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Monotonic counter identifying the newest queued `session.json` write.
+    session_write_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Frames left to re-send the Winamp window's always-on-top level after the
     /// window opens. X11 window managers drop `_NET_WM_STATE_ABOVE` set before
     /// the window is mapped, so the creation-time level does not stick; a level
@@ -1574,21 +1576,42 @@ fn link_recording(
     recording_uris.entry(key).or_default().insert(uri);
 }
 
-fn new_file_writer_with(
-    session_path: PathBuf,
-    session_saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    write: impl Fn(&std::path::Path, &[u8], fastframe_file::Access) -> std::io::Result<()>
-    + Send
-    + Sync
-    + 'static,
-) -> fastframe_file::Writer {
-    fastframe_file::Writer::with_write(move |path, contents, access| {
-        let result = write(path, contents, access);
-        if result.is_ok() && path == session_path {
-            session_saved.store(true, std::sync::atomic::Ordering::Release);
+/// Tracks the outcome of a `session.json` write handed to [`fastframe_file::Writer`].
+///
+/// `Writer::write_or` runs its callback only on failure; when the write
+/// succeeds the callback is dropped without running. Comparing `generation`
+/// against `latest_generation` distinguishes a completed write from one
+/// replaced in the queue by a newer save before it ran.
+struct SessionWriteOutcome {
+    generation: u64,
+    latest_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    write_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    failed: bool,
+}
+
+impl SessionWriteOutcome {
+    fn mark_failed(mut self) {
+        self.failed = true;
+        self.write_failed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl Drop for SessionWriteOutcome {
+    fn drop(&mut self) {
+        if !self.failed
+            && !std::thread::panicking()
+            && self
+                .latest_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == self.generation
+        {
+            self.write_failed
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.saved.store(true, std::sync::atomic::Ordering::Release);
         }
-        result
-    })
+    }
 }
 
 impl App {
@@ -1614,16 +1637,7 @@ impl App {
             pending_legacy_settings.is_empty(),
         ));
         let session_write_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let files = new_file_writer_with(
-            dirs.session_file(),
-            std::sync::Arc::clone(&session_saved),
-            |path, contents, access| {
-                fastframe_file::write_with(path, access, |file| {
-                    use std::io::Write as _;
-                    file.write_all(contents)
-                })
-            },
-        );
+        let session_write_generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let session_migrated = !pending_legacy_settings.is_empty();
         let volume = session.volume.unwrap_or(SessionState::DEFAULT_VOLUME);
         let engine_config = engine_config(
@@ -1803,6 +1817,7 @@ impl App {
             pending_legacy_settings,
             session_saved,
             session_write_failed,
+            session_write_generation,
             winamp_level_reassert: 0,
             page_scroll: None,
             restore_scroll: None,
@@ -1856,7 +1871,7 @@ impl App {
             liked_recheck_at: None,
             home: HomeData::default(),
             plays,
-            files,
+            files: fastframe_file::Writer::new(),
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
@@ -5838,6 +5853,15 @@ impl App {
         if self.now_playing().is_some_and(|now| now.playing)
             && self.last_session_save.elapsed() > SESSION_REFRESH
         {
+            self.session_dirty = true;
+        }
+        if self
+            .session_write_failed
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self.last_session_save.elapsed() > SESSION_REFRESH
+        {
+            self.session_write_failed
+                .store(false, std::sync::atomic::Ordering::Release);
             self.session_dirty = true;
         }
         if self.session_dirty && self.last_session_save.elapsed() > SAVE_SETTLE {
@@ -16753,7 +16777,7 @@ impl App {
                 {
                     entries.retain(|entry| entry.as_str() != Some(query.as_str()));
                 }
-                self.session_dirty = true;
+                self.save_session();
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
@@ -18300,6 +18324,12 @@ impl App {
         if self.session_dirty {
             deadlines.push(self.last_session_save + SAVE_SETTLE);
         }
+        if self
+            .session_write_failed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            deadlines.push(self.last_session_save + SESSION_REFRESH);
+        }
         if self.now_playing().is_some_and(|now| now.playing) {
             deadlines.push(self.last_session_save + SESSION_REFRESH);
         }
@@ -18729,12 +18759,22 @@ impl App {
                 }),
             };
             if let Some(text) = session.encode() {
-                let failed = std::sync::Arc::clone(&self.session_write_failed);
+                let generation = self
+                    .session_write_generation
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                    + 1;
+                let outcome = SessionWriteOutcome {
+                    generation,
+                    latest_generation: std::sync::Arc::clone(&self.session_write_generation),
+                    saved: std::sync::Arc::clone(&self.session_saved),
+                    write_failed: std::sync::Arc::clone(&self.session_write_failed),
+                    failed: false,
+                };
                 self.files.write_or(
                     &self.dirs.session_file(),
                     text,
                     fastframe_file::Access::Default,
-                    move || failed.store(true, std::sync::atomic::Ordering::Release),
+                    move || outcome.mark_failed(),
                 );
             }
         }
@@ -47049,20 +47089,16 @@ mod tests {
 
         let session_path = app.dirs.session_file();
         let failing_session_path = session_path.clone();
-        app.files = new_file_writer_with(
-            session_path.clone(),
-            std::sync::Arc::clone(&app.session_saved),
-            move |path, contents, access| {
-                if path == failing_session_path {
-                    Err(std::io::Error::other("disk full"))
-                } else {
-                    fastframe_file::write_with(path, access, |file| {
-                        use std::io::Write as _;
-                        file.write_all(contents)
-                    })
-                }
-            },
-        );
+        app.files = fastframe_file::Writer::with_write(move |path, contents, access| {
+            if path == failing_session_path {
+                Err(std::io::Error::other("disk full"))
+            } else {
+                fastframe_file::write_with(path, access, |file| {
+                    use std::io::Write as _;
+                    file.write_all(contents)
+                })
+            }
+        });
 
         // Saving settings before any session write must keep legacy keys.
         app.settings.theme = ThemeChoice::Light;
@@ -47100,16 +47136,7 @@ mod tests {
         }
 
         // Once session.json succeeds, the next settings save removes them.
-        app.files = new_file_writer_with(
-            session_path,
-            std::sync::Arc::clone(&app.session_saved),
-            |path, contents, access| {
-                fastframe_file::write_with(path, access, |file| {
-                    use std::io::Write as _;
-                    file.write_all(contents)
-                })
-            },
-        );
+        app.files = fastframe_file::Writer::new();
         app.save_session();
         app.flush_files();
         assert!(app.session_saved.load(std::sync::atomic::Ordering::Acquire));
@@ -47174,20 +47201,16 @@ mod tests {
             app.offline = false;
             if fail_session {
                 let failing_session_path = session_path.clone();
-                app.files = new_file_writer_with(
-                    session_path.clone(),
-                    std::sync::Arc::clone(&app.session_saved),
-                    move |path, contents, access| {
-                        if path == failing_session_path {
-                            Err(std::io::Error::other("disk full"))
-                        } else {
-                            fastframe_file::write_with(path, access, |file| {
-                                use std::io::Write as _;
-                                file.write_all(contents)
-                            })
-                        }
-                    },
-                );
+                app.files = fastframe_file::Writer::with_write(move |path, contents, access| {
+                    if path == failing_session_path {
+                        Err(std::io::Error::other("disk full"))
+                    } else {
+                        fastframe_file::write_with(path, access, |file| {
+                            use std::io::Write as _;
+                            file.write_all(contents)
+                        })
+                    }
+                });
             }
             app.shutdown();
             let saved: serde_json::Value =
@@ -47210,6 +47233,73 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn replaced_queued_session_write_does_not_mark_session_saved() {
+        let mut app = test_app("replaced-session-write");
+        let root = app.dirs.config.parent().unwrap().to_path_buf();
+        app.offline = false;
+        app.session_saved
+            .store(false, std::sync::atomic::Ordering::Release);
+        app.session_write_failed
+            .store(false, std::sync::atomic::Ordering::Release);
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        let session_path = app.dirs.session_file();
+        let blocker_path = root.join("blocker");
+        let blocker = blocker_path.clone();
+        app.files = fastframe_file::Writer::with_write(move |path, _, _| {
+            if path == blocker {
+                entered_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+                Ok(())
+            } else if path == session_path {
+                Err(std::io::Error::other("disk full"))
+            } else {
+                Ok(())
+            }
+        });
+
+        app.files
+            .write(&blocker_path, b"hold", fastframe_file::Access::Default);
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // Both session saves collide in the waiting queue while the blocker
+        // holds the writer thread. Dropping the replaced job must not mark
+        // session_saved true.
+        app.save_session();
+        app.save_session();
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+
+        release_tx.send(()).unwrap();
+        assert!(app.flush_files());
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        assert!(
+            app.session_write_failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert!(
+            app.tick_deadline().is_some(),
+            "failed session write must schedule a retry deadline"
+        );
+
+        // Once the retry interval elapses, tick clears the failure flag and
+        // retries the session save even while playback is paused.
+        app.files = fastframe_file::Writer::new();
+        app.last_session_save = Instant::now() - SESSION_REFRESH - Duration::from_secs(1);
+        let ctx = egui::Context::default();
+        app.tick(&ctx);
+        assert!(app.flush_files());
+        assert!(app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        assert!(
+            !app.session_write_failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
