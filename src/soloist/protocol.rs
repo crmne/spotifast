@@ -119,6 +119,35 @@ impl Client {
         *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
     }
 
+    /// Soloist's Spotify Connect device id, while it is bound and listening.
+    pub fn device_id(&self) -> Option<String> {
+        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        state.port?;
+        state.device.as_ref()?.id.clone()
+    }
+
+    /// Skips `skips` rows down Next up, one skip per row, in turn: Soloist's
+    /// own commands have no skip that names a song. Returns how many went
+    /// through. `None` when Soloist is no longer listening.
+    pub async fn skip_down(
+        &self,
+        skips: usize,
+        place: &crate::sonos::Place,
+    ) -> Option<(usize, Result<(), ApiError>)> {
+        let port = self
+            .endpoint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .port?;
+        let _guard = self.serial.lock().await;
+        let next = |_| async {
+            let command = json!({"command":"skip_next"});
+            self.rpc_unlocked(port, command, None).await.map(drop)
+        };
+        let (sent, result) = place.step_down(skips, next).await;
+        Some((sent, result.map_err(failure)))
+    }
+
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
         let (port, device, active) = {
             let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
@@ -672,6 +701,44 @@ mod tests {
             }
             server.await.unwrap();
         }
+    }
+    /// A Next up click on Soloist sends one skip per row, and a song
+    /// started meanwhile ends the ones left.
+    #[tokio::test]
+    async fn a_next_up_click_skips_per_row_until_a_song_is_started() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connect = std::sync::Arc::new(crate::sonos::Controller::default());
+        let starts = std::sync::Arc::clone(&connect);
+        let server = tokio::spawn(async move {
+            for skip in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let message = socket.next().await.unwrap().unwrap();
+                let command: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                assert_eq!(command["command"], "skip_next");
+                if skip == 1 {
+                    starts.place(true);
+                }
+                let result = json!({"type":"command_result", "command":"skip_next"});
+                socket
+                    .send(Message::Text(result.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = Client::default();
+        client.listening(Some(port));
+        client.bind(Some(Device {
+            id: Some("soloist".into()),
+            ..Default::default()
+        }));
+        assert_eq!(client.device_id().as_deref(), Some("soloist"));
+        let place = connect.place(false);
+        let (sent, result) = client.skip_down(5, &place).await.unwrap();
+        assert_eq!(sent, 2, "the song started ends the rest");
+        assert!(result.is_ok());
+        server.await.unwrap();
     }
     #[tokio::test]
     async fn event_connection_recovers_after_soloist_drops_it() {
