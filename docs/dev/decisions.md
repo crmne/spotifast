@@ -316,3 +316,24 @@ v0.4.0 refuses the redirect from the bare domain.
 
 A list whose page failed to load now waits for Retry instead of asking again
 on every frame, and signing out drops an engine that is still connecting.
+
+## 2026-12-25 · Play here unless told otherwise
+
+A song with no device playing elsewhere belongs to this computer. Woofer used
+to open the device picker instead, because signing in never set up playback:
+the Web API sign-in and Spotify's streaming approval are separate grants, and
+the second one waited for a button in Settings.
+
+- A new Premium sign-in goes straight on to the playback approval in the same
+  browser. Spotify issues the two grants to different client identities, so
+  they stay two approvals.
+- Without that approval, pressing play holds the song, starts the player from
+  the saved credential or opens the approval, and plays once it is ready.
+  Pressing play again reopens a closed approval page.
+- A device already playing elsewhere, or picked by hand, still wins. Picking
+  one while a song waits sends the song there.
+- When this computer can't play, the message says why.
+
+The full player gains an audio meter that is also its volume control. It reads
+the same tap as the Winamp visualiser, before the volume, so it only measures
+music played on this computer.

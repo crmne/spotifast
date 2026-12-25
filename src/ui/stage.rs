@@ -10,14 +10,19 @@ use crate::model::{Action, Loadable, Page};
 use crate::player::RepeatMode;
 use crate::theme::{self, Depth, Icon};
 use crate::util;
+use crate::vis;
 
 use super::widgets::{self, Melt};
 
 const FADE_SECONDS: f32 = 0.34;
 /// The narrowest window with room for the words beside the song.
 const WORDS_FROM: f32 = 980.0;
-/// Title, artist, the seek line with its times, and the transport.
-const CONTROLS_HEIGHT: f32 = 236.0;
+/// Title, artist, the seek line with its times, the transport, and the meter.
+const CONTROLS_HEIGHT: f32 = 236.0 + METER_ROW;
+/// The meter and the air above it.
+const METER_ROW: f32 = 62.0;
+/// How often the meter is redrawn while there is sound.
+const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 const PLAY: Vec2 = Vec2::new(116.0, 72.0);
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -243,7 +248,7 @@ fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
     }
 
     // a wide play pill, its neighbours stepping down on either side.
-    let center = pos2(rect.center().x, rect.bottom() - PLAY.y / 2.0);
+    let center = pos2(rect.center().x, rect.bottom() - METER_ROW - PLAY.y / 2.0);
     let pill = Rect::from_center_size(center, PLAY);
     let id = egui::Id::new("stage-play");
     let (icon, tooltip) = if now.playing {
@@ -290,6 +295,50 @@ fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
             app.actions.push(action);
         }
     }
+    let row = rect.with_min_y(rect.bottom() - widgets::METER_HEIGHT);
+    meter(app, ui, now, row);
+}
+
+/// The audio meter, which is also the volume: the bars move with the sound,
+/// and as many of them are lit as the volume lets through. Only this
+/// computer's sound can be measured, so for another device they lie still.
+fn meter(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
+    let palette = app.palette;
+    let samples = if now.local && now.playing {
+        app.winamp.tap.window(vis::FFT_SAMPLES, vis::LAG)
+    } else {
+        vec![0.0; vis::FFT_SAMPLES]
+    };
+    let levels = app.meter.step(&samples, ui.input(|input| input.stable_dt));
+    if now.local && now.playing || !app.meter.settled() {
+        ui.ctx().request_repaint_after(METER_FRAME);
+    }
+    let shown = super::player_bar::shown_volume(app, Some(now));
+    let icon = super::player_bar::volume_icon(shown);
+    let tip = if shown == 0 { "Unmute" } else { "Mute" };
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .id_salt("stage-meter")
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    row.spacing_mut().item_spacing.x = 10.0;
+    let button = theme::icon_button(&mut row, icon, 20.0, palette.secondary, palette.text, tip);
+    if button.clicked() {
+        app.actions.push(Action::ToggleMute);
+    }
+    // the percentage keeps its own lane, so the bars never shift.
+    let width = (row.available_width() - 42.0).max(60.0);
+    let id = egui::Id::new("stage-volume");
+    let kind = widgets::SliderKind::Meter { levels: &levels };
+    super::player_bar::volume_slider(app, &mut row, Some(now), id, width, kind);
+    row.painter().text(
+        rect.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        format!("{shown}%"),
+        theme::medium(13.0),
+        palette.secondary,
+    );
 }
 
 fn round(

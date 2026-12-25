@@ -613,7 +613,46 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.actions.push(Action::SettingsChanged);
             }
             "library" => app.settings.sidebar_visible = true,
-            "stage" => app.stage_open = true,
+            "stage" => {
+                app.stage_open = true;
+                // only this computer's sound moves the meter, and nothing
+                // sounds in the demo: play here, and hand it a chord.
+                if let Some(now) = app.now_playing() {
+                    app.local = crate::player::LocalState {
+                        playback: crate::player::Playback::Playing,
+                        track: Some(crate::player::LocalTrack {
+                            uri: now.uri,
+                            title: now.title,
+                            artists: vec![now.subtitle],
+                            album: String::new(),
+                            art_url: now.art_url,
+                            art_small_url: now.art_small,
+                            duration_ms: now.duration_ms,
+                            is_episode: false,
+                        }),
+                        position_ms: now.position_ms,
+                        position_at: Some(Instant::now()),
+                        volume: app.settings.volume,
+                        connected: true,
+                        ..Default::default()
+                    };
+                }
+                let sound: Vec<f64> = (0..22_050)
+                    .flat_map(|i| {
+                        let t = f64::from(i) / 44_100.0;
+                        let sample: f64 = (1..90)
+                            .map(|n| {
+                                let n = f64::from(n);
+                                let swell = 0.5 + 0.5 * (n * 1.7).sin();
+                                (t * 82.4 * n * std::f64::consts::TAU + n * n).sin() * swell
+                                    / n.powf(0.9)
+                            })
+                            .sum();
+                        [sample * 0.16; 2]
+                    })
+                    .collect();
+                app.winamp.tap.push(&sound, 1.0);
+            }
             // The built-in skin, whatever the settings say, so shots are
             // the same everywhere and never show someone else's art.
             "winamp" => {

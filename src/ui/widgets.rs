@@ -125,8 +125,12 @@ pub fn paint_shadow(ui: &Ui, palette: &Palette, rect: Rect, radius: f32) {
         .add(shadow.as_shape(rect, CornerRadius::same(radius.min(127.0) as u8)));
 }
 
-/// Paints artwork to cover `rect`, drawn `zoom` times larger than it needs
-/// to be. Answers whether there was any to paint yet.
+/// how far artwork runs past its frame at rest. plenty of sleeves are scanned
+/// with a printed border, which would draw a line along the card's edge.
+const ART_BLEED: f32 = 1.05;
+
+/// Paints artwork to cover `rect`, drawn `zoom` times larger than it rests
+/// at. Answers whether there was any to paint yet.
 pub fn paint_art(ui: &Ui, url: Option<&str>, rect: Rect, corner: CornerRadius, zoom: f32) -> bool {
     let Some(texture) = url.and_then(|url| texture(ui, url, rect.size())) else {
         return false;
@@ -138,7 +142,10 @@ pub fn paint_art(ui: &Ui, url: Option<&str>, rect: Rect, corner: CornerRadius, z
         vec2(1.0, source / frame)
     };
     egui::Image::new(texture)
-        .uv(Rect::from_center_size(pos2(0.5, 0.5), kept / zoom))
+        .uv(Rect::from_center_size(
+            pos2(0.5, 0.5),
+            kept / (zoom * ART_BLEED),
+        ))
         .corner_radius(corner)
         .paint_at(ui, rect);
     true
@@ -1621,16 +1628,22 @@ pub fn wheel_notches(ui: &Ui, response: &egui::Response) -> i32 {
     notches as i32
 }
 
-pub enum SliderKind {
+pub enum SliderKind<'a> {
     /// a line that is drawn as the song goes by: a wave while it plays,
     /// lying flat while it rests.
     Seek {
         live: bool,
     },
     Volume,
+    /// the volume as a row of bars, each standing as high as its part of
+    /// the sound.
+    Meter {
+        levels: &'a [f32],
+    },
 }
 
 pub const SLIDER_HEIGHT: f32 = 20.0;
+pub const METER_HEIGHT: f32 = 40.0;
 
 pub fn slider(
     ui: &mut Ui,
@@ -1638,10 +1651,13 @@ pub fn slider(
     id: egui::Id,
     value: f32,
     width: f32,
-    kind: SliderKind,
+    kind: SliderKind<'_>,
 ) -> SliderEvent {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(width, SLIDER_HEIGHT), Sense::click_and_drag());
+    let height = match kind {
+        SliderKind::Meter { .. } => METER_HEIGHT,
+        _ => SLIDER_HEIGHT,
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let dragging_value = ui.data(|data| data.get_temp::<f32>(id));
     let pointer_value = response
@@ -1666,7 +1682,7 @@ pub fn slider(
         ui.data_mut(|data| data.remove::<f32>(id));
         event = SliderEvent::Committed(v);
     }
-    if matches!(kind, SliderKind::Volume) {
+    if !matches!(kind, SliderKind::Seek { .. }) {
         let notches = wheel_notches(ui, &response);
         if notches != 0 {
             event = SliderEvent::Committed((value + 0.05 * notches as f32).clamp(0.0, 1.0));
@@ -1728,6 +1744,20 @@ pub fn slider(
                     thickness / 2.0,
                     palette.text.gamma_multiply(0.8 + 0.2 * swell),
                 );
+            }
+            SliderKind::Meter { levels } => {
+                let pitch = width / levels.len() as f32;
+                let thick = (pitch * 0.5).clamp(2.0, 5.0);
+                let rest = thick + 2.0 * swell;
+                for (index, level) in levels.iter().enumerate() {
+                    let x = rect.left() + pitch * (index as f32 + 0.5);
+                    let tall = rest + (rect.height() - rest) * level;
+                    let bar = Rect::from_center_size(pos2(x, rect.center().y), vec2(thick, tall));
+                    // the bar the volume ends on is lit in part.
+                    let lit = (progress * levels.len() as f32 - index as f32).clamp(0.0, 1.0);
+                    let ink = palette.accent.gamma_multiply(egui::lerp(0.24..=1.0, lit));
+                    painter.rect_filled(bar, thick / 2.0, ink);
+                }
             }
         }
     }

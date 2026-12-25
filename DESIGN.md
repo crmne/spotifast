@@ -99,6 +99,9 @@ wherever there is no artwork.
 - The artwork bleeds off the top left corner into one deep field. The song
   and its controls stand at the foot of it and the words run beside them.
   Without words, the song glides to the middle.
+- Under the transport, 48 bars are both the audio meter and the volume. They
+  rise with the sound, low notes first, and the volume lights that share of
+  them. They rest as dots, and stay there while another device plays.
 
 ### Lyrics
 
@@ -106,6 +109,11 @@ wherever there is no artwork.
   hand is full ink; the others recede by distance (46%, 36%, 28%).
 - Lines are 24 in the side sheet, and 28 to 46 in the full player.
 - Scrolling by hand pauses tracking. Follow recentres the current line.
+
+### Artwork
+
+- Artwork that runs to an edge is drawn 5% larger than its frame, so a border
+  printed on the sleeve never shows as a line. Small covers in rows stay whole.
 
 ### Motion
 

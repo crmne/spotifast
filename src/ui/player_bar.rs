@@ -401,29 +401,65 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, count: usi
     }
 }
 
-/// The volume: a glyph that shows the level, turns with the wheel, and
-/// opens a slider when pressed.
-fn volume(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, rect: Rect) {
-    let palette = app.palette;
-    let volume = now
-        .map(|now| now.volume_percent)
-        .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume));
-    let shown = match app.volume_preview {
+/// The volume in percent, following a drag before it is let go.
+pub fn shown_volume(app: &App, now: Option<&NowPlaying>) -> u8 {
+    match app.volume_preview {
         Some(fraction) => (fraction * 100.0).round() as u8,
-        None => volume,
-    };
-    let icon = |level: u8| match level {
+        None => now
+            .map(|now| now.volume_percent)
+            .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume)),
+    }
+}
+
+pub fn volume_icon(level: u8) -> Icon {
+    match level {
         0 => Icon::VolumeX,
         1..=33 => Icon::Volume,
         34..=66 => Icon::Volume1,
         _ => Icon::Volume2,
-    };
+    }
+}
+
+/// A slider that sets the volume, drawn as `kind`.
+pub fn volume_slider(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    now: Option<&NowPlaying>,
+    id: egui::Id,
+    width: f32,
+    kind: SliderKind<'_>,
+) {
+    let level = f32::from(shown_volume(app, now)) / 100.0;
+    match slider(ui, &app.palette, id, level, width, kind) {
+        SliderEvent::Dragging(value) => {
+            app.volume_preview = Some(value);
+            // local volume is cheap to apply continuously; remote goes on
+            // release.
+            if now.is_none_or(|now| now.local) {
+                app.actions
+                    .push(Action::PreviewVolume((value * 100.0).round() as u8));
+            }
+        }
+        SliderEvent::Committed(value) => {
+            app.volume_preview = None;
+            app.actions
+                .push(Action::SetVolume((value * 100.0).round() as u8));
+        }
+        SliderEvent::None => {}
+    }
+}
+
+/// The volume: a glyph that shows the level, turns with the wheel, and
+/// opens a slider when pressed.
+fn volume(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, rect: Rect) {
+    let palette = app.palette;
+    let shown = shown_volume(app, now);
     let tip = format!("Volume {shown}%");
     let button = glyph(
         ui,
         &palette,
         rect,
-        icon(shown),
+        volume_icon(shown),
         18.0,
         palette.secondary,
         &tip,
@@ -443,28 +479,13 @@ fn volume(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, rect: Rect
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let tip = if shown == 0 { "Unmute" } else { "Mute" };
                 let ink = palette.secondary;
-                if theme::icon_button(ui, icon(shown), 18.0, ink, palette.text, tip).clicked() {
+                if theme::icon_button(ui, volume_icon(shown), 18.0, ink, palette.text, tip)
+                    .clicked()
+                {
                     app.actions.push(Action::ToggleMute);
                 }
                 let id = egui::Id::new("volume-slider");
-                let level = f32::from(shown) / 100.0;
-                match slider(ui, &palette, id, level, 150.0, SliderKind::Volume) {
-                    SliderEvent::Dragging(value) => {
-                        app.volume_preview = Some(value);
-                        // local volume is cheap to apply continuously; remote
-                        // goes on release.
-                        if now.is_none_or(|now| now.local) {
-                            app.actions
-                                .push(Action::PreviewVolume((value * 100.0).round() as u8));
-                        }
-                    }
-                    SliderEvent::Committed(value) => {
-                        app.volume_preview = None;
-                        app.actions
-                            .push(Action::SetVolume((value * 100.0).round() as u8));
-                    }
-                    SliderEvent::None => {}
-                }
+                volume_slider(app, ui, now, id, 150.0, SliderKind::Volume);
                 ui.add_sized(
                     vec2(30.0, 20.0),
                     egui::Label::new(

@@ -294,6 +294,8 @@ pub struct App {
     /// A play request made while the local engine was still connecting; it
     /// starts the moment the engine reports ready.
     queued_play: Option<PlayRequest>,
+    /// the full player's audio meter, moving with this computer's sound.
+    pub meter: crate::vis::Meter,
     /// The plain list most recently handed to local playback. Librespot can
     /// autoplay from a context URI, but a bare list has no context to follow.
     local_list: Option<Vec<String>>,
@@ -524,6 +526,7 @@ impl App {
             pending_play_keys: Vec::new(),
             pending_play_at: None,
             queued_play: None,
+            meter: crate::vis::Meter::default(),
             local_list: None,
             manual_offer: None,
             dropped_plugins: Default::default(),
@@ -1142,6 +1145,7 @@ impl App {
             AuthStatus::WaitingForBrowser { url } => self.sign_in_url = Some(url.clone()),
             AuthStatus::SignedOut => {
                 self.sign_in_url = None;
+                self.drop_queued_play();
                 self.web_app = None;
                 self.user = None;
                 self.premium_notice_shown = false;
@@ -1173,17 +1177,38 @@ impl App {
             LocalPlayback::Unavailable => {
                 self.local_ready = false;
                 self.local_device_id = None;
+                self.drop_queued_play();
             }
             LocalPlayback::Failed(message) => {
                 self.local_ready = false;
-                if self.queued_play.take().is_some() {
-                    self.clear_play_pending();
-                }
-                self.toast_error(format!("Local playback: {message}"));
+                self.drop_queued_play();
+                self.toast_error(format!("Can't play on this computer: {message}"));
             }
-            LocalPlayback::Authorizing | LocalPlayback::Connecting => {}
+            LocalPlayback::Authorizing => {
+                self.toast(if self.queued_play.is_some() {
+                    "Approve playback in your browser and your music starts here"
+                } else {
+                    "Approve playback in your browser to play on this computer"
+                });
+            }
+            LocalPlayback::Connecting => {}
         }
         self.local_playback = status;
+    }
+
+    /// forgets a song that was waiting for this computer's player.
+    fn drop_queued_play(&mut self) {
+        if self.queued_play.take().is_some() {
+            self.clear_play_pending();
+        }
+    }
+
+    /// Spotify said this account is on the Free plan.
+    fn is_free_account(&self) -> bool {
+        self.user
+            .as_ref()
+            .and_then(|user| user.product.as_deref())
+            .is_some_and(|product| product != "premium")
     }
 
     fn reset_data(&mut self) {
@@ -2371,15 +2396,11 @@ impl App {
                     // Spotify only takes playback commands from Premium
                     // accounts, here or on any device, so a Free account
                     // is told once rather than left pressing play.
-                    let free = user
-                        .product
-                        .as_deref()
-                        .is_some_and(|product| product != "premium");
-                    if free && !self.premium_notice_shown {
+                    self.user = Some(user);
+                    if self.is_free_account() && !self.premium_notice_shown {
                         self.premium_notice_shown = true;
                         self.dialog = Some(Dialog::PremiumNeeded);
                     }
-                    self.user = Some(user);
                     let page = self.page().clone();
                     self.ensure_loaded(page);
                     if let Some(now) = self.now_playing() {
@@ -3838,7 +3859,12 @@ impl App {
             uri: request.context_uri.clone().unwrap_or_default(),
             at: Instant::now(),
         });
-        match self.target() {
+        let target = match self.target() {
+            // the device playing elsewhere has no address to send this to.
+            Target::Remote(None) if self.local_ready => Target::Local,
+            target => target,
+        };
+        match target {
             Target::Local if !self.local.connected => {
                 // The engine's session dropped (a sleep, a network change)
                 // and is reconnecting on its own; hold the request and play
@@ -3874,20 +3900,18 @@ impl App {
                 self.optimistic_playing = Some((true, Instant::now()));
             }
             Target::Remote(None) => {
-                // No remote device is active, and this computer's player is
-                // not ready. Never ask Spotify to play "nowhere": either
-                // wait for the connecting engine or ask for a device.
-                if matches!(
-                    self.local_playback,
-                    LocalPlayback::Connecting | LocalPlayback::Authorizing
-                ) {
-                    self.queued_play = Some(request);
-                } else {
+                // No remote device is active, so the song belongs here. This
+                // computer's player is not ready: hold the song, get the
+                // player going, and play the moment it is up.
+                if self.is_free_account() {
+                    self.drop_queued_play();
                     self.clear_play_pending();
-                    self.queued_play = None;
-                    self.toast("Choose a device, or enable playback on this computer");
-                    self.show_devices = true;
-                    self.refresh_devices();
+                    self.toast_error("Playing music needs Spotify Premium");
+                } else {
+                    self.queued_play = Some(request);
+                    if self.local_playback != LocalPlayback::Connecting {
+                        self.backend.send(Command::StartPlayback);
+                    }
                 }
             }
         }
@@ -4225,6 +4249,14 @@ impl App {
         }
         let play = self.now_playing().is_some_and(|now| now.playing);
         self.selected_device = Some(device_id.clone());
+        // a song waiting for this computer goes to the chosen device instead.
+        if !self.local_ready
+            && let Some(request) = self.queued_play.take()
+        {
+            self.show_devices = false;
+            self.play_request(request, false);
+            return;
+        }
         self.backend.api(ApiRequest::Transfer { device_id, play });
     }
 
@@ -4671,13 +4703,8 @@ impl App {
                 }
             }
             Action::EnablePlayback => {
-                let free = self
-                    .user
-                    .as_ref()
-                    .and_then(|user| user.product.as_deref())
-                    .is_some_and(|product| product != "premium");
-                if free {
-                    self.toast_error("Local playback needs Spotify Premium");
+                if self.is_free_account() {
+                    self.toast_error("Playing music needs Spotify Premium");
                 } else if !self.local_ready
                     && !matches!(
                         self.local_playback,
@@ -4687,7 +4714,6 @@ impl App {
                     self.settings.playback_authorized = true;
                     self.settings_dirty = true;
                     self.backend.send(Command::AuthorizePlayback);
-                    self.toast("Opening Spotify to enable playback here");
                 }
             }
             Action::OpenUrl(url) => {
@@ -5521,6 +5547,58 @@ mod tests {
         );
         app.local_ready = true;
         app
+    }
+
+    /// with nothing playing elsewhere a song belongs to this computer, even
+    /// before its player is up: it waits instead of asking for a device.
+    #[test]
+    fn a_song_waits_for_this_computer_instead_of_asking_for_a_device() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        let song = || PlayRequest::tracks(vec!["spotify:track:a".into()]);
+
+        app.play_request(song(), false);
+        assert!(app.queued_play.is_some());
+        assert!(app.play_pending("spotify:track:a"));
+        assert!(!app.show_devices);
+
+        app.handle_playback(LocalPlayback::Failed("no".into()));
+        assert!(app.queued_play.is_none(), "a failure lets the song go");
+        assert!(!app.any_play_pending());
+
+        app.play_request(song(), false);
+        app.local.connected = true;
+        app.handle_playback(LocalPlayback::Ready {
+            device_id: "here".into(),
+        });
+        assert!(app.queued_play.is_none(), "ready plays what was waiting");
+        assert!(app.optimistic_playing.is_some());
+    }
+
+    /// picking a device while a song waits sends the song there, and a device
+    /// that was picked is never overruled by this computer.
+    #[test]
+    fn a_chosen_device_takes_the_waiting_song() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.play_request(PlayRequest::tracks(vec!["spotify:track:a".into()]), false);
+        app.transfer("kitchen".into());
+        assert!(app.queued_play.is_none());
+        app.local_ready = true;
+        assert_eq!(app.target(), Target::Remote(Some("kitchen".into())));
+    }
+
+    #[test]
+    fn a_free_account_is_told_why_nothing_plays() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.user = Some(crate::api::models::User {
+            product: Some("free".into()),
+            ..Default::default()
+        });
+        app.play_request(PlayRequest::tracks(vec!["spotify:track:a".into()]), false);
+        assert!(app.queued_play.is_none());
+        assert!(!app.any_play_pending());
     }
 
     #[test]

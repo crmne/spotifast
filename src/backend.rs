@@ -25,7 +25,7 @@ use crate::player::{
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
-const PREMIUM_NEEDED: &str = "Local playback needs Spotify Premium.";
+const PREMIUM_NEEDED: &str = "Playing music needs Spotify Premium.";
 pub const PLAYLIST_PAGE_SIZE: u32 = 50;
 
 // librespot needs the verified account name alongside the streaming token.
@@ -419,6 +419,8 @@ pub enum Command {
     SignOut,
     /// Authorize local playback on this computer (a separate browser grant).
     AuthorizePlayback,
+    /// Get this computer's player going for a song that is waiting on it.
+    StartPlayback,
     /// Reload the engine config (audio settings changed).
     RestartEngine(EngineConfig),
     Player(PlayerCommand),
@@ -773,6 +775,10 @@ struct Worker {
     premium: Option<bool>,
     cancel_signin: Option<watch::Sender<bool>>,
     authorizing_source: Option<ApiSource>,
+    /// the playback approval page while it waits in the browser.
+    playback_url: Option<String>,
+    /// Spotify refused the saved credential, so only a new grant can help.
+    credential_rejected: bool,
     pending_authorization: Option<ApiSource>,
     reconnects: Vec<Instant>,
     /// Failed engine connections in a row that the saved credential is
@@ -822,6 +828,8 @@ impl Worker {
             signed_in: false,
             premium: None,
             cancel_signin: None,
+            playback_url: None,
+            credential_rejected: false,
             authorizing_source: None,
             pending_authorization: None,
             reconnects: Vec::new(),
@@ -857,6 +865,7 @@ impl Worker {
                 }
                 Command::SignOut => self.sign_out(),
                 Command::AuthorizePlayback => self.authorize_playback(),
+                Command::StartPlayback => self.start_playback(),
                 Command::RestartEngine(config) => {
                     self.engine_config = config;
                     self.reconnect_engine();
@@ -887,6 +896,7 @@ impl Worker {
                     user,
                 } => self.on_web_verified(source, *token, *user),
                 Command::PlaybackAuthorized { access_token } => {
+                    self.playback_url = None;
                     self.on_playback_authorized(access_token);
                 }
                 Command::EngineConnected {
@@ -913,6 +923,7 @@ impl Worker {
                     }
                 }
                 Command::PlaybackAuthEnded => {
+                    self.playback_url = None;
                     self.cancel_signin = None;
                     if let Some(pending) = self.pending_authorization.take() {
                         self.sign_in_source(pending);
@@ -1071,7 +1082,15 @@ impl Worker {
                 }));
                 self.emit(Event::Api(Box::new(ApiResponse::Me(Ok(user.clone())))));
                 let premium = user.product.as_deref().map(|product| product == "premium");
+                let fresh = self.authorizing_source == Some(source);
                 self.on_account_checked(premium);
+                self.finish_authorization(source);
+                // the browser is already open on Spotify, so approving
+                // playback belongs to the same sign-in, not to the first song.
+                if fresh && premium == Some(true) && !self.has_saved_credential() {
+                    self.authorize_playback();
+                }
+                return;
             }
             ApiSource::Personal => {
                 self.emit(Event::WebApp {
@@ -1139,14 +1158,7 @@ impl Worker {
                 url: flow.url.clone(),
             }));
         }
-        // Wait for the launcher process to finish. Dropping a detached
-        // `xdg-open` child leaves a zombie behind on Linux until Woofer exits.
-        let browser_url = flow.url.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(error) = crate::opener::open(&browser_url) {
-                log::warn!("unable to open a browser: {error}");
-            }
-        });
+        open_in_browser(flow.url.clone());
         let http = self.http.clone();
         let events = self.events.clone();
         let waker = self.waker.clone();
@@ -1229,6 +1241,8 @@ impl Worker {
         }
         self.authorizing_source = None;
         self.pending_authorization = None;
+        self.playback_url = None;
+        self.credential_rejected = false;
         self.cancel_engine_retry();
         self.api.clear_all();
         crate::auth::StoredToken::remove(&self.dirs.shared_web_token_file());
@@ -1366,6 +1380,33 @@ impl Worker {
         }
     }
 
+    /// Whatever it takes to play here: the saved credential when there is one
+    /// Spotify still accepts, the browser approval otherwise. It always
+    /// answers with an event, because a song is waiting for it.
+    fn start_playback(&mut self) {
+        if let Some(engine) = &self.engine {
+            let device_id = engine.device_id().to_string();
+            self.emit(Event::Playback(LocalPlayback::Ready { device_id }));
+        } else if self.engine_busy {
+            // a quiet retry now has someone waiting on it.
+            self.engine_retry_quiet = false;
+            self.emit(Event::Playback(LocalPlayback::Connecting));
+        } else if let Some(url) = self.playback_url.clone() {
+            // the approval page may have been closed; show it again.
+            open_in_browser(url);
+            self.emit(Event::Playback(LocalPlayback::Authorizing));
+        } else if !self.signed_in || self.cancel_signin.is_some() {
+            self.emit(Event::Playback(LocalPlayback::Failed(
+                "Finish signing in to Spotify first.".into(),
+            )));
+        } else if self.has_saved_credential() && !self.credential_rejected {
+            self.engine_retry_quiet = false;
+            self.resume_engine();
+        } else {
+            self.authorize_playback();
+        }
+    }
+
     /// Start (or re-enter) the playback authorization in the browser. This is
     /// a distinct grant from the Web API sign-in: it uses Spotify's streaming
     /// client identity, the one librespot can play with.
@@ -1392,16 +1433,9 @@ impl Worker {
         let flow = crate::auth::begin(grant.clone());
         let (cancel_tx, cancel_rx) = watch::channel(false);
         self.cancel_signin = Some(cancel_tx);
+        self.playback_url = Some(flow.url.clone());
         self.emit(Event::Playback(LocalPlayback::Authorizing));
-        // Keep the opener off the Tokio worker and reap its launcher child;
-        // this matters on Linux, where detached `xdg-open` can become a
-        // zombie when nobody waits for it.
-        let browser_url = flow.url.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(error) = crate::opener::open(&browser_url) {
-                log::warn!("unable to open a browser: {error}");
-            }
-        });
+        open_in_browser(flow.url.clone());
         let http = self.http.clone();
         let events = self.events.clone();
         let waker = self.waker.clone();
@@ -1510,6 +1544,7 @@ impl Worker {
         match engine {
             Some(engine) => {
                 self.cancel_engine_retry();
+                self.credential_rejected = false;
                 let device_id = engine.device_id().to_string();
                 let engine = Arc::new(engine);
                 self.heard = Some(engine.heard());
@@ -1530,6 +1565,7 @@ impl Worker {
             None => {
                 self.resume = None;
                 let message = error.unwrap_or_else(|| "Local playback is unavailable".into());
+                self.credential_rejected = is_terminal_connect_error(&message);
                 // a dropped or reset connection is not a rejected grant: keep
                 // trying the saved credential in the background.
                 if self.signed_in
@@ -1565,13 +1601,7 @@ impl Worker {
             if let Some(engine) = self.engine.take() {
                 engine.shutdown();
             }
-            let credential_stored = self
-                .engine_config
-                .open_cache()
-                .ok()
-                .and_then(|cache| cache.credentials())
-                .is_some();
-            if credential_stored {
+            if self.has_saved_credential() {
                 self.emit(Event::Playback(LocalPlayback::Failed(
                     PREMIUM_NEEDED.into(),
                 )));
@@ -1861,6 +1891,16 @@ const ENGINE_RETRY_DELAYS: [u64; 6] = [5, 15, 60, 120, 300, 600];
 
 fn engine_retry_delay(retries: usize) -> Duration {
     Duration::from_secs(ENGINE_RETRY_DELAYS[retries.min(ENGINE_RETRY_DELAYS.len() - 1)])
+}
+
+/// Opens a page off the runtime's workers and waits for the launcher: a
+/// detached `xdg-open` child stays a zombie on Linux until Woofer exits.
+fn open_in_browser(url: String) {
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = crate::opener::open(&url) {
+            log::warn!("unable to open a browser: {error}");
+        }
+    });
 }
 
 /// Spotify refused the account or its credential, as opposed to the
@@ -2753,6 +2793,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// a song waiting for this computer always gets an answer, and a retry in
+    /// the background stops being quiet about it.
+    #[test]
+    fn a_waiting_song_always_hears_back_from_the_player() {
+        let (runtime, mut worker, events, root) = test_worker("start-playback");
+        let _entered = runtime.enter();
+        worker.start_playback();
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            Event::Playback(LocalPlayback::Failed(message)) if message.contains("signing in")
+        ));
+
+        worker.signed_in = true;
+        worker.engine_busy = true;
+        worker.engine_retry_quiet = true;
+        worker.start_playback();
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            Event::Playback(LocalPlayback::Connecting)
+        ));
+        assert!(!worker.engine_retry_quiet, "its failure will be shown");
+
+        worker.engine_busy = false;
+        worker.premium = Some(false);
+        worker.start_playback();
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            Event::Playback(LocalPlayback::Failed(message)) if message == PREMIUM_NEEDED
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// the same for playback authorization: a visible failure, nothing started.
     #[test]
     fn occupied_playback_port_fails_before_the_browser_opens() {
@@ -2772,6 +2844,28 @@ mod tests {
                 .any(|event| matches!(event, Event::Playback(LocalPlayback::Authorizing)))
         );
         assert!(worker.cancel_signin.is_none());
+
+        // a new Premium sign-in goes straight on to approving playback; one
+        // restored at launch waits for the first song.
+        let user = User {
+            id: "listener".into(),
+            product: Some("premium".into()),
+            ..User::default()
+        };
+        let token = crate::auth::StoredToken::default();
+        for fresh in [false, true] {
+            worker.api.clear(ApiSource::Shared);
+            worker
+                .api
+                .set_state(ApiSource::Shared, SessionState::Authorizing);
+            worker.authorizing_source = fresh.then_some(ApiSource::Shared);
+            worker.on_web_verified(ApiSource::Shared, token.clone(), user.clone());
+            let asked = events.try_iter().any(|event| {
+                matches!(event,
+                Event::Playback(LocalPlayback::Failed(message)) if message.contains("8898"))
+            });
+            assert_eq!(asked, fresh);
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

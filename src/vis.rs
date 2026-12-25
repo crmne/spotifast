@@ -385,6 +385,63 @@ impl Analyser {
     }
 }
 
+/// The bars of the full player's meter.
+pub const METER_BARS: usize = 48;
+/// The quietest sound that lifts a bar, and the range up to a full one, in
+/// decibels.
+const METER_FLOOR: f32 = -58.0;
+const METER_RANGE: f32 = 32.0;
+
+/// The full player's meter: how high each bar stands, from 0 to 1, low notes
+/// first. Bars jump up with the sound and fall back slowly.
+pub struct Meter {
+    fft: Fft,
+    spectrum: [f32; SPECTRUM_BINS],
+    levels: [f32; METER_BARS],
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self {
+            fft: Fft::new(),
+            spectrum: [0.0; SPECTRUM_BINS],
+            levels: [0.0; METER_BARS],
+        }
+    }
+}
+
+impl Meter {
+    /// One frame, `dt` seconds after the last, over 1024 mono samples.
+    pub fn step(&mut self, samples: &[f32], dt: f32) -> [f32; METER_BARS] {
+        self.fft.spectrum(samples, &mut self.spectrum);
+        // every bar spans the same musical interval, from about 60 Hz up.
+        let edge = |bar: usize| 1.4 * 250f32.powf(bar as f32 / METER_BARS as f32);
+        for (bar, level) in self.levels.iter_mut().enumerate() {
+            let (from, to) = (edge(bar), edge(bar + 1));
+            // low bars are narrower than one bin, so they read between two.
+            let (bin, part) = (from as usize, from.fract());
+            let mut loudest = egui::lerp(self.spectrum[bin]..=self.spectrum[bin + 1], part);
+            for bin in from.ceil() as usize..to.ceil() as usize {
+                loudest = loudest.max(self.spectrum[bin]);
+            }
+            let decibels = 20.0 * (loudest / (FFT_SAMPLES / 4) as f32).max(1e-6).log10();
+            let target = ((decibels - METER_FLOOR) / METER_RANGE).clamp(0.0, 1.0);
+            // the same rise and fall at any frame rate.
+            let seconds = if target > *level { 0.03 } else { 0.18 };
+            *level += (target - *level) * (1.0 - (-dt / seconds).exp());
+            if *level < 0.002 {
+                *level = 0.0;
+            }
+        }
+        self.levels
+    }
+
+    /// Whether every bar has come to rest.
+    pub fn settled(&self) -> bool {
+        self.levels.iter().all(|level| *level == 0.0)
+    }
+}
+
 /// The oscilloscope's trace: a row (0 at the top) for each column, from
 /// every seventh of the samples, the wave's centre at row 7.
 pub fn scope(samples: &[f32]) -> [u8; COLUMNS] {
@@ -508,5 +565,35 @@ mod tests {
         assert_eq!(scope_shade(7), 0);
         assert_eq!(scope_shade(0), 3);
         assert_eq!(scope_shade(15), 4);
+    }
+
+    /// a low note lifts the left of the meter, a high one the right, and
+    /// silence brings every bar back to rest.
+    #[test]
+    fn the_meter_follows_the_sound_and_settles() {
+        let tone = |hertz: f32| -> Vec<f32> {
+            (0..FFT_SAMPLES)
+                .map(|i| {
+                    (i as f32 / SAMPLE_RATE as f32 * hertz * std::f32::consts::TAU).sin() * 0.5
+                })
+                .collect()
+        };
+        let tallest = |hertz: f32| {
+            let mut meter = Meter::default();
+            let levels = meter.step(&tone(hertz), 0.033);
+            (0..METER_BARS)
+                .max_by(|a, b| levels[*a].total_cmp(&levels[*b]))
+                .unwrap()
+        };
+        assert!(tallest(200.0) < METER_BARS / 3);
+        assert!(tallest(6_000.0) > METER_BARS * 2 / 3);
+
+        let mut meter = Meter::default();
+        meter.step(&tone(400.0), 0.033);
+        assert!(!meter.settled());
+        for _ in 0..90 {
+            meter.step(&[0.0; FFT_SAMPLES], 0.033);
+        }
+        assert!(meter.settled());
     }
 }
