@@ -762,18 +762,9 @@ mod tests {
             format_date(Locale::Hungarian, "2024-01-05"),
             "2024. jan. 5."
         );
-        assert_eq!(
-            format_date(Locale::Hungarian, "2024-09"),
-            "2024. szept."
-        );
-        assert_eq!(
-            format_total_ms(Locale::Hungarian, 7_980_000),
-            "2 hr 13 min"
-        );
-        assert_eq!(
-            format_episode_ms(Locale::Hungarian, 2_280_000),
-            "38 min"
-        );
+        assert_eq!(format_date(Locale::Hungarian, "2024-09"), "2024. szept.");
+        assert_eq!(format_total_ms(Locale::Hungarian, 7_980_000), "2 hr 13 min");
+        assert_eq!(format_episode_ms(Locale::Hungarian, 2_280_000), "38 min");
         for (added, expected) in [
             ("2026-08-31T11:59:59Z", "1 másodperce"),
             ("2026-08-31T11:58:00Z", "2 perce"),

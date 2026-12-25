@@ -413,10 +413,7 @@ mod tests {
             pgettext(Locale::Vietnamese, context, source),
             "Cuộn theo lời"
         );
-        assert_eq!(
-            pgettext(Locale::Hungarian, context, source),
-            "Követés"
-        );
+        assert_eq!(pgettext(Locale::Hungarian, context, source), "Követés");
         assert_eq!(pgettext(Locale::English, context, source), source);
         assert_eq!(pgettext(Locale::German, "no such context", source), source);
         assert_eq!(gettext(Locale::German, source), source);
