@@ -1987,6 +1987,7 @@ impl App {
             return;
         }
         self.library.playlists = Loadable::Loading;
+        self.library.playlists_asked = Some(0);
         self.backend.api(ApiRequest::MyPlaylists { offset: 0 });
     }
 
@@ -2687,9 +2688,14 @@ impl App {
                     self.home.discover = std::mem::take(&mut self.home.discover_pending);
                 }
             }
+            // a page an earlier load asked for no longer continues this list;
+            // taking it repeated playlists or replaced the whole list.
+            ApiResponse::MyPlaylists { offset, .. }
+                if self.library.playlists_asked != Some(offset) => {}
             ApiResponse::MyPlaylists { offset, result } => match result {
                 Ok(page) => {
                     let next_offset = page.next_offset();
+                    self.library.playlists_asked = next_offset;
                     match &mut self.library.playlists {
                         Loadable::Loaded(existing) if offset > 0 => existing.extend(page.items),
                         slot => *slot = Loadable::Loaded(page.items),
@@ -2704,6 +2710,7 @@ impl App {
                     }
                 }
                 Err(error) => {
+                    self.library.playlists_asked = None;
                     if offset == 0 {
                         self.library.playlists = Loadable::Failed(error.to_string());
                     } else {
@@ -3927,15 +3934,18 @@ impl App {
         let mut uris = Vec::new();
         let mut adders: Vec<String> = Vec::new();
         if let Some(page) = self.playlist_pages.get_mut(id) {
-            let Some(snapshot_now) = page
-                .playlist
-                .get()
-                .and_then(|playlist| playlist.snapshot_id.clone())
-            else {
+            let Some((snapshot_now, count_now)) = page.playlist.get().and_then(|playlist| {
+                let count = playlist.track_count();
+                playlist.snapshot_id.clone().map(|held| (held, count))
+            }) else {
                 return;
             };
+            // a matching snapshot is not enough: rows saved while an edit was
+            // on its way can carry it too, and then the count disagrees.
             match &page.pending_cache {
-                Some((held, _)) if *held == snapshot_now => {}
+                Some((held, items))
+                    if *held == snapshot_now
+                        && count_now.is_none_or(|count| count as usize == items.len()) => {}
                 Some(_) => {
                     // The playlist changed since; the cache is history.
                     page.pending_cache = None;
@@ -5550,6 +5560,73 @@ mod tests {
         );
         app.local_ready = true;
         app
+    }
+
+    fn playlist_page(ids: &[&str], offset: u32, more: bool) -> crate::api::models::Page<Playlist> {
+        crate::api::models::Page {
+            items: ids
+                .iter()
+                .map(|id| Playlist {
+                    id: (*id).into(),
+                    uri: format!("spotify:playlist:{id}"),
+                    ..Playlist::default()
+                })
+                .collect(),
+            total: 3,
+            limit: 2,
+            offset,
+            next: more.then(|| "more".to_string()),
+        }
+    }
+
+    /// following or editing a playlist reads the library again from the top.
+    /// a page the earlier load asked for must not land in the new list.
+    #[test]
+    fn a_playlist_page_from_before_a_reload_is_not_taken() {
+        let mut app = headless_app();
+        let answer = |app: &mut App, ids: &[&str], offset, more| {
+            app.handle_api(ApiResponse::MyPlaylists {
+                offset,
+                result: Ok(playlist_page(ids, offset, more)),
+            });
+        };
+        app.load_playlists();
+        answer(&mut app, &["a", "b"], 0, true);
+        app.load_playlists();
+        answer(&mut app, &["c"], 2, false);
+        assert!(app.library.playlists.is_loading(), "the old page is late");
+        answer(&mut app, &["n", "a"], 0, true);
+        answer(&mut app, &["b"], 2, false);
+        answer(&mut app, &["b"], 2, false);
+        let ids: Vec<&str> = app
+            .library
+            .playlists
+            .get()
+            .expect("loaded")
+            .iter()
+            .map(|playlist| playlist.id.as_str())
+            .collect();
+        assert_eq!(ids, ["n", "a", "b"]);
+    }
+
+    /// rows saved under the right snapshot but short of the live count are
+    /// not the playlist.
+    #[test]
+    fn a_cached_playlist_must_match_the_live_song_count() {
+        for (total, adopted) in [(1, false), (0, true)] {
+            let mut app = headless_app();
+            let page = app.playlist_pages.entry("p".into()).or_default();
+            page.playlist = Loadable::Loaded(Playlist {
+                id: "p".into(),
+                snapshot_id: Some("now".into()),
+                items_count: Some(crate::api::models::TrackCount { total }),
+                ..Playlist::default()
+            });
+            page.pending_cache = Some(("now".into(), Vec::new()));
+            app.try_adopt_playlist_cache("p");
+            assert_eq!(app.playlist_pages["p"].cache_complete, adopted);
+            assert!(app.playlist_pages["p"].pending_cache.is_none());
+        }
     }
 
     /// with nothing playing elsewhere a song belongs to this computer, even
