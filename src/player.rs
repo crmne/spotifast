@@ -98,6 +98,10 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+/// shown when Spotify will not hand over the key that decrypts a song.
+const AUDIO_KEY_REFUSED: &str =
+    "Spotify refused the key for this song. Wait a few minutes, then play it again";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Playback {
     #[default]
@@ -770,9 +774,14 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
             &mut state.error,
             Some(format!(
                 "This item isn't available: {}",
-                track_id.to_uri().unwrap_or_default()
+                track_id.to_uri()
             )),
         ),
+        // the player stops by itself after this one: Spotify refuses keys to an
+        // account for a while, so the songs behind it would fare no better.
+        PlayerEvent::AudioKeyUnavailable { .. } => {
+            set(&mut state.error, Some(AUDIO_KEY_REFUSED.to_string()))
+        }
         PlayerEvent::VolumeChanged { volume } => set(&mut state.volume, volume),
         PlayerEvent::SessionConnected { user_name, .. } => {
             let mut changed = set(&mut state.connected, true);
@@ -800,7 +809,8 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         | PlayerEvent::AutoPlayChanged { .. }
         | PlayerEvent::FilterExplicitContentChanged { .. }
         | PlayerEvent::SessionDisconnected { .. }
-        | PlayerEvent::SessionClientChanged { .. } => false,
+        | PlayerEvent::SessionClientChanged { .. }
+        | PlayerEvent::SetQueue { .. } => false,
     }
 }
 
@@ -845,7 +855,7 @@ fn local_track(item: &AudioItem) -> LocalTrack {
 /// the album cover. Every lookup without the cover came back 404, so the bare
 /// path stays only for a track whose cover could not be read.
 fn lyrics_endpoint(id: &SpotifyId, cover: Option<&FileId>) -> String {
-    let track = id.to_base62().unwrap_or_default();
+    let track = id.to_base62();
     let query = "format=json&vocalRemoval=false&market=from_token";
     match cover {
         Some(cover) => {
@@ -892,6 +902,32 @@ mod tests {
             },
         );
         assert_eq!(state.playback, Playback::Playing);
+    }
+
+    /// a refused key says why playback ended, and the stop librespot sends
+    /// right behind it does not wipe that out.
+    #[test]
+    fn a_refused_audio_key_stops_and_says_why() {
+        let mut state = LocalState {
+            playback: Playback::Playing,
+            ..LocalState::default()
+        };
+        apply_event(
+            &mut state,
+            PlayerEvent::AudioKeyUnavailable {
+                play_request_id: 1,
+                track_id: uri(),
+            },
+        );
+        apply_event(
+            &mut state,
+            PlayerEvent::Stopped {
+                play_request_id: 1,
+                track_id: uri(),
+            },
+        );
+        assert_eq!(state.playback, Playback::Stopped);
+        assert_eq!(state.error.as_deref(), Some(AUDIO_KEY_REFUSED));
     }
 
     /// Spotify making this Connect device inactive must not be mistaken for
