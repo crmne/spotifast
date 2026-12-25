@@ -62,6 +62,28 @@ Spotifast connects only to the services below.
   20-second lookup budget, respecting `Retry-After`; search can recover when
   the exact lookup is temporarily unavailable. A failed lookup can use older
   cached lyrics, but never caches an outage as a missing transcription.
+- **MusicBrainz and ListenBrainz.** For **Sample connections**, Spotifast sends
+  the playing song's ISRC, or its title and first artist, to
+  [musicbrainz.org](https://musicbrainz.org) once the song has played for two
+  seconds, so the view opens filled in. Songs skipped sooner are not sent, and
+  nothing is sent ahead of time on a metered connection, offline, or for
+  podcasts and local files. Opening the view for another song sends the same
+  details. The MusicBrainz IDs of the recordings and contributors shown are
+  sent to MusicBrainz and to [listenbrainz.org](https://listenbrainz.org), run
+  by the same foundation, for their years, covers and links. The
+  [MetaBrainz privacy policy](https://metabrainz.org/privacy) applies.
+- **Picture sources for Sample connections.** Covers come from
+  [Cover Art Archive](https://coverartarchive.org), which serves the files from
+  the Internet Archive, or from Spotify. A contributor's name is searched for
+  on Spotify, under your account, for their photo. Without one there, it comes
+  from Spotify's public link previews, or from the artist's
+  [Wikidata](https://www.wikidata.org) entry and
+  [Wikimedia Commons](https://commons.wikimedia.org).
+
+  Apart from that Spotify search, none of these requests carry Spotify
+  credentials. They follow your proxy settings. Answers stay in memory for an
+  hour and pictures use the normal artwork cache; signing out clears what is
+  held in memory.
 - **GitHub.** Once a day, Spotifast asks GitHub for the latest release. You
   can turn automatic checks off in Settings. Downloading an update, and the
   first opening of MilkDrop, also fetch files from GitHub. No Spotify data is

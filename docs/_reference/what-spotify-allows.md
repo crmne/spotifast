@@ -256,6 +256,21 @@ audio key, nothing in Spotifast can fix it; see
 [Spotify refused the audio key](/troubleshooting/#audio-key). The patches are listed in
 `Cargo.toml` and dropped as librespot merges them.
 
+## External recording metadata
+
+**Sample connections and contributors** come from the public
+[MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API), not Spotify's
+SongDNA service. Years, covers and Spotify links for the related recordings
+come from the same data through
+[ListenBrainz](https://listenbrainz.readthedocs.io), which answers for many
+recordings at once. Coverage depends on the recording. Playback remains on
+librespot: a related recording plays when MusicBrainz links it to a Spotify
+track, and otherwise opens an ordinary Spotify search. Portraits come from an
+exact-name Web API artist search, Spotify's public link previews, or Wikimedia
+Commons. The lookup supplies no sample timestamps, Spotify play counts, or
+Spotify collaborator counts. Interpolations are not inferred from sample or
+work relationships.
+
 ## Not available
 
 The Web API and librespot do not provide these features:
