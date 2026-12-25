@@ -936,6 +936,8 @@ pub struct App {
     pub plays: crate::history::History,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
+    /// Wakes the UI or headless loop when a background file write fails.
+    waker: Waker,
     /// Current track timing used to decide when a play counts.
     listening: Option<Listening>,
     pub recents: crate::model::CursorList<crate::api::models::PlayHistory>,
@@ -1587,6 +1589,7 @@ struct SessionWriteOutcome {
     latest_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
     write_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    waker: Waker,
     failed: bool,
 }
 
@@ -1595,6 +1598,7 @@ impl SessionWriteOutcome {
         self.failed = true;
         self.write_failed
             .store(true, std::sync::atomic::Ordering::Release);
+        self.waker.wake();
     }
 }
 
@@ -1872,6 +1876,7 @@ impl App {
             home: HomeData::default(),
             plays,
             files: fastframe_file::Writer::new(),
+            waker: waker.clone(),
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
@@ -18768,6 +18773,7 @@ impl App {
                     latest_generation: std::sync::Arc::clone(&self.session_write_generation),
                     saved: std::sync::Arc::clone(&self.session_saved),
                     write_failed: std::sync::Arc::clone(&self.session_write_failed),
+                    waker: self.waker.clone(),
                     failed: false,
                 };
                 self.files.write_or(
@@ -47267,6 +47273,14 @@ mod tests {
             .write(&blocker_path, b"hold", fastframe_file::Access::Default);
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
+        let ctx = egui::Context::default();
+        let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let woken_flag = std::sync::Arc::clone(&woken);
+        ctx.set_request_repaint_callback(move |_| {
+            woken_flag.store(true, std::sync::atomic::Ordering::Release);
+        });
+        app.waker.attach(&ctx);
+
         // Both session saves collide in the waiting queue while the blocker
         // holds the writer thread. Dropping the replaced job must not mark
         // session_saved true.
@@ -47274,12 +47288,17 @@ mod tests {
         app.save_session();
         assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
 
+        woken.store(false, std::sync::atomic::Ordering::Release);
         release_tx.send(()).unwrap();
         assert!(app.flush_files());
         assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
         assert!(
             app.session_write_failed
                 .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert!(
+            woken.load(std::sync::atomic::Ordering::Acquire),
+            "failed session write must wake the UI loop"
         );
         assert!(
             app.tick_deadline().is_some(),
@@ -47290,7 +47309,6 @@ mod tests {
         // retries the session save even while playback is paused.
         app.files = fastframe_file::Writer::new();
         app.last_session_save = Instant::now() - SESSION_REFRESH - Duration::from_secs(1);
-        let ctx = egui::Context::default();
         app.tick(&ctx);
         assert!(app.flush_files());
         assert!(app.session_saved.load(std::sync::atomic::Ordering::Acquire));
