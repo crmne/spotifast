@@ -125,6 +125,66 @@ impl OutputVolume {
     }
 }
 
+/// The output Soloist's route plays on, chosen here. Clones share one choice
+/// across the UI, child restarts and the audio worker. Only the Mac route
+/// can play anywhere but the system's default output.
+#[derive(Clone, Default)]
+pub struct OutputTarget(Arc<Target>);
+#[derive(Default)]
+struct Target {
+    /// A device's id; `None` follows the system's default output.
+    choice: Mutex<Option<String>>,
+    /// Counts choices, so an audio callback can see a new one without a lock.
+    generation: AtomicU32,
+    /// The chosen output is gone or refuses to play.
+    lost: AtomicBool,
+}
+impl OutputTarget {
+    pub fn set(&self, choice: Option<String>) {
+        let mut current = self.0.choice.lock().unwrap_or_else(|p| p.into_inner());
+        if *current == choice {
+            return;
+        }
+        *current = choice;
+        // The route says again whether the new choice can be played on.
+        self.0.lost.store(false, Ordering::Release);
+        self.0.generation.fetch_add(1, Ordering::Release);
+    }
+    /// Whether the chosen output cannot be played on now.
+    pub fn lost(&self) -> bool {
+        self.0.lost.load(Ordering::Acquire)
+    }
+    #[cfg(any(test, all(feature = "soloist-native-audio", target_os = "macos")))]
+    pub fn choice(&self) -> Option<String> {
+        self.0
+            .choice
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+    /// Whether the output is lost, when `said` doesn't have it for this choice
+    /// yet: a second choice that is missing too is news of its own.
+    pub fn news(&self, said: &mut Option<(u32, bool)>) -> Option<bool> {
+        let now = (self.generation(), self.lost());
+        (said.replace(now) != Some(now)).then_some(now.1)
+    }
+    fn generation(&self) -> u32 {
+        self.0.generation.load(Ordering::Acquire)
+    }
+    #[cfg(any(test, all(feature = "soloist-native-audio", target_os = "macos")))]
+    fn mark_lost(&self, lost: bool) {
+        self.0.lost.store(lost, Ordering::Release);
+    }
+}
+
+/// Whether Soloist can be sent to an output other than the system's default.
+pub fn output_can_be_chosen() -> bool {
+    #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
+    return native::output_can_be_chosen();
+    #[cfg(not(all(feature = "soloist-native-audio", target_os = "macos")))]
+    false
+}
+
 struct State {
     child: AtomicU32,
     routed: AtomicBool,
@@ -139,6 +199,8 @@ struct State {
     delay_ms: AtomicU32,
     #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
     output_volume: OutputVolume,
+    #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
+    output_target: OutputTarget,
     #[cfg(target_os = "linux")]
     route_volume: OutputVolume,
 }
@@ -164,6 +226,8 @@ impl State {
             delay_ms: AtomicU32::new(0),
             #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
             output_volume: OutputVolume::default(),
+            #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
+            output_target: OutputTarget::default(),
             #[cfg(target_os = "linux")]
             route_volume: OutputVolume::default(),
         }
@@ -230,18 +294,24 @@ impl Bridge {
     pub async fn open(
         config: crate::player::EngineConfig,
         output_volume: OutputVolume,
+        output_target: OutputTarget,
     ) -> Option<Self> {
         #[cfg(not(all(
             feature = "soloist-native-audio",
             any(target_os = "macos", target_os = "windows")
         )))]
-        let _ = output_volume;
+        let _ = &output_volume;
+        #[cfg(not(all(
+            feature = "soloist-native-audio",
+            any(target_os = "macos", target_os = "windows")
+        )))]
+        let _ = output_target;
         #[cfg(all(
             feature = "soloist-native-audio",
             any(target_os = "macos", target_os = "windows")
         ))]
         {
-            native::open(config, output_volume)
+            native::open(config, output_volume, output_target)
         }
         #[cfg(not(any(
             target_os = "linux",
@@ -476,6 +546,35 @@ pub fn pulse_props(existing: &str) -> String {
 ))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_output_choice_is_seen_once_and_forgets_the_lost_one() {
+        let target = OutputTarget::default();
+        target.set(Some("headphones".into()));
+        let seen = target.generation();
+        target.mark_lost(true);
+        target.set(Some("headphones".into()));
+        assert_eq!(target.generation(), seen, "the same choice reopens nothing");
+        assert!(target.lost());
+        target.clone().set(None);
+        assert_ne!(target.generation(), seen);
+        assert_eq!(target.choice(), None, "clones share the choice");
+        assert!(!target.lost());
+    }
+
+    #[test]
+    fn each_missing_output_is_reported() {
+        let target = OutputTarget::default();
+        let mut said = None;
+        assert_eq!(target.news(&mut said), Some(false));
+        target.set(Some("first".into()));
+        target.mark_lost(true);
+        assert_eq!(target.news(&mut said), Some(true));
+        assert_eq!(target.news(&mut said), None, "said once");
+        target.set(Some("second".into()));
+        target.mark_lost(true);
+        assert_eq!(target.news(&mut said), Some(true), "it is missing too");
+    }
 
     /// A slider is heard at once, and Soloist's report of an older level, on
     /// its way back from before it was told, doesn't move it.
@@ -3795,9 +3894,13 @@ mod pipewire {
             );
             // This inactive bridge also exercises ordinary default-output
             // selection, without sending a tone to the desktop's speakers.
-            let other = Bridge::open(config.clone(), OutputVolume::default())
-                .await
-                .expect("second private bridge");
+            let other = Bridge::open(
+                config.clone(),
+                OutputVolume::default(),
+                OutputTarget::default(),
+            )
+            .await
+            .expect("second private bridge");
             let bridge = Bridge::open_on(config, Some(output.clone()), OutputVolume::default())
                 .await
                 .expect("private bridge");

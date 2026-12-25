@@ -768,12 +768,17 @@ won't let this computer play this song right now, see
 **Audio output**, at the bottom of the device picker, chooses where music
 played on this computer goes: the system's default output, or a sound card,
 headset, HDMI output, or virtual device such as VoiceMeeter. Click it to list
-this computer's outputs, then pick one; local playback restarts on it at the
-same place in the song. **System default** follows the system again, and moves
+this computer's outputs, then pick one (the list follows what you plug in);
+local playback restarts on it at the same place in the song. **System default** follows the system again, and moves
 with it when the default output changes. The choice is saved as `audio_device`
 in `settings.json`, by the device's own id, so it survives renames and
 reordering. While a saved output is unplugged, music plays through the system
 default, and the output stays listed so you can see and change the choice.
+
+With Spotify Soloist on a Mac (macOS 14.2 or newer), the same picker moves
+Soloist, without restarting it. If the output you chose is unplugged, the
+music pauses and a banner offers to continue on the system default, so it never
+moves to other speakers by itself. See [Spotify Soloist](/soloist/).
 
 On Linux, Spotifast plays through PipeWire when it is running, otherwise
 through a PulseAudio server, and otherwise straight to ALSA. The picker lists

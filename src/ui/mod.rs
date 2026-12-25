@@ -380,6 +380,8 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             if app.dialog.is_none() && page != Page::Settings {
                 if app.soloist_waiting() {
                     soloist::banner(app, ui);
+                } else if app.soloist_output_lost && app.targets_own_soloist() {
+                    soloist::output_banner(app, ui);
                 } else if app.audio_key_banner {
                     audio_key_banner(app, ui);
                 } else if app.slow_banner {

@@ -15,7 +15,7 @@ use crate::{
     paths::AppDirs,
 };
 use anyhow::{Context, Result, bail, ensure};
-pub use audio::OutputVolume;
+pub use audio::{OutputTarget, OutputVolume, output_can_be_chosen};
 pub use protocol::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -155,6 +155,8 @@ pub enum Update {
     Status(Status),
     Audio(bool),
     OutputVolume,
+    /// The chosen output went away, and Soloist was paused, or it is back.
+    OutputLost(bool),
     Changed {
         queue: bool,
     },
@@ -250,6 +252,7 @@ pub struct Config {
     pub notify: Notify,
     pub audio_config: crate::player::EngineConfig,
     pub output_volume: OutputVolume,
+    pub output_target: OutputTarget,
     pub prefs: quality::Prefs,
 }
 
@@ -284,6 +287,7 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
         notify,
         audio_config,
         output_volume,
+        output_target,
         prefs,
     } = args;
     ensure!(install::supported(), Failure::Unsupported);
@@ -411,6 +415,7 @@ async fn run(args: Config, client: Client, mut stopped: watch::Receiver<bool>) -
                 client: &client,
                 audio_config: &audio_config,
                 output_volume: &output_volume,
+                output_target: &output_target,
                 prefs,
             },
             stopped.clone(),
@@ -568,6 +573,7 @@ struct Player<'a> {
     client: &'a Client,
     audio_config: &'a crate::player::EngineConfig,
     output_volume: &'a OutputVolume,
+    output_target: &'a OutputTarget,
     prefs: quality::Prefs,
 }
 struct CancelDownload(tokio::task::AbortHandle);
@@ -588,6 +594,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         client,
         audio_config,
         output_volume,
+        output_target,
         prefs,
     } = player;
     for file in ["ws.addr", "ws.port"] {
@@ -607,7 +614,12 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     #[cfg(not(target_os = "linux"))]
     let routes = true;
     let bridge = if routes {
-        audio::Bridge::open(audio_config.clone(), output_volume.clone()).await
+        audio::Bridge::open(
+            audio_config.clone(),
+            output_volume.clone(),
+            output_target.clone(),
+        )
+        .await
     } else {
         None
     };
@@ -729,6 +741,9 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         }));
         let mut audio_tick = tokio::time::interval(Duration::from_millis(250));
         let mut audio_routed = false;
+        // Unsaid at first: the run before may have ended with it lost.
+        let mut output_said = None;
+        let mut paused_for_output: Option<Instant> = None;
         let mut repairs = audio::Repairs::default();
         let mut rebuilt_at: Option<Instant> = None;
         let mut source_volume = volume::SourceVolume::default();
@@ -776,6 +791,16 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                     }
                     if source_volume.maintain(logged_in && bridge.owns_output_volume(), Instant::now())? {
                         reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"set_volume", "volume":100})).await?;
+                        reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
+                    }
+                    let lost = output_target.lost();
+                    if let Some(lost) = output_target.news(&mut output_said) { notify(Update::OutputLost(lost)); }
+                    // Nothing may play into an output that isn't there, nor
+                    // move to other speakers by itself. Asked again if a
+                    // play from anywhere gets past this.
+                    if lost && bridge.playing() && paused_for_output.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+                        paused_for_output = Some(Instant::now());
+                        reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"pause"})).await?;
                         reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                     }
                     if bridge.routed() != audio_routed { audio_routed = bridge.routed(); notify(Update::Audio(audio_routed)); }
@@ -1695,6 +1720,7 @@ mod tests {
             }),
             audio_config,
             output_volume: OutputVolume::default(),
+            output_target: OutputTarget::default(),
             prefs: quality::Prefs::default(),
         });
         let result = tokio::time::timeout(Duration::from_secs(120), async {

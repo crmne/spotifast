@@ -11,6 +11,9 @@ use crate::theme::{self, Icon};
 
 pub const BUTTON_RECT_ID: &str = "devices-button-rect";
 
+/// How old the shown list of this computer's outputs may get.
+const OUTPUTS_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
 enum OutputRow {
     Device(Device),
     Receiver(crate::zeroconf::Receiver),
@@ -231,13 +234,20 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
 }
 
 /// The name to show for the saved output: the listed device whose id it
-/// is, or whose name an older build saved; otherwise what was saved.
-fn saved_output_name<'a>(saved: &'a str, devices: &'a [DeviceInfo]) -> &'a str {
+/// is, or whose name an older build saved; for one that is unplugged, the
+/// name it had when last seen; otherwise what was saved.
+fn saved_output_name<'a>(
+    saved: &'a str,
+    devices: &'a [DeviceInfo],
+    seen: &'a std::collections::HashMap<String, String>,
+) -> &'a str {
     devices
         .iter()
         .find(|device| device.id.as_str() == saved)
         .or_else(|| devices.iter().find(|device| device.name == saved))
-        .map_or(saved, |device| device.name.as_str())
+        .map(|device| device.name.as_str())
+        .or_else(|| seen.get(saved).map(String::as_str))
+        .unwrap_or(saved)
 }
 
 /// Where this computer plays: the system's default output or a device,
@@ -259,7 +269,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     let listed = app.output_devices.get().map_or(&[][..], Vec::as_slice);
     let current_name = current
         .as_deref()
-        .map(|saved| saved_output_name(saved, listed).to_string());
+        .map(|saved| saved_output_name(saved, listed, &app.output_names).to_string());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
     if response.hovered() {
@@ -313,6 +323,17 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
     if !open {
         return;
     }
+    // Headphones plugged in while the list shows, or since it last did, are
+    // an output of their own on a Mac, there only while they are connected.
+    // The click that opens it has just asked.
+    if !response.clicked()
+        && app
+            .outputs_listed_at
+            .is_none_or(|at| at.elapsed() >= OUTPUTS_FRESH)
+    {
+        app.actions.push(Action::ListOutputDevices);
+    }
+    ui.ctx().request_repaint_after(OUTPUTS_FRESH);
     match &app.output_devices {
         crate::model::Loadable::Loaded(devices) => {
             // The saved device's row: by its id, or by the name an older
@@ -323,11 +344,14 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
                     .position(|device| device.id.as_str() == saved)
                     .or_else(|| devices.iter().position(|device| device.name == saved))
             });
-            let mut choices: Vec<(Option<String>, String, bool)> =
-                vec![(None, system_default.clone(), current.is_none())];
+            let mut choices = vec![(
+                Action::SetAudioDevice(None),
+                system_default.clone(),
+                current.is_none(),
+            )];
             choices.extend(devices.iter().enumerate().map(|(index, device)| {
                 (
-                    Some(device.id.as_str().to_string()),
+                    Action::SetAudioDevice(Some(device.id.as_str().to_string())),
                     device.name.clone(),
                     chosen == Some(index),
                 )
@@ -335,7 +359,11 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
             // A saved device that is unplugged stays listed, so the choice
             // shows and can be changed.
             if let Some(saved) = current.as_ref().filter(|_| chosen.is_none()) {
-                choices.push((Some(saved.clone()), saved.clone(), true));
+                choices.push((
+                    Action::SetAudioDevice(Some(saved.clone())),
+                    saved_output_name(saved, devices, &app.output_names).to_string(),
+                    true,
+                ));
             }
             // As tall as its rows, up to six; the popup grows upwards from
             // the button, so the list asks for its height rather than taking
@@ -346,7 +374,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
-                    for (choice, name, selected) in choices {
+                    for (action, name, selected) in choices {
                         if super::widgets::picker_item(
                             ui,
                             &palette,
@@ -354,7 +382,7 @@ fn output_picker(app: &mut App, ui: &mut egui::Ui) {
                             &name,
                         ) && !selected
                         {
-                            app.actions.push(Action::SetAudioDevice(choice));
+                            app.actions.push(action);
                         }
                     }
                 });
@@ -615,7 +643,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                         }
                     },
                 );
-                if app.local_ready && !hide_builtin {
+                if (app.local_ready && !hide_builtin) || app.can_choose_soloist_output() {
                     output_picker(app, ui);
                 }
             });

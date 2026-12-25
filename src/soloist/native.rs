@@ -116,7 +116,16 @@ mod adapter {
             control: extern "C" fn(*mut c_void) -> u32,
             process: extern "C" fn(*mut c_void, *mut f32, usize, u32),
             event: extern "C" fn(*mut c_void, u32),
+            #[cfg(target_os = "macos")] chosen: extern "C" fn(
+                *mut c_void,
+                *mut std::ffi::c_char,
+                usize,
+            ),
         ) -> i32;
+        #[cfg(target_os = "macos")]
+        fn spotifast_output_can_be_chosen() -> bool;
+        #[cfg(target_os = "macos")]
+        fn spotifast_soloist_delay_ms() -> u32;
     }
     #[cfg(all(test, target_os = "windows"))]
     mod windows_test {
@@ -125,8 +134,38 @@ mod adapter {
     extern "C" fn control(context: *mut c_void) -> u32 {
         // SAFETY: the native worker joins its callbacks before returning.
         let state = unsafe { &(*context.cast::<Context>()).state };
-        u32::from(state.stop.load(Ordering::Acquire))
-            | (u32::from(state.playing.load(Ordering::Acquire)) << 1)
+        let flags = u32::from(state.stop.load(Ordering::Acquire))
+            | (u32::from(state.playing.load(Ordering::Acquire)) << 1);
+        #[cfg(target_os = "macos")]
+        let flags = flags | (state.output_target.generation() << 2);
+        flags
+    }
+    #[cfg(target_os = "macos")]
+    extern "C" fn chosen(context: *mut c_void, uid: *mut std::ffi::c_char, room: usize) {
+        // SAFETY: called on the native worker with a buffer of `room` bytes.
+        let choice = unsafe { &(*context.cast::<Context>()).state }
+            .output_target
+            .choice();
+        let id = choice.unwrap_or_default();
+        if room == 0 {
+            return;
+        }
+        // An id that cannot be passed on must not turn into the default
+        // output; cut short, it names no device and counts as missing.
+        let id = id.replace('\0', "?");
+        let mut end = id.len().min(room - 1);
+        while !id.is_char_boundary(end) {
+            end -= 1;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(id.as_ptr().cast(), uid, end);
+            *uid.add(end) = 0;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub fn output_can_be_chosen() -> bool {
+        // SAFETY: only asks for the system's version.
+        unsafe { spotifast_output_can_be_chosen() }
     }
     extern "C" fn process(context: *mut c_void, data: *mut f32, count: usize, rate: u32) {
         // SAFETY: exclusive buffer for this call; Audio has one worker owner.
@@ -151,6 +190,12 @@ mod adapter {
         let context = unsafe { &*context.cast::<Context>() };
         match event {
             1 => {
+                #[cfg(target_os = "macos")]
+                context.state.delay_ms.store(
+                    // SAFETY: only returns a number.
+                    unsafe { spotifast_soloist_delay_ms() },
+                    Ordering::Relaxed,
+                );
                 context.state.routed.store(true, Ordering::Release);
                 log::info!("Soloist native audio capture is ready");
             }
@@ -161,21 +206,34 @@ mod adapter {
             3 => {
                 context.state.fail("native capture stopped");
             }
+            #[cfg(target_os = "macos")]
+            4 | 5 => {
+                let lost = event == 4;
+                if lost != context.state.output_target.lost() {
+                    log::info!(
+                        "Soloist's chosen audio output {}",
+                        if lost { "is not available" } else { "is back" }
+                    );
+                }
+                context.state.output_target.mark_lost(lost);
+            }
             _ => {}
         }
     }
     pub fn open(
         config: crate::player::EngineConfig,
         output_volume: super::super::OutputVolume,
+        output_target: super::super::OutputTarget,
     ) -> Option<Bridge> {
         let state = State::new();
         #[cfg(target_os = "macos")]
         let state = State {
             output_volume,
+            output_target,
             ..state
         };
         #[cfg(not(target_os = "macos"))]
-        let _ = output_volume;
+        let _ = (output_volume, output_target);
         let state = Arc::new(state);
         let worker = state.clone();
         std::thread::Builder::new().name("soloist-native-audio".into()).spawn(move || {
@@ -189,8 +247,10 @@ mod adapter {
             };
             // SAFETY: Context stays alive until every native callback ends.
             let status = unsafe { spotifast_soloist_audio(worker.child.load(Ordering::Acquire),
-                (&mut context as *mut Context).cast(), control, process, event) };
+                (&mut context as *mut Context).cast(), control, process, event,
+                #[cfg(target_os = "macos")] chosen) };
             worker.routed.store(false, Ordering::Release);
+            worker.delay_ms.store(0, Ordering::Relaxed);
             // Errors before the Mac source is muted, and all Windows capture
             // errors, leave ordinary Soloist playback alone. The muted Mac
             // failure path sends event 3 and waits for child shutdown instead.
@@ -205,6 +265,134 @@ mod adapter {
 }
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) use adapter::open;
+#[cfg(target_os = "macos")]
+pub(super) use adapter::output_can_be_chosen;
+
+/// The clock correction in `drift.h`, which every sample on a Mac goes through.
+#[cfg(all(test, target_os = "macos"))]
+mod drift_tests {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn spotifast_drift_test_new(rate: f64) -> *mut c_void;
+        fn spotifast_drift_test_free(drift: *mut c_void);
+        fn spotifast_drift_test_step(drift: *mut c_void, waiting: usize, added: usize) -> f64;
+        fn spotifast_drift_test_process(
+            drift: *mut c_void,
+            data: *const f32,
+            frames: usize,
+            step: f64,
+            out: *mut f32,
+            room: usize,
+        ) -> usize;
+    }
+    const RATE: f64 = 48_000.0;
+    struct Drift(*mut c_void);
+    impl Drift {
+        fn new() -> Self {
+            // SAFETY: freed once, on drop.
+            Self(unsafe { spotifast_drift_test_new(RATE) })
+        }
+        fn step(&mut self, waiting: usize, added: usize) -> f64 {
+            // SAFETY: the pointer lives as long as self.
+            unsafe { spotifast_drift_test_step(self.0, waiting, added) }
+        }
+        fn process(&mut self, data: &[f32], step: f64) -> Vec<f32> {
+            let mut out = vec![0.0; data.len() + 128];
+            // SAFETY: both lengths are in stereo frames of these buffers.
+            let frames = unsafe {
+                spotifast_drift_test_process(
+                    self.0,
+                    data.as_ptr(),
+                    data.len() / 2,
+                    step,
+                    out.as_mut_ptr(),
+                    out.len() / 2,
+                )
+            };
+            assert!(frames <= out.len() / 2);
+            out.truncate(2 * frames);
+            out
+        }
+    }
+    impl Drop for Drift {
+        fn drop(&mut self) {
+            // SAFETY: made in new and not used again.
+            unsafe { spotifast_drift_test_free(self.0) }
+        }
+    }
+    /// A 1 kHz sine, the right channel inverted.
+    fn sine(frames: usize) -> Vec<f32> {
+        (0..frames)
+            .flat_map(|frame| {
+                let at = (frame as f64 * 1_000.0 / RATE * std::f64::consts::TAU).sin() as f32 * 0.5;
+                [at, -at]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn without_correction_the_samples_are_the_same_in_blocks_of_any_size() {
+        let source = sine(4_800);
+        let mut drift = Drift::new();
+        let mut heard = Vec::new();
+        let mut rest = &source[..];
+        for frames in [1, 7, 480, 512, 33].into_iter().cycle() {
+            let (block, after) = rest.split_at((2 * frames).min(rest.len()));
+            heard.extend(drift.process(block, 1.0));
+            rest = after;
+            if rest.is_empty() {
+                break;
+            }
+        }
+        let start = heard
+            .windows(4)
+            .position(|part| part == &source[2..6])
+            .expect("the source is in there")
+            - 2;
+        let whole = heard.len() - start;
+        assert!(whole > source.len() - 128);
+        assert_eq!(heard[start..], source[..whole]);
+    }
+
+    #[test]
+    fn a_corrected_speed_leaves_no_jump_between_blocks() {
+        for step in [0.999, 1.001] {
+            let mut drift = Drift::new();
+            let heard: Vec<f32> = sine(48_000)
+                .chunks(2 * 480)
+                .flat_map(|block| drift.process(block, step))
+                .collect();
+            let frames = heard.len() as f64 / 2.0;
+            assert!((frames * step - 48_000.0).abs() < 40.0, "{frames}");
+            // The steepest a 1 kHz sine at this level gets, and a little.
+            let steepest = 0.5 * std::f32::consts::TAU * 1_000.0 / RATE as f32 * 1.01;
+            for pair in heard[2 * 64..].windows(3) {
+                assert!((pair[2] - pair[0]).abs() <= steepest);
+            }
+        }
+    }
+
+    #[test]
+    fn a_faster_or_slower_output_neither_empties_nor_fills_the_buffer() {
+        // Ten minutes at 300 parts per million, far more than devices differ.
+        let block = vec![0.0; 2 * 480];
+        for clock in [0.9997, 1.0, 1.0003] {
+            let mut drift = Drift::new();
+            let cushion = 0.08 * RATE;
+            let mut waiting = cushion;
+            for _ in 0..60_000 {
+                let step = drift.step(waiting as usize, 480);
+                assert!((step - 1.0).abs() <= 0.001);
+                waiting += drift.process(&block, step).len() as f64 / 2.0;
+                waiting -= 480.0 * clock;
+                assert!(
+                    (waiting - cushion).abs() < 0.025 * RATE,
+                    "{waiting} frames wait at {clock}"
+                );
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
