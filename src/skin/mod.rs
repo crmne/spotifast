@@ -149,13 +149,25 @@ impl Skin {
             .map(|entry| entry.name.as_str())
             .collect();
         if wal::is_modern_skin(raw_paths.iter().copied()) {
+            const MAX_WAL_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+            const MAX_WAL_ARCHIVE_ENTRIES: usize = 512;
             let mut wal_files = Files::new();
+            let mut total_bytes: usize = 0;
             for entry in archive.entries() {
                 if entry.is_dir() || !wal::wanted(&entry.name) {
                     continue;
                 }
+                if wal_files.len() >= MAX_WAL_ARCHIVE_ENTRIES {
+                    log::warn!("skin {name}: WAL entry limit reached");
+                    break;
+                }
                 match archive.read(entry) {
                     Ok(bytes) => {
+                        total_bytes = total_bytes.saturating_add(bytes.len());
+                        if total_bytes > MAX_WAL_ARCHIVE_BYTES {
+                            log::warn!("skin {name}: WAL decompressed size limit reached");
+                            break;
+                        }
                         wal_files.insert(wal::normalize_path(&entry.name), bytes);
                     }
                     Err(error) => log::warn!("skin {name}: {error}"),

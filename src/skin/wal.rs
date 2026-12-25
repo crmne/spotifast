@@ -20,12 +20,15 @@ pub struct WalFont {
 }
 
 impl WalFont {
-    fn from_bytes(bytes: Arc<[u8]>) -> Self {
+    fn from_bytes(bytes: Arc<[u8]>) -> Option<Self> {
+        // Validate with skrifa (the same parser epaint uses) so invalid or empty
+        // `.ttf`/`.otf` entries never panic when registered in egui.
+        skrifa::FontRef::new(&bytes).ok()?;
         let covered_latin = parse_cmap_latin_coverage(&bytes);
-        Self {
+        Some(Self {
             bytes,
             covered_latin,
-        }
+        })
     }
 
     /// Keeps characters supported by the skin font verbatim, folds accented
@@ -239,6 +242,16 @@ struct RawLayout {
 
 /// Maximum `<include>` nesting depth to prevent stack exhaustion on crafted archives.
 const MAX_INCLUDE_DEPTH: usize = 16;
+/// Maximum total `<include>` expansions per skin parse.
+const MAX_TOTAL_INCLUDES: usize = 128;
+/// Maximum `<group>` nesting depth during flattening.
+const MAX_GROUP_DEPTH: usize = 16;
+/// Maximum total flattened nodes per layout to prevent exponential group expansion.
+const MAX_NODES: usize = 4096;
+/// Maximum total decoded bitmap pixels across a single `.wal` archive (32M pixels).
+const MAX_DECODED_PIXELS: usize = 32 * 1024 * 1024;
+/// Maximum `<bitmap>` definitions accepted from a single `.wal` archive.
+const MAX_BITMAP_DEFS: usize = 1024;
 
 #[derive(Default)]
 struct ParseState {
@@ -250,6 +263,7 @@ struct ParseState {
     layouts: Vec<RawLayout>,
     visited: HashSet<String>,
     include_stack: HashSet<String>,
+    total_includes: usize,
 }
 
 /// Normalize an archive path to lowercase forward-slash form without leading `./` or `/`.
@@ -274,7 +288,10 @@ pub fn normalize_path(path: &str) -> String {
 
 /// Whether an archive contains a Winamp Modern (`skin.xml`) definition.
 pub fn is_modern_skin<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
-    names.any(|name| normalize_path(name).ends_with("skin.xml"))
+    names.any(|name| {
+        let norm = normalize_path(name);
+        norm == "skin.xml" || norm.ends_with("/skin.xml")
+    })
 }
 
 /// Whether an archive entry is useful for a `.wal` skin.
@@ -316,11 +333,12 @@ impl Wal {
             .or_else(|| state.layouts.first())?
             .clone();
 
-        // Decode referenced bitmaps on demand.
+        // Decode referenced bitmaps on demand within a pixel budget.
         let mut decoded_files: HashMap<String, Arc<Bitmap>> = HashMap::new();
         let mut bitmaps: HashMap<String, Arc<Bitmap>> = HashMap::new();
-        for (id, def) in &state.bitmap_defs {
-            if let Some(bmp) = load_bitmap(&files, &mut decoded_files, def) {
+        let mut decoded_pixels: usize = 0;
+        for (id, def) in state.bitmap_defs.iter().take(MAX_BITMAP_DEFS) {
+            if let Some(bmp) = load_bitmap(&files, &mut decoded_files, &mut decoded_pixels, def) {
                 bitmaps.insert(id.clone(), bmp);
             }
         }
@@ -398,7 +416,12 @@ impl Wal {
                 return false;
             }
             let (nx, ny, nw, nh) = node_bounds(node, &bitmaps);
-            nx < width as i32 && ny < height as i32 && nx + nw as i32 > 0 && ny + nh as i32 > 0
+            let nw_i = i32::try_from(nw).unwrap_or(i32::MAX);
+            let nh_i = i32::try_from(nh).unwrap_or(i32::MAX);
+            nx < width as i32
+                && ny < height as i32
+                && nx.saturating_add(nw_i) > 0
+                && ny.saturating_add(nh_i) > 0
         });
 
         // Draw non-interactive background layers & animations first, then interactive
@@ -426,8 +449,9 @@ impl Wal {
             let key = normalize_path(file);
             let font = if let Some(existing) = loaded_font_files.get(&key) {
                 existing.clone()
-            } else if let Some(raw) = lookup_file(&files, file) {
-                let parsed = WalFont::from_bytes(Arc::from(raw));
+            } else if let Some(raw) = lookup_file(&files, file)
+                && let Some(parsed) = WalFont::from_bytes(Arc::from(raw))
+            {
                 loaded_font_files.insert(key, parsed.clone());
                 parsed
             } else {
@@ -435,15 +459,15 @@ impl Wal {
             };
             fonts.insert(id.clone(), font);
         }
-        if fonts.is_empty()
-            && let Some((_, raw)) = files
-                .iter()
-                .find(|(k, _)| k.ends_with(".ttf") || k.ends_with(".otf"))
-        {
-            fonts.insert(
-                "default".into(),
-                WalFont::from_bytes(Arc::from(raw.as_slice())),
-            );
+        if fonts.is_empty() {
+            for (k, raw) in &files {
+                if (k.ends_with(".ttf") || k.ends_with(".otf"))
+                    && let Some(parsed) = WalFont::from_bytes(Arc::from(raw.as_slice()))
+                {
+                    fonts.insert("default".into(), parsed);
+                    break;
+                }
+            }
         }
         let default_font = [
             "component.font",
@@ -660,14 +684,24 @@ fn resolve_include(
 fn load_bitmap(
     files: &HashMap<String, Vec<u8>>,
     cache: &mut HashMap<String, Arc<Bitmap>>,
+    decoded_pixels: &mut usize,
     def: &BitmapDef,
 ) -> Option<Arc<Bitmap>> {
     let key = normalize_path(&def.file);
     let full = if let Some(bmp) = cache.get(&key) {
         Arc::clone(bmp)
     } else {
+        if *decoded_pixels >= MAX_DECODED_PIXELS {
+            return None;
+        }
         let bytes = lookup_file(files, &def.file)?;
-        let bmp = Arc::new(Bitmap::decode(bytes)?);
+        let bmp = Bitmap::decode(bytes)?;
+        let pixels = (bmp.width as usize).saturating_mul(bmp.height as usize);
+        if decoded_pixels.saturating_add(pixels) > MAX_DECODED_PIXELS {
+            return None;
+        }
+        *decoded_pixels = decoded_pixels.saturating_add(pixels);
+        let bmp = Arc::new(bmp);
         cache.insert(key, Arc::clone(&bmp));
         bmp
     };
@@ -775,9 +809,13 @@ fn parse_xml_file(
     depth: usize,
     state: &mut ParseState,
 ) {
-    if depth >= MAX_INCLUDE_DEPTH || !state.visited.insert(path.to_string()) {
+    if depth >= MAX_INCLUDE_DEPTH
+        || state.total_includes >= MAX_TOTAL_INCLUDES
+        || !state.visited.insert(path.to_string())
+    {
         return;
     }
+    state.total_includes += 1;
     let Some(bytes) = files.get(path) else {
         return;
     };
@@ -909,9 +947,13 @@ fn include_into_items(
     out: &mut Vec<RawItem>,
     content_spec: &mut Option<ContentSpec>,
 ) {
-    if depth >= MAX_INCLUDE_DEPTH || !state.include_stack.insert(path.to_string()) {
+    if depth >= MAX_INCLUDE_DEPTH
+        || state.total_includes >= MAX_TOTAL_INCLUDES
+        || !state.include_stack.insert(path.to_string())
+    {
         return;
     }
+    state.total_includes += 1;
     if let Some(bytes) = files.get(path) {
         let text = String::from_utf8_lossy(bytes);
         let root = xml::parse(&text);
@@ -1259,6 +1301,9 @@ fn flatten_items(
     content_rect: &mut Option<(i32, i32, u32, u32)>,
 ) {
     for item in items {
+        if out.len() >= MAX_NODES {
+            return;
+        }
         match item {
             RawItem::GroupRef {
                 id,
@@ -1267,7 +1312,7 @@ fn flatten_items(
                 geom,
                 visible,
             } => {
-                if !*visible || !stack.insert(id.clone()) {
+                if !*visible || stack.len() >= MAX_GROUP_DEPTH || !stack.insert(id.clone()) {
                     continue;
                 }
                 // Skip tucked-away EQ drawers only when flattening the main deck.
@@ -1361,12 +1406,12 @@ fn flatten_items(
                 }
                 let mut shifted = node.clone();
                 let dx = if resolve_relative && geom.relatx {
-                    ox + pw
+                    ox.saturating_add(pw)
                 } else {
                     ox
                 };
                 let dy = if resolve_relative && geom.relaty {
-                    oy + ph
+                    oy.saturating_add(ph)
                 } else {
                     oy
                 };
@@ -1374,14 +1419,16 @@ fn flatten_items(
                     WalNode::Layer { x, y, w, h, .. }
                     | WalNode::Button { x, y, w, h, .. }
                     | WalNode::EqBar { x, y, w, h, .. } => {
-                        *x += dx;
-                        *y += dy;
+                        *x = x.saturating_add(dx);
+                        *y = y.saturating_add(dy);
                         if resolve_relative && geom.relatw {
-                            let rw = (pw + geom.raw_w.unwrap_or(0)).clamp(0, (ox + pw - *x).max(0));
+                            let max_w = ox.saturating_add(pw).saturating_sub(*x).max(0);
+                            let rw = pw.saturating_add(geom.raw_w.unwrap_or(0)).clamp(0, max_w);
                             *w = Some(rw as u32);
                         }
                         if resolve_relative && geom.relath {
-                            let rh = (ph + geom.raw_h.unwrap_or(0)).clamp(0, (oy + ph - *y).max(0));
+                            let max_h = oy.saturating_add(ph).saturating_sub(*y).max(0);
+                            let rh = ph.saturating_add(geom.raw_h.unwrap_or(0)).clamp(0, max_h);
                             *h = Some(rh as u32);
                         }
                     }
@@ -1389,13 +1436,13 @@ fn flatten_items(
                     | WalNode::AnimatedLayer { x, y, w, h, .. }
                     | WalNode::Slider { x, y, w, h, .. }
                     | WalNode::Vis { x, y, w, h, .. } => {
-                        *x += dx;
-                        *y += dy;
+                        *x = x.saturating_add(dx);
+                        *y = y.saturating_add(dy);
                         if resolve_relative && geom.relatw {
-                            *w = (pw + geom.raw_w.unwrap_or(0)).max(0) as u32;
+                            *w = pw.saturating_add(geom.raw_w.unwrap_or(0)).max(0) as u32;
                         }
                         if resolve_relative && geom.relath {
-                            *h = (ph + geom.raw_h.unwrap_or(0)).max(0) as u32;
+                            *h = ph.saturating_add(geom.raw_h.unwrap_or(0)).max(0) as u32;
                         }
                     }
                 }
@@ -1427,13 +1474,20 @@ fn build_equalizer(
     let mut nodes = Vec::new();
     let mut ignored_content = None;
     let mut stack = HashSet::new();
-    let (mut width, mut height) = (0u32, 0u32);
+    let mut width;
+    let mut height;
 
     if let Some(layout) = eq_layout {
+        width = layout.w.unwrap_or(0);
+        height = layout.h.unwrap_or(0);
         if let Some(bg) = &layout.background {
             if let Some(bmp) = bitmaps.get(bg) {
-                width = bmp.width;
-                height = bmp.height;
+                if width == 0 {
+                    width = bmp.width;
+                }
+                if height == 0 {
+                    height = bmp.height;
+                }
             }
             nodes.push(WalNode::Layer {
                 x: 0,
@@ -1443,15 +1497,13 @@ fn build_equalizer(
                 image: bg.clone(),
             });
         }
-        let init_w = layout.w.unwrap_or(width);
-        let init_h = layout.h.unwrap_or(height);
         flatten_items(
             &layout.items,
             0,
             0,
-            init_w as i32,
-            init_h as i32,
-            init_w > 0 && init_h > 0,
+            width as i32,
+            height as i32,
+            width > 0 && height > 0,
             false,
             &state.groupdefs,
             &mut stack,
@@ -1472,10 +1524,16 @@ fn build_equalizer(
                     .cloned()
             })?;
         let group = state.groupdefs.get(&group_id)?;
+        width = group.w.unwrap_or(0);
+        height = group.h.unwrap_or(0);
         if let Some(bg) = &group.background {
             if let Some(bmp) = bitmaps.get(bg) {
-                width = bmp.width;
-                height = bmp.height;
+                if width == 0 {
+                    width = bmp.width;
+                }
+                if height == 0 {
+                    height = bmp.height;
+                }
             }
             nodes.push(WalNode::Layer {
                 x: 0,
@@ -1485,15 +1543,13 @@ fn build_equalizer(
                 image: bg.clone(),
             });
         }
-        let init_w = group.w.unwrap_or(width);
-        let init_h = group.h.unwrap_or(height);
         flatten_items(
             &group.items,
             0,
             0,
-            init_w as i32,
-            init_h as i32,
-            init_w > 0 && init_h > 0,
+            width as i32,
+            height as i32,
+            width > 0 && height > 0,
             false,
             &state.groupdefs,
             &mut stack,
@@ -1581,6 +1637,15 @@ fn build_playlist(
     let mut stack = HashSet::new();
 
     if let Some(layout) = pledit_layout {
+        if let Some(bg) = &layout.background {
+            nodes.push(WalNode::Layer {
+                x: 0,
+                y: 0,
+                w: Some(pl_w),
+                h: Some(pl_h),
+                image: bg.clone(),
+            });
+        }
         flatten_items(
             &layout.items,
             0,
@@ -1864,7 +1929,9 @@ fn parse_cmap_latin_coverage(data: &[u8]) -> HashSet<char> {
             let Some(num_groups) = read_be_u32(data, off + 12) else {
                 continue;
             };
-            for g in 0..num_groups as usize {
+            let max_groups = data.len().saturating_sub(off + 16) / 12;
+            let count = (num_groups as usize).min(max_groups).min(65_536);
+            for g in 0..count {
                 let g_off = off + 16 + g * 12;
                 let (Some(start_c), Some(end_c), Some(start_gid)) = (
                     read_be_u32(data, g_off),
@@ -1875,7 +1942,12 @@ fn parse_cmap_latin_coverage(data: &[u8]) -> HashSet<char> {
                 };
                 for &ch in CANDIDATES {
                     let code = ch as u32;
-                    if code >= start_c && code <= end_c && start_gid + (code - start_c) != 0 {
+                    if code >= start_c
+                        && code <= end_c
+                        && start_gid
+                            .checked_add(code - start_c)
+                            .is_some_and(|gid| gid != 0)
+                    {
                         covered.insert(ch);
                     }
                 }
@@ -1956,6 +2028,8 @@ mod tests {
         assert!(is_modern_skin(["skin.xml", "player/bg.png"].into_iter()));
         assert!(is_modern_skin(["MySkin/skin.xml"].into_iter()));
         assert!(!is_modern_skin(["main.bmp", "pledit.txt"].into_iter()));
+        assert!(!is_modern_skin(["main.bmp", "noskin.xml"].into_iter()));
+        assert!(WalFont::from_bytes(Arc::from(&[][..])).is_none());
     }
 
     #[test]

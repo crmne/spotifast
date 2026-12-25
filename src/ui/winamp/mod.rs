@@ -456,6 +456,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         return;
     }
     if let Some(wal_skin) = app.winamp.skin.wal.clone() {
+        super::keys::handle(app, &ctx);
+        for path in dropped_skins(&ctx) {
+            app.actions.push(Action::InstallSkin(path));
+        }
         wal::show(app, ui, &wal_skin);
         return;
     }

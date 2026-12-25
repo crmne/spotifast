@@ -144,7 +144,10 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                 .map(|n| n.volume_percent)
                 .unwrap_or_else(|| crate::app::volume_to_percent(app.local.volume))
         });
-    let volume = (f32::from(volume_percent) / 100.0).clamp(0.0, 1.0);
+    let volume = app
+        .volume_preview
+        .map(|f| f.clamp(0.0, 1.0))
+        .unwrap_or_else(|| (f32::from(volume_percent) / 100.0).clamp(0.0, 1.0));
     let time_s = ui.input(|i| i.time);
 
     egui::CentralPanel::default()
@@ -558,6 +561,9 @@ pub fn show(app: &mut App, ui: &mut Ui, wal: &Arc<Wal>) {
                         band_color,
                         peak_color,
                     } => {
+                        if app.settings.vis == crate::settings::VisMode::Off {
+                            continue;
+                        }
                         let rect = Rect::from_min_size(
                             origin + vec2(*x as f32, *y as f32) * unit,
                             vec2(*w as f32, *h as f32) * unit,
@@ -1096,7 +1102,7 @@ fn draw_skin_playlist(
                     row_font.clone(),
                     color,
                 );
-                if (resp.double_clicked() || resp.clicked())
+                if resp.double_clicked()
                     && let Some(q_idx) = queued_idx
                 {
                     app.actions.push(Action::PlayFromRow {
@@ -1365,7 +1371,7 @@ fn draw_playlist_drawer(
                     row_font.clone(),
                     text_color,
                 );
-                if (resp.double_clicked() || resp.clicked())
+                if resp.double_clicked()
                     && let Some(q_idx) = queued_idx
                 {
                     app.actions.push(Action::PlayFromRow {
