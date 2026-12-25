@@ -341,3 +341,28 @@ music played on this computer.
 The sample library holds real records and podcasts, with titles, lengths and
 artwork from Apple's public catalogue. The song playing in it is "Scarborough
 Fair", whose words are traditional, so pictures with lyrics can be published.
+
+## 2026-12-25 · Take upstream's engine work, not its features
+
+Upstream moved 1,314 commits past our merge base (cb95384). We ported only what
+makes playback steadier or the app lighter, by hand and in small commits that
+name the upstream hash. New pages, settings, sources, themes and packaging stay
+theirs.
+
+- **librespot comes from upstream's fork**, pinned by revision through
+  `[patch.crates-io]`, together with their `hyper-proxy2`. It carries session,
+  audio key and Connect fixes that crates.io does not have, and drops the old
+  rustls line with its advisories. Move the seven crates together, never one.
+- **The player outlives its session.** When the connection drops, the song plays
+  on from what is buffered while a new session forms, and that session takes the
+  same player over.
+- **Connect pushes drive remote state.** While our own session is up, the Web
+  API poll is only a safety net once a minute, which saves shared quota.
+- **Hidden means asleep.** With the window closed to the tray, the loop waits
+  for a wake-up instead of ticking.
+- **Covers are held by size**, not by age, so a visible one never blinks.
+- egui stays at its current version. Upstream's newer one needs forks of winit
+  and cpal and touches every page.
+- Left for later, each for its size: reading and resuming very large playlists,
+  removing a single copy of a repeated song, bounding the page caches, and
+  holding a remote volume through a slow device.
