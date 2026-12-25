@@ -810,13 +810,14 @@ fn lyrics(app: &mut App, ui: &mut egui::Ui) {
                     });
                 if app.settings.lyrics_language != old {
                     changed = true;
-                    app.request_translation();
                 }
             },
         );
     });
 
     if changed {
+        // the song already showing gets its lines too.
+        app.request_translation();
         app.actions.push(Action::SettingsChanged);
     }
 }

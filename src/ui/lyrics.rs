@@ -115,6 +115,20 @@ pub(super) fn toggles(app: &mut App, ui: &mut egui::Ui) {
     }
     let palette = app.palette;
     let busy = matches!(app.translation, Loadable::Loading);
+    // a toggle that changed nothing says why.
+    let answer = app.current_translation();
+    let nothing = |lines: &[Option<String>]| lines.iter().flatten().all(|line| line.is_empty());
+    let translate_tip = if answer.is_some_and(|answer| nothing(&answer.translated)) {
+        let language = crate::settings::language_label(&app.settings.lyrics_language);
+        format!("These words already seem to be in {language}.")
+    } else {
+        "Show each line in your language.".to_string()
+    };
+    let romanize_tip = if answer.is_some_and(|answer| nothing(&answer.romanized)) {
+        "These words are already in Latin letters."
+    } else {
+        "Write the lines in Latin letters, to sing along."
+    };
     let mut order = [0, 1, 2];
     if ui.layout().prefer_right_to_left() {
         order.reverse();
@@ -124,7 +138,7 @@ pub(super) fn toggles(app: &mut App, ui: &mut egui::Ui) {
             0 => {
                 let on = app.settings.lyrics_show_translation;
                 if theme::pill_toggle(ui, &palette, "Translate", on, busy && on)
-                    .on_hover_text("Show each line in your language.")
+                    .on_hover_text(&translate_tip)
                     .clicked()
                 {
                     app.settings.lyrics_show_translation = !on;
@@ -135,7 +149,7 @@ pub(super) fn toggles(app: &mut App, ui: &mut egui::Ui) {
             1 => {
                 let on = app.settings.lyrics_romanize;
                 if theme::pill_toggle(ui, &palette, "Romanize", on, busy && on)
-                    .on_hover_text("Write the lines in Latin letters, to sing along.")
+                    .on_hover_text(romanize_tip)
                     .clicked()
                 {
                     app.settings.lyrics_romanize = !on;
