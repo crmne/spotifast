@@ -192,6 +192,8 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
 fn quick_access(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let tiles = quick_access_tiles(app);
+    let context = app.playing_context_uri();
+    let playing = app.believed_playing();
     let available = ui.available_width();
     let columns = ((available / 300.0).floor() as usize).clamp(2, 4);
     let gap = 10.0;
@@ -243,11 +245,16 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                             Some(app.backend.art()),
                         );
                     }
+                    let context_here = uri.is_some() && uri.as_deref() == context.as_deref();
+                    let playing_here = context_here && playing;
                     let play_room = if hovered && uri.is_some() { 52.0 } else { 12.0 };
-                    let text_rect = Rect::from_min_max(
+                    let mut text_rect = Rect::from_min_max(
                         pos2(cover.right() + 12.0, rect.top()),
                         pos2(rect.right() - play_room, rect.bottom()),
                     );
+                    if playing_here && matches!(page, Page::Playlist(_)) && !hovered {
+                        text_rect = widgets::playing_title(ui, text_rect, palette.accent, true);
+                    }
                     crate::bidi::paint_line(
                         &ui.painter().with_clip_rect(text_rect),
                         text_rect.left(),
@@ -258,9 +265,6 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                     );
                     if hovered && let Some(uri) = uri {
-                        let context_here =
-                            app.playing_context_uri().as_deref() == Some(uri.as_str());
-                        let playing_here = context_here && app.believed_playing();
                         let button = Rect::from_center_size(
                             pos2(rect.right() - 28.0, rect.center().y),
                             Vec2::splat(40.0),
@@ -465,6 +469,8 @@ fn release_card(app: &mut App, ui: &mut egui::Ui, album: &Album) {
 }
 
 fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Playlist]) {
+    let context = app.playing_context_uri();
+    let playing = app.believed_playing();
     for playlist in playlists {
         let subtitle = playlist
             .description
@@ -475,8 +481,7 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
                 // Translators: {owner} is the name of the playlist's owner.
                 gettext(app.locale, "By {owner}").replace("{owner}", playlist.owner_name())
             });
-        let context_here = app.playing_context_uri().as_deref() == Some(playlist.uri.as_str());
-        let playing_here = context_here && app.believed_playing();
+        let context_here = context.as_deref() == Some(playlist.uri.as_str());
         let card_art = app.art_px(widgets::CARD_ART);
         let card = widgets::card(
             ui,
@@ -484,7 +489,10 @@ fn playlist_cards(app: &mut App, ui: &mut egui::Ui, menu: &str, playlists: &[Pla
             pick_image(&playlist.images, card_art),
             &playlist.name,
             &subtitle,
-            widgets::CardCover::square(playing_here),
+            widgets::CardCover {
+                show_speaker: true,
+                ..widgets::CardCover::square(context_here && playing)
+            },
         );
         if card.play {
             if context_here {

@@ -8927,6 +8927,85 @@ mod tests {
     }
 
     #[test]
+    fn home_speakers_follow_the_playing_playlist_and_yield_to_hover() {
+        let (ctx, mut app) = accessible_app("home-speakers");
+        let away = egui::pos2(5.0, 5.0);
+        let long_title = "שיר ישן (גרסה חיה) ".repeat(5);
+        app.library.playlists.get_mut().unwrap()[4].name = long_title.clone();
+        app.home.made_for_you.get_mut().unwrap()[4].name = long_title;
+        let accent = app.palette.accent;
+        let speaker = crate::theme::Icon::Volume2
+            .image(accent, 16.0)
+            .maintain_aspect_ratio(false)
+            .load_for_size(&ctx, egui::Vec2::splat(16.0))
+            .unwrap()
+            .texture_id()
+            .unwrap();
+        let draw = |app: &mut App, pointer| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 900.0),
+                    )),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                },
+                |ui| crate::ui::home::show(app, ui),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill_texture_id() == speaker => {
+                        assert_eq!(rect.fill, accent);
+                        for label in &output.shapes {
+                            if let egui::Shape::Text(text) = &label.shape {
+                                let visible =
+                                    text.visual_bounding_rect().intersect(label.clip_rect);
+                                assert!(!visible.intersects(rect.rect), "{}", text.galley.job.text);
+                            }
+                        }
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        draw(&mut app, away);
+        let markers = draw(&mut app, away);
+        assert_eq!(markers.len(), 2, "quick access and Made for you");
+        for i in 0..2 {
+            assert_eq!(draw(&mut app, markers[i].center()), [markers[1 - i]]);
+            assert_eq!(draw(&mut app, away), markers);
+        }
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        assert!(draw(&mut app, away).is_empty());
+        // Keep the song unchanged while switching the context underneath it.
+        let state = &mut app.remote.as_mut().unwrap().state;
+        state.is_playing = true;
+        state.context.as_mut().unwrap().uri = playlist(4).uri;
+        let switched = draw(&mut app, away);
+        assert_eq!(switched.len(), 2);
+        assert!(switched.iter().all(|rect| !markers.contains(rect)));
+        let state = &mut app.remote.as_mut().unwrap().state;
+        state.context.as_mut().unwrap().uri = album(2).uri;
+        assert!(draw(&mut app, away).is_empty());
+        // The last remote snapshot still reports the album.
+        app.apply(
+            Action::PlayContext {
+                uri: playlist(1).uri,
+                offset_uri: None,
+                offset_index: None,
+            },
+            &ctx,
+        );
+        assert_eq!(draw(&mut app, away), markers);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn home_cards_open_item_menus() {
         for (section, title, uri, labels) in [
             (
