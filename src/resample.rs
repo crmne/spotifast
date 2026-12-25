@@ -16,6 +16,10 @@ use std::f64::consts::PI;
 /// Input samples each output sample is made from. Sixty-four taps keep the
 /// audible passband clean while keeping per-packet work bounded.
 const TAPS: usize = 64;
+/// frames each step of the stereo dot product takes, each with its own
+/// running sum per channel, so no addition waits on the last one and the
+/// compiler can keep them in vector registers on any target.
+const LANES: usize = 8;
 
 pub struct Resampler {
     up: usize,
@@ -66,15 +70,20 @@ impl Resampler {
         while self.next + half < frames {
             let taps = &self.taps[self.phase * TAPS..(self.phase + 1) * TAPS];
             let start = (self.next + 1 - half) * self.channels;
-            for channel in 0..self.channels {
-                let sum: f32 = taps
-                    .iter()
-                    .enumerate()
-                    .map(|(tap, coefficient)| {
-                        self.input[start + tap * self.channels + channel] * coefficient
-                    })
-                    .sum();
-                out.push(sum);
+            let reach = &self.input[start..start + TAPS * self.channels];
+            if self.channels == 2 {
+                out.extend_from_slice(&stereo_dot(reach, taps));
+            } else {
+                for channel in 0..self.channels {
+                    let sum: f32 = taps
+                        .iter()
+                        .enumerate()
+                        .map(|(tap, coefficient)| {
+                            reach[tap * self.channels + channel] * coefficient
+                        })
+                        .sum();
+                    out.push(sum);
+                }
             }
             let position = self.phase + self.down;
             self.next += position / self.up;
@@ -86,6 +95,33 @@ impl Resampler {
         self.next -= keep_from;
         out
     }
+}
+
+/// Both channels of one output frame, summed in `LANES` parts per channel.
+/// that is a rounding's difference from adding the taps one by one.
+#[inline]
+fn stereo_dot(reach: &[f32], taps: &[f32]) -> [f32; 2] {
+    let mut left = [0.0f32; LANES];
+    let mut right = [0.0f32; LANES];
+    let (frames, _) = reach.as_chunks::<2>();
+    let (frames, _) = frames.as_chunks::<LANES>();
+    let (taps, _) = taps.as_chunks::<LANES>();
+    for (frames, taps) in frames.iter().zip(taps) {
+        for (((to_left, to_right), frame), tap) in
+            left.iter_mut().zip(&mut right).zip(frames).zip(taps)
+        {
+            *to_left += frame[0] * tap;
+            *to_right += frame[1] * tap;
+        }
+    }
+    [sum_lanes(left), sum_lanes(right)]
+}
+
+/// A pairwise sum, the same on every target.
+#[inline]
+fn sum_lanes(lanes: [f32; LANES]) -> f32 {
+    ((lanes[0] + lanes[4]) + (lanes[2] + lanes[6]))
+        + ((lanes[1] + lanes[5]) + (lanes[3] + lanes[7]))
 }
 
 /// Builds every fractional phase of a low-pass Blackman-windowed sinc.
@@ -161,6 +197,28 @@ mod tests {
     #[test]
     fn a_tone_keeps_pitch_and_level_when_downsampling() {
         check_tone(44_100, 22_050, 0.02);
+    }
+
+    #[test]
+    fn stereo_matches_the_plain_sum_within_a_rounding() {
+        let mut stereo = tone(997.0, 44_100, 20_000);
+        for frame in stereo.chunks_mut(2) {
+            frame[1] *= -0.7;
+        }
+        let left: Vec<f32> = stereo.iter().step_by(2).copied().collect();
+        let right: Vec<f32> = stereo.iter().skip(1).step_by(2).copied().collect();
+        let convert = |samples: &[f32], channels| {
+            Resampler::new(44_100, 48_000, channels)
+                .expect("rates differ")
+                .process(samples)
+        };
+        let both = convert(&stereo, 2);
+        let (left, right) = (convert(&left, 1), convert(&right, 1));
+        assert_eq!(both.len(), left.len() * 2);
+        for (n, frame) in both.chunks(2).enumerate() {
+            assert!((frame[0] - left[n]).abs() < 1e-6, "left {n}");
+            assert!((frame[1] - right[n]).abs() < 1e-6, "right {n}");
+        }
     }
 
     #[test]
