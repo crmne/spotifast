@@ -112,6 +112,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // library so the other side sheets never move it.
     let pages = ui.available_rect_before_wrap();
     central(app, ui, sidebar);
+    let ground = app.palette;
     app.palette = house;
     player_bar::show(app, ui, pages.left()..=ctx.content_rect().right());
     stage::show(app, ctx);
@@ -119,7 +120,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     dialogs::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette);
     toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
-    window_controls(ui, &app.palette);
+    // the buttons take the colour of whatever is behind them.
+    let ground = if app.stage_open {
+        stage::palette(app, ctx)
+    } else {
+        ground
+    };
+    window_controls(ui, &ground);
     window_resize(ui);
 }
 
@@ -247,12 +254,14 @@ pub fn titlebar_drag(ui: &mut egui::Ui, rect: egui::Rect) {
 
 const WINDOW_RESIZE_BORDER: f32 = 5.0;
 const WINDOW_RESIZE_CORNER: f32 = 10.0;
-const WINDOWS_WINDOW_CONTROLS_WIDTH: f32 = 3.0 * 36.0 + WINDOW_RESIZE_BORDER;
+/// One caption button.
+const CAPTION: f32 = 36.0;
+const WINDOWS_WINDOW_CONTROLS_WIDTH: f32 = 3.0 * CAPTION + WINDOW_RESIZE_BORDER;
 
 /// The height a right panel keeps clear under Windows' caption buttons.
 pub(super) fn caption_height(ctx: &egui::Context) -> f32 {
     if windows_chrome_visible_here(ctx) {
-        36.0 + WINDOW_RESIZE_BORDER
+        CAPTION + WINDOW_RESIZE_BORDER
     } else {
         0.0
     }
@@ -297,43 +306,54 @@ pub fn window_controls(ui: &mut egui::Ui, palette: &theme::Palette) {
         )
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            // the page can run an artist's banner under this corner, so the
-            // buttons bring their own ground with them.
-            let screen = ui.ctx().content_rect();
-            let ground = Rect::from_min_size(
-                pos2(
-                    screen.right() - WINDOWS_WINDOW_CONTROLS_WIDTH,
-                    screen.top() + WINDOW_RESIZE_BORDER,
+            // a page can run its artwork under this corner, so the buttons
+            // stand on a capsule of their own, and their hovers fit inside it.
+            let (plate, _) =
+                ui.allocate_exact_size(vec2(3.0 * CAPTION, CAPTION), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(plate, CAPTION / 2.0, palette.overlay);
+            for (index, (icon, tooltip, command)) in [
+                (
+                    Icon::Minus,
+                    "Minimize",
+                    egui::ViewportCommand::Minimized(true),
                 ),
-                vec2(3.0 * 36.0, 36.0),
-            );
-            ui.painter().rect_filled(ground, 6, palette.window);
-            ui.horizontal(|ui| {
-                for (icon, tooltip, command) in [
-                    (
-                        Icon::Minus,
-                        "Minimize",
-                        egui::ViewportCommand::Minimized(true),
-                    ),
-                    (
-                        if maximized { Icon::Copy } else { Icon::Square },
-                        if maximized { "Restore" } else { "Maximize" },
-                        egui::ViewportCommand::Maximized(!maximized),
-                    ),
-                    (Icon::X, "Close", egui::ViewportCommand::Close),
-                ] {
-                    let image = icon.image(palette.secondary, 14.0).alt_text(tooltip);
-                    let button = egui::Button::image(image).frame_when_inactive(false);
-                    if ui
-                        .add_sized(egui::Vec2::splat(36.0), button)
-                        .on_hover_text(tooltip)
-                        .clicked()
-                    {
-                        ui.ctx().send_viewport_cmd(command);
-                    }
+                (
+                    if maximized { Icon::Copy } else { Icon::Square },
+                    if maximized { "Restore" } else { "Maximize" },
+                    egui::ViewportCommand::Maximized(!maximized),
+                ),
+                (Icon::X, "Close", egui::ViewportCommand::Close),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let cell = Rect::from_min_size(
+                    plate.min + vec2(CAPTION * index as f32, 0.0),
+                    egui::Vec2::splat(CAPTION),
+                );
+                let id = egui::Id::new(("window-control", index));
+                let response = ui
+                    .interact(cell, id, egui::Sense::click())
+                    .on_hover_text(tooltip);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tooltip)
+                });
+                let lit = response.hovered() || response.has_focus();
+                let lit = ui.ctx().animate_bool_with_time(id.with("lit"), lit, 0.12);
+                let radius = if response.is_pointer_button_down_on() {
+                    14.0
+                } else {
+                    16.0
+                };
+                let face = palette.surface_active.gamma_multiply(lit);
+                ui.painter().circle_filled(cell.center(), radius, face);
+                let ink = palette.secondary.lerp_to_gamma(palette.text, lit);
+                theme::paint_icon(ui, icon, cell, 14.0, ink);
+                if response.clicked() {
+                    ui.ctx().send_viewport_cmd(command);
                 }
-            });
+            }
         });
 }
 

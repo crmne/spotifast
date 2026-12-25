@@ -514,6 +514,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, ground: egui::Color32) {
                         theme::paint_print(
                             ui.painter(),
                             tile.shrink(1.0),
+                            f32::from(theme::RADIUS + 1),
                             super::widgets::LIKED_SONGS,
                             palette.print_ink(),
                             6.0,

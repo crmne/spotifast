@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
-use egui::{Align, Align2, Color32, FontId, Galley, Painter, Pos2, Rect, pos2};
+use egui::{Align, Color32, FontId, Galley, Painter, Pos2, Rect, pos2};
 use unicode_bidi::{BidiClass, BidiInfo, bidi_class};
 
 /// The character that marks a cut.
@@ -208,7 +208,8 @@ pub fn galley_pos(rect: Rect, galley: &Galley) -> Pos2 {
 }
 
 /// Paints one line of text centred on `y`, starting at `left`, or ending at
-/// `right` when it reads right to left. Returns the painted rect.
+/// `right` when it reads right to left. A line too long for the space between
+/// them ends in an ellipsis. Returns the painted rect.
 pub fn paint_line(
     painter: &Painter,
     left: f32,
@@ -218,17 +219,20 @@ pub fn paint_line(
     font: FontId,
     color: Color32,
 ) -> Rect {
-    if is_rtl(text) {
-        painter.text(
-            pos2(right, y),
-            Align2::RIGHT_CENTER,
-            display_text(text),
-            font,
-            color,
-        )
+    let width = (right - left).max(0.0);
+    let galley = if is_rtl(text) {
+        layout(painter, text, font, color, width, 1, Some(ELLIPSIS))
     } else {
-        painter.text(pos2(left, y), Align2::LEFT_CENTER, text, font, color)
-    }
+        let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        painter.layout_job(job)
+    };
+    let half = galley.size().y / 2.0;
+    let line = Rect::from_min_max(pos2(left, y - half), pos2(right, y + half));
+    let at = galley_pos(line, &galley);
+    let painted = galley.rect.translate(at.to_vec2());
+    painter.galley(at, galley, color);
+    painted
 }
 
 #[cfg(test)]

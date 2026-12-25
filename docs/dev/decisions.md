@@ -337,3 +337,7 @@ the second one waited for a button in Settings.
 The full player gains an audio meter that is also its volume control. It reads
 the same tap as the Winamp visualiser, before the volume, so it only measures
 music played on this computer.
+
+The sample library holds real records and podcasts, with titles, lengths and
+artwork from Apple's public catalogue. The song playing in it is "Scarborough
+Fair", whose words are traditional, so pictures with lyrics can be published.

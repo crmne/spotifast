@@ -273,10 +273,12 @@ fn hash(seed: &str) -> u32 {
 /// A family of fine sine lines, the sign-in poster's own drawing. The seed
 /// sets its frequencies, so everything without artwork has a print that is
 /// its alone. `fade` answers how strongly a line shows at a point, both
-/// given as shares of `rect`.
+/// given as shares of `rect`. Lines end at the panel's edge, `corner` being
+/// how round it is there.
 pub fn paint_print(
     painter: &egui::Painter,
     rect: egui::Rect,
+    corner: f32,
     seed: &str,
     ink: Color32,
     spacing: f32,
@@ -293,7 +295,7 @@ pub fn paint_print(
     let steps = (rect.width() / 9.0).clamp(24.0, 72.0) as usize;
     for row in 0..rows {
         let t = row as f32 / rows as f32;
-        let points = (0..=steps)
+        let points: Vec<egui::Pos2> = (0..=steps)
             .map(|step| {
                 let x = step as f32 / steps as f32;
                 let wave =
@@ -301,17 +303,62 @@ pub fn paint_print(
                 rect.min + Vec2::new(x * rect.width(), (t * 1.7 - 0.35 + wave) * rect.height())
             })
             .collect();
-        let fade = fade.clone();
-        painter.add(egui::epaint::PathShape {
-            points,
-            closed: false,
-            fill: Color32::TRANSPARENT,
-            stroke: egui::epaint::PathStroke::new_uv((spacing * 0.2).max(1.1), move |_, at| {
-                let share = (at - rect.min) / rect.size();
-                ink.gamma_multiply(fade(share.x, share.y).clamp(0.0, 1.0))
-            }),
-        });
+        for points in within_corners(&points, rect, corner) {
+            let fade = fade.clone();
+            painter.add(egui::epaint::PathShape {
+                points,
+                closed: false,
+                fill: Color32::TRANSPARENT,
+                stroke: egui::epaint::PathStroke::new_uv((spacing * 0.2).max(1.1), move |_, at| {
+                    let share = (at - rect.min) / rect.size();
+                    ink.gamma_multiply(fade(share.x, share.y).clamp(0.0, 1.0))
+                }),
+            });
+        }
     }
+}
+
+/// The parts of a line that lie inside a rounded rectangle. A clip rect has
+/// square corners, so it would let the line past a round one.
+fn within_corners(line: &[egui::Pos2], rect: egui::Rect, corner: f32) -> Vec<Vec<egui::Pos2>> {
+    let corner = corner.min(rect.width().min(rect.height()) / 2.0);
+    let core = rect.shrink(corner);
+    let inside = |at: egui::Pos2| {
+        rect.contains(at) && (corner <= 0.0 || at.distance(core.clamp(at)) <= corner)
+    };
+    // where the line crosses the edge, to a fraction of a pixel.
+    let crossing = |mut within: egui::Pos2, mut beyond: egui::Pos2| {
+        for _ in 0..8 {
+            let middle = within.lerp(beyond, 0.5);
+            if inside(middle) {
+                within = middle;
+            } else {
+                beyond = middle;
+            }
+        }
+        within
+    };
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    for (index, &at) in line.iter().enumerate() {
+        let before = index.checked_sub(1).map(|before| line[before]);
+        if inside(at) {
+            if part.is_empty()
+                && let Some(before) = before
+            {
+                part.push(crossing(at, before));
+            }
+            part.push(at);
+        } else if let Some(before) = before
+            && !part.is_empty()
+        {
+            part.push(crossing(before, at));
+            parts.push(std::mem::take(&mut part));
+        }
+    }
+    parts.push(part);
+    parts.retain(|part| part.len() > 1);
+    parts
 }
 
 /// Sheets and cards; what sits inside one is rounder by less, so corners
@@ -1491,5 +1538,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// a print's lines stop at the panel's round corners, not past them.
+    #[test]
+    fn a_line_is_cut_at_the_round_corners() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(100.0, 60.0));
+        let along = |y: f32| {
+            [
+                egui::pos2(-10.0, y),
+                egui::pos2(50.0, y),
+                egui::pos2(110.0, y),
+            ]
+        };
+        let ends = |y: f32| {
+            let parts = within_corners(&along(y), rect, 20.0);
+            assert_eq!(parts.len(), 1);
+            (parts[0][0].x, parts[0].last().unwrap().x)
+        };
+        let (left, right) = ends(30.0);
+        assert!(left.abs() < 0.5 && (right - 100.0).abs() < 0.5);
+        let (left, right) = ends(2.0);
+        assert!(left > 10.0 && right < 90.0, "{left} {right}");
+        assert!(within_corners(&along(80.0), rect, 20.0).is_empty());
     }
 }

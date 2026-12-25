@@ -1230,6 +1230,7 @@ pub fn feature(
         theme::paint_print(
             ui.painter(),
             rect.shrink(1.0),
+            f32::from(theme::RADIUS_PANE - 1),
             title,
             palette.print_ink(),
             9.0,
@@ -1371,6 +1372,7 @@ pub fn card(
             theme::paint_print(
                 ui.painter(),
                 rect.shrink(1.0),
+                f32::from(theme::RADIUS_PANE - 3),
                 title,
                 palette.print_ink(),
                 8.0,

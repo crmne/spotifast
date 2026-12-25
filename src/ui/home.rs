@@ -175,6 +175,7 @@ fn shortcut_tile(app: &mut App, ui: &mut egui::Ui, index: usize, tile: Rect, sho
         theme::paint_print(
             ui.painter(),
             face.shrink(1.0),
+            f32::from(theme::RADIUS_PANE - 1),
             &shortcut.name,
             palette.print_ink(),
             7.0,

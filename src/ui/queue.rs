@@ -77,6 +77,7 @@ fn crown(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
         theme::paint_print(
             ui.painter(),
             rect.shrink(1.0),
+            f32::from(round - 1),
             &now.title,
             palette.print_ink(),
             9.0,

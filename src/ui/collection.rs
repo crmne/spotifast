@@ -221,6 +221,7 @@ fn artwork(
         theme::paint_print(
             painter,
             field,
+            0.0,
             hero.title,
             palette.print_ink(),
             13.0,

@@ -33,10 +33,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // ease out: quick to arrive, gentle to settle.
     let eased = 1.0 - (1.0 - t).powi(3);
     let rect = ctx.content_rect();
-    // the lights go down in either theme.
-    let hue = app.playing_hue();
-    let hue = theme::ease_color(ctx, egui::Id::new("stage-hue"), hue);
-    let palette = theme::Palette::dark().toned(hue, Depth::Room);
+    let palette = palette(app, ctx);
     let house_palette = std::mem::replace(&mut app.palette, palette);
     egui::Area::new(egui::Id::new("stage"))
         // middle: above the panels, under menus, toasts, and the caption buttons.
@@ -52,6 +49,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     app.palette = house_palette;
 }
 
+/// The song's own colour. The lights go down in either theme.
+pub fn palette(app: &mut App, ctx: &egui::Context) -> theme::Palette {
+    let hue = app.playing_hue();
+    let hue = theme::ease_color(ctx, egui::Id::new("stage-hue"), hue);
+    theme::Palette::dark().toned(hue, Depth::Room)
+}
+
 fn contents(app: &mut App, ui: &mut egui::Ui, rect: Rect, rise: f32) {
     let palette = app.palette;
     ui.painter().rect_filled(rect, 0.0, palette.window);
@@ -59,6 +63,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, rect: Rect, rise: f32) {
         theme::paint_print(
             ui.painter(),
             rect,
+            0.0,
             "Nothing playing",
             palette.print_ink(),
             14.0,
@@ -119,6 +124,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, rect: Rect, rise: f32) {
         theme::paint_print(
             ui.painter(),
             rect,
+            0.0,
             &now.uri,
             palette.print_ink(),
             14.0,

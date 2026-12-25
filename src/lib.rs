@@ -8,6 +8,7 @@ pub mod backend;
 pub mod bidi;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
+mod demo_records;
 pub mod eq;
 pub mod images;
 pub mod limiter;

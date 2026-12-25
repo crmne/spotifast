@@ -2,7 +2,7 @@
 //!
 //! Nothing here talks to Spotify: the backend is switched offline, the
 //! session is marked connected, and every page is filled with plausible
-//! content. Cover art comes from a public placeholder service so the artwork
+//! content. The records and podcasts are real, artwork included, so the artwork
 //! pipeline (download, disk cache, accent colour) is exercised too.
 
 use std::time::Instant;
@@ -15,72 +15,23 @@ use crate::api::models::{
 };
 use crate::app::{App, RemoteSnapshot};
 use crate::backend::AuthStatus;
+use crate::demo_records::{DISCOGRAPHY, PODCASTS, RECORDS};
 use crate::model::*;
 
-fn image(seed: u32) -> Vec<Image> {
-    vec![
-        Image {
-            url: format!("https://picsum.photos/seed/woofer{seed}/640/640"),
-            width: Some(640),
-            height: Some(640),
-        },
-        Image {
-            url: format!("https://picsum.photos/seed/woofer{seed}/300/300"),
-            width: Some(300),
-            height: Some(300),
-        },
-        Image {
-            url: format!("https://picsum.photos/seed/woofer{seed}/64/64"),
-            width: Some(64),
-            height: Some(64),
-        },
-    ]
+/// Artwork in the three sizes Spotify offers.
+fn image(address: &str) -> Vec<Image> {
+    [640, 300, 64]
+        .map(|size| Image {
+            url: format!("{address}/{size}x{size}cc.jpg"),
+            width: Some(size),
+            height: Some(size),
+        })
+        .to_vec()
 }
 
-const ARTISTS: &[&str] = &[
-    "Bonobo",
-    "Khruangbin",
-    "Nils Frahm",
-    "Little Simz",
-    "Floating Points",
-    "Jon Hopkins",
-    "Sault",
-    "Four Tet",
-];
-
-const ALBUMS: &[(&str, usize, &str)] = &[
-    ("Fragments", 0, "2022"),
-    ("Mordechai", 1, "2020"),
-    ("All Melody", 2, "2018"),
-    ("Sometimes I Might Be Introvert", 3, "2021"),
-    ("Promises", 4, "2021"),
-    ("Immunity", 5, "2013"),
-    ("Untitled (Black Is)", 6, "2020"),
-    ("There Is Love in You", 7, "2010"),
-];
-
-const TRACKS: &[&str] = &[
-    "Rosewood",
-    "Otomo",
-    "Shadows",
-    "Tides",
-    "Elysian",
-    "Closer",
-    "Counterpart",
-    "Sapien",
-    "From You",
-    "Day by Day",
-    "Age of Phase",
-    "Polyghost",
-    "Time Moves Slow",
-    "August 10",
-    "So Rare",
-    "Fugue",
-    "Encores",
-    "Sunlight",
-    "My Friend the Forest",
-    "Kaleidoscope",
-];
+/// The record the first sample track is from. Its words are traditional, so
+/// the lyrics can be shown anywhere.
+const PLAYING: usize = 8;
 
 const PLAYLISTS: &[&str] = &[
     "Discover Weekly",
@@ -98,7 +49,7 @@ const PLAYLISTS: &[&str] = &[
 fn artist_ref(index: usize) -> ArtistRef {
     ArtistRef {
         id: Some(format!("art{index}")),
-        name: ARTISTS[index % ARTISTS.len()].to_string(),
+        name: RECORDS[index].artist.to_string(),
         uri: Some(format!("spotify:artist:art{index}")),
     }
 }
@@ -106,9 +57,9 @@ fn artist_ref(index: usize) -> ArtistRef {
 fn artist(index: usize) -> Artist {
     Artist {
         id: format!("art{index}"),
-        name: ARTISTS[index % ARTISTS.len()].to_string(),
+        name: RECORDS[index].artist.to_string(),
         uri: format!("spotify:artist:art{index}"),
-        images: image(100 + index as u32),
+        images: image(RECORDS[index].portrait),
         genres: vec!["electronic".into(), "downtempo".into(), "ambient".into()],
         followers: Some(Followers {
             total: 1_284_930 + index as u64 * 10_431,
@@ -117,42 +68,71 @@ fn artist(index: usize) -> Artist {
 }
 
 fn album(index: usize) -> Album {
-    let (name, artist_index, year) = ALBUMS[index % ALBUMS.len()];
+    let record = &RECORDS[index];
     Album {
         id: format!("alb{index}"),
-        name: name.to_string(),
+        name: record.name.to_string(),
         uri: format!("spotify:album:alb{index}"),
-        album_type: Some(if index % 4 == 3 {
-            "single".into()
-        } else {
-            "album".into()
-        }),
-        total_tracks: Some(12),
-        images: image(200 + index as u32),
-        artists: vec![artist_ref(artist_index)],
-        release_date: Some(format!("{year}-03-1{}", index % 9)),
+        album_type: Some("album".into()),
+        total_tracks: Some(record.total),
+        images: image(record.cover),
+        artists: vec![artist_ref(index)],
+        release_date: Some(record.released.into()),
         copyrights: vec![Copyright {
-            text: format!("{year} Ninja Tune"),
+            text: record.label.into(),
             kind: "C".into(),
         }],
         ..Album::default()
     }
 }
 
+/// The first artist's albums, newest first.
+fn discography() -> Vec<Album> {
+    let mut albums = vec![album(0)];
+    albums.extend(
+        DISCOGRAPHY
+            .iter()
+            .enumerate()
+            .map(|(index, (name, released, cover))| Album {
+                id: format!("dis{index}"),
+                name: (*name).to_string(),
+                uri: format!("spotify:album:dis{index}"),
+                images: image(cover),
+                release_date: Some((*released).to_string()),
+                ..album(0)
+            }),
+    );
+    albums.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    albums
+}
+
+/// The sample tracks go round the records, so neighbours never match.
 fn track(index: usize) -> Track {
-    let album_index = index % ALBUMS.len();
-    let mut album = album(album_index);
-    album.tracks = None;
+    let records = RECORDS.len();
+    record_track((index + PLAYING) % records, index / records)
+}
+
+fn record_track(record: usize, slot: usize) -> Track {
+    let records = RECORDS.len();
+    let id = slot * records + (record + records - PLAYING) % records;
+    let (name, duration_ms, explicit) = RECORDS[record].tracks[slot];
     Track {
-        id: Some(format!("trk{index}")),
-        name: TRACKS[index % TRACKS.len()].to_string(),
-        uri: format!("spotify:track:trk{index}"),
-        duration_ms: 180_000 + (index as u32 * 37_000) % 240_000,
-        explicit: index % 7 == 3,
-        artists: vec![artist_ref(album_index)],
-        album: Some(album),
+        id: Some(format!("trk{id}")),
+        name: name.to_string(),
+        uri: format!("spotify:track:trk{id}"),
+        duration_ms,
+        explicit,
+        artists: vec![artist_ref(record)],
+        album: Some(album(record)),
         ..Track::default()
     }
+}
+
+/// The first record from start to end.
+fn first_record() -> Vec<Track> {
+    (0..RECORDS[0].tracks.len())
+        .map(|slot| record_track(0, slot))
+        .collect()
 }
 
 fn playlist(index: usize) -> Playlist {
@@ -167,7 +147,7 @@ fn playlist(index: usize) -> Playlist {
         } else {
             String::new()
         }),
-        images: image(300 + index as u32),
+        images: image(RECORDS[(index * 2 + 1) % RECORDS.len()].cover),
         owner: Owner {
             id: Some(if spotify_owned {
                 "spotify".into()
@@ -191,16 +171,17 @@ fn playlist(index: usize) -> Playlist {
 }
 
 fn episode(index: usize, show_index: usize) -> Episode {
+    let (name, duration_ms, released, about) = PODCASTS[show_index].episodes[index];
     Episode {
         id: format!("ep{show_index}_{index}"),
-        name: format!("Episode {}: {}", 120 - index, TRACKS[(index * 3) % TRACKS.len()]),
+        name: name.to_string(),
         uri: format!("spotify:episode:ep{show_index}_{index}"),
-        duration_ms: 2_400_000 + (index as u32 * 311_000) % 2_000_000,
-        description: "A conversation about how software gets made, why some tools feel fast, and what we can learn from the people who build them. Recorded live.".into(),
-        images: image(400 + index as u32),
-        release_date: Some(format!("2026-0{}-{:02}", 1 + index % 8, 1 + index % 27)),
+        duration_ms,
+        description: about.to_string(),
+        images: image(PODCASTS[show_index].cover),
+        release_date: Some(released.to_string()),
         resume_point: Some(ResumePoint {
-            fully_played: index.is_multiple_of(5),
+            fully_played: index % 5 == 4,
             resume_position_ms: if index % 3 == 1 { 600_000 } else { 0 },
         }),
         show: Some(show(show_index)),
@@ -209,14 +190,15 @@ fn episode(index: usize, show_index: usize) -> Episode {
 }
 
 fn show(index: usize) -> Show {
+    let podcast = &PODCASTS[index];
     Show {
         id: format!("sh{index}"),
-        name: ["Rework", "Song Exploder", "The Rest Is History", "Darknet Diaries"][index % 4].into(),
+        name: podcast.name.into(),
         uri: format!("spotify:show:sh{index}"),
-        publisher: ["37signals", "Hrishikesh Hirway", "Goalhanger", "Jack Rhysider"][index % 4].into(),
-        description: "A podcast about a better way to work and run your business. Hosted by the founders of 37signals.".into(),
-        images: image(500 + index as u32),
-        total_episodes: Some(84),
+        publisher: podcast.publisher.into(),
+        description: podcast.about.into(),
+        images: image(podcast.cover),
+        total_episodes: Some(podcast.total),
         ..Show::default()
     }
 }
@@ -246,7 +228,7 @@ pub fn populate(app: &mut App) {
     app.user = Some(User {
         id: "demo".into(),
         display_name: Some("Carmine".into()),
-        images: image(1),
+        images: Vec::new(),
         product: Some("premium".into()),
     });
 
@@ -321,9 +303,7 @@ pub fn populate(app: &mut App) {
         album: Loadable::Loaded(album(0)),
         ..AlbumPage::default()
     };
-    album_page
-        .tracks
-        .absorb(0, page(tracks.iter().take(12).cloned().collect()));
+    album_page.tracks.absorb(0, page(first_record()));
     app.album_pages.insert("alb0".into(), album_page);
     app.saved.insert("spotify:album:alb0".into(), true);
 
@@ -331,12 +311,12 @@ pub fn populate(app: &mut App) {
     let mut artist_page = ArtistPage {
         artist: Loadable::Loaded(artist(0)),
         overview_requested: true,
-        top_tracks: Loadable::Loaded(tracks.iter().take(10).cloned().collect()),
+        top_tracks: Loadable::Loaded(first_record().into_iter().take(10).collect()),
         related: Loadable::Loaded((1..8).map(artist).collect()),
         ..ArtistPage::default()
     };
     let mut albums = PagedList::default();
-    albums.absorb(0, page((0..8).map(album).collect()));
+    albums.absorb(0, page(discography()));
     artist_page
         .albums
         .insert(DiscographyFilter::All.groups().to_string(), albums);
@@ -404,7 +384,7 @@ pub fn populate(app: &mut App) {
     app.home.recently_played = Loadable::Loaded(
         tracks
             .iter()
-            .skip(5)
+            .skip(1)
             .take(12)
             .map(|track| PlayHistory {
                 track: track.clone(),
@@ -432,9 +412,9 @@ pub fn populate(app: &mut App) {
     app.search.query = "Bonobo".into();
     app.search.committed = "Bonobo".into();
     app.search.results = Loadable::Loaded(SearchResults {
-        tracks: Some(page(tracks.iter().take(10).cloned().collect())),
+        tracks: Some(page(first_record().into_iter().take(10).collect())),
         artists: Some(page((0..6).map(artist).collect())),
-        albums: Some(page((0..6).map(album).collect())),
+        albums: Some(page(discography().into_iter().take(6).collect())),
         playlists: Some(page(playlists.iter().take(6).cloned().collect())),
         shows: Some(page((0..4).map(show).collect())),
         episodes: Some(page((0..4).map(|index| episode(index, 1)).collect())),
@@ -508,24 +488,24 @@ pub fn populate(app: &mut App) {
     }
 }
 
-/// Words to go with the sample track, timed so that the one being sung
+/// The old ballad's words, which nobody owns, timed so that the one being sung
 /// sits mid-panel at the demo's playback position.
 fn sample_lyrics() -> crate::lyrics::Lyrics {
     let lines = [
-        (40_000, "Streetlights blinking down the river road"),
-        (46_500, "Every window holding someone's evening"),
-        (53_000, "I keep the radio low so you can sleep"),
-        (59_500, "Counting mile markers like a rosary"),
-        (66_000, "We left the city with the tank half full"),
-        (72_500, "And a map that only shows the way back"),
-        (79_000, "But the night is wide and the road is long"),
-        (85_500, "And there's nowhere I would rather be"),
-        (92_000, "Coffee going cold in the cup holder"),
-        (98_500, "Your hand asleep on the gear stick"),
-        (105_000, "Somewhere past the county line"),
-        (111_500, "The stars come out to see us through"),
-        (118_000, "Still the night is wide and the road is long"),
-        (124_500, "And there's nowhere I would rather be"),
+        (40_000, "Are you going to Scarborough Fair?"),
+        (46_500, "Parsley, sage, rosemary and thyme"),
+        (53_000, "Remember me to one who lives there"),
+        (59_500, "She once was a true love of mine"),
+        (66_000, "Tell her to make me a cambric shirt"),
+        (72_500, "Parsley, sage, rosemary and thyme"),
+        (79_000, "Without no seams nor needlework"),
+        (85_500, "Then she'll be a true love of mine"),
+        (92_000, "Tell her to find me an acre of land"),
+        (98_500, "Parsley, sage, rosemary and thyme"),
+        (105_000, "Between the salt water and the sea strand"),
+        (111_500, "Then she'll be a true love of mine"),
+        (118_000, "Tell her to reap it with a sickle of leather"),
+        (124_500, "Parsley, sage, rosemary and thyme"),
     ];
     crate::lyrics::Lyrics {
         lines: lines
@@ -544,20 +524,20 @@ fn sample_lyrics() -> crate::lyrics::Lyrics {
 /// line and its toggles have something to show.
 fn sample_translation() -> crate::translate::Translation {
     let translated = [
-        "Farolas parpadeando por el camino del río",
-        "Cada ventana guarda una tarde ajena",
-        "Dejo la radio baja para que duermas",
-        "Contando los hitos como un rosario",
-        "Salimos de la ciudad con el tanque medio lleno",
-        "Y un mapa que solo enseña el camino de vuelta",
-        "Pero la noche es ancha y el camino es largo",
-        "Y no hay lugar donde prefiera estar",
-        "El café se enfría en el portavasos",
-        "Tu mano dormida sobre la palanca",
-        "En algún lugar tras el límite del condado",
-        "Las estrellas salen a acompañarnos",
-        "Y aun la noche es ancha y el camino es largo",
-        "Y no hay lugar donde prefiera estar",
+        "¿Vas a la feria de Scarborough?",
+        "Perejil, salvia, romero y tomillo",
+        "Dale recuerdos a quien vive allí",
+        "Una vez fue mi amor verdadero",
+        "Dile que me haga una camisa de batista",
+        "Perejil, salvia, romero y tomillo",
+        "Sin costuras ni labor de aguja",
+        "Y entonces será mi amor verdadero",
+        "Dile que me encuentre un acre de tierra",
+        "Perejil, salvia, romero y tomillo",
+        "Entre el agua salada y la orilla del mar",
+        "Y entonces será mi amor verdadero",
+        "Dile que lo siegue con una hoz de cuero",
+        "Perejil, salvia, romero y tomillo",
     ];
     crate::translate::Translation {
         // An English demo has nothing to romanize.
@@ -986,7 +966,8 @@ mod tests {
                 frame_events_at_size(&ctx, &mut app, size, Vec::new());
             }
             let output = frame_events_at_size(&ctx, &mut app, size, Vec::new());
-            let title = text_bounds(&output, "Rosewood").expect("playing record title");
+            let title =
+                text_bounds(&output, "Scarborough Fair / Canticle").expect("playing record title");
             let panel_heading = text_bounds(&output, if queue { "Queue" } else { "Lyrics" })
                 .expect("side panel heading must remain visible");
             let search_id = egui::Id::new("global-search");
