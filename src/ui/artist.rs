@@ -843,6 +843,17 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     let palette = app.palette;
     let locale = app.locale;
     let following = app.is_saved(&artist.uri).unwrap_or(false);
+    let follow = if following {
+        pgettext(locale, "artist", "Following")
+    } else {
+        pgettext(locale, "artist", "Follow")
+    };
+    // A line of its own where it would push More out of the page.
+    let inline = {
+        let pill = |label: &str| theme::soft_button_width(ui, label) + 20.0;
+        let row = 56.0 + pill(&follow) + pill(&super::artist_map::title(locale)) + 38.0;
+        row + 3.0 * 18.0 <= ui.available_width()
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         if app.play_pending(&artist.uri) {
@@ -870,19 +881,11 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
                 offset_index: None,
             });
         }
-        if theme::pill_button(
-            ui,
-            &palette,
-            &if following {
-                pgettext(locale, "artist", "Following")
-            } else {
-                pgettext(locale, "artist", "Follow")
-            },
-            false,
-        )
-        .clicked()
-        {
+        if theme::pill_button(ui, &palette, &follow, false).clicked() {
             app.actions.push(Action::ToggleSaved(artist.uri.clone()));
+        }
+        if inline {
+            connections_button(app, ui, artist);
         }
         let more = theme::icon_button(
             ui,
@@ -896,7 +899,20 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
             widgets::context_menu_items(ui, app, &artist.uri, &artist.name, None)
         });
     });
+    if !inline {
+        ui.add_space(6.0);
+        connections_button(app, ui, artist);
+    }
     ui.add_space(20.0);
+}
+
+/// The way to the map of artists around this one.
+fn connections_button(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
+    let label = super::artist_map::title(app.locale);
+    if theme::pill_button(ui, &app.palette, &label, false).clicked() {
+        app.actions
+            .push(Action::Open(Page::ArtistMap(artist.id.clone())));
+    }
 }
 
 #[cfg(test)]

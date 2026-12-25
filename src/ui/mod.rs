@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 pub mod artist;
+pub mod artist_map;
 pub mod collection;
 pub(crate) mod devices;
 mod dialogs;
@@ -310,7 +311,7 @@ fn page_tint(app: &mut App) -> Option<Color32> {
             .or_else(|| app.known_album(id))
             .and_then(|album| pick_image(&album.images, 64))
             .map(str::to_string),
-        Page::Artist(id) | Page::ArtistLikedSongs(id) => app
+        Page::Artist(id) | Page::ArtistLikedSongs(id) | Page::ArtistMap(id) => app
             .artist_pages
             .get(id)
             .and_then(|page| page.artist.get())
@@ -386,6 +387,11 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                     slow_banner(app, ui);
                 }
             }
+            // The map pans and zooms by itself, in all the room there is.
+            if let Page::ArtistMap(id) = &page {
+                artist_map::show(app, ui, id);
+                return;
+            }
             let page_key = page.encode();
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
             if let Some((_, offset)) = app.restore_scroll.take().filter(|(at, _)| *at == page_key) {
@@ -419,6 +425,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 Page::Album(id) => collection::album(app, ui, &id),
                                 Page::Artist(id) => artist::show(app, ui, &id),
                                 Page::ArtistLikedSongs(id) => artist::liked_songs(app, ui, &id),
+                                Page::ArtistMap(_) => {}
                                 Page::Show(id) => show::show(app, ui, &id),
                                 Page::Radio(seed) => radio::radio(app, ui, &seed),
                                 Page::Queue => queue::page(app, ui),

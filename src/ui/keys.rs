@@ -387,6 +387,10 @@ pub fn shortcuts(locale: Locale) -> Vec<(Cow<'static, str>, Cow<'static, str>)> 
             gettext(locale, "Scroll the page"),
         ),
         (
+            keys("+  /  -  /  0"),
+            gettext(locale, "Connections: zoom in, zoom out, show it all"),
+        ),
+        (
             keys("Home  /  End"),
             gettext(locale, "Top or bottom of the page"),
         ),

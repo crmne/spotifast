@@ -944,6 +944,7 @@ pub struct App {
     load_generation: u64,
     pub album_pages: HashMap<String, AlbumPage>,
     pub artist_pages: HashMap<String, ArtistPage>,
+    pub artist_maps: crate::artist_map::ArtistMaps,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
     pub show_pages: HashMap<String, ShowPage>,
@@ -1819,6 +1820,7 @@ impl App {
             load_generation: 0,
             album_pages: HashMap::new(),
             artist_pages: HashMap::new(),
+            artist_maps: Default::default(),
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
             radio_pages: HashMap::new(),
@@ -4324,6 +4326,7 @@ impl App {
                 }
                 if became_ready {
                     self.reread_playlists_over_session();
+                    self.retry_artist_map();
                     let artists: Vec<_> = self
                         .artist_pages
                         .iter()
@@ -4599,6 +4602,7 @@ impl App {
                     self.check_liked_songs();
                 }
             }
+            Page::ArtistMap(_) => self.retry_artist_map(),
             Page::Show(id) => {
                 let incomplete = match self.show_pages.get(&id) {
                     None => true,
@@ -4708,6 +4712,7 @@ impl App {
         self.hidden_songs_requested = false;
         self.prerelease_request = None;
         self.artist_pages.clear();
+        self.artist_maps = Default::default();
         self.artist_prereleases.clear();
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
@@ -7717,6 +7722,7 @@ impl App {
                     self.ensure_loaded(Page::Artist(id));
                 }
             }
+            Page::ArtistMap(id) => self.open_artist_map(&id),
             Page::Show(id) => {
                 let page = self.show_pages.entry(id.clone()).or_default();
                 if page.show.needs_load() && self.network_reachable {
@@ -8605,6 +8611,10 @@ impl App {
                 if self.play_count_reads.get(&uri) != Some(&PlayCountRead::Asked) {
                     self.play_count_reads.remove(&uri);
                 }
+            }
+            Page::ArtistMap(_) => {
+                self.retry_artist_map();
+                return;
             }
             Page::Show(id) => {
                 // Refresh keeps the podcast and its episodes on screen; the
@@ -11400,6 +11410,7 @@ impl App {
                         Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
                     };
                 }
+                self.name_artist_map(&id);
             }
             ApiResponse::ArtistTopTracks {
                 id,
@@ -11457,7 +11468,11 @@ impl App {
                 }
             }
             ApiResponse::RelatedArtists { id, result } => {
-                if let Some(page) = self.artist_pages.get_mut(&id) {
+                self.answer_artist_map(&id, &result);
+                // The map may have asked, so a failure leaves a loaded page be.
+                if let Some(page) = self.artist_pages.get_mut(&id)
+                    && (result.is_ok() || page.related.get().is_none())
+                {
                     page.related = match result {
                         Ok(artists) => Loadable::Loaded(artists),
                         Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
@@ -12179,7 +12194,7 @@ impl App {
             Page::Album(id) => {
                 protected_albums.insert(id.clone());
             }
-            Page::Artist(id) | Page::ArtistLikedSongs(id) => {
+            Page::Artist(id) | Page::ArtistLikedSongs(id) | Page::ArtistMap(id) => {
                 protected_artists.insert(id.clone());
             }
             Page::Show(id) => {
@@ -16713,6 +16728,7 @@ impl App {
                 }
             }
             Action::Reload(page) => self.reload(page),
+            Action::ArtistMap(action) => self.act_on_artist_map(action),
             Action::SignIn => {
                 // The Client ID typed on the sign-in screen is kept for the
                 // next sign-in, as Settings keeps it.
@@ -19557,6 +19573,7 @@ fn cover_error(locale: Locale, error: &crate::api::client::ApiError) -> String {
     }
 }
 
+mod artist_map;
 mod radio;
 
 /// A list read before the playback session is up may come from a personal

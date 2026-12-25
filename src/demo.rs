@@ -19,6 +19,8 @@ use crate::app::{App, RemoteSnapshot};
 use crate::backend::AuthStatus;
 use crate::model::*;
 
+mod artist_map;
+
 fn image(seed: u32) -> Vec<Image> {
     vec![
         Image {
@@ -478,6 +480,7 @@ pub fn populate(app: &mut App) {
         .insert(DiscographyFilter::All.groups().to_string(), albums);
     app.artist_pages.insert("art0".into(), artist_page);
     app.saved.insert("spotify:artist:art0".into(), true);
+    artist_map::populate(app);
 
     // Play counts for the album's songs and the artist's popular ones.
     for (index, track) in tracks.iter().take(12).enumerate() {
@@ -1497,6 +1500,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.recents.loading = surface == "recents-loading";
                 app.recents.error =
                     (surface == "recents-error").then(|| "Connection interrupted".into());
+            }
+            "artist-map-grown" | "artist-map-empty" | "artist-map-loading" | "artist-map-error" => {
+                artist_map::show(app, surface)
             }
             "collection-loading" => match app.page().clone() {
                 Page::Playlist(id) => {

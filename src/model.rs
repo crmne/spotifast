@@ -132,6 +132,8 @@ pub enum Page {
     Album(String),
     Artist(String),
     ArtistLikedSongs(String),
+    /// The map of artists connected to this one by their listeners.
+    ArtistMap(String),
     Show(String),
     /// Spotify's radio seeded by a song, playlist, album, or artist, by the
     /// seed's URI.
@@ -156,6 +158,7 @@ impl Page {
             Page::Album(id) => format!("album:{id}"),
             Page::Artist(id) => format!("artist:{id}"),
             Page::ArtistLikedSongs(id) => format!("artist-liked:{id}"),
+            Page::ArtistMap(id) => format!("artist-map:{id}"),
             Page::Show(id) => format!("show:{id}"),
             Page::Radio(seed) => format!("radio:{seed}"),
             Page::Queue => "queue".into(),
@@ -183,6 +186,7 @@ impl Page {
                     "album" => Page::Album(id.into()),
                     "artist" => Page::Artist(id.into()),
                     "artist-liked" => Page::ArtistLikedSongs(id.into()),
+                    "artist-map" => Page::ArtistMap(id.into()),
                     "show" => Page::Show(id.into()),
                     "radio" if crate::util::station_uri(id).is_some() => Page::Radio(id.into()),
                     _ => return None,
@@ -1319,6 +1323,8 @@ pub enum LyricsPosition {
 #[derive(Clone, Debug)]
 pub enum Action {
     Open(Page),
+    /// Something done on the Connections page's map.
+    ArtistMap(crate::artist_map::MapAction),
     /// Opens the radio of a song shown in a list, after caching the row's
     /// song so the page has its name and cover (#644).
     OpenSongRadio {
