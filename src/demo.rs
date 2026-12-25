@@ -214,6 +214,22 @@ fn page<T>(items: Vec<T>) -> ApiPage<T> {
     }
 }
 
+#[cfg(feature = "demo")]
+const SAMPLE_NOTES: &str = "\
+A quieter library and a few long-standing fixes.
+
+### New
+
+- Woofer can hide songs you never want to hear again.
+- The queue remembers its order after a restart.
+- Lyrics follow the song when you change its speed.
+
+### Fixed
+
+- Playlists of more than a thousand songs open without a pause.
+- A speaker that leaves the network no longer stops the music here.
+";
+
 pub fn populate(app: &mut App) {
     app.backend.set_offline(true);
     app.offline = true;
@@ -577,6 +593,38 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     public: false,
                     add_uris: vec!["spotify:track:trk1".into()],
                 })
+            }
+            // `update` waits to be pressed; the others are further along.
+            "update" | "updating" | "update-failed" | "update-brew" => {
+                use crate::updates::{Install, Package, install::Stage};
+                let size = 9_120_449;
+                app.update = Some(crate::updates::Release {
+                    version: "0.6.0".into(),
+                    url: "https://github.com/kreatzzz/woofer/releases".into(),
+                    notes: SAMPLE_NOTES.into(),
+                    package: (surface != "update-brew").then(|| Package {
+                        name: "woofer-setup.exe".into(),
+                        size,
+                    }),
+                });
+                let install = match surface {
+                    "update-brew" => Install::Homebrew,
+                    _ => Install::WindowsInstaller("woofer.exe".into()),
+                };
+                let stage = match surface {
+                    "updating" => Stage::Downloading(size * 62 / 100),
+                    "update-failed" => Stage::Failed(
+                        "The connection was lost during the download. Try again.".into(),
+                    ),
+                    _ => Stage::Idle,
+                };
+                app.updater.pose(install, stage);
+                app.dialog = Some(Dialog::Update);
+            }
+            // the same news, before anyone has opened it.
+            "update-waiting" => {
+                apply_flags(app, page, Some("update"));
+                app.dialog = None;
             }
             "install" => {
                 app.dialog = Some(Dialog::ConfirmInstall {
@@ -1331,6 +1379,7 @@ mod tests {
         app.show_lyrics_panel = false;
         for dialog in [
             Dialog::Shortcuts,
+            Dialog::Update,
             Dialog::CreatePlaylist {
                 name: "x".into(),
                 public: true,
@@ -1359,6 +1408,13 @@ mod tests {
             app.dialog = Some(dialog);
             frame(&ctx, &mut app);
         }
+        #[cfg(feature = "demo")]
+        for stage in ["update", "updating", "update-failed", "update-brew"] {
+            apply_flags(&mut app, None, Some(stage));
+            frame(&ctx, &mut app);
+            assert!(matches!(app.dialog, Some(Dialog::Update)));
+        }
+        app.dialog = None;
         app.settings.theme = crate::settings::ThemeChoice::Light;
         app.actions.push(Action::SettingsChanged);
         app.open(Page::Home);

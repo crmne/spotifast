@@ -18,6 +18,7 @@ pub mod show;
 pub mod sidebar;
 mod stage;
 pub mod topbar;
+mod update;
 pub mod widgets;
 pub mod winamp;
 
@@ -80,7 +81,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if matches!(
             app.dialog,
-            Some(crate::model::Dialog::ConfirmInstall { .. })
+            Some(crate::model::Dialog::ConfirmInstall { .. } | crate::model::Dialog::Update)
         ) {
             dialogs::show(app, ctx);
         }

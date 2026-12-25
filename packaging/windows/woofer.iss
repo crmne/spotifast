@@ -7,7 +7,10 @@
 ; Arch is x86_64 or aarch64, as in the Rust target triple, so the installer
 ; is named like the zip next to it. It needs no administrator rights: the
 ; program goes to the user's own Programs folder with a Start menu entry,
-; and a running copy is closed before an update replaces it.
+; and a running copy is closed before an update replaces it. The app also runs
+; it silently to update itself (src/updates/install.rs), and counts on three
+; things here: the file name, unins000.exe beside the program, and no launch
+; of its own after a silent run.
 
 #ifndef Version
   #error Version must be defined on the ISCC command line
@@ -39,7 +42,7 @@ AppVerName={#AppName} {#Version}
 AppPublisher=Carmine Paolino
 AppPublisherURL=https://github.com/kreatzzz/woofer
 AppSupportURL=https://github.com/kreatzzz/woofer/issues
-AppUpdatesURL=https://github.com/kreatzzz/woofer/download/
+AppUpdatesURL=https://github.com/kreatzzz/woofer/releases
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes

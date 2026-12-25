@@ -341,3 +341,24 @@ music played on this computer.
 The sample library holds real records and podcasts, with titles, lengths and
 artwork from Apple's public catalogue. The song playing in it is "Scarborough
 Fair", whose words are traditional, so pictures with lyrics can be published.
+
+## 2026-12-25 · Woofer updates itself from GitHub Releases
+
+Installed copies find, download and install new versions. The release page was
+only linked before, and few people follow a link to replace a working app.
+
+- One press downloads, installs and restarts; the music plays until the
+  restart. Nothing downloads before the press.
+- Windows runs our own installer silently for installed copies, so its
+  uninstall entry stays right, and swaps the exe from the zip for portable
+  ones. Both first rename the running exe aside. An AppImage is replaced in
+  one step. Homebrew, Linux packages, tarballs and the unsigned macOS app are
+  told what to do instead.
+- The old process starts the new one and waits for its first frame. If it ends
+  without one, the old file goes back and says so.
+- Every address and file name is built in the app. GitHub's answer supplies
+  only the version, the notes and the size. Downloads are HTTPS to GitHub
+  alone and are checked against `checksums.txt`.
+- No signature yet. It is worth having, but only with a key Krish keeps off
+  GitHub. The release plan has the steps.
+- Release notes live in `CHANGELOG.md`, for GitHub and the app alike.

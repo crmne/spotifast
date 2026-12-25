@@ -43,6 +43,7 @@ pub fn show(app: &mut App, ui: &mut Ui, connecting: bool) {
                 {
                     app.actions.push(Action::Open(crate::model::Page::Plugins));
                 }
+                super::update::button(app, ui);
             });
             ui.painter().text(
                 pos2(center.x, rect.bottom() - 24.0),

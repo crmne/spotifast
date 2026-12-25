@@ -383,6 +383,7 @@ pub struct App {
     last_update_check: Option<Instant>,
     /// A manual or scheduled release request is currently in flight.
     pub update_checking: bool,
+    pub updater: crate::updates::install::Updater,
     /// The Winamp window and the skin it wears.
     pub winamp: crate::winamp::WinampState,
 }
@@ -443,6 +444,8 @@ impl App {
             .and_then(Page::decode)
             .filter(|page| !matches!(page, Page::Settings | Page::Queue | Page::Plugins))
             .unwrap_or(Page::Home);
+
+        let updater = crate::updates::install::Updater::new(&dirs.state, waker.clone());
 
         let mut app = Self {
             dirs,
@@ -577,6 +580,7 @@ impl App {
             update: None,
             last_update_check: None,
             update_checking: false,
+            updater,
             winamp: crate::winamp::WinampState::new(session.winamp_pos, tap, eq),
         };
         app.local.volume = app.settings.volume;
@@ -1108,7 +1112,9 @@ impl App {
                     self.update_checking = false;
                     match result {
                         Ok(Some(notice)) => {
-                            if manual || self.update.as_ref() != Some(&notice) {
+                            if manual {
+                                self.dialog = Some(Dialog::Update);
+                            } else if self.update.as_ref() != Some(&notice) {
                                 self.toast(format!("Woofer {} is out", notice.version));
                             }
                             self.update = Some(notice);
@@ -1542,6 +1548,15 @@ impl App {
         }
         self.toasts
             .retain(|toast| toast.created.elapsed() < TOAST_LIFETIME);
+
+        // the new version is in place and the listener asked for it, so this
+        // one makes way. `main` starts the other as this one ends.
+        if !self.quit_requested
+            && self.updater.stage() == crate::updates::install::Stage::Ready
+            && !self.offline
+        {
+            self.actions.push(Action::Quit);
+        }
 
         if self.settings.check_for_updates
             && !self.offline
@@ -3261,7 +3276,7 @@ impl App {
     }
 
     fn check_for_updates(&mut self, manual: bool) {
-        if self.update_checking || self.offline {
+        if self.update_checking || self.offline || self.updater.busy() {
             return;
         }
         self.update_checking = true;
@@ -4667,6 +4682,12 @@ impl App {
                 }
             }
             Action::CheckForUpdates => self.check_for_updates(true),
+            Action::InstallUpdate => {
+                if let Some(release) = self.update.clone().filter(|_| !self.offline) {
+                    self.updater.start(release);
+                }
+            }
+            Action::CancelUpdate => self.updater.cancel(),
             Action::SettingsChanged => {
                 self.settings_dirty = true;
                 ctx.set_theme(match self.settings.theme {
@@ -4951,6 +4972,13 @@ impl App {
         }
         self.apply_actions(ctx);
         self.sync_media_controls();
+        match self.updater.settle() {
+            Some(crate::updates::install::Outcome::Updated(version)) => {
+                self.toast(format!("Updated to Woofer {version}"));
+            }
+            Some(crate::updates::install::Outcome::Reverted(why)) => self.toast_error(why),
+            None => {}
+        }
 
         if !self.settings.winamp_window && !self.switch_intent {
             if let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
