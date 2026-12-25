@@ -325,26 +325,18 @@ pub struct Settings {
     /// How many frames a second the player bar's visualizer and the mini
     /// player's analyser draw; 0 is uncapped. MilkDrop has its own.
     pub visualizer_fps: u32,
-    /// Last local volume, 0..=65535.
-    pub volume: u16,
     /// Whether the library sidebar is visible.
     pub sidebar_visible: bool,
-    /// The playing album's art docked large at the sidebar's bottom.
-    pub art_expanded: bool,
     /// Use compact single-line rows without cover art in the sidebar.
     pub sidebar_compact: bool,
     /// Show the Library as responsive cover cards instead of rows.
     pub sidebar_grid: bool,
-    pub sidebar_width: f32,
-    pub lyrics_width: f32,
-    pub queue_width: f32,
     /// Use compact single-line rows without cover art in track lists.
     pub tracklist_compact: bool,
     /// Linux: middle-click a list to autoscroll it. Off by default, because
     /// Linux desktops usually paste the primary selection on middle click.
     /// Windows always autoscrolls and macOS never does.
     pub middle_click_autoscroll: bool,
-    pub search_history: Vec<String>,
     pub show_shortcut_hints: bool,
     /// An optional personal Spotify Web API application id. The shared
     /// application remains active for coverage when this is present.
@@ -353,9 +345,6 @@ pub struct Settings {
     pub personal_app_nudge_at: Option<String>,
     /// The listener has dismissed or followed the personal-app introduction.
     pub personal_app_intro_seen: bool,
-    /// When the "Spotify is being slow" banner last appeared and how often
-    /// the listener closed it. Kept by the app, not chosen in Settings.
-    pub slow_app_banner: SlowAppBanner,
     /// Local playback has been authorized at least once on this machine, so
     /// the app can resume it silently instead of prompting.
     pub playback_authorized: bool,
@@ -527,22 +516,15 @@ impl Default for Settings {
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
-            volume: (u16::MAX as u32 * 70 / 100) as u16,
             sidebar_visible: true,
-            art_expanded: false,
             sidebar_compact: false,
             sidebar_grid: false,
-            sidebar_width: 250.0,
-            lyrics_width: 360.0,
-            queue_width: 360.0,
             tracklist_compact: false,
             middle_click_autoscroll: false,
-            search_history: Vec::new(),
             show_shortcut_hints: true,
             web_client_id: None,
             personal_app_nudge_at: None,
             personal_app_intro_seen: false,
-            slow_app_banner: SlowAppBanner::default(),
             playback_authorized: false,
             keep_playing_in_background: true,
             tray_icon: TrayIcon::Colour,
@@ -725,16 +707,6 @@ impl Settings {
         if let Err(error) = fastframe_file::write(path, text) {
             log::warn!("unable to save settings to {}: {error}", path.display());
         }
-    }
-
-    pub fn remember_search(&mut self, query: &str) {
-        let query = query.trim();
-        if query.is_empty() {
-            return;
-        }
-        self.search_history.retain(|entry| entry != query);
-        self.search_history.insert(0, query.to_string());
-        self.search_history.truncate(12);
     }
 
     /// Forgets the frame rate an earlier version set from Windows's 1 Hz
@@ -1030,7 +1002,7 @@ impl ManualProxy {
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{SessionState, Settings};
 
     #[test]
     fn new_profiles_follow_the_system_and_saved_choices_are_preserved() {
@@ -1041,17 +1013,18 @@ mod tests {
         assert_eq!(empty.theme, ThemeChoice::System);
         for (json, choice) in [("dark", ThemeChoice::Dark), ("light", ThemeChoice::Light)] {
             let settings: Settings =
-                serde_json::from_value(serde_json::json!({"theme": json, "volume": 37})).unwrap();
+                serde_json::from_value(serde_json::json!({"theme": json, "audio_buffer_ms": 37}))
+                    .unwrap();
             assert_eq!(settings.theme, choice);
-            assert_eq!(settings.volume, 37);
+            assert_eq!(settings.audio_buffer_ms, 37);
         }
         let settings: Settings = serde_json::from_value(serde_json::json!({
-            "theme": "dark", "system_theme_cache": {"broken": true}, "volume": 37
+            "theme": "dark", "system_theme_cache": {"broken": true}, "audio_buffer_ms": 37
         }))
         .unwrap();
         assert!(settings.system_theme_cache.is_none());
         assert_eq!(settings.theme, ThemeChoice::Dark);
-        assert_eq!(settings.volume, 37);
+        assert_eq!(settings.audio_buffer_ms, 37);
     }
 
     /// Files from before fastframe-audio was the only output name a
@@ -1064,10 +1037,10 @@ mod tests {
             let settings: Settings = serde_json::from_value(serde_json::json!({
                 "audio_backend": backend,
                 "audio_device": "PipeWire Sound Server",
-                "volume": 37,
+                "audio_buffer_ms": 37,
             }))
             .unwrap();
-            assert_eq!(settings.volume, 37);
+            assert_eq!(settings.audio_buffer_ms, 37);
             assert_eq!(
                 settings.audio_device.as_deref(),
                 Some("PipeWire Sound Server")
@@ -1084,9 +1057,10 @@ mod tests {
         use super::LanguageChoice;
         use crate::i18n::Locale;
         assert_eq!(Settings::default().language, LanguageChoice::System);
-        let older: Settings = serde_json::from_value(serde_json::json!({"volume": 37})).unwrap();
+        let older: Settings =
+            serde_json::from_value(serde_json::json!({"audio_buffer_ms": 37})).unwrap();
         assert_eq!(older.language, LanguageChoice::System);
-        assert_eq!(older.volume, 37);
+        assert_eq!(older.audio_buffer_ms, 37);
         for (json, choice) in [
             (serde_json::json!("system"), LanguageChoice::System),
             (
@@ -1111,11 +1085,12 @@ mod tests {
             (serde_json::json!(7), LanguageChoice::System),
             (serde_json::Value::Null, LanguageChoice::System),
         ] {
-            let settings: Settings =
-                serde_json::from_value(serde_json::json!({"language": json, "volume": 37}))
-                    .unwrap();
+            let settings: Settings = serde_json::from_value(
+                serde_json::json!({"language": json, "audio_buffer_ms": 37}),
+            )
+            .unwrap();
             assert_eq!(settings.language, choice, "{json}");
-            assert_eq!(settings.volume, 37);
+            assert_eq!(settings.audio_buffer_ms, 37);
         }
         for &locale in crate::i18n::LOCALES {
             let settings = Settings {
@@ -1137,14 +1112,14 @@ mod tests {
     }
 
     #[test]
-    fn queue_width_round_trips_through_saved_settings() {
-        let settings = Settings {
-            queue_width: 300.0,
+    fn queue_width_round_trips_through_saved_session() {
+        let session = SessionState {
+            queue_width: Some(300.0),
             ..Default::default()
         };
-        let text = serde_json::to_string(&settings).unwrap();
-        let restored: Settings = serde_json::from_str(&text).unwrap();
-        assert_eq!(restored.queue_width, 300.0);
+        let text = serde_json::to_string(&session).unwrap();
+        let restored: SessionState = serde_json::from_str(&text).unwrap();
+        assert_eq!(restored.queue_width, Some(300.0));
     }
 
     /// Older files keep the Dock icon; hiding it survives a save (#837).
@@ -1274,18 +1249,19 @@ mod tests {
             ),
         ] {
             let settings: Settings =
-                serde_json::from_str(&format!(r#"{{"volume":12345,"home":{home}}}"#)).unwrap();
+                serde_json::from_str(&format!(r#"{{"audio_buffer_ms":12345,"home":{home}}}"#))
+                    .unwrap();
             assert_eq!(settings.home.made_for_you.visible, made_for_you);
             assert_eq!(settings.home.recommendations.visible, recommendations);
-            assert_eq!(settings.volume, 12345);
+            assert_eq!(settings.audio_buffer_ms, 12345);
             let restored: Settings =
                 serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
             assert_eq!(restored, settings);
         }
-        let old: Settings = serde_json::from_str(r#"{"volume":12345}"#).unwrap();
+        let old: Settings = serde_json::from_str(r#"{"audio_buffer_ms":12345}"#).unwrap();
         assert!(old.home.made_for_you.visible);
         assert!(old.home.recommendations.visible);
-        assert_eq!(old.volume, 12345);
+        assert_eq!(old.audio_buffer_ms, 12345);
     }
 
     /// Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
@@ -1298,12 +1274,12 @@ mod tests {
         let path = dir.join("settings.json");
         std::fs::write(
             &path,
-            "\u{feff}{\"volume\":12345,\"home\":{\"made_for_you\":{\"visible\":false}}}",
+            "\u{feff}{\"audio_buffer_ms\":12345,\"home\":{\"made_for_you\":{\"visible\":false}}}",
         )
         .unwrap();
         let settings = Settings::load(&path);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(settings.volume, 12345);
+        assert_eq!(settings.audio_buffer_ms, 12345);
         assert!(!settings.home.made_for_you.visible);
     }
 
@@ -1834,24 +1810,30 @@ mod tests {
 
     #[test]
     fn slow_app_banner_state_is_backward_compatible_and_round_trips() {
-        let older: Settings = serde_json::from_str(r#"{"personal_app_intro_seen":true}"#).unwrap();
-        assert_eq!(older.slow_app_banner, super::SlowAppBanner::default());
-        assert_eq!(older.slow_app_banner.dismissals, 0);
-        let partial: Settings =
+        let older: SessionState =
+            serde_json::from_str(r#"{"personal_app_intro_seen":true}"#).unwrap();
+        assert_eq!(older.slow_app_banner, None);
+        assert_eq!(older.slow_app_banner.unwrap_or_default().dismissals, 0);
+        let partial: SessionState =
             serde_json::from_str(r#"{"slow_app_banner":{"dismissals":2}}"#).unwrap();
-        assert_eq!(partial.slow_app_banner.dismissals, 2);
-        assert_eq!(partial.slow_app_banner.shown_at, None);
+        assert_eq!(
+            partial.slow_app_banner,
+            Some(super::SlowAppBanner {
+                shown_at: None,
+                dismissals: 2,
+            })
+        );
 
-        let settings = Settings {
-            slow_app_banner: super::SlowAppBanner {
+        let session = SessionState {
+            slow_app_banner: Some(super::SlowAppBanner {
                 shown_at: Some("2026-10-21T09:00:00Z".into()),
                 dismissals: 1,
-            },
-            ..Settings::default()
+            }),
+            ..SessionState::default()
         };
-        let json = serde_json::to_string(&settings).unwrap();
-        let restored: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.slow_app_banner, settings.slow_app_banner);
+        let json = serde_json::to_string(&session).unwrap();
+        let restored: SessionState = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.slow_app_banner, session.slow_app_banner);
     }
 }
 
@@ -1929,6 +1911,24 @@ pub struct SessionState {
     /// start returns it to this mode instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lyrics_fullscreen_from: Option<WindowMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lyrics_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_width: Option<f32>,
+    /// Last local volume, 0..=65535.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u16>,
+    /// The playing album's art docked large at the sidebar's bottom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_expanded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_history: Option<Vec<String>>,
+    /// When the "Spotify is being slow" banner last appeared and how often
+    /// the listener closed it. Kept by the app, not chosen in Settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slow_app_banner: Option<SlowAppBanner>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1961,11 +1961,70 @@ pub struct WindowMode {
 }
 
 impl SessionState {
+    pub const DEFAULT_SIDEBAR_WIDTH: f32 = 250.0;
+    pub const DEFAULT_LYRICS_WIDTH: f32 = 360.0;
+    pub const DEFAULT_QUEUE_WIDTH: f32 = 360.0;
+
+    pub const DEFAULT_VOLUME: u16 = (u16::MAX as u32 * 70 / 100) as u16;
+
     pub fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
+    }
+
+    /// Carries remembered state once from an older `settings.json` into any
+    /// fields `session.json` has not recorded yet. Returns whether any field
+    /// was migrated.
+    pub fn migrate_from_settings(&mut self, settings_path: &Path) -> bool {
+        let Ok(text) = std::fs::read_to_string(settings_path) else {
+            return false;
+        };
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) else {
+            return false;
+        };
+        fn carry<T: serde::de::DeserializeOwned>(
+            slot: &mut Option<T>,
+            map: &serde_json::Map<String, serde_json::Value>,
+            key: &str,
+            migrated: &mut bool,
+        ) {
+            if slot.is_some() {
+                return;
+            }
+            if let Some(value) = map.get(key)
+                && let Ok(parsed) = serde_json::from_value(value.clone())
+            {
+                *slot = Some(parsed);
+                *migrated = true;
+            }
+        }
+        let mut migrated = false;
+        carry(&mut self.volume, &map, "volume", &mut migrated);
+        carry(&mut self.art_expanded, &map, "art_expanded", &mut migrated);
+        carry(
+            &mut self.sidebar_width,
+            &map,
+            "sidebar_width",
+            &mut migrated,
+        );
+        carry(&mut self.lyrics_width, &map, "lyrics_width", &mut migrated);
+        carry(&mut self.queue_width, &map, "queue_width", &mut migrated);
+        carry(
+            &mut self.search_history,
+            &map,
+            "search_history",
+            &mut migrated,
+        );
+        carry(
+            &mut self.slow_app_banner,
+            &map,
+            "slow_app_banner",
+            &mut migrated,
+        );
+        migrated
     }
 
     /// The session as its file holds it.
@@ -2115,5 +2174,97 @@ mod session_tests {
         );
         assert!(crate::util::temporary_files(path.parent().unwrap()).is_empty());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn legacy_remembered_state_migrates_from_settings_file() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-session-migrate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("settings.json");
+        std::fs::write(
+            &path,
+            "\u{feff}{\"volume\":12345,\"art_expanded\":true,\"sidebar_width\":280.0,\"lyrics_width\":410.0,\"queue_width\":390.0,\"search_history\":[\"rock\",\"jazz\"],\"slow_app_banner\":{\"dismissals\":2}}",
+        )
+        .unwrap();
+
+        let mut session = SessionState::default();
+        let migrated = session.migrate_from_settings(&path);
+        let _ = std::fs::remove_dir_all(root);
+
+        assert!(migrated);
+        assert_eq!(session.volume, Some(12345));
+        assert_eq!(session.art_expanded, Some(true));
+        assert_eq!(session.sidebar_width, Some(280.0));
+        assert_eq!(session.lyrics_width, Some(410.0));
+        assert_eq!(session.queue_width, Some(390.0));
+        assert_eq!(
+            session.search_history,
+            Some(vec!["rock".to_string(), "jazz".to_string()])
+        );
+        assert_eq!(
+            session.slow_app_banner,
+            Some(super::SlowAppBanner {
+                shown_at: None,
+                dismissals: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn existing_session_values_are_not_overwritten_by_legacy_settings() {
+        let root = std::env::temp_dir().join(format!(
+            "spotifast-session-no-overwrite-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"volume":11111,"art_expanded":true,"sidebar_width":300.0,"lyrics_width":400.0,"queue_width":420.0,"search_history":["old"],"slow_app_banner":{"shown_at":"2026-01-01T00:00:00Z","dismissals":3}}"#,
+        )
+        .unwrap();
+
+        let original = SessionState {
+            volume: Some(22222),
+            art_expanded: Some(false),
+            sidebar_width: Some(260.0),
+            lyrics_width: Some(370.0),
+            queue_width: Some(380.0),
+            search_history: Some(Vec::new()),
+            slow_app_banner: Some(super::SlowAppBanner {
+                shown_at: Some("2026-10-21T09:00:00Z".into()),
+                dismissals: 1,
+            }),
+            ..SessionState::default()
+        };
+        let mut session = original.clone();
+        let migrated = session.migrate_from_settings(&path);
+        let _ = std::fs::remove_dir_all(root);
+
+        assert!(!migrated);
+        assert_eq!(session, original);
+    }
+
+    #[test]
+    fn settings_save_omits_moved_remembered_state_keys() {
+        let saved: serde_json::Value =
+            serde_json::from_str(&super::Settings::default().encode().unwrap()).unwrap();
+        let object = saved.as_object().unwrap();
+        for key in [
+            "volume",
+            "art_expanded",
+            "sidebar_width",
+            "lyrics_width",
+            "queue_width",
+            "search_history",
+            "slow_app_banner",
+        ] {
+            assert!(!object.contains_key(key), "settings.json should omit {key}");
+        }
     }
 }

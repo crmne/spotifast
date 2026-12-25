@@ -40,12 +40,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         ui,
         "queue-panel",
         theme::SIDE_PANEL_MIN_WIDTH..=560.0,
-        app.settings.queue_width,
+        app.queue_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
     let panel = egui::Panel::right("queue-panel")
         .resizable(true)
-        .default_size(app.settings.queue_width)
+        .default_size(app.queue_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(
@@ -138,9 +138,9 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     // also draws clamped copies of widths chosen elsewhere (the
     // fullscreen column shares this setting below the panel minimum),
     // and those must never overwrite the remembered width.
-    if (width - app.settings.queue_width).abs() > 1.0 && super::panel_dragged(ui, "queue-panel") {
-        app.settings.queue_width = width;
-        app.actions.push(Action::SettingsChanged);
+    if (width - app.queue_width).abs() > 1.0 && super::panel_dragged(ui, "queue-panel") {
+        app.queue_width = width;
+        app.session_dirty = true;
     }
 }
 
@@ -204,10 +204,10 @@ pub fn fullscreen_column(app: &mut App, ui: &mut egui::Ui) {
         );
     }
     if grip.dragged() {
-        let width = fullscreen_column_drag_width(app.settings.queue_width, grip.drag_delta().x);
-        if (width - app.settings.queue_width).abs() > 0.5 {
-            app.settings.queue_width = width;
-            app.actions.push(Action::SettingsChanged);
+        let width = fullscreen_column_drag_width(app.queue_width, grip.drag_delta().x);
+        if (width - app.queue_width).abs() > 0.5 {
+            app.queue_width = width;
+            app.session_dirty = true;
         }
     }
     let tab = app.queue_tab;

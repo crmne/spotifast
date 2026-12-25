@@ -25,12 +25,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         ui,
         "friends-panel",
         theme::SIDE_PANEL_MIN_WIDTH..=560.0,
-        app.settings.queue_width,
+        app.queue_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
     let panel = egui::Panel::right("friends-panel")
         .resizable(true)
-        .default_size(app.settings.queue_width)
+        .default_size(app.queue_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(
@@ -79,11 +79,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     // The Listening activity panel shares the Queue panel's width, so switching
     // between the two never moves the page.
     let width = response.response.rect.width();
-    if (width - app.settings.queue_width).abs() > 1.0
-        && super::panel_width_chosen(ui, "friends-panel", &fit)
+    if (width - app.queue_width).abs() > 1.0 && super::panel_width_chosen(ui, "friends-panel", &fit)
     {
-        app.settings.queue_width = width;
-        app.actions.push(Action::SettingsChanged);
+        app.queue_width = width;
+        app.session_dirty = true;
     }
 }
 

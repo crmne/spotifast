@@ -715,7 +715,7 @@ pub fn populate(app: &mut App) {
         shows: Some(page((0..4).map(show).collect())),
         episodes: Some(page((0..4).map(|index| episode(index, 1)).collect())),
     });
-    app.settings.search_history = vec!["Khruangbin".into(), "ambient".into(), "Rework".into()];
+    app.search_history = vec!["Khruangbin".into(), "ambient".into(), "Rework".into()];
 
     // Playback: a remote speaker is playing the second playlist.
     app.queue = Loadable::Loaded(Queue {
@@ -993,7 +993,7 @@ fn play_here(app: &mut App) {
         duration_ms: now.as_ref().map(|now| now.duration_ms).unwrap_or_default(),
         is_episode: now.as_ref().is_some_and(|now| now.show_id.is_some()),
     });
-    app.local.volume = app.settings.volume;
+    app.local.volume = app.volume;
     // Where the displayed song was, so the player bar shows the same time.
     app.local.position_ms = now.as_ref().map_or(0, |now| now.position_ms);
 }
@@ -1370,8 +1370,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             | "library-grid-narrow"
             | "library-grid-wide" => {
                 app.settings.sidebar_grid = surface.starts_with("library-grid");
-                app.settings.art_expanded = false;
-                app.settings.sidebar_width = if surface.ends_with("-narrow") {
+                app.art_expanded = false;
+                app.sidebar_width = if surface.ends_with("-narrow") {
                     230.0
                 } else if surface.ends_with("-wide") {
                     600.0
@@ -1939,7 +1939,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.settings.eq_preamp_db = -3.0;
                 app.settings.eq_bands_db = bands_db;
             }
-            "art" => app.settings.art_expanded = true,
+            "art" => app.art_expanded = true,
             "folders" => {
                 use crate::player::RootlistEntry;
                 let uri = |index: usize| format!("spotify:playlist:pl{index}");
@@ -2213,7 +2213,7 @@ mod tests {
             for width in [210.0, 250.0, 420.0] {
                 let (ctx, mut app) = accessible_app("library-heading");
                 app.locale = locale;
-                app.settings.sidebar_width = width;
+                app.sidebar_width = width;
                 let heading = crate::i18n::gettext(locale, "Library").into_owned();
                 let search = crate::i18n::gettext(locale, "Search Your Library").into_owned();
                 let mut last = None;
@@ -2836,7 +2836,7 @@ mod tests {
     fn by_you_sidebar_filter_can_be_toggled_and_survives_shelf_switches() {
         use egui::accesskit::{Action as AccessibleAction, Role};
         let (ctx, mut app) = accessible_app("by-you");
-        app.settings.art_expanded = false;
+        app.art_expanded = false;
         accessible_frame(&ctx, &mut app, vec![]);
         let tree = accessible_frame(&ctx, &mut app, vec![]);
         accessible_node(&tree, "Discover Weekly", Role::Button);
@@ -4049,7 +4049,7 @@ mod tests {
         use egui::accesskit::Role;
         let (ctx, mut app) = accessible_app("library-grid-art-drops");
         app.settings.sidebar_grid = true;
-        app.settings.art_expanded = true;
+        app.art_expanded = true;
         assert!(app.now_playing().unwrap().art_url.is_some());
         let frame = |ctx: &egui::Context, app: &mut App, events| {
             let mut output = ctx.run_ui(
@@ -4388,9 +4388,9 @@ mod tests {
             assert!(app.dialog.is_none());
             if setup {
                 assert_eq!(app.page(), &Page::Settings);
-                assert_eq!(app.settings.slow_app_banner.dismissals, 0);
+                assert_eq!(app.slow_app_banner.dismissals, 0);
             } else {
-                assert_eq!(app.settings.slow_app_banner.dismissals, 1);
+                assert_eq!(app.slow_app_banner.dismissals, 1);
             }
             app.backend.shutdown();
         }
@@ -4643,7 +4643,7 @@ mod tests {
             &mut app,
             vec![accessible_action(forget, AccessibleAction::Click, None)],
         );
-        assert_eq!(app.settings.search_history, ["Khruangbin", "Rework"]);
+        assert_eq!(app.search_history, ["Khruangbin", "Rework"]);
         assert!(
             app.search.committed.is_empty(),
             "the cross must forget a query without running it"
@@ -9779,8 +9779,8 @@ mod tests {
         );
         app.attach(&ctx);
         populate(&mut app);
-        app.settings.queue_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
-        app.settings.lyrics_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
+        app.queue_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
+        app.lyrics_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         app.lyrics_following = false;
 

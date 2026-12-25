@@ -575,12 +575,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui,
         "sidebar",
         super::SIDEBAR_MIN_WIDTH..=600.0,
-        app.settings.sidebar_width,
+        app.sidebar_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()) - beside,
     );
     let panel = egui::Panel::left("sidebar")
         .resizable(true)
-        .default_size(app.settings.sidebar_width)
+        .default_size(app.sidebar_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
@@ -603,11 +603,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     let width = response.response.rect.width();
-    if (width - app.settings.sidebar_width).abs() > 1.0
-        && super::panel_width_chosen(ui, "sidebar", &fit)
-    {
-        app.settings.sidebar_width = width;
-        app.actions.push(Action::SettingsChanged);
+    if (width - app.sidebar_width).abs() > 1.0 && super::panel_width_chosen(ui, "sidebar", &fit) {
+        app.sidebar_width = width;
+        app.session_dirty = true;
     }
 }
 
@@ -654,7 +652,7 @@ fn paint_grid_art_mask(app: &App, ui: &egui::Ui, rect: Rect) {
 }
 
 fn has_expanded_art(app: &App) -> bool {
-    app.settings.art_expanded
+    app.art_expanded
         && app
             .now_playing()
             .is_some_and(|now| now.art_url.is_some() || now.art_small.is_some())
@@ -717,8 +715,8 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
             Rect::from_center_size(chevron_rect.center(), Vec2::splat(14.0)),
         );
         if chevron.clicked() {
-            app.settings.art_expanded = false;
-            app.actions.push(Action::SettingsChanged);
+            app.art_expanded = false;
+            app.session_dirty = true;
         }
     }
     if art.clicked() && !over_chevron {

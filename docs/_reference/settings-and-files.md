@@ -233,6 +233,13 @@ The last good playlist folder tree is kept in `session.json`, scoped to the
 account that supplied it. This keeps folders visible when local playback is
 temporarily unavailable. Live session data is still required for edit grants.
 
+Remembered interface state — local playback volume, sidebar and side-panel
+widths, expanded cover art, recent searches, and when the "Spotify is being
+slow" banner was last shown or dismissed — is kept in `session.json` rather
+than `settings.json`, so `settings.json` holds only preferences. Values left
+in an older `settings.json` are carried into `session.json` the first time it
+loads.
+
 The library's playlist list is stored under `library/` in the cache
 directory, one JSON file per account. It is shown as soon as the account is
 verified, while the list is read from Spotify again. Spotify gives the
@@ -448,7 +455,6 @@ main fields are:
 | `web_client_id` | none | The Client ID you got by registering Spotifast, which it signs in with |
 | `personal_app_nudge_at` | none | Legacy daily-reminder timestamp, retained for older releases |
 | `personal_app_intro_seen` | `false` | Whether the Premium personal-app introduction was dismissed or followed (available since 0.8.0) |
-| `slow_app_banner` | none | When the "Spotify is being slow" banner last appeared (`shown_at`) and how many times it was closed (`dismissals`; at 3 it stops). Kept by the app, not a preference |
 | `proxy_mode` | `system` | `off`, `system`, `http`, or `socks`. Older files without this field stay on `system` |
 | `proxy_host` | none | Host of a manual HTTP or SOCKS5 proxy. Ignored when the mode is `off` or `system` |
 | `proxy_port` | none | Port of a manual HTTP or SOCKS5 proxy |

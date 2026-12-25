@@ -364,12 +364,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         ui,
         "lyrics-panel",
         theme::SIDE_PANEL_MIN_WIDTH..=640.0,
-        app.settings.lyrics_width,
+        app.lyrics_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
     let panel = egui::Panel::right("lyrics-panel")
         .resizable(true)
-        .default_size(app.settings.lyrics_width)
+        .default_size(app.lyrics_width)
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(
@@ -438,10 +438,10 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         contents(app, ui);
     });
     let current_width = response.response.rect.width();
-    if (app.settings.lyrics_width - current_width).abs() > 1.0
+    if (app.lyrics_width - current_width).abs() > 1.0
         && super::panel_width_chosen(ui, "lyrics-panel", &fit)
     {
-        app.settings.lyrics_width = current_width;
+        app.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
     }
 }
@@ -732,7 +732,7 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32) {
     let queue_width = if app.show_queue_panel {
         // Shared with the side panel's persisted width; the column's drag
         // strip below writes the same field.
-        app.settings.queue_width.clamp(
+        app.queue_width.clamp(
             super::queue::FULLSCREEN_COLUMN_MIN,
             super::queue::FULLSCREEN_COLUMN_MAX,
         )
