@@ -159,7 +159,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("L", "Show the lyrics"),
     ("F", "Full-screen player"),
     (platform_shortcut("Ctrl+F  or  /", "Cmd+F  or  /"), "Search"),
-    (SIDEBAR_SHORTCUT, "Show or hide the sidebar"),
+    (SIDEBAR_SHORTCUT, "Show or hide the library"),
     ("Alt+←  /  Alt+→", "Back or forward"),
     (platform_shortcut("Ctrl+H", "Cmd+Shift+H"), "Home"),
     (platform_shortcut("Ctrl+L", "Cmd+L"), "Liked Songs"),

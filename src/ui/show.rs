@@ -221,7 +221,7 @@ pub fn episode_row(
         palette.text,
         palette.text_hover(),
         palette.on_text(),
-        "Play",
+        if playing_here { "Pause" } else { "Play" },
     )
     .clicked()
     {

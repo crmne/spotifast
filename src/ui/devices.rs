@@ -24,6 +24,21 @@ pub fn device_icon(kind: &str) -> Icon {
     }
 }
 
+/// What Spotify calls a kind of device, in words.
+fn device_kind(kind: &str) -> &'static str {
+    match kind.to_ascii_lowercase().as_str() {
+        "computer" => "Computer",
+        "smartphone" => "Phone",
+        "tablet" => "Tablet",
+        "tv" => "TV",
+        "game_console" => "Game console",
+        "automobile" => "Car",
+        "smartwatch" => "Watch",
+        "cast_video" | "cast_audio" | "castaudio" | "castvideo" => "Cast device",
+        _ => "Speaker",
+    }
+}
+
 /// A row offering to authorize local playback on this computer.
 fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
     use egui::{Rect, Sense, Vec2, pos2, vec2};
@@ -125,7 +140,7 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
         if activating {
             "Connecting…"
         } else {
-            "On your network, tap to connect"
+            "On your network, click to connect"
         },
         theme::regular(13.0),
         palette.secondary,
@@ -283,7 +298,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                     } else if is_local {
                         "Play here".to_string()
                     } else {
-                        device.kind.replace('_', " ")
+                        device_kind(&device.kind).to_string()
                     };
                     painter.text(
                         pos2(rect.left() + 48.0, rect.center().y + 10.0),

@@ -343,7 +343,7 @@ impl DiscographyFilter {
             Self::All => "All",
             Self::Albums => "Albums",
             Self::Singles => "Singles & EPs",
-            Self::AppearsOn => "Appears On",
+            Self::AppearsOn => "Appears on",
         }
     }
 
@@ -412,6 +412,9 @@ pub enum RowContext {
     View {
         uris: Vec<String>,
         context_uri: String,
+        /// As on a context. A view can remove songs but not move them, since
+        /// its rows do not stand at their places in the playlist.
+        editable_playlist: Option<String>,
     },
 }
 
@@ -484,6 +487,20 @@ pub struct Toast {
     pub message: String,
     pub kind: ToastKind,
     pub created: Instant,
+    /// What its undo button does, on a toast that has one.
+    pub undo: Option<Action>,
+}
+
+impl Toast {
+    /// How long it stays, in seconds: longer when there is something to
+    /// press, or a problem to read.
+    pub fn lifetime(&self) -> f32 {
+        match (&self.undo, &self.kind) {
+            (Some(_), _) => 8.0,
+            (None, ToastKind::Error) => 6.0,
+            (None, ToastKind::Info) => 3.2,
+        }
+    }
 }
 
 /// What views ask the app to do. Collected while drawing, applied after, so
@@ -530,6 +547,9 @@ pub enum Action {
         label: String,
     },
     ToggleSaved(String),
+    /// Saves or removes outright, whatever it is now.
+    SetSaved(String, bool),
+    ClearSearchHistory,
     AddToPlaylist {
         playlist_id: String,
         playlist_name: String,
@@ -538,6 +558,11 @@ pub enum Action {
     RemoveFromPlaylist {
         playlist_id: String,
         uris: Vec<String>,
+    },
+    /// Puts removed songs back at the positions they held, lowest first.
+    RestoreToPlaylist {
+        playlist_id: String,
+        entries: Vec<(u32, String)>,
     },
     MoveInPlaylist {
         playlist_id: String,

@@ -414,16 +414,22 @@ fn contents(app: &mut App, ui: &mut egui::Ui, ground: egui::Color32) {
                 super::widgets::error_row(ui, app, error, retry);
             }
             if entries.is_empty() && !loading && error.is_none() {
+                let words = if !needle.is_empty() {
+                    "No matches."
+                } else {
+                    match filter {
+                        Filter::Playlists => "Playlists you make or follow stand here.",
+                        Filter::Albums => "Albums you save stand here.",
+                        Filter::Artists => "Artists you follow stand here.",
+                        Filter::Podcasts => "Podcasts you follow stand here.",
+                    }
+                };
                 ui.add_space(12.0);
-                theme::subtle(
-                    ui,
-                    &palette,
-                    if needle.is_empty() {
-                        "Nothing here yet."
-                    } else {
-                        "No matches."
-                    },
-                );
+                // in line with the rows it stands in for.
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    theme::subtle(ui, &palette, words);
+                });
             }
             // While something is in hand, find where it hangs up front:
             // neighbours shift before that row draws, so the spot cannot
@@ -771,14 +777,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, ground: egui::Color32) {
                     egui::Popup::context_menu(&response)
                         .frame(super::widgets::menu_frame(&palette))
                         .show(|ui| {
-                            if super::widgets::menu_item(ui, &palette, Some(Icon::Play), "Play")
-                                && let Some(user) = &app.user
-                            {
-                                app.actions.push(Action::PlayContext {
-                                    uri: format!("spotify:user:{}:collection", user.id),
-                                    offset_uri: None,
-                                    offset_index: None,
-                                });
+                            if let Some(user) = &app.user {
+                                let uri = format!("spotify:user:{}:collection", user.id);
+                                let name = super::widgets::LIKED_SONGS;
+                                super::widgets::context_menu_items(ui, app, &uri, name, None);
                             }
                         });
                 }

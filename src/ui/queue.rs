@@ -253,7 +253,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     }
     // the sheet's own head already counts them.
     if !compact {
-        let label = format!("Next up, {} songs", queue.queue.len());
+        let count = queue.queue.len();
+        let songs = if count == 1 { "song" } else { "songs" };
+        let label = format!("Next up, {count} {songs}");
         part(ui, &palette, &label);
     }
     let uris: Vec<String> = queue

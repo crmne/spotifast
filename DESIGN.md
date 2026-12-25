@@ -71,11 +71,18 @@ wherever there is no artwork.
   on sleeves and in the player, 116 × 72 in the full player. It is the one
   filled control on a surface.
 - **Sleeve** (`widgets::card`). Artwork over its own colour, name inside.
-  The play pill fades in on hover without moving its neighbours.
+  The play pill fades in on hover without moving its neighbours, and
+  pauses when the sleeve is what is playing.
 - **Feature** (`widgets::feature`). A sleeve on its side and two places
   wide: the last thing played, and the top search result.
 - **Track row.** Cover first, and a click on it plays. Numbers show only
   where covers do not. Sorting is one menu over the list, not a header row.
+- **Menus.** Anything that stands for a song, playlist, album, artist or
+  podcast answers a right click with the same menu its "…" opens. A menu and
+  its submenus take the colour of the surface they open over.
+- **Toasts.** What removes something from the library offers Undo, and stays
+  for eight seconds.
+- **Tooltips** name the control and, in brackets, its shortcut.
 - **Chips** (`theme::chip`). One treatment for the navigation, tabs and
   history: a tonal ground fades in, and the chosen one keeps it.
 - Corners are concentric: 26 on sheets, 22 on sleeves and tiles, 14 on
@@ -101,7 +108,10 @@ wherever there is no artwork.
   Without words, the song glides to the middle.
 - Under the transport, 48 bars are both the audio meter and the volume. They
   rise with the sound, low notes first, and the volume lights that share of
-  them. They rest as dots, and stay there while another device plays.
+  them. They rest as dots, and stay there while another device plays. The
+  devices and the queue stand at the end of that row, and the song's menu
+  beside its heart.
+- Once it covers the window, nothing underneath is drawn.
 
 ### Lyrics
 

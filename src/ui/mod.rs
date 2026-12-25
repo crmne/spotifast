@@ -90,9 +90,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         window_resize(ui);
         return;
     }
+    let house = app.palette;
+    // nothing under the full player is drawn: it could not be seen, but its
+    // tooltips could, and it would cost as much as the page itself.
+    let ground = if stage::covers(app, ctx) {
+        house
+    } else {
+        pages(app, ui, ctx)
+    };
+    stage::show(app, ctx);
+    if app.stage_open {
+        app.palette = stage::palette(app, ctx);
+    }
+    devices::popup(app, ctx);
+    app.palette = house;
+    dialogs::show(app, ctx);
+    widgets::drag_ghost(ctx, &app.palette);
+    toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
+    // the buttons take the colour of whatever is behind them.
+    let ground = if app.stage_open {
+        stage::palette(app, ctx)
+    } else {
+        ground
+    };
+    window_controls(ui, &ground);
+    window_resize(ui);
+}
+
+/// The page, its side sheets, and the player floating over them. Answers
+/// the palette the page was set in.
+fn pages(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) -> theme::Palette {
+    let house = app.palette;
     // a collection sets the whole window in its own colour; the side sheets
     // float over it beside the page.
-    let house = app.palette;
     let page = app.page().clone();
     if let Some(hue) = collection::room_hue(app, ctx, &page) {
         app.palette = house.toned(hue, theme::Depth::Room);
@@ -116,19 +146,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ground = app.palette;
     app.palette = house;
     player_bar::show(app, ui, pages.left()..=ctx.content_rect().right());
-    stage::show(app, ctx);
-    devices::popup(app, ctx);
-    dialogs::show(app, ctx);
-    widgets::drag_ghost(ctx, &app.palette);
-    toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
-    // the buttons take the colour of whatever is behind them.
-    let ground = if app.stage_open {
-        stage::palette(app, ctx)
-    } else {
-        ground
-    };
-    window_controls(ui, &ground);
-    window_resize(ui);
+    ground
 }
 
 /// The narrowest page the library opens beside.
@@ -555,15 +573,18 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
     egui::Area::new(egui::Id::new("toasts"))
         .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -bottom_offset))
         .order(egui::Order::Tooltip)
-        .interactable(false)
+        // a plain toast lets clicks through to what it covers.
+        .interactable(app.toasts.iter().any(|toast| toast.undo.is_some()))
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            for toast in &app.toasts {
+            let mut undone = None;
+            for (index, toast) in app.toasts.iter().enumerate() {
                 let age = toast.created.elapsed().as_secs_f32();
+                let leaves = toast.lifetime();
                 let alpha = if age < 0.15 {
                     age / 0.15
-                } else if age > 2.8 {
-                    ((3.2 - age) / 0.4).clamp(0.0, 1.0)
+                } else if age > leaves - 0.4 {
+                    ((leaves - age) / 0.4).clamp(0.0, 1.0)
                 } else {
                     1.0
                 };
@@ -572,7 +593,16 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                     .fill(palette.overlay)
                     .stroke(Stroke::new(1.0, palette.rim()))
                     .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
-                    .inner_margin(Margin::symmetric(18, 12))
+                    .inner_margin(if toast.undo.is_some() {
+                        Margin {
+                            left: 18,
+                            right: 7,
+                            top: 7,
+                            bottom: 7,
+                        }
+                    } else {
+                        Margin::symmetric(18, 12)
+                    })
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 10],
                         blur: 30,
@@ -581,6 +611,10 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                     })
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            if toast.undo.is_some() {
+                                // as tall as the button, so the words centre on it.
+                                ui.set_min_height(34.0);
+                            }
                             let (icon, color) = match toast.kind {
                                 ToastKind::Info => (Icon::CircleCheck, palette.accent),
                                 ToastKind::Error => (Icon::CircleAlert, palette.danger),
@@ -594,8 +628,17 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                                 )
                                 .wrap(),
                             );
+                            if toast.undo.is_some() {
+                                ui.add_space(6.0);
+                                if theme::soft_button(ui, &palette, None, "Undo", false).clicked() {
+                                    undone = Some(index);
+                                }
+                            }
                         });
                     });
+            }
+            if let Some(action) = undone.and_then(|index| app.toasts.remove(index).undo) {
+                app.actions.push(action);
             }
         });
 }

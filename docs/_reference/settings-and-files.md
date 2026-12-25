@@ -112,4 +112,6 @@ cargo run --release --features demo -- \
 
 The shot is the window's own frame buffer, so it comes out at whatever size
 the window is. `--demo-shot-delay <MS>` sets how long cover art has to arrive
-before the frame is taken.
+before the frame is taken. `--demo-input "right 640 400, wheel -3, key Tab"`
+plays input first: `move`, `click` and `right` take a place in points, and
+`wheel`, `key` and `type` take what to turn, press or write.

@@ -387,3 +387,27 @@ only linked before, and few people follow a link to replace a working app.
 - No signature yet. It is worth having, but only with a key Krish keeps off
   GitHub. The release plan has the steps.
 - Release notes live in `CHANGELOG.md`, for GitHub and the app alike.
+
+## 2026-12-25 · Make what is there easier to reach
+
+A pass over the signed-in app on Windows, adding no new surfaces.
+
+- The menu behind "…" also opens with a right click on sleeves, tiles and top
+  songs, and stands in the full player beside the heart. The full player also
+  reaches the devices and the queue.
+- Unliking, unfollowing and removing from a playlist can be undone for eight
+  seconds. A song goes back to every place it was taken from.
+- The library page has a filter and a sort, recent searches can be cleared,
+  and a failed search can be tried again.
+- A sleeve pauses what it is playing instead of starting it over.
+- The queue can't be reordered or thinned out: neither Spotify's Web API nor
+  librespot offers it.
+- A volume set while nothing plays here is applied when playback starts.
+  The patched librespot keeps it; the one on crates.io ignored it.
+- The size of a maximised window is no longer saved as its ordinary size, so
+  it reopens maximised and has a smaller size to go back to.
+- A second launch reaches the running instance before it opens the log, which
+  it used to wipe.
+- `--demo-input` plays clicks and keys before a `--demo-shot`.
+- Spotify can accept a private playlist and keep it public, both when it is
+  made and when it is edited. Woofer says so when the playlist comes back.

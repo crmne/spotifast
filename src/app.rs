@@ -62,7 +62,6 @@ const LYRICS_RETRIES: [Duration; 4] = [
 ];
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
-const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 const OPTIMISTIC_HOLD: Duration = Duration::from_millis(2500);
 
 /// How long a context the app just started is shown as playing while
@@ -281,6 +280,12 @@ pub struct App {
 
     pub saved: HashMap<String, bool>,
     saved_pending: HashSet<String>,
+    /// How to put back what was last taken out of a playlist, offered once
+    /// Spotify confirms it is gone.
+    playlist_undo: Option<(String, Vec<(u32, String)>)>,
+    /// The playlist last asked to be private, until Spotify has said whether
+    /// it is.
+    asked_private: Option<String>,
     pub accents: HashMap<String, Color32>,
     accent_pending: HashSet<String>,
 
@@ -346,6 +351,7 @@ pub struct App {
     /// Last observed window geometry, updated each frame for saving.
     last_window_size: Option<[f32; 2]>,
     last_window_pos: Option<[f32; 2]>,
+    window_maximized: bool,
     last_eviction: Instant,
     pub sign_in_url: Option<String>,
     /// The verified personal Web API application, when acceleration is ready.
@@ -539,6 +545,8 @@ impl App {
             history_index: 0,
             saved: HashMap::new(),
             saved_pending: HashSet::new(),
+            playlist_undo: None,
+            asked_private: None,
             accents: HashMap::new(),
             accent_pending: HashSet::new(),
             dialog: None,
@@ -576,6 +584,7 @@ impl App {
             session_window_pos: session.window_pos,
             last_window_size: None,
             last_window_pos: None,
+            window_maximized: session.window_maximized,
             last_eviction: Instant::now(),
             sign_in_url: None,
             web_app: None,
@@ -656,7 +665,16 @@ impl App {
             }
             return;
         }
-        if let Some(size) = self.session_window_size.take() {
+        // the frames that follow may all be maximised ones, which say nothing
+        // of the size underneath, so it is carried over here.
+        self.last_window_size = self.session_window_size.take().or(self.last_window_size);
+        self.last_window_pos = self.session_window_pos.take().or(self.last_window_pos);
+        // eframe opens the window already maximised, and windows only takes an
+        // ordinary size from one that isn't.
+        if self.window_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        }
+        if let Some(size) = self.last_window_size {
             // Clamp to a sane range so a stale session never creates an
             // unusable window; the OS will further clamp to the monitor.
             if (400.0..=3000.0).contains(&size[0]) && (300.0..=2000.0).contains(&size[1]) {
@@ -665,7 +683,7 @@ impl App {
                 )));
             }
         }
-        if let Some(pos) = self.session_window_pos.take() {
+        if let Some(pos) = self.last_window_pos {
             // On Wayland this is a no-op. Validate against a large virtual
             // desktop so a window that was on a now-disconnected monitor
             // doesn't open off-screen.
@@ -674,6 +692,9 @@ impl App {
                     pos[0], pos[1],
                 )));
             }
+        }
+        if self.window_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
         // egui's consensus wheel speed is 40 points per line, about a third
         // of what every other player scrolls per notch; trackpads report
@@ -749,6 +770,14 @@ impl App {
         } else {
             Target::Remote(None)
         }
+    }
+
+    /// Whether the player holds `uri`, as the song itself or as the list it
+    /// comes from, and if so whether it is sounding.
+    pub fn holds(&self, uri: &str) -> Option<bool> {
+        let now = self.now_playing()?;
+        (now.uri == uri || self.playing_context_uri().as_deref() == Some(uri))
+            .then_some(now.playing)
     }
 
     /// The context playing as the interface should show it: the one just
@@ -1611,7 +1640,7 @@ impl App {
             }
         }
         self.toasts
-            .retain(|toast| toast.created.elapsed() < TOAST_LIFETIME);
+            .retain(|toast| toast.created.elapsed().as_secs_f32() < toast.lifetime());
 
         // the new version is in place and the listener asked for it, so this
         // one makes way. `main` starts the other as this one ends.
@@ -2837,6 +2866,16 @@ impl App {
                 }
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
                     page.playlist.refresh(result);
+                    // spotify can accept the request and keep it public.
+                    if let Some(playlist) = page.playlist.get()
+                        && self.asked_private.take_if(|asked| *asked == id).is_some()
+                        && playlist.public == Some(true)
+                    {
+                        let name = playlist.name.clone();
+                        self.toast_error(format!(
+                            "Spotify kept {name} public. You can make it private in Spotify's own app."
+                        ));
+                    }
                 }
                 self.try_adopt_playlist_cache(&id);
             }
@@ -2946,20 +2985,32 @@ impl App {
             ApiResponse::PlaylistCreated(result) => {
                 self.playlist_busy = false;
                 match result {
-                    Ok(playlist) => {
+                    Ok(mut playlist) => {
                         self.toast(format!("Created {}", playlist.name));
+                        // spotify leaves out the name of who just made it.
+                        if playlist.owner.display_name.is_none()
+                            && let Some(user) = &self.user
+                        {
+                            playlist.owner.display_name = Some(user.name().to_string());
+                        }
                         if let Some(playlists) = self.library.playlists.get_mut() {
                             playlists.insert(0, playlist.clone());
                         }
                         self.saved.insert(playlist.uri.clone(), true);
-                        if let Some(Dialog::CreatePlaylist { add_uris, .. }) = self.dialog.take()
-                            && !add_uris.is_empty()
+                        if let Some(Dialog::CreatePlaylist {
+                            add_uris, public, ..
+                        }) = self.dialog.take()
                         {
-                            self.backend.api(ApiRequest::AddToPlaylist {
-                                playlist_id: playlist.id.clone(),
-                                playlist_name: playlist.name.clone(),
-                                uris: add_uris,
-                            });
+                            if !public {
+                                self.asked_private = Some(playlist.id.clone());
+                            }
+                            if !add_uris.is_empty() {
+                                self.backend.api(ApiRequest::AddToPlaylist {
+                                    playlist_id: playlist.id.clone(),
+                                    playlist_name: playlist.name.clone(),
+                                    uris: add_uris,
+                                });
+                            }
                         }
                         self.open(Page::Playlist(playlist.id));
                     }
@@ -2992,7 +3043,18 @@ impl App {
                 self.playlist_busy = false;
                 match result {
                     Ok(snapshot) => {
-                        if !message.is_empty() {
+                        let undo = self.playlist_undo.take_if(|(playlist, _)| {
+                            *playlist == id && message.starts_with("Removed")
+                        });
+                        if let Some((playlist_id, entries)) = undo {
+                            self.toast_undo(
+                                message,
+                                Action::RestoreToPlaylist {
+                                    playlist_id,
+                                    entries,
+                                },
+                            );
+                        } else if !message.is_empty() {
                             self.toast(message);
                         }
                         if let Some(page) = self.playlist_pages.get_mut(&id) {
@@ -3033,11 +3095,12 @@ impl App {
                 Ok(()) => {
                     self.saved
                         .insert(format!("spotify:playlist:{id}"), followed);
-                    self.toast(if followed {
-                        "Added to Your Library"
+                    if followed {
+                        self.toast("Added to Your Library");
                     } else {
-                        "Removed from Your Library"
-                    });
+                        let uri = format!("spotify:playlist:{id}");
+                        self.toast_undo("Removed from Your Library", Action::SetSaved(uri, true));
+                    }
                     self.load_playlists();
                     if !followed && matches!(self.page(), Page::Playlist(current) if *current == id)
                     {
@@ -3162,7 +3225,12 @@ impl App {
                         (_, true) => "Saved to Your Library",
                         (_, false) => "Removed from Your Library",
                     };
-                    self.toast(message);
+                    match uris.as_slice() {
+                        [uri] if !saved => {
+                            self.toast_undo(message, Action::SetSaved(uri.clone(), true))
+                        }
+                        _ => self.toast(message),
+                    }
                 }
                 Err(error) => {
                     for uri in &uris {
@@ -4509,7 +4577,11 @@ impl App {
             self.leave_repeat_one();
         }
         match action {
-            Action::Open(page) => self.open(page),
+            Action::Open(page) => {
+                // the full player would hide the page it was asked for.
+                self.stage_open = false;
+                self.open(page);
+            }
             Action::Back => {
                 if self.can_go_back() {
                     self.history_index -= 1;
@@ -4558,9 +4630,9 @@ impl App {
                     let request = PlayRequest::tracks(uris).starting_at_index(index);
                     self.play_request(request, false);
                 }
-                RowContext::View { uris, context_uri } => {
-                    self.play_view(context_uri, uris, index, false)
-                }
+                RowContext::View {
+                    uris, context_uri, ..
+                } => self.play_view(context_uri, uris, index, false),
             },
             Action::ShufflePlay { uri, view } => match view {
                 Some(uris) => self.play_view(uri, uris, 0, true),
@@ -4629,6 +4701,11 @@ impl App {
                 let saved = self.saved.get(&uri).copied().unwrap_or(false);
                 self.set_saved(uri, !saved);
             }
+            Action::SetSaved(uri, saved) => self.set_saved(uri, saved),
+            Action::ClearSearchHistory => {
+                self.settings.search_history.clear();
+                self.settings_dirty = true;
+            }
             Action::AddToPlaylist {
                 playlist_id,
                 playlist_name,
@@ -4648,6 +4725,21 @@ impl App {
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
+                    // Spotify takes every copy of a song out at once.
+                    let entries: Vec<(u32, String)> = page
+                        .items
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| {
+                            let uri = item.playable()?.uri();
+                            uris.iter()
+                                .any(|gone| gone == uri)
+                                .then(|| (index as u32, uri.to_string()))
+                        })
+                        .collect();
+                    self.playlist_undo =
+                        (!entries.is_empty()).then(|| (playlist_id.clone(), entries));
                     page.items.items.retain(|item| {
                         item.playable()
                             .is_none_or(|playable| !uris.iter().any(|uri| uri == playable.uri()))
@@ -4660,6 +4752,16 @@ impl App {
                     snapshot_id,
                 });
             }
+            Action::RestoreToPlaylist {
+                playlist_id,
+                entries,
+            } => {
+                self.playlist_busy = true;
+                self.backend.api(ApiRequest::RestoreToPlaylist {
+                    playlist_id,
+                    entries,
+                });
+            }
             Action::MoveInPlaylist {
                 playlist_id,
                 from,
@@ -4670,8 +4772,20 @@ impl App {
                     .get(&playlist_id)
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
+                let (mut from, mut to) = (from, to);
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
                     let items = &mut page.items.items;
+                    // songs Spotify no longer has keep their place in the
+                    // playlist but have no row, so rows are counted past them.
+                    let place = |row: u32| {
+                        items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, item)| item.playable().is_some())
+                            .nth(row as usize)
+                            .map_or(items.len() as u32, |(index, _)| index as u32)
+                    };
+                    (from, to) = (place(from), place(to));
                     if (from as usize) < items.len() && (to as usize) <= items.len() {
                         let item = items.remove(from as usize);
                         let insert_at = if to > from { to - 1 } else { to } as usize;
@@ -4734,6 +4848,7 @@ impl App {
             } => {
                 self.dialog = None;
                 self.playlist_busy = true;
+                self.asked_private = (!public).then(|| id.clone());
                 self.backend.api(ApiRequest::UpdatePlaylist {
                     id,
                     name: Some(name),
@@ -4838,7 +4953,10 @@ impl App {
                 self.settings_dirty = true;
             }
             Action::ToggleQueuePanel => {
-                self.show_queue_panel = !self.show_queue_panel;
+                // from the full player it always means show me: the sheet
+                // would open unseen behind it.
+                self.show_queue_panel = self.stage_open || !self.show_queue_panel;
+                self.stage_open = false;
                 if self.show_queue_panel {
                     self.show_lyrics_panel = false;
                     self.refresh_queue(true);
@@ -4905,6 +5023,8 @@ impl App {
                     // No window exists; the outer loop creates one.
                     self.wants_show = true;
                 } else {
+                    // a minimised window takes no focus until it is back up.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
             }
@@ -5094,8 +5214,23 @@ impl App {
             message: message.into(),
             kind: ToastKind::Info,
             created: Instant::now(),
+            undo: None,
         });
-        self.toasts.truncate(4);
+        self.trim_toasts();
+    }
+
+    /// A toast that can take back what it reports.
+    fn toast_undo(&mut self, message: impl Into<String>, undo: Action) {
+        self.toast(message);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.undo = Some(undo);
+        }
+    }
+
+    /// Keeps the newest few.
+    fn trim_toasts(&mut self) {
+        let old = self.toasts.len().saturating_sub(4);
+        self.toasts.drain(..old);
     }
 
     pub fn toast_error(&mut self, message: impl Into<String>) {
@@ -5105,7 +5240,9 @@ impl App {
             message,
             kind: ToastKind::Error,
             created: Instant::now(),
+            undo: None,
         });
+        self.trim_toasts();
     }
 
     /// Playlists the signed-in user can add to.
@@ -5173,12 +5310,7 @@ impl App {
         }
 
         if !self.settings.winamp_window && !self.switch_intent {
-            if let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
-                self.last_window_size = Some([rect.width(), rect.height()]);
-            }
-            if let Some(rect) = ctx.input(|input| input.viewport().outer_rect) {
-                self.last_window_pos = Some([rect.min.x, rect.min.y]);
-            }
+            self.note_window(ctx);
         }
 
         if !self.toasts.is_empty() {
@@ -5195,6 +5327,41 @@ impl App {
             // the outer loop recreates a window on demand. No compositor
             // tricks: this works the same on every desktop.
             self.hide_intent = true;
+        }
+    }
+
+    /// Remembers where the window stands, for the next one. A maximised or
+    /// minimised window keeps the size and position it will go back to.
+    fn note_window(&mut self, ctx: &egui::Context) {
+        let window = ctx.input(|input| input.viewport().clone());
+        if window.minimized == Some(true) || window.fullscreen == Some(true) {
+            return;
+        }
+        self.window_maximized = window.maximized == Some(true);
+        if self.window_maximized {
+            return;
+        }
+        // earlier versions saved a maximised window as an ordinary one of
+        // that size, hanging over the edges of the screen.
+        if cfg!(windows)
+            && let (Some(inner), Some(screen)) = (window.inner_rect, window.monitor_size)
+            && inner.width() >= screen.x
+            && inner.height() >= screen.y * 0.9
+        {
+            let size = egui::vec2(1240.0, 800.0).min(screen * 0.8);
+            let at = inner.center() - size / 2.0;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            self.last_window_size = Some(size.into());
+            self.last_window_pos = Some(at.into());
+            return;
+        }
+        if let Some(rect) = window.inner_rect {
+            self.last_window_size = Some([rect.width(), rect.height()]);
+        }
+        if let Some(rect) = window.outer_rect {
+            self.last_window_pos = Some([rect.min.x, rect.min.y]);
         }
     }
 
@@ -5341,6 +5508,7 @@ impl App {
                     .collect(),
                 window_size: self.last_window_size.or(self.session_window_size),
                 window_pos: self.last_window_pos.or(self.session_window_pos),
+                window_maximized: self.window_maximized,
                 queue_open: Some(self.show_queue_panel),
                 winamp_pos: self.winamp.last_pos.or(self.winamp.restore_pos),
             }
@@ -5630,6 +5798,36 @@ mod tests {
         );
 
         assert_eq!(app.playing_context_uri(), None);
+    }
+
+    /// Quitting while maximised must not turn the maximised size into the
+    /// window's ordinary one.
+    #[test]
+    fn a_maximised_window_keeps_the_size_it_goes_back_to() {
+        let mut app = headless_app();
+        app.last_window_size = Some([1024.0, 768.0]);
+        app.last_window_pos = Some([100.0, 150.0]);
+        let full = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1032.0));
+        let mut input = egui::RawInput::default();
+        let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        window.maximized = Some(true);
+        window.inner_rect = Some(full);
+        window.outer_rect = Some(full);
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(input, |ui| app.note_window(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(app.window_maximized);
+        assert_eq!(app.last_window_size, Some([1024.0, 768.0]));
+
+        let mut output = ctx.run_ui(Default::default(), |ui| app.attach(ui.ctx()));
+        output.textures_delta.clear();
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        let at = |wanted: egui::ViewportCommand| commands.iter().position(|c| *c == wanted);
+        let size = at(egui::ViewportCommand::InnerSize(egui::vec2(1024.0, 768.0)));
+        assert!(at(egui::ViewportCommand::Maximized(false)).is_some());
+        assert!(at(egui::ViewportCommand::Maximized(false)) < size);
+        assert!(size < at(egui::ViewportCommand::Maximized(true)));
     }
 
     #[test]
@@ -5994,6 +6192,115 @@ mod tests {
         LocalState {
             volume: percent_to_volume(percent),
             ..LocalState::default()
+        }
+    }
+
+    /// Taking a song out of a playlist takes every copy, so putting it back
+    /// has to remember where each one stood.
+    #[test]
+    fn a_removed_song_can_be_put_back_where_it_was() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        let ctx = egui::Context::default();
+        let playlist_id = "pl1".to_string();
+        let items = &mut app.playlist_pages.get_mut("pl1").unwrap().items.items;
+        let copy = items[1].clone();
+        items.insert(4, copy);
+        let uri = items[1].playable().unwrap().uri().to_string();
+
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: playlist_id.clone(),
+                uris: vec![uri.clone()],
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: playlist_id,
+            message: "Removed from playlist".into(),
+            result: Ok(None),
+        });
+        let undo = app.toasts.last().and_then(|toast| toast.undo.clone());
+        let Some(Action::RestoreToPlaylist { entries, .. }) = undo else {
+            panic!("the toast offers no undo")
+        };
+        assert_eq!(entries, [(1, uri.clone()), (4, uri)]);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn only_an_unlike_offers_to_be_undone() {
+        let mut app = headless_app();
+        for (saved, undoable) in [(true, false), (false, true)] {
+            app.handle_api(ApiResponse::SavedChanged {
+                uris: vec!["spotify:track:trk1".into()],
+                saved,
+                result: Ok(()),
+            });
+            let undo = app.toasts.last().and_then(|toast| toast.undo.clone());
+            assert_eq!(undo.is_some(), undoable);
+        }
+        app.backend.shutdown();
+    }
+
+    /// A sleeve offers to pause what it is playing, whether it stands for
+    /// the song or for the list the song comes from.
+    #[test]
+    fn the_player_knows_the_song_and_the_list_it_holds() {
+        let mut app = headless_app();
+        assert_eq!(app.holds("spotify:track:t1"), None);
+
+        app.handle_local(LocalState {
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:t1".to_owned(),
+                ..Default::default()
+            }),
+            ..LocalState::default()
+        });
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:album:a1".to_owned(),
+            at: Instant::now(),
+        });
+        assert_eq!(app.holds("spotify:track:t1"), Some(true));
+        assert_eq!(app.holds("spotify:album:a1"), Some(true));
+        assert_eq!(app.holds("spotify:album:a2"), None);
+    }
+
+    /// Spotify can accept "private" and leave the playlist public. Whoever
+    /// asked has to hear about it, once.
+    #[test]
+    fn a_playlist_that_stays_public_says_so() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.toasts.clear();
+        let list = app.library.playlists.get_mut().expect("the playlists");
+        let mut playlist = list.remove(0);
+        playlist.owner.display_name = None;
+        playlist.public = Some(true);
+        let id = playlist.id.clone();
+        app.dialog = Some(Dialog::CreatePlaylist {
+            name: playlist.name.clone(),
+            public: false,
+            add_uris: Vec::new(),
+        });
+        app.handle_api(ApiResponse::PlaylistCreated(Ok(playlist.clone())));
+        let owner = app.user.as_ref().expect("the listener").name().to_string();
+        let list = app.library.playlists.get().expect("the playlists");
+        assert_eq!(list[0].owner_name(), owner);
+
+        let warnings = |app: &App| {
+            let errors = app.toasts.iter().filter(|t| t.kind == ToastKind::Error);
+            errors.count()
+        };
+        for _ in 0..2 {
+            let generation = app.playlist_pages.entry(id.clone()).or_default().generation;
+            app.handle_api(ApiResponse::Playlist {
+                id: id.clone(),
+                generation,
+                result: Ok(playlist.clone()),
+            });
+            assert_eq!(warnings(&app), 1);
         }
     }
 

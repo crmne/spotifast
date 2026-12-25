@@ -223,6 +223,9 @@ fn shortcut_tile(app: &mut App, ui: &mut egui::Ui, index: usize, tile: Rect, sho
             });
         }
     }
+    if let Some(uri) = &shortcut.uri {
+        widgets::context_menu(app, &response, uri, &shortcut.name);
+    }
     if response.clicked() && !played {
         app.actions.push(Action::Open(shortcut.page.clone()));
     }
@@ -317,6 +320,7 @@ fn top_songs(app: &mut App, ui: &mut egui::Ui) {
             theme::regular(13.5),
             palette.secondary,
         );
+        widgets::song_menu(app, &response, track);
         if response.clicked() {
             app.actions.push(Action::PlayUris {
                 uris: tracks.iter().map(|t| t.uri.clone()).collect(),
@@ -372,8 +376,9 @@ fn made_for_you(app: &mut App, ui: &mut egui::Ui) {
                 &playlist.name,
                 &subtitle,
                 false,
-                true,
-            );
+                Some(&playlist.uri),
+            )
+            .menu(app, &playlist.uri, &playlist.name);
             if card.play {
                 app.actions.push(Action::PlayContext {
                     uri: playlist.uri.clone(),
@@ -430,10 +435,27 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
             let (image, artists) = (track.image(300), track.artist_names());
             let card = if index == 0 {
                 let size = vec2(size.x * 2.0 + widgets::CARD_GAP, size.y);
-                widgets::feature(ui, app, track.image(640), &track.name, &artists, size)
+                widgets::feature(
+                    ui,
+                    app,
+                    track.image(640),
+                    &track.name,
+                    &artists,
+                    &track.uri,
+                    size,
+                )
             } else {
-                widgets::card(ui, app, image, &track.name, &artists, false, true)
-            };
+                widgets::card(
+                    ui,
+                    app,
+                    image,
+                    &track.name,
+                    &artists,
+                    false,
+                    Some(&track.uri),
+                )
+            }
+            .song_menu(app, track);
             if card.play {
                 app.actions.push(Action::PlayUris {
                     uris: vec![track.uri.clone()],
@@ -480,8 +502,9 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui) {
                 &artist.name,
                 "Artist",
                 true,
-                true,
-            );
+                Some(&artist.uri),
+            )
+            .menu(app, &artist.uri, &artist.name);
             if card.play {
                 app.actions.push(Action::PlayContext {
                     uri: artist.uri.clone(),

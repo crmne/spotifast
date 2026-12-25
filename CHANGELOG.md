@@ -17,9 +17,16 @@ A new interface, songs that play on this computer without being asked twice, and
 - Search opens on your artists, and your top songs have a page.
 - New shortcuts: B likes the playing song, and Ctrl+W or Cmd+W closes the window. The shortcut list on a Mac now names Mac keys.
 - Compact rows for the library and song lists, in Settings.
+- Right-click a cover, tile or top song for the same menu its "…" opens. The full player has that menu too, with the devices and the queue.
+- Undo, for eight seconds, after you unlike a song, unfollow a playlist or remove a song from one.
+- Filter and sort the library, clear recent searches, and pause from the cover that is playing.
 
 ### Better sound
 
+- A short loss of connection no longer stops the song. It plays on from what is loaded while Woofer reconnects.
+- What you do on your phone or another device shows up here right away.
+- If the device you picked has left Spotify, the song plays on this computer.
+- Less work for the processor: the audio device rests while paused, and Woofer sleeps while it is only in the tray.
 - The music follows you when you plug in headphones or change the default output on Windows and macOS.
 - Equalizer boosts no longer distort loud songs.
 - Smoother playback on outputs that don't run at 44.1 kHz, which includes most Windows computers. Windows also gains a setting for the size of the audio buffer.
@@ -27,6 +34,11 @@ A new interface, songs that play on this computer without being asked twice, and
 
 ### Fixed
 
+- A window closed while maximised opens maximised again, with an ordinary size to go back to.
+- A volume chosen while nothing plays is used when playback starts.
+- Covers no longer blink and reload after a few minutes.
+- Shuffle works for songs started on another device, and Previous on the first song starts it again instead of stopping.
+- Woofer says so when Spotify keeps a playlist public that you asked to be private.
 - Sign-in works again after Spotify rejected the address it returns to.
 - Lyrics are found for more songs and survive a moment without a connection.
 - Repeat and volume are kept when playback restarts or moves between devices.

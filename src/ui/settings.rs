@@ -75,18 +75,15 @@ fn general(app: &mut App, ui: &mut egui::Ui) {
                         "free" | "open" => "Spotify Free, local playback needs Premium".to_string(),
                         other => other.to_string(),
                     })
-                    .unwrap_or_default();
+                    // spotify doesn't always name the plan.
+                    .unwrap_or_else(|| {
+                        if app.local.connected {
+                            "Ready to play on this computer".to_string()
+                        } else {
+                            "Signed in to Spotify".to_string()
+                        }
+                    });
                 theme::text(ui, product, theme::regular(13.0), palette.secondary);
-                if let Some(username) = app.local.connected.then(|| app.local.username.clone())
-                    && !username.is_empty()
-                {
-                    theme::text(
-                        ui,
-                        format!("Connected as {username}"),
-                        theme::regular(12.0),
-                        palette.dim,
-                    );
-                }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if theme::pill_button(ui, &palette, "Sign out", false).clicked() {
@@ -511,7 +508,7 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         widgets::setting_row(
             ui,
             &palette,
-            "Compact library sidebar",
+            "Compact library",
             "Show library names in single-line rows without cover artwork.",
             |ui| {
                 if widgets::switch(ui, &palette, &mut app.settings.sidebar_compact).changed() {
@@ -813,13 +810,14 @@ fn lyrics(app: &mut App, ui: &mut egui::Ui) {
                     });
                 if app.settings.lyrics_language != old {
                     changed = true;
-                    app.request_translation();
                 }
             },
         );
     });
 
     if changed {
+        // the song already showing gets its lines too.
+        app.request_translation();
         app.actions.push(Action::SettingsChanged);
     }
 }
