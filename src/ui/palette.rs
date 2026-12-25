@@ -103,7 +103,7 @@ fn rows(app: &App) -> Vec<Row> {
             });
         }
     }
-    for query in &app.settings.search_history {
+    for query in &app.search_history {
         rows.push(Row {
             kind: Kind::RecentSearch,
             label: query.clone(),

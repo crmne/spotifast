@@ -9393,6 +9393,7 @@ mod authorization_tests {
         let config = crate::app::engine_config(
             &dirs,
             &crate::settings::Settings::default(),
+            crate::settings::SessionState::DEFAULT_VOLUME,
             ProxyConfig::Off,
             crate::vis::AudioTap::new(),
             crate::eq::shared(),
@@ -9711,6 +9712,7 @@ mod authorization_tests {
         let config = crate::app::engine_config(
             &dirs,
             &settings,
+            crate::settings::SessionState::DEFAULT_VOLUME,
             ProxyConfig::Off,
             crate::vis::AudioTap::new(),
             crate::eq::shared(),

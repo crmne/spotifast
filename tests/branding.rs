@@ -100,7 +100,7 @@ fn existing_preferences_and_custom_connect_names_survive_a_save() {
         let saved = Settings {
             device_name: name.into(),
             theme: ThemeChoice::Light,
-            volume: 37,
+            audio_buffer_ms: 37,
             pinned_contexts: vec![
                 "spotify:playlist:123".into(),
                 spotifast::settings::LIKED_SONGS_KEY.into(),

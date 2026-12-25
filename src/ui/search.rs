@@ -92,7 +92,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn recent(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     ui.add_space(6.0);
-    if !app.network_reachable && app.settings.search_history.is_empty() {
+    if !app.network_reachable && app.search_history.is_empty() {
         widgets::empty_state(
             ui,
             &palette,
@@ -105,7 +105,7 @@ fn recent(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     }
-    if app.settings.search_history.is_empty() {
+    if app.search_history.is_empty() {
         widgets::empty_state(
             ui,
             &palette,
@@ -120,7 +120,7 @@ fn recent(app: &mut App, ui: &mut egui::Ui) {
     }
     theme::section_title(ui, &palette, &gettext(app.locale, "Recent searches"));
     ui.add_space(6.0);
-    let history = app.settings.search_history.clone();
+    let history = app.search_history.clone();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for query in &history {

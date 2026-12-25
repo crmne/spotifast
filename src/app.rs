@@ -849,6 +849,15 @@ pub struct App {
     /// should be written shortly, not only at exit.
     pub session_dirty: bool,
     last_session_save: Instant,
+    /// Legacy remembered-state entries migrated from `settings.json` that
+    /// remain written there until `session.json` is durably saved.
+    pending_legacy_settings: serde_json::Map<String, serde_json::Value>,
+    /// Set when a `session.json` write succeeds.
+    session_saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set by `Writer::write_or` when writing `session.json` fails.
+    session_write_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Monotonic counter identifying the newest queued `session.json` write.
+    session_write_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Frames left to re-send the Winamp window's always-on-top level after the
     /// window opens. X11 window managers drop `_NET_WM_STATE_ABOVE` set before
     /// the window is mapped, so the creation-time level does not stick; a level
@@ -927,6 +936,8 @@ pub struct App {
     pub plays: crate::history::History,
     /// Writes settings, session and history off the UI thread.
     files: fastframe_file::Writer,
+    /// Wakes the UI or headless loop when a background file write fails.
+    waker: Waker,
     /// Current track timing used to decide when a play counts.
     listening: Option<Listening>,
     pub recents: crate::model::CursorList<crate::api::models::PlayHistory>,
@@ -1028,6 +1039,14 @@ pub struct App {
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
+    /// The playing album's art docked large at the sidebar's bottom.
+    pub art_expanded: bool,
+    pub volume: u16,
+    pub sidebar_width: f32,
+    pub lyrics_width: f32,
+    pub queue_width: f32,
+    pub search_history: Vec<String>,
+    pub slow_app_banner: crate::settings::SlowAppBanner,
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
@@ -1559,6 +1578,46 @@ fn link_recording(
     recording_uris.entry(key).or_default().insert(uri);
 }
 
+/// Tracks the outcome of a `session.json` write handed to [`fastframe_file::Writer`].
+///
+/// `Writer::write_or` runs its callback only on failure; when the write
+/// succeeds the callback is dropped without running. Comparing `generation`
+/// against `latest_generation` distinguishes a completed write from one
+/// replaced in the queue by a newer save before it ran.
+struct SessionWriteOutcome {
+    generation: u64,
+    latest_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    saved: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    write_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    waker: Waker,
+    failed: bool,
+}
+
+impl SessionWriteOutcome {
+    fn mark_failed(mut self) {
+        self.failed = true;
+        self.write_failed
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.waker.wake();
+    }
+}
+
+impl Drop for SessionWriteOutcome {
+    fn drop(&mut self) {
+        if !self.failed
+            && !std::thread::panicking()
+            && self
+                .latest_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == self.generation
+        {
+            self.write_failed
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.saved.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 impl App {
     pub fn new(waker: &Waker, dirs: AppDirs, mut settings: Settings, options: AppOptions) -> Self {
         let milkdrop_backdrop = settings.lyrics_milkdrop;
@@ -1576,9 +1635,19 @@ impl App {
             Ok(proxy) => proxy,
             Err(error) => crate::settings::ProxyConfig::Invalid(error),
         };
+        let mut session = SessionState::load(&dirs.session_file());
+        let pending_legacy_settings = session.migrate_from_settings(&dirs.settings_file());
+        let session_saved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            pending_legacy_settings.is_empty(),
+        ));
+        let session_write_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let session_write_generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let session_migrated = !pending_legacy_settings.is_empty();
+        let volume = session.volume.unwrap_or(SessionState::DEFAULT_VOLUME);
         let engine_config = engine_config(
             &dirs,
             &settings,
+            volume,
             applied_proxy.clone(),
             std::sync::Arc::clone(&tap),
             std::sync::Arc::clone(&eq),
@@ -1598,7 +1667,6 @@ impl App {
         } else {
             applied_proxy
         };
-        let session = SessionState::load(&dirs.session_file());
         backend
             .soloist_output_volume
             .set(session.soloist_output_volume.unwrap_or(100));
@@ -1748,8 +1816,12 @@ impl App {
             remote_started_at: None,
             shown_clock: None,
             remote_poll_seq: 0,
-            session_dirty: false,
+            session_dirty: session_migrated,
             last_session_save: Instant::now(),
+            pending_legacy_settings,
+            session_saved,
+            session_write_failed,
+            session_write_generation,
             winamp_level_reassert: 0,
             page_scroll: None,
             restore_scroll: None,
@@ -1804,6 +1876,7 @@ impl App {
             home: HomeData::default(),
             plays,
             files: fastframe_file::Writer::new(),
+            waker: waker.clone(),
             listening: None,
             recents: crate::model::CursorList::default(),
             recents_view: std::sync::Arc::from([]),
@@ -1861,6 +1934,19 @@ impl App {
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
+            art_expanded: session.art_expanded.unwrap_or(false),
+            volume,
+            sidebar_width: session
+                .sidebar_width
+                .unwrap_or(SessionState::DEFAULT_SIDEBAR_WIDTH),
+            lyrics_width: session
+                .lyrics_width
+                .unwrap_or(SessionState::DEFAULT_LYRICS_WIDTH),
+            queue_width: session
+                .queue_width
+                .unwrap_or(SessionState::DEFAULT_QUEUE_WIDTH),
+            search_history: session.search_history.unwrap_or_default(),
+            slow_app_banner: session.slow_app_banner.unwrap_or_default(),
             show_lyrics_panel: false,
             show_friends_panel: false,
             friends: Loadable::NotLoaded,
@@ -2029,7 +2115,7 @@ impl App {
             player_bar_analyser: crate::vis::WideAnalyser::default(),
             pixels_per_point: 1.0,
         };
-        app.local.volume = app.settings.volume;
+        app.local.volume = app.volume;
         if let Some(folder) = app.settings.local_files_folder() {
             app.backend.send(Command::ScanLocalFiles(folder));
         }
@@ -4840,9 +4926,9 @@ impl App {
             state.track.as_ref().map(|track| track.uri.as_str()),
         );
         let held_volume = self.held_local_volume(state.volume);
-        if held_volume.is_none() && state.volume != self.settings.volume {
-            self.settings.volume = state.volume;
-            self.settings_dirty = true;
+        if held_volume.is_none() && state.volume != self.volume {
+            self.volume = state.volume;
+            self.session_dirty = true;
         }
         if state.seek_sequence != self.local.seek_sequence || track_changed {
             self.pending_local_position = None;
@@ -5774,6 +5860,15 @@ impl App {
         {
             self.session_dirty = true;
         }
+        if self
+            .session_write_failed
+            .load(std::sync::atomic::Ordering::Acquire)
+            && self.last_session_save.elapsed() > SESSION_REFRESH
+        {
+            self.session_write_failed
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.session_dirty = true;
+        }
         if self.session_dirty && self.last_session_save.elapsed() > SAVE_SETTLE {
             self.save_session();
         }
@@ -6567,7 +6662,25 @@ impl App {
         }
         let mut saved = self.settings.clone();
         self.applied_proxy_preferences.apply_to(&mut saved);
-        if let Some(text) = saved.encode() {
+        if !self.pending_legacy_settings.is_empty() {
+            if self
+                .session_saved
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                self.pending_legacy_settings.clear();
+            } else if self
+                .session_write_failed
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                self.session_dirty = true;
+            }
+        }
+        let encoded = if self.pending_legacy_settings.is_empty() {
+            saved.encode()
+        } else {
+            saved.encode_with_legacy(&self.pending_legacy_settings)
+        };
+        if let Some(text) = encoded {
             self.files.write(
                 &self.dirs.settings_file(),
                 text,
@@ -9194,19 +9307,19 @@ impl App {
             if let Some((entry_run, entry)) = self.search.typed_entry.take()
                 && entry_run == run
                 && (query.starts_with(entry.as_str()) || entry.starts_with(query))
-                && self.settings.search_history.first() == Some(&entry)
+                && self.search_history.first() == Some(&entry)
             {
-                self.settings.search_history.remove(0);
+                self.search_history.remove(0);
             }
-            let added = !self
-                .settings
-                .search_history
-                .iter()
-                .any(|entry| entry == query);
+            let added = !self.search_history.iter().any(|entry| entry == query);
             self.search.typed_entry = (typing && added).then(|| (run, query.to_string()));
         }
-        self.settings.remember_search(query);
-        self.settings_dirty = true;
+        if !query.is_empty() {
+            self.search_history.retain(|entry| entry != query);
+            self.search_history.insert(0, query.to_string());
+            self.search_history.truncate(12);
+        }
+        self.session_dirty = true;
     }
 
     fn show_search_playlists(&mut self) {
@@ -13709,9 +13822,9 @@ impl App {
                 // The engine echoes `VolumeChanged` only while this device
                 // holds the Connect session, so the snapshot that would
                 // otherwise persist this may never arrive.
-                if self.settings.volume != volume {
-                    self.settings.volume = volume;
-                    self.settings_dirty = true;
+                if self.volume != volume {
+                    self.volume = volume;
+                    self.session_dirty = true;
                 }
                 self.backend.player(if settle {
                     PlayerCommand::Volume(volume)
@@ -16508,9 +16621,9 @@ impl App {
             }
             Action::CloseSlowBanner => {
                 self.slow_banner = false;
-                let banner = &mut self.settings.slow_app_banner;
+                let banner = &mut self.slow_app_banner;
                 banner.dismissals = banner.dismissals.saturating_add(1);
-                self.settings_dirty = true;
+                self.session_dirty = true;
             }
             Action::CreatePlaylist {
                 name,
@@ -16663,8 +16776,13 @@ impl App {
             }
             Action::EndSearchRun => self.search.edit_run += 1,
             Action::ForgetSearch(query) => {
-                self.settings.search_history.retain(|entry| entry != &query);
-                self.settings_dirty = true;
+                self.search_history.retain(|entry| entry != &query);
+                if let Some(serde_json::Value::Array(entries)) =
+                    self.pending_legacy_settings.get_mut("search_history")
+                {
+                    entries.retain(|entry| entry.as_str() != Some(query.as_str()));
+                }
+                self.save_session();
             }
             Action::SetSearchFilter(filter) => self.search.filter = filter,
             Action::SetTopPeriod(period) => self.set_top_period(period),
@@ -17102,6 +17220,7 @@ impl App {
                 let config = engine_config(
                     &self.dirs,
                     &self.settings,
+                    self.volume,
                     self.applied_proxy.clone(),
                     std::sync::Arc::clone(&self.winamp.tap),
                     std::sync::Arc::clone(&self.winamp.eq),
@@ -17676,7 +17795,8 @@ impl App {
     /// suggestion, so the banner does not follow straight after it.
     fn intro_answered(&mut self, now: jiff::Timestamp) {
         self.settings.personal_app_intro_seen = true;
-        self.settings.slow_app_banner.shown_at = Some(now.to_string());
+        self.slow_app_banner.shown_at = Some(now.to_string());
+        self.session_dirty = true;
         self.settings_dirty = true;
     }
 
@@ -17697,7 +17817,7 @@ impl App {
             }
             return;
         }
-        let banner = &self.settings.slow_app_banner;
+        let banner = &self.slow_app_banner;
         if !self
             .shared_rate_limited_at
             .is_some_and(|at| at.elapsed() < SLOW_BANNER_FRESH)
@@ -17708,8 +17828,8 @@ impl App {
             return;
         }
         self.slow_banner = true;
-        self.settings.slow_app_banner.shown_at = Some(now.to_string());
-        self.settings_dirty = true;
+        self.slow_app_banner.shown_at = Some(now.to_string());
+        self.session_dirty = true;
     }
 
     /// Selected row indices for `page`.
@@ -18209,6 +18329,12 @@ impl App {
         if self.session_dirty {
             deadlines.push(self.last_session_save + SAVE_SETTLE);
         }
+        if self
+            .session_write_failed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            deadlines.push(self.last_session_save + SESSION_REFRESH);
+        }
         if self.now_playing().is_some_and(|now| now.playing) {
             deadlines.push(self.last_session_save + SESSION_REFRESH);
         }
@@ -18567,8 +18693,8 @@ impl App {
 
     /// Persist state when a window closes (to the tray or for good).
     pub fn save_state(&mut self) {
-        self.save_settings();
         self.save_session();
+        self.save_settings();
     }
 
     /// Write the restorable session: page, recents, resume point, sorts.
@@ -18604,6 +18730,13 @@ impl App {
                     // Never resumed this session; the owed queue carries over.
                     self.resume_queue.clone()
                 },
+                art_expanded: Some(self.art_expanded),
+                volume: Some(self.volume),
+                sidebar_width: Some(self.sidebar_width),
+                lyrics_width: Some(self.lyrics_width),
+                queue_width: Some(self.queue_width),
+                search_history: Some(self.search_history.clone()),
+                slow_app_banner: Some(self.slow_app_banner.clone()),
                 last_queue_rows: self
                     .queue
                     .get()
@@ -18631,10 +18764,23 @@ impl App {
                 }),
             };
             if let Some(text) = session.encode() {
-                self.files.write(
+                let generation = self
+                    .session_write_generation
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                    + 1;
+                let outcome = SessionWriteOutcome {
+                    generation,
+                    latest_generation: std::sync::Arc::clone(&self.session_write_generation),
+                    saved: std::sync::Arc::clone(&self.session_saved),
+                    write_failed: std::sync::Arc::clone(&self.session_write_failed),
+                    waker: self.waker.clone(),
+                    failed: false,
+                };
+                self.files.write_or(
                     &self.dirs.session_file(),
                     text,
                     fastframe_file::Access::Default,
+                    move || outcome.mark_failed(),
                 );
             }
         }
@@ -18654,7 +18800,17 @@ impl App {
             self.settings.winamp_window = true;
             self.settings_dirty = true;
         }
-        self.save_state();
+        if !self.pending_legacy_settings.is_empty()
+            && !self
+                .session_saved
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.save_session();
+            self.flush_files();
+            self.save_settings();
+        } else {
+            self.save_state();
+        }
         self.flush_files();
         self.backend.shutdown();
     }
@@ -19100,6 +19256,7 @@ fn slow_banner_due(last: Option<&str>, now: jiff::Timestamp) -> bool {
 pub fn engine_config(
     dirs: &AppDirs,
     settings: &Settings,
+    initial_volume: u16,
     proxy: crate::settings::ProxyConfig,
     tap: std::sync::Arc<crate::vis::AudioTap>,
     eq: crate::eq::SharedEq,
@@ -19117,7 +19274,7 @@ pub fn engine_config(
             .audio_device
             .clone()
             .filter(|device| !device.trim().is_empty()),
-        initial_volume: settings.volume,
+        initial_volume,
         volume_dir: dirs.volume_dir(),
         audio_cache_dir: settings.audio_cache.then(|| dirs.audio_cache_dir()),
         audio_cache_limit: Some(settings.audio_cache_mb.max(64) * 1024 * 1024),
@@ -20388,9 +20545,9 @@ mod tests {
                 app.attach(&ctx);
                 crate::demo::populate(&mut app);
                 app.settings.sidebar_visible = sidebar;
-                app.settings.sidebar_width = 400.0;
-                app.settings.queue_width = 500.0;
-                app.settings.lyrics_width = 500.0;
+                app.sidebar_width = 400.0;
+                app.queue_width = 500.0;
+                app.lyrics_width = 500.0;
                 app.show_queue_panel = right == "queue";
                 app.show_lyrics_panel = right == "lyrics";
                 for _ in 0..3 {
@@ -20436,9 +20593,9 @@ mod tests {
                     panels + page <= width + 0.5,
                     "panels {panels} crowd page {page} at {width}, sidebar={sidebar}, right={right}"
                 );
-                assert_eq!(app.settings.sidebar_width, 400.0);
-                assert_eq!(app.settings.queue_width, 500.0);
-                assert_eq!(app.settings.lyrics_width, 500.0);
+                assert_eq!(app.sidebar_width, 400.0);
+                assert_eq!(app.queue_width, 500.0);
+                assert_eq!(app.lyrics_width, 500.0);
                 app.backend.shutdown();
             }
         }
@@ -20579,8 +20736,8 @@ mod tests {
         let mut app = test_app("panels-give-way");
         app.attach(&ctx);
         crate::demo::populate(&mut app);
-        app.settings.sidebar_width = 400.0;
-        app.settings.queue_width = 500.0;
+        app.sidebar_width = 400.0;
+        app.queue_width = 500.0;
         app.show_queue_panel = true;
 
         let mut commands = Vec::new();
@@ -20596,8 +20753,8 @@ mod tests {
             1000.0 - sidebar - queue
         );
         assert!(sidebar >= 210.0 && queue >= crate::theme::SIDE_PANEL_MIN_WIDTH);
-        assert_eq!(app.settings.sidebar_width, 400.0);
-        assert_eq!(app.settings.queue_width, 500.0);
+        assert_eq!(app.sidebar_width, 400.0);
+        assert_eq!(app.queue_width, 500.0);
         let min = (210.0 + crate::theme::SIDE_PANEL_MIN_WIDTH + least).round();
         assert!(
             commands.iter().any(|command| matches!(
@@ -22133,7 +22290,7 @@ mod tests {
         };
         panel(&mut app, &ctx);
         assert!(
-            (app.settings.queue_width - 360.0).abs() < 1.0,
+            (app.queue_width - 360.0).abs() < 1.0,
             "the panel opens at the default width"
         );
         assert!(
@@ -22142,10 +22299,10 @@ mod tests {
         );
         // A fullscreen drag narrows the shared width while the side panel
         // is hidden, so egui still remembers the old width here.
-        app.settings.queue_width = 300.0;
+        app.queue_width = 300.0;
         panel(&mut app, &ctx);
         assert!(
-            (app.settings.queue_width - 300.0).abs() < 1.0,
+            (app.queue_width - 300.0).abs() < 1.0,
             "the returning panel keeps the narrowed width"
         );
         assert!(
@@ -22155,10 +22312,10 @@ mod tests {
         // Below the side panel minimum the panel still draws at its own
         // minimum, but the remembered width stays at the column floor, so
         // reopening fullscreen shows the narrowed column again.
-        app.settings.queue_width = crate::ui::queue::FULLSCREEN_COLUMN_MIN;
+        app.queue_width = crate::ui::queue::FULLSCREEN_COLUMN_MIN;
         panel(&mut app, &ctx);
         assert!(
-            (app.settings.queue_width - crate::ui::queue::FULLSCREEN_COLUMN_MIN).abs() < 1.0,
+            (app.queue_width - crate::ui::queue::FULLSCREEN_COLUMN_MIN).abs() < 1.0,
             "the returning panel keeps the floor width"
         );
         assert!(
@@ -30801,7 +30958,7 @@ mod tests {
             id: "me".into(),
             ..User::default()
         });
-        app.settings.search_history = vec!["older".into()];
+        app.search_history = vec!["older".into()];
         let link = "https://open.spotify.com/album/06fgi8E0RLEyzgh2c9IYbp?si=shared";
 
         // #when the link is pasted and the debounce passes
@@ -30819,7 +30976,7 @@ mod tests {
         assert_eq!(*app.page(), Page::Album("06fgi8E0RLEyzgh2c9IYbp".into()));
         assert_eq!(app.search.committed, "");
         assert_eq!(app.search.typed_at, None);
-        assert_eq!(app.settings.search_history, ["older"]);
+        assert_eq!(app.search_history, ["older"]);
     }
 
     /// Text that only looks like a link is still a search.
@@ -30837,16 +30994,16 @@ mod tests {
     #[test]
     fn pauses_while_typing_record_only_the_final_query() {
         let mut app = test_app("search-typing-prefixes");
-        app.settings.search_history = vec!["older".into()];
+        app.search_history = vec!["older".into()];
         for query in ["ab", "abs", "absolut", "abso", "absolutely"] {
             typed_search(&mut app, query);
         }
-        assert_eq!(app.settings.search_history, ["absolutely", "older"]);
+        assert_eq!(app.search_history, ["absolutely", "older"]);
 
         // Enter on a query whose typed search is still on its way ends the
         // run, and its answer still replaces the run's prefix.
         end_search_run(&mut app);
-        app.settings.search_history.clear();
+        app.search_history.clear();
         typed_search(&mut app, "abs");
         app.search.query = "absolutely".into();
         app.run_typed_search("absolutely".into());
@@ -30854,12 +31011,9 @@ mod tests {
         submit_search(&mut app, "absolutely");
         assert_eq!(app.search.serial, serial);
         answer_search(&mut app, "absolutely", serial);
-        assert_eq!(app.settings.search_history, ["absolutely"]);
+        assert_eq!(app.search_history, ["absolutely"]);
         typed_search(&mut app, "absolutely sweet");
-        assert_eq!(
-            app.settings.search_history,
-            ["absolutely sweet", "absolutely"]
-        );
+        assert_eq!(app.search_history, ["absolutely sweet", "absolutely"]);
         app.backend.shutdown();
     }
 
@@ -30871,57 +31025,57 @@ mod tests {
         typed_search(&mut app, "beatles");
         end_search_run(&mut app);
         typed_search(&mut app, "beat");
-        assert_eq!(app.settings.search_history, ["beat", "beatles"]);
+        assert_eq!(app.search_history, ["beat", "beatles"]);
 
         // A different query typed after deleting the old one.
         typed_search(&mut app, "queen");
-        assert_eq!(app.settings.search_history, ["queen", "beat", "beatles"]);
+        assert_eq!(app.search_history, ["queen", "beat", "beatles"]);
 
         // Emptying the field ends the run.
-        app.settings.search_history.clear();
+        app.search_history.clear();
         typed_search(&mut app, "ab");
         end_search_run(&mut app);
         app.run_typed_search(String::new());
         typed_search(&mut app, "abba");
-        assert_eq!(app.settings.search_history, ["abba", "ab"]);
+        assert_eq!(app.search_history, ["abba", "ab"]);
 
         // A search submitted with Enter is kept even if typing extends it.
         end_search_run(&mut app);
-        app.settings.search_history.clear();
+        app.search_history.clear();
         submit_search(&mut app, "ab");
         let serial = app.search.serial;
         answer_search(&mut app, "ab", serial);
         typed_search(&mut app, "abba");
-        assert_eq!(app.settings.search_history, ["abba", "ab"]);
+        assert_eq!(app.search_history, ["abba", "ab"]);
 
         // So is Enter on a query that already has results.
         end_search_run(&mut app);
-        app.settings.search_history.clear();
+        app.search_history.clear();
         typed_search(&mut app, "ab");
         submit_search(&mut app, "ab");
         typed_search(&mut app, "abba");
-        assert_eq!(app.settings.search_history, ["abba", "ab"]);
+        assert_eq!(app.search_history, ["abba", "ab"]);
         app.backend.shutdown();
     }
 
     #[test]
     fn typing_never_replaces_a_recent_search_it_did_not_add() {
         let mut app = test_app("search-typing-existing");
-        app.settings.search_history = vec!["older".into(), "ab".into()];
+        app.search_history = vec!["older".into(), "ab".into()];
         typed_search(&mut app, "ab");
         typed_search(&mut app, "abc");
-        assert_eq!(app.settings.search_history, ["abc", "ab", "older"]);
+        assert_eq!(app.search_history, ["abc", "ab", "older"]);
 
         // An answer for the run before a selection was typed over belongs
         // to that run.
-        app.settings.search_history.clear();
+        app.search_history.clear();
         app.search.query = "beatles".into();
         app.run_typed_search("beatles".into());
         let serial = app.search.serial;
         end_search_run(&mut app);
         answer_search(&mut app, "beatles", serial);
         typed_search(&mut app, "beat");
-        assert_eq!(app.settings.search_history, ["beat", "beatles"]);
+        assert_eq!(app.search_history, ["beat", "beatles"]);
         app.backend.shutdown();
     }
 
@@ -33205,7 +33359,7 @@ mod tests {
         let mut app = test_app("friends-panel-width");
         app.attach(&ctx);
         crate::demo::populate(&mut app);
-        app.settings.queue_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
+        app.queue_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
         app.show_friends_panel = true;
         let long = "A very long song title that never ends ".repeat(4);
         app.friends = Loadable::Loaded(vec![crate::session_reads::FriendActivity {
@@ -34406,7 +34560,7 @@ mod tests {
         assert_eq!(app.palette, Palette::dark());
 
         app.window_hidden = true;
-        app.settings.volume = 37;
+        app.volume = 37;
         app.resume_track = Some("spotify:track:playing".into());
         app.resume_position_ms = 123_000;
         let queue: std::sync::Arc<std::sync::Mutex<Vec<ControlCommand>>> = Default::default();
@@ -34426,7 +34580,7 @@ mod tests {
             app.apply_theme(&ctx);
             assert_eq!(app.palette, expected);
             assert!(app.window_hidden);
-            assert_eq!(app.settings.volume, 37);
+            assert_eq!(app.volume, 37);
             assert_eq!(app.resume_track.as_deref(), Some("spotify:track:playing"));
             assert_eq!(app.resume_position_ms, 123_000);
             assert_eq!(app.settings.custom_theme.as_deref(), Some("omarchy.json"));
@@ -34740,14 +34894,14 @@ mod tests {
         assert!(app.slow_banner);
         assert!(app.dialog.is_none(), "the banner is not a dialog");
         assert_eq!(
-            app.settings.slow_app_banner.shown_at.as_deref(),
+            app.slow_app_banner.shown_at.as_deref(),
             Some("2026-10-21T09:00:00Z")
         );
-        assert!(app.settings_dirty, "the time it appeared must be saved");
+        assert!(app.session_dirty, "the time it appeared must be saved");
 
         app.apply(Action::CloseSlowBanner, &egui::Context::default());
         assert!(!app.slow_banner);
-        assert_eq!(app.settings.slow_app_banner.dismissals, 1);
+        assert_eq!(app.slow_app_banner.dismissals, 1);
 
         // An old rate limit does not bring it back once a day has passed.
         let tomorrow = now + SLOW_BANNER_INTERVAL;
@@ -34800,7 +34954,7 @@ mod tests {
         app.web_app = Some("personal-client".into());
         app.maybe_show_slow_banner(now);
         assert!(!app.slow_banner);
-        assert_eq!(app.settings.slow_app_banner.dismissals, 0);
+        assert_eq!(app.slow_app_banner.dismissals, 0);
     }
 
     #[test]
@@ -34815,7 +34969,7 @@ mod tests {
             app.apply(Action::CloseSlowBanner, &ctx);
             app.maybe_show_slow_banner(now + jiff::SignedDuration::from_hours(23));
             assert!(!app.slow_banner, "at most once a day");
-            assert_eq!(app.settings.slow_app_banner.dismissals, closed);
+            assert_eq!(app.slow_app_banner.dismissals, closed);
             now += SLOW_BANNER_INTERVAL;
         }
         app.shared_rate_limited_at = Some(Instant::now());
@@ -34823,9 +34977,16 @@ mod tests {
         assert!(!app.slow_banner, "closed three times, never again");
 
         // The count survives a restart.
-        let saved = serde_json::to_string(&app.settings).unwrap();
+        let saved = serde_json::to_string(&SessionState {
+            slow_app_banner: Some(app.slow_app_banner.clone()),
+            ..SessionState::default()
+        })
+        .unwrap();
         let mut restarted = premium_on_shared_app("slow-banner-frequency-restart");
-        restarted.settings = serde_json::from_str(&saved).unwrap();
+        restarted.slow_app_banner = serde_json::from_str::<SessionState>(&saved)
+            .unwrap()
+            .slow_app_banner
+            .unwrap_or_default();
         restarted.shared_rate_limited_at = Some(Instant::now());
         restarted.maybe_show_slow_banner(now + SLOW_BANNER_INTERVAL);
         assert!(!restarted.slow_banner);
@@ -34843,7 +35004,7 @@ mod tests {
         app.apply(Action::CloseDialog, &egui::Context::default());
         app.maybe_show_slow_banner(jiff::Timestamp::now());
         assert!(!app.slow_banner, "not straight after the intro either");
-        assert_eq!(app.settings.slow_app_banner.dismissals, 0);
+        assert_eq!(app.slow_app_banner.dismissals, 0);
     }
 
     #[test]
@@ -44733,13 +44894,13 @@ mod tests {
     #[test]
     fn soloist_phone_output_volume_marks_the_session_for_saving() {
         let mut app = remote_volume_app();
-        let builtin = app.settings.volume;
+        let builtin = app.volume;
         app.session_dirty = false;
         app.backend.soloist_output_volume.set(30);
         app.on_soloist(crate::soloist::Update::OutputVolume);
         assert!(app.session_dirty);
         assert_eq!(app.backend.soloist_output_volume.percent(), 30);
-        assert_eq!(app.settings.volume, builtin);
+        assert_eq!(app.volume, builtin);
         app.backend.shutdown();
     }
 
@@ -44804,7 +44965,7 @@ mod tests {
         };
         app.soloist_audio = true;
         let native_mac = cfg!(all(target_os = "macos", feature = "soloist-native-audio"));
-        let builtin = app.settings.volume;
+        let builtin = app.volume;
         // Slider motion changes the volume at once: the local fader on a Mac,
         // otherwise a command over Soloist's own socket.
         app.set_volume(25, false);
@@ -44812,7 +44973,7 @@ mod tests {
         app.set_volume(0, true);
         assert_eq!(app.now_playing().unwrap().volume_percent, 0);
         assert_eq!(app.remote_volume_request, if native_mac { 0 } else { 2 });
-        assert_eq!(app.settings.volume, builtin);
+        assert_eq!(app.volume, builtin);
         if native_mac {
             assert!(app.pending_remote_volume.is_none());
             report_remote_volume(&mut app, 20, Some(75));
@@ -46904,6 +47065,262 @@ mod tests {
     }
 
     #[test]
+    fn migrated_settings_stay_in_settings_file_until_session_write_succeeds() {
+        let seed = test_app("legacy-session-durability");
+        let dirs = seed.dirs.clone();
+        drop(seed);
+        let root = dirs.config.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::create_dir_all(&dirs.state).unwrap();
+        std::fs::write(
+            dirs.settings_file(),
+            r#"{"theme":"dark","volume":12345,"art_expanded":true,"sidebar_width":280.0,"search_history":["rock","jazz"]}"#,
+        )
+        .unwrap();
+        let settings = Settings::load(&dirs.settings_file());
+        let mut app = App::new(
+            &Waker::default(),
+            dirs,
+            settings,
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        app.offline = false;
+        assert!(!app.pending_legacy_settings.is_empty());
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+
+        let session_path = app.dirs.session_file();
+        let failing_session_path = session_path.clone();
+        app.files = fastframe_file::Writer::with_write(move |path, contents, access| {
+            if path == failing_session_path {
+                Err(std::io::Error::other("disk full"))
+            } else {
+                fastframe_file::write_with(path, access, |file| {
+                    use std::io::Write as _;
+                    file.write_all(contents)
+                })
+            }
+        });
+
+        // Saving settings before any session write must keep legacy keys.
+        app.settings.theme = ThemeChoice::Light;
+        app.save_settings();
+        app.flush_files();
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(app.dirs.settings_file()).unwrap())
+                .unwrap();
+        assert_eq!(kept["theme"], "light");
+        assert_eq!(kept["volume"], 12345);
+        assert_eq!(kept["art_expanded"], true);
+        assert_eq!(kept["sidebar_width"], 280.0);
+        assert_eq!(kept["search_history"], serde_json::json!(["rock", "jazz"]));
+
+        // A failed session write leaves legacy keys in settings.json and
+        // re-marks session_dirty on the next settings save.
+        app.save_session();
+        app.flush_files();
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        assert!(
+            app.session_write_failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        app.save_settings();
+        app.flush_files();
+        assert!(app.session_dirty);
+        let kept_after_fail: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(app.dirs.settings_file()).unwrap())
+                .unwrap();
+        for key in ["volume", "art_expanded", "sidebar_width", "search_history"] {
+            assert!(
+                kept_after_fail.get(key).is_some(),
+                "legacy key {key} must survive failed session write"
+            );
+        }
+
+        // Once session.json succeeds, the next settings save removes them.
+        app.files = fastframe_file::Writer::new();
+        app.save_session();
+        app.flush_files();
+        assert!(app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        let session = SessionState::load(&app.dirs.session_file());
+        assert_eq!(session.volume, Some(12345));
+        assert_eq!(session.art_expanded, Some(true));
+        assert_eq!(session.sidebar_width, Some(280.0));
+        assert_eq!(
+            session.search_history,
+            Some(vec!["rock".to_string(), "jazz".to_string()])
+        );
+
+        app.save_settings();
+        app.flush_files();
+        let cleaned: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(app.dirs.settings_file()).unwrap())
+                .unwrap();
+        assert_eq!(cleaned["theme"], "light");
+        for key in ["volume", "art_expanded", "sidebar_width", "search_history"] {
+            assert!(
+                cleaned.get(key).is_none(),
+                "legacy key {key} should be removed after session write"
+            );
+        }
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn shutdown_cleans_legacy_settings_only_after_session_write_succeeds() {
+        for fail_session in [false, true] {
+            let name = if fail_session {
+                "legacy-shutdown-fail"
+            } else {
+                "legacy-shutdown-ok"
+            };
+            let seed = test_app(name);
+            let dirs = seed.dirs.clone();
+            drop(seed);
+            let root = dirs.config.parent().unwrap().to_path_buf();
+            std::fs::create_dir_all(&dirs.config).unwrap();
+            std::fs::create_dir_all(&dirs.state).unwrap();
+            let settings_path = dirs.settings_file();
+            let session_path = dirs.session_file();
+            std::fs::write(
+                &settings_path,
+                r#"{"theme":"dark","volume":23456,"art_expanded":true,"search_history":["jazz"]}"#,
+            )
+            .unwrap();
+            let settings = Settings::load(&settings_path);
+            let mut app = App::new(
+                &Waker::default(),
+                dirs,
+                settings,
+                AppOptions {
+                    media_controls: false,
+                    restore_sign_in: false,
+                    tray: false,
+                    autostart: false,
+                },
+            );
+            app.offline = false;
+            if fail_session {
+                let failing_session_path = session_path.clone();
+                app.files = fastframe_file::Writer::with_write(move |path, contents, access| {
+                    if path == failing_session_path {
+                        Err(std::io::Error::other("disk full"))
+                    } else {
+                        fastframe_file::write_with(path, access, |file| {
+                            use std::io::Write as _;
+                            file.write_all(contents)
+                        })
+                    }
+                });
+            }
+            app.shutdown();
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+            if fail_session {
+                assert_eq!(saved["volume"], 23456);
+                assert_eq!(saved["art_expanded"], true);
+                assert_eq!(saved["search_history"], serde_json::json!(["jazz"]));
+            } else {
+                let session = SessionState::load(&session_path);
+                assert_eq!(session.volume, Some(23456));
+                assert_eq!(session.art_expanded, Some(true));
+                assert_eq!(session.search_history, Some(vec!["jazz".to_string()]));
+                for key in ["volume", "art_expanded", "search_history"] {
+                    assert!(
+                        saved.get(key).is_none(),
+                        "legacy key {key} should be removed after successful shutdown save"
+                    );
+                }
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn replaced_queued_session_write_does_not_mark_session_saved() {
+        let mut app = test_app("replaced-session-write");
+        let root = app.dirs.config.parent().unwrap().to_path_buf();
+        app.offline = false;
+        app.session_saved
+            .store(false, std::sync::atomic::Ordering::Release);
+        app.session_write_failed
+            .store(false, std::sync::atomic::Ordering::Release);
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        let session_path = app.dirs.session_file();
+        let blocker_path = root.join("blocker");
+        let blocker = blocker_path.clone();
+        app.files = fastframe_file::Writer::with_write(move |path, _, _| {
+            if path == blocker {
+                entered_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+                Ok(())
+            } else if path == session_path {
+                Err(std::io::Error::other("disk full"))
+            } else {
+                Ok(())
+            }
+        });
+
+        app.files
+            .write(&blocker_path, b"hold", fastframe_file::Access::Default);
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let ctx = egui::Context::default();
+        let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let woken_flag = std::sync::Arc::clone(&woken);
+        ctx.set_request_repaint_callback(move |_| {
+            woken_flag.store(true, std::sync::atomic::Ordering::Release);
+        });
+        app.waker.attach(&ctx);
+
+        // Both session saves collide in the waiting queue while the blocker
+        // holds the writer thread. Dropping the replaced job must not mark
+        // session_saved true.
+        app.save_session();
+        app.save_session();
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+
+        woken.store(false, std::sync::atomic::Ordering::Release);
+        release_tx.send(()).unwrap();
+        assert!(app.flush_files());
+        assert!(!app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        assert!(
+            app.session_write_failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert!(
+            woken.load(std::sync::atomic::Ordering::Acquire),
+            "failed session write must wake the UI loop"
+        );
+        assert!(
+            app.tick_deadline().is_some(),
+            "failed session write must schedule a retry deadline"
+        );
+
+        // Once the retry interval elapses, tick clears the failure flag and
+        // retries the session save even while playback is paused.
+        app.files = fastframe_file::Writer::new();
+        app.last_session_save = Instant::now() - SESSION_REFRESH - Duration::from_secs(1);
+        app.tick(&ctx);
+        assert!(app.flush_files());
+        assert!(app.session_saved.load(std::sync::atomic::Ordering::Acquire));
+        assert!(
+            !app.session_write_failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn late_proxy_password_restore_respects_form_edits_and_applied_settings() {
         for edited in [false, true] {
             let mut app = test_app(if edited {
@@ -47695,8 +48112,8 @@ mod tests {
     fn a_volume_set_here_is_saved_immediately() {
         let mut app = headless_app();
         app.set_volume(80, true);
-        assert_eq!(volume_to_percent(app.settings.volume), 80);
-        assert!(app.settings_dirty);
+        assert_eq!(volume_to_percent(app.volume), 80);
+        assert!(app.session_dirty);
     }
 
     #[test]
@@ -47708,7 +48125,7 @@ mod tests {
         // snapshot still carries the volume from before the change.
         app.handle_local(snapshot_at(20));
         assert_eq!(volume_to_percent(app.local.volume), 80);
-        assert_eq!(volume_to_percent(app.settings.volume), 80);
+        assert_eq!(volume_to_percent(app.volume), 80);
 
         // Once it has caught up, its snapshots are trusted again.
         app.handle_local(snapshot_at(80));
@@ -47720,7 +48137,7 @@ mod tests {
         let mut app = headless_app();
         app.handle_local(snapshot_at(35));
         assert_eq!(volume_to_percent(app.local.volume), 35);
-        assert_eq!(volume_to_percent(app.settings.volume), 35);
+        assert_eq!(volume_to_percent(app.volume), 35);
     }
 
     /// What a Raycast script sends becomes the same action a menu pick or a

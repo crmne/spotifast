@@ -1679,6 +1679,7 @@ mod tests {
         let audio_config = crate::app::engine_config(
             &dirs,
             &crate::settings::Settings::default(),
+            crate::settings::SessionState::DEFAULT_VOLUME,
             crate::settings::ProxyConfig::Off,
             crate::vis::AudioTap::new(),
             crate::eq::shared(),
