@@ -109,6 +109,60 @@ fn glyph(
     theme::icon_button(&mut cell, icon, size, color, palette.text, tooltip)
 }
 
+pub(super) const PREVIOUS_TIP: &str =
+    super::keys::platform_shortcut("Previous (Ctrl+←)", "Previous (Cmd+←)");
+pub(super) const NEXT_TIP: &str = super::keys::platform_shortcut("Next (Ctrl+→)", "Next (Cmd+→)");
+
+/// The modes say how they stand, since a tint alone is easy to miss.
+pub(super) fn shuffle_tip(on: bool) -> &'static str {
+    if on {
+        "Shuffle is on (S)"
+    } else {
+        "Shuffle is off (S)"
+    }
+}
+
+pub(super) fn repeat_look(mode: RepeatMode) -> (Icon, &'static str) {
+    match mode {
+        RepeatMode::Off => (Icon::Repeat, "Repeat is off (R)"),
+        RepeatMode::Context => (Icon::Repeat, "Repeating all (R)"),
+        RepeatMode::Track => (Icon::Repeat1, "Repeating this song (R)"),
+    }
+}
+
+pub(super) fn heart_look(saved: bool) -> (Icon, &'static str) {
+    if saved {
+        (Icon::HeartFilled, "Remove from Liked Songs (B)")
+    } else {
+        (Icon::Heart, "Save to Liked Songs (B)")
+    }
+}
+
+/// The door to the device picker, which opens over whichever of the two
+/// players drew it last. The tooltip names where the sound is.
+pub(super) fn devices_look(app: &App, now: Option<&NowPlaying>) -> (Color32, String) {
+    let elsewhere = now.is_some_and(|now| !now.local);
+    let tip = match now.and_then(|now| now.device_name.as_ref()) {
+        Some(name) => format!("Playing on {name}"),
+        None => "Choose where to play".to_string(),
+    };
+    let ink = if elsewhere {
+        app.palette.accent
+    } else {
+        app.palette.secondary
+    };
+    (ink, tip)
+}
+
+pub(super) fn devices_door(app: &mut App, button: &egui::Response) {
+    button.ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new(super::devices::BUTTON_RECT_ID), button.rect)
+    });
+    if button.clicked() {
+        app.actions.push(Action::ToggleDevicesPopup);
+    }
+}
+
 /// Previous, play, next, between shuffle and repeat. Answers where it ends.
 fn transport(
     app: &mut App,
@@ -130,12 +184,13 @@ fn transport(
     if modes {
         let on = now.is_some_and(|now| now.shuffle);
         let icon = Icon::Shuffle;
-        if glyph(ui, &palette, cell(32.0), icon, 17.0, mode(on), "Shuffle").clicked() {
+        let tip = shuffle_tip(on);
+        if glyph(ui, &palette, cell(32.0), icon, 17.0, mode(on), tip).clicked() {
             app.actions.push(Action::ToggleShuffle);
         }
     }
     let back = Icon::SkipBackFilled;
-    if glyph(ui, &palette, cell(38.0), back, 19.0, ink, "Previous").clicked() {
+    if glyph(ui, &palette, cell(38.0), back, 19.0, ink, PREVIOUS_TIP).clicked() {
         app.actions.push(Action::Previous);
     }
     let middle = cell(widgets::PLAY_PILL.x + 8.0);
@@ -146,9 +201,9 @@ fn transport(
         theme::paint_spinner(ui, pill.center(), 22.0, palette.text);
     } else {
         let (icon, tooltip) = if now.is_some_and(|now| now.playing) {
-            (Icon::PauseFilled, "Pause")
+            (Icon::PauseFilled, "Pause (Space)")
         } else {
-            (Icon::PlayFilled, "Play")
+            (Icon::PlayFilled, "Play (Space)")
         };
         let id = egui::Id::new("player-play");
         if theme::play_pill(ui, &palette, pill, id, icon, tooltip).clicked() {
@@ -156,16 +211,12 @@ fn transport(
         }
     }
     let next = Icon::SkipForwardFilled;
-    if glyph(ui, &palette, cell(38.0), next, 19.0, ink, "Next").clicked() {
+    if glyph(ui, &palette, cell(38.0), next, 19.0, ink, NEXT_TIP).clicked() {
         app.actions.push(Action::Next);
     }
     if modes {
         let repeat = now.map(|now| now.repeat).unwrap_or_default();
-        let (icon, tooltip) = match repeat {
-            RepeatMode::Off => (Icon::Repeat, "Repeat"),
-            RepeatMode::Context => (Icon::Repeat, "Repeat one"),
-            RepeatMode::Track => (Icon::Repeat1, "Repeat off"),
-        };
+        let (icon, tooltip) = repeat_look(repeat);
         let ink = mode(repeat != RepeatMode::Off);
         if glyph(ui, &palette, cell(32.0), icon, 17.0, ink, tooltip).clicked() {
             app.actions.push(Action::CycleRepeat);
@@ -364,37 +415,24 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, count: usi
         let rect = cell();
         if let Some(now) = now.filter(|now| !now.is_episode) {
             let saved = app.is_saved(&now.uri).unwrap_or(false);
-            let (icon, tooltip) = if saved {
-                (Icon::HeartFilled, "Remove from Liked Songs")
-            } else {
-                (Icon::Heart, "Save to Liked Songs")
-            };
+            let (icon, tooltip) = heart_look(saved);
             if glyph(ui, &palette, rect, icon, 18.0, ink(saved), tooltip).clicked() {
                 app.actions.push(Action::ToggleSaved(now.uri.clone()));
             }
         }
     }
     let on = ink(app.show_lyrics_panel);
-    if glyph(ui, &palette, cell(), Icon::Mic, 18.0, on, "Lyrics").clicked() {
+    if glyph(ui, &palette, cell(), Icon::Mic, 18.0, on, "Lyrics (L)").clicked() {
         app.actions.push(Action::ToggleLyricsPanel);
     }
     let on = ink(app.show_queue_panel || matches!(app.page(), Page::Queue));
-    if glyph(ui, &palette, cell(), Icon::ListMusic, 18.0, on, "Queue").clicked() {
+    if glyph(ui, &palette, cell(), Icon::ListMusic, 18.0, on, "Queue (Q)").clicked() {
         app.actions.push(Action::ToggleQueuePanel);
     }
     if count >= 4 {
-        let on = ink(now.is_some_and(|now| !now.local));
-        let tip = match now.and_then(|now| now.device_name.as_ref()) {
-            Some(name) => format!("Playing on {name}"),
-            None => "Connect to a device".to_string(),
-        };
+        let (on, tip) = devices_look(app, now);
         let devices = glyph(ui, &palette, cell(), Icon::Speaker, 18.0, on, &tip);
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(egui::Id::new(super::devices::BUTTON_RECT_ID), devices.rect)
-        });
-        if devices.clicked() {
-            app.actions.push(Action::ToggleDevicesPopup);
-        }
+        devices_door(app, &devices);
     }
     if count >= 5 {
         volume(app, ui, now, cell());
@@ -477,7 +515,7 @@ fn volume(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, rect: Rect
         .show(|ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let tip = if shown == 0 { "Unmute" } else { "Mute" };
+                let tip = if shown == 0 { "Unmute (M)" } else { "Mute (M)" };
                 let ink = palette.secondary;
                 if theme::icon_button(ui, volume_icon(shown), 18.0, ink, palette.text, tip)
                     .clicked()

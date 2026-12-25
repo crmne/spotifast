@@ -192,8 +192,9 @@ fn records(app: &mut App, ui: &mut egui::Ui, id: &str, page: &ArtistPage) {
                         &album.name,
                         subtitle.trim_start_matches(" · "),
                         false,
-                        true,
-                    );
+                        Some(&album.uri),
+                    )
+                    .menu(app, &album.uri, &album.name);
                     if card.play {
                         app.actions.push(Action::PlayContext {
                             uri: album.uri.clone(),
@@ -239,8 +240,9 @@ fn records(app: &mut App, ui: &mut egui::Ui, id: &str, page: &ArtistPage) {
                     &artist.name,
                     "Artist",
                     true,
-                    true,
-                );
+                    Some(&artist.uri),
+                )
+                .menu(app, &artist.uri, &artist.name);
                 if card.play {
                     app.actions.push(Action::PlayContext {
                         uri: artist.uri.clone(),

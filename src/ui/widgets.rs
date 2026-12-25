@@ -264,6 +264,24 @@ pub fn menu_item_enabled(
     label: &str,
     enabled: bool,
 ) -> bool {
+    let response = menu_row(ui, palette, icon, label, enabled);
+    let clicked = enabled && response.clicked();
+    if clicked {
+        ui.close();
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    clicked
+}
+
+fn menu_row(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, 34.0),
@@ -312,14 +330,26 @@ pub fn menu_item_enabled(
         ui.painter()
             .galley(crate::bidi::galley_pos(text_rect, &galley), galley, color);
     }
-    let clicked = enabled && response.clicked();
-    if clicked {
-        ui.close();
-    }
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-    clicked
+    response
+}
+
+/// An entry that opens a menu of its own beside this one.
+pub fn submenu(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    contents: impl FnOnce(&mut Ui),
+) {
+    let response = menu_row(ui, palette, Some(icon), label, true);
+    let arrow = Rect::from_center_size(
+        pos2(response.rect.right() - 14.0, response.rect.center().y),
+        Vec2::splat(14.0),
+    );
+    theme::paint_icon(ui, Icon::ChevronRight, arrow, 13.0, palette.secondary);
+    // egui frames it from the style, so the style takes this menu's colour.
+    ui.visuals_mut().window_fill = palette.overlay;
+    egui::containers::menu::SubMenu::new().show(ui, &response, contents);
 }
 
 pub fn menu_separator(ui: &mut Ui, palette: &Palette) {
@@ -376,7 +406,7 @@ pub fn item_menu(
             app.actions.push(Action::ToggleSaved(uri.clone()));
         }
         let playlists = app.editable_playlists();
-        ui.menu_button("Add to playlist", |ui| {
+        submenu(ui, &palette, Icon::ListMusic, "Add to playlist", |ui| {
             ui.set_min_width(220.0);
             ui.set_max_width(300.0);
             if menu_item(ui, &palette, Some(Icon::Plus), "New playlist") {
@@ -403,15 +433,35 @@ pub fn item_menu(
                     }
                 });
         });
-    } else if menu_item(ui, &palette, Some(Icon::Bookmark), "Save episode") {
-        app.actions.push(Action::ToggleSaved(uri.clone()));
+    } else {
+        let saved = app.is_saved(&uri).unwrap_or(false);
+        let text = if saved {
+            "Remove from saved episodes"
+        } else {
+            "Save episode"
+        };
+        if menu_item(ui, &palette, Some(Icon::Bookmark), text) {
+            app.actions.push(Action::ToggleSaved(uri.clone()));
+        }
     }
-    if let Some(RowContext::Context {
-        editable_playlist: Some(playlist_id),
-        ..
-    }) = context
-    {
-        if let Some(index) = index {
+    let editable = match context {
+        Some(
+            RowContext::Context {
+                editable_playlist, ..
+            }
+            | RowContext::View {
+                editable_playlist, ..
+            },
+        ) => editable_playlist.as_ref(),
+        _ => None,
+    };
+    if let Some(playlist_id) = editable {
+        // only the playlist's own order has rows that can trade places.
+        if let Some(index) = index.filter(|_| matches!(context, Some(RowContext::Context { .. }))) {
+            let last = app
+                .playlist_pages
+                .get(playlist_id)
+                .is_some_and(|page| index + 1 >= page.items.items.len());
             if index > 0 && menu_item(ui, &palette, Some(Icon::ChevronUp), "Move up") {
                 app.actions.push(Action::MoveInPlaylist {
                     playlist_id: playlist_id.clone(),
@@ -419,7 +469,7 @@ pub fn item_menu(
                     to: index as u32 - 1,
                 });
             }
-            if menu_item(ui, &palette, Some(Icon::ChevronDown), "Move down") {
+            if !last && menu_item(ui, &palette, Some(Icon::ChevronDown), "Move down") {
                 app.actions.push(Action::MoveInPlaylist {
                     playlist_id: playlist_id.clone(),
                     from: index as u32,
@@ -449,7 +499,7 @@ pub fn item_menu(
                     )));
                 }
             } else if artists.len() > 1 {
-                ui.menu_button("Go to artist", |ui| {
+                submenu(ui, &palette, Icon::User, "Go to artist", |ui| {
                     ui.set_min_width(200.0);
                     for artist in &artists {
                         if menu_item(ui, &palette, Some(Icon::User), &artist.name) {
@@ -510,13 +560,26 @@ pub fn context_menu_items(
             view: None,
         });
     }
+    // Liked Songs is not a thing to save, share, or delete.
+    if uri.ends_with(":collection") {
+        return;
+    }
     if kind == "album" && menu_item(ui, &palette, Some(Icon::ListEnd), "Add to queue") {
         app.actions.push(Action::AddToQueue {
             uri: uri.to_string(),
             label: name.to_string(),
         });
     }
+    if kind == "album"
+        && let Some(id) = album_artist(app, uri)
+        && menu_item(ui, &palette, Some(Icon::User), "Go to artist")
+    {
+        app.actions.push(Action::Open(Page::Artist(id)));
+    }
     let saved = app.is_saved(uri).unwrap_or(false);
+    if app.is_saved(uri).is_none() {
+        app.request_contains(vec![uri.to_string()]);
+    }
     let (icon, text) = match (kind, saved) {
         ("artist", true) => (Icon::CircleX, "Unfollow"),
         ("artist", false) => (Icon::CirclePlus, "Follow"),
@@ -555,6 +618,15 @@ pub fn context_menu_items(
     if menu_item(ui, &palette, Some(Icon::ExternalLink), "Open in Spotify") {
         app.actions.push(Action::OpenInSpotify(uri.to_string()));
     }
+}
+
+/// Who made an album, when one of the lists that hold albums knows it.
+fn album_artist(app: &App, uri: &str) -> Option<String> {
+    let id = util::uri_id(uri)?;
+    let open = app.album_pages.get(id).and_then(|page| page.album.get());
+    let mut saved = app.library.albums.items.iter().map(|saved| &saved.album);
+    let album = open.or_else(|| saved.find(|album| album.uri == uri))?;
+    album.artists.first()?.id.clone()
 }
 
 /// Describes one row of a track table.
@@ -681,6 +753,10 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
         .is_some_and(|uri| uri == row.item.uri());
     let playing = is_current && app.believed_playing();
     let hovered = ui.rect_contains_pointer(rect);
+    // a compact row has no lane for its menu, so the button takes the
+    // running time's place while it is wanted.
+    let menu_id = ui.id().with(("row-menu", row.index));
+    let wants_menu = hovered || egui::Popup::is_id_open(ui.ctx(), menu_id);
     let unavailable = match row.item {
         PlayableItem::Track(track) => track.is_playable == Some(false) || track.is_local,
         PlayableItem::Episode(_) => false,
@@ -724,7 +800,7 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
         Rect::from_min_size(pos2(x, rect.top()), vec2(cols.lead - 6.0, row_height))
     };
     let pending = app.play_pending(row.item.uri());
-    let offers = hovered && !unavailable;
+    let offers = (hovered || response.has_focus()) && !unavailable;
     if row.show_cover && (pending || offers || is_current) {
         painter.rect_filled(lead, CornerRadius::same(10), Color32::from_black_alpha(140));
     }
@@ -980,22 +1056,28 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
 
     // Duration.
     let duration_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.duration, row_height));
-    painter.text(
-        pos2(duration_rect.right() - 6.0, duration_rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        util::format_duration_ms(row.item.duration_ms()),
-        theme::regular(13.0),
-        palette.secondary,
-    );
-    x += cols.duration;
+    if !(row.compact && wants_menu) {
+        painter.text(
+            pos2(duration_rect.right() - 6.0, duration_rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            util::format_duration_ms(row.item.duration_ms()),
+            theme::regular(13.0),
+            palette.secondary,
+        );
+        x += cols.duration;
+    }
 
     // More.
     // The row's menu stays alive while it is open: when the button existed
     // only on a hovered row, the pointer's trip to the menu could leave
     // the row and close it before anything was clicked.
-    let menu_id = ui.id().with(("row-menu", row.index));
-    if cols.more > 0.0 && (hovered || egui::Popup::is_id_open(ui.ctx(), menu_id)) {
-        let more_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.more, row_height));
+    if wants_menu {
+        let lane = if row.compact {
+            cols.duration
+        } else {
+            cols.more
+        };
+        let more_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(lane, row_height));
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(more_rect)
@@ -1015,6 +1097,10 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
             .show(|ui| item_menu(ui, app, row.item, Some(row.context), Some(row.index)));
     }
 
+    if response.has_focus() {
+        focus_ring(ui, rect, corner, &palette);
+    }
+
     // Row interactions.
     if response.double_clicked() && !unavailable {
         app.actions.push(Action::PlayFromRow {
@@ -1024,9 +1110,10 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
         });
     } else if response.clicked() {
         let play_zone = Rect::from_min_max(rect.min, pos2(lead.right() + 4.0, rect.bottom()));
+        // the keyboard presses a row without pointing at any part of it.
         if response
             .interact_pointer_pos()
-            .is_some_and(|pos| play_zone.contains(pos))
+            .is_none_or(|pos| play_zone.contains(pos))
             && !unavailable
         {
             if is_current {
@@ -1171,6 +1258,49 @@ pub fn ellipsized(
 pub struct CardResponse {
     pub clicked: bool,
     pub play: bool,
+    /// The whole sleeve, while it is on screen.
+    whole: Option<egui::Response>,
+}
+
+impl CardResponse {
+    /// Gives the sleeve the right-click menu of the thing it stands for.
+    pub fn menu(self, app: &mut App, uri: &str, name: &str) -> Self {
+        if let Some(whole) = &self.whole {
+            context_menu(app, whole, uri, name);
+        }
+        self
+    }
+
+    /// The same, for a sleeve that stands for one song.
+    pub fn song_menu(self, app: &mut App, track: &Track) -> Self {
+        if let Some(whole) = &self.whole {
+            song_menu(app, whole, track);
+        }
+        self
+    }
+}
+
+/// The right-click menu of a playlist, album, artist, or podcast.
+pub fn context_menu(app: &mut App, on: &egui::Response, uri: &str, name: &str) {
+    let palette = app.palette;
+    egui::Popup::context_menu(on)
+        .frame(menu_frame(&palette))
+        .show(|ui| {
+            let owned = app.user_id().and_then(|user| {
+                let mut playlists = app.library.playlists.get()?.iter();
+                playlists.find(|list| list.uri == uri && list.owned_by(user))
+            });
+            let owned = owned.cloned();
+            context_menu_items(ui, app, uri, name, owned.as_ref());
+        });
+}
+
+/// The right-click menu of a song that is not a row in a list.
+pub fn song_menu(app: &mut App, on: &egui::Response, track: &Track) {
+    let palette = app.palette;
+    egui::Popup::context_menu(on)
+        .frame(menu_frame(&palette))
+        .show(|ui| item_menu(ui, app, &PlayableItem::Track(track.clone()), None, None));
 }
 
 /// Search's top artist result: one wide sleeve.
@@ -1179,9 +1309,46 @@ pub(crate) fn artist_search_result(
     app: &mut App,
     portrait_image: Option<&str>,
     title: &str,
+    uri: &str,
 ) -> CardResponse {
     let size = vec2(ui.available_width(), 248.0);
-    feature(ui, app, portrait_image, title, "Artist", size)
+    feature(ui, app, portrait_image, title, "Artist", uri, size)
+}
+
+/// What a sleeve's play button was asked to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    None,
+    Start,
+    /// Paused or resumed what was already on; nothing is left to start.
+    Toggled,
+}
+
+/// The play button on a sleeve, which pauses what the sleeve is playing.
+fn sleeve_pill(
+    ui: &mut Ui,
+    app: &mut App,
+    palette: &Palette,
+    at: Rect,
+    sleeve: egui::Id,
+    uri: &str,
+    title: &str,
+) -> Press {
+    let held = app.holds(uri);
+    let (icon, verb) = if held == Some(true) {
+        (Icon::PauseFilled, "Pause")
+    } else {
+        (Icon::PlayFilled, "Play")
+    };
+    let tip = format!("{verb} {title}");
+    if !theme::play_pill(ui, palette, at, sleeve.with("play"), icon, &tip).clicked() {
+        Press::None
+    } else if held.is_some() {
+        app.actions.push(Action::TogglePlay);
+        Press::Toggled
+    } else {
+        Press::Start
+    }
 }
 
 pub const PLAY_PILL: Vec2 = Vec2::new(68.0, 44.0);
@@ -1194,6 +1361,7 @@ pub fn feature(
     image: Option<&str>,
     title: &str,
     subtitle: &str,
+    uri: &str,
     size: Vec2,
 ) -> CardResponse {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -1279,21 +1447,14 @@ pub fn feature(
         ui.painter()
             .galley(crate::bidi::galley_pos(line, &galley), galley, ink);
     }
-    let play = theme::play_pill(
-        ui,
-        &palette,
-        play_rect,
-        response.id.with("play"),
-        Icon::PlayFilled,
-        &format!("Play {title}"),
-    )
-    .clicked();
+    let play = sleeve_pill(ui, app, &palette, play_rect, response.id, uri, title);
     if response.has_focus() {
         focus_ring(ui, rect, corner, &palette);
     }
     CardResponse {
-        clicked: response.clicked() && !play,
-        play,
+        clicked: response.clicked() && play == Press::None,
+        play: play == Press::Start,
+        whole: Some(response),
     }
 }
 
@@ -1314,7 +1475,8 @@ pub fn card_size(width: f32) -> Vec2 {
 
 /// A sleeve: artwork that melts into its own colour, with its name set on
 /// the colour. Artists are people rather than records, so theirs is a round
-/// portrait with the name beneath.
+/// portrait with the name beneath. `plays` is what its play button starts,
+/// for a sleeve that has one.
 pub fn card(
     ui: &mut Ui,
     app: &mut App,
@@ -1322,7 +1484,7 @@ pub fn card(
     title: &str,
     subtitle: &str,
     round: bool,
-    playable: bool,
+    plays: Option<&str>,
 ) -> CardResponse {
     let size = card_size(ui.max_rect().width().min(ui.clip_rect().width()));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -1401,29 +1563,22 @@ pub fn card(
         };
         ui.painter().galley(at, galley, ink);
     }
-    let mut play = false;
-    if playable && lift > 0.0 {
+    let mut play = Press::None;
+    if let Some(uri) = plays.filter(|_| lift > 0.0) {
         // it rises the last few points into place.
         let at = Rect::from_center_size(play_at + vec2(0.0, 6.0 * (1.0 - lift)), PLAY_PILL);
         // in a ui of its own, so its arrival never moves the next sleeve.
         let mut over = ui.new_child(UiBuilder::new().max_rect(at));
         over.set_opacity(lift);
-        play = theme::play_pill(
-            &mut over,
-            &palette,
-            at,
-            response.id.with("play"),
-            Icon::PlayFilled,
-            &format!("Play {title}"),
-        )
-        .clicked();
+        play = sleeve_pill(&mut over, app, &palette, at, response.id, uri, title);
     }
     if response.has_focus() {
         focus_ring(ui, rect, corner, &app.palette);
     }
     CardResponse {
-        clicked: response.clicked() && !play,
-        play,
+        clicked: response.clicked() && play == Press::None,
+        play: play == Press::Start,
+        whole: Some(response),
     }
 }
 

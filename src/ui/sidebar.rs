@@ -771,14 +771,10 @@ fn contents(app: &mut App, ui: &mut egui::Ui, ground: egui::Color32) {
                     egui::Popup::context_menu(&response)
                         .frame(super::widgets::menu_frame(&palette))
                         .show(|ui| {
-                            if super::widgets::menu_item(ui, &palette, Some(Icon::Play), "Play")
-                                && let Some(user) = &app.user
-                            {
-                                app.actions.push(Action::PlayContext {
-                                    uri: format!("spotify:user:{}:collection", user.id),
-                                    offset_uri: None,
-                                    offset_index: None,
-                                });
+                            if let Some(user) = &app.user {
+                                let uri = format!("spotify:user:{}:collection", user.id);
+                                let name = super::widgets::LIKED_SONGS;
+                                super::widgets::context_menu_items(ui, app, &uri, name, None);
                             }
                         });
                 }

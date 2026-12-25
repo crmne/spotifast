@@ -142,6 +142,11 @@ pub enum ApiRequest {
         playlist_name: String,
         uris: Vec<String>,
     },
+    /// Puts removed songs back, each at the position it held.
+    RestoreToPlaylist {
+        playlist_id: String,
+        entries: Vec<(u32, String)>,
+    },
     RemoveFromPlaylist {
         playlist_id: String,
         uris: Vec<String>,
@@ -1964,6 +1969,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
             Operation::PlaylistMutation(api.playlist_access(id))
         }
         ApiRequest::AddToPlaylist { playlist_id, .. }
+        | ApiRequest::RestoreToPlaylist { playlist_id, .. }
         | ApiRequest::RemoveFromPlaylist { playlist_id, .. }
         | ApiRequest::ReorderPlaylist { playlist_id, .. } => {
             Operation::PlaylistMutation(api.playlist_access(playlist_id))
@@ -2164,6 +2170,24 @@ async fn handle(api: &ApiGateway, request: ApiRequest) -> (ApiResponse, Option<A
             id: playlist_id,
             message: format!("Added to {playlist_name}"),
         },
+        ApiRequest::RestoreToPlaylist {
+            playlist_id,
+            entries,
+        } => {
+            // one after another: each position counts on the ones before it.
+            let mut result = Ok(None);
+            for (position, uri) in entries {
+                result = routed!(add_playlist_items(&playlist_id, &[uri], Some(position)));
+                if result.is_err() {
+                    break;
+                }
+            }
+            ApiResponse::PlaylistItemsChanged {
+                result,
+                id: playlist_id,
+                message: "Put back".to_string(),
+            }
+        }
         ApiRequest::RemoveFromPlaylist {
             playlist_id,
             uris,

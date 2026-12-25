@@ -24,9 +24,21 @@ const METER_ROW: f32 = 62.0;
 /// How often the meter is redrawn while there is sound.
 const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 const PLAY: Vec2 = Vec2::new(116.0, 72.0);
+/// From one round control beside the title to the next.
+const BESIDE: f32 = 52.0;
+
+/// How far the player has opened, from 0 to 1.
+fn openness(app: &App, ctx: &egui::Context) -> f32 {
+    ctx.animate_bool_with_time(egui::Id::new("stage-open"), app.stage_open, FADE_SECONDS)
+}
+
+/// Whether the player hides the window behind it entirely.
+pub fn covers(app: &App, ctx: &egui::Context) -> bool {
+    openness(app, ctx) >= 1.0
+}
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let t = ctx.animate_bool_with_time(egui::Id::new("stage-open"), app.stage_open, FADE_SECONDS);
+    let t = openness(app, ctx);
     if t <= 0.0 {
         return;
     }
@@ -185,7 +197,7 @@ fn close(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
 /// The song and everything you can do to it, down one column.
 fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
     let palette = app.palette;
-    let text_width = rect.width() - 56.0;
+    let text_width = rect.width() - 56.0 - BESIDE;
     let painter = ui.painter();
     // a long title steps down before it is cut.
     let mut size = 40.0;
@@ -215,19 +227,27 @@ fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
         && let Some(id) = now.artists.first().and_then(|artist| artist.id.clone())
     {
         app.actions.push(Action::Open(Page::Artist(id)));
-        app.actions.push(Action::ToggleStage);
     }
     if !now.is_episode {
         let saved = app.is_saved(&now.uri).unwrap_or(false);
-        let (icon, color, tooltip) = if saved {
-            (Icon::HeartFilled, palette.accent, "Remove from Liked Songs")
+        let (icon, tooltip) = super::player_bar::heart_look(saved);
+        let color = if saved {
+            palette.accent
         } else {
-            (Icon::Heart, palette.secondary, "Save to Liked Songs")
+            palette.secondary
         };
-        let at = pos2(rect.right() - 22.0, rect.top() + 46.0);
+        let at = pos2(rect.right() - 22.0 - BESIDE, rect.top() + 46.0);
         if round(ui, &palette, at, icon, color, tooltip).clicked() {
             app.actions.push(Action::ToggleSaved(now.uri.clone()));
         }
+    }
+
+    if let Some(item) = app.now_playing_item() {
+        let at = pos2(rect.right() - 22.0, rect.top() + 46.0);
+        let more = round(ui, &palette, at, Icon::Ellipsis, palette.secondary, "More");
+        egui::Popup::menu(&more)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| widgets::item_menu(ui, app, &item, None, None));
     }
 
     let rail = Rect::from_min_size(
@@ -258,9 +278,9 @@ fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
     let pill = Rect::from_center_size(center, PLAY);
     let id = egui::Id::new("stage-play");
     let (icon, tooltip) = if now.playing {
-        (Icon::PauseFilled, "Pause")
+        (Icon::PauseFilled, "Pause (Space)")
     } else {
-        (Icon::PlayFilled, "Play")
+        (Icon::PlayFilled, "Play (Space)")
     };
     if now.loading || app.any_play_pending() {
         ui.painter()
@@ -270,11 +290,8 @@ fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
         app.actions.push(Action::TogglePlay);
     }
     let lit = |on: bool| if on { palette.accent } else { palette.dim };
-    let (repeat, again) = match now.repeat {
-        RepeatMode::Track => (Icon::Repeat1, true),
-        RepeatMode::Context => (Icon::Repeat, true),
-        RepeatMode::Off => (Icon::Repeat, false),
-    };
+    let again = now.repeat != RepeatMode::Off;
+    let (repeat, repeat_tip) = super::player_bar::repeat_look(now.repeat);
     let near = PLAY.x / 2.0 + 40.0;
     let far = (rect.width() / 2.0 - 22.0).clamp(near + 48.0, near + 72.0);
     let text = palette.text;
@@ -284,18 +301,24 @@ fn song(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
             -far,
             Icon::Shuffle,
             shuffle,
-            "Shuffle",
+            super::player_bar::shuffle_tip(now.shuffle),
             Action::ToggleShuffle,
         ),
         (
             -near,
             Icon::SkipBackFilled,
             text,
-            "Previous",
+            super::player_bar::PREVIOUS_TIP,
             Action::Previous,
         ),
-        (near, Icon::SkipForwardFilled, text, "Next", Action::Next),
-        (far, repeat, lit(again), "Repeat", Action::CycleRepeat),
+        (
+            near,
+            Icon::SkipForwardFilled,
+            text,
+            super::player_bar::NEXT_TIP,
+            Action::Next,
+        ),
+        (far, repeat, lit(again), repeat_tip, Action::CycleRepeat),
     ] {
         if round(ui, &palette, center + vec2(x, 0.0), icon, color, tooltip).clicked() {
             app.actions.push(action);
@@ -321,7 +344,7 @@ fn meter(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
     }
     let shown = super::player_bar::shown_volume(app, Some(now));
     let icon = super::player_bar::volume_icon(shown);
-    let tip = if shown == 0 { "Unmute" } else { "Mute" };
+    let tip = if shown == 0 { "Unmute (M)" } else { "Mute (M)" };
     let mut row = ui.new_child(
         UiBuilder::new()
             .id_salt("stage-meter")
@@ -334,17 +357,34 @@ fn meter(app: &mut App, ui: &mut egui::Ui, now: &NowPlaying, rect: Rect) {
         app.actions.push(Action::ToggleMute);
     }
     // the percentage keeps its own lane, so the bars never shift.
-    let width = (row.available_width() - 42.0).max(60.0);
+    let doors = 2.0 * 32.0 + 8.0;
+    let width = (row.available_width() - 42.0 - doors).max(60.0);
     let id = egui::Id::new("stage-volume");
     let kind = widgets::SliderKind::Meter { levels: &levels };
     super::player_bar::volume_slider(app, &mut row, Some(now), id, width, kind);
     row.painter().text(
-        rect.right_center(),
+        rect.right_center() - vec2(doors, 0.0),
         egui::Align2::RIGHT_CENTER,
         format!("{shown}%"),
         theme::medium(13.0),
         palette.secondary,
     );
+    // where the sound comes out, and what follows it.
+    let ends = Rect::from_min_max(pos2(rect.right() - doors + 8.0, rect.top()), rect.max);
+    let mut ends = ui.new_child(
+        UiBuilder::new()
+            .id_salt("stage-doors")
+            .max_rect(ends)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    ends.spacing_mut().item_spacing.x = 0.0;
+    let (ink, tip) = super::player_bar::devices_look(app, Some(now));
+    let devices = theme::icon_button(&mut ends, Icon::Speaker, 20.0, ink, palette.text, &tip);
+    super::player_bar::devices_door(app, &devices);
+    let (icon, ink) = (Icon::ListMusic, palette.secondary);
+    if theme::icon_button(&mut ends, icon, 20.0, ink, palette.text, "Queue (Q)").clicked() {
+        app.actions.push(Action::ToggleQueuePanel);
+    }
 }
 
 fn round(
@@ -378,6 +418,9 @@ fn lyrics(app: &mut App, ui: &mut egui::Ui, rect: Rect, split: f32) {
     // the type grows with the window.
     let size = (rect.height() / 22.0).clamp(28.0, 46.0);
     super::lyrics::contents(app, &mut words, size);
+    let head = rect.with_min_y(rect.top() + top + 60.0);
+    let head = head.with_max_y(head.top() + 34.0);
+    widgets::paint_melt(ui.painter(), head, ground, Melt::Up);
     let mut foot = rect;
     foot.min.y = rect.bottom() - 150.0;
     widgets::paint_melt(ui.painter(), foot, ground, Melt::Down);

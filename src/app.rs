@@ -50,7 +50,6 @@ const LYRICS_RETRIES: [Duration; 4] = [
 ];
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
-const TOAST_LIFETIME: Duration = Duration::from_millis(3200);
 const OPTIMISTIC_HOLD: Duration = Duration::from_millis(2500);
 
 /// How long a context the app just started is shown as playing while
@@ -254,6 +253,9 @@ pub struct App {
 
     pub saved: HashMap<String, bool>,
     saved_pending: HashSet<String>,
+    /// How to put back what was last taken out of a playlist, offered once
+    /// Spotify confirms it is gone.
+    playlist_undo: Option<(String, Vec<(u32, String)>)>,
     pub accents: HashMap<String, Color32>,
     accent_pending: HashSet<String>,
 
@@ -504,6 +506,7 @@ impl App {
             history_index: 0,
             saved: HashMap::new(),
             saved_pending: HashSet::new(),
+            playlist_undo: None,
             accents: HashMap::new(),
             accent_pending: HashSet::new(),
             dialog: None,
@@ -727,6 +730,14 @@ impl App {
 
     /// The context playing as the interface should show it: the one just
     /// asked for until Spotify's state confirms it, then Spotify's own.
+    /// Whether the player holds `uri`, as the song itself or as the list it
+    /// comes from, and if so whether it is sounding.
+    pub fn holds(&self, uri: &str) -> Option<bool> {
+        let now = self.now_playing()?;
+        (now.uri == uri || self.playing_context_uri().as_deref() == Some(uri))
+            .then_some(now.playing)
+    }
+
     pub fn playing_context_uri(&self) -> Option<String> {
         let remote = self
             .remote
@@ -1552,7 +1563,7 @@ impl App {
             }
         }
         self.toasts
-            .retain(|toast| toast.created.elapsed() < TOAST_LIFETIME);
+            .retain(|toast| toast.created.elapsed().as_secs_f32() < toast.lifetime());
 
         if self.settings.check_for_updates
             && !self.offline
@@ -2891,7 +2902,18 @@ impl App {
                 self.playlist_busy = false;
                 match result {
                     Ok(snapshot) => {
-                        if !message.is_empty() {
+                        let undo = self.playlist_undo.take_if(|(playlist, _)| {
+                            *playlist == id && message.starts_with("Removed")
+                        });
+                        if let Some((playlist_id, entries)) = undo {
+                            self.toast_undo(
+                                message,
+                                Action::RestoreToPlaylist {
+                                    playlist_id,
+                                    entries,
+                                },
+                            );
+                        } else if !message.is_empty() {
                             self.toast(message);
                         }
                         if let Some(page) = self.playlist_pages.get_mut(&id) {
@@ -2932,11 +2954,12 @@ impl App {
                 Ok(()) => {
                     self.saved
                         .insert(format!("spotify:playlist:{id}"), followed);
-                    self.toast(if followed {
-                        "Added to Your Library"
+                    if followed {
+                        self.toast("Added to Your Library");
                     } else {
-                        "Removed from Your Library"
-                    });
+                        let uri = format!("spotify:playlist:{id}");
+                        self.toast_undo("Removed from Your Library", Action::SetSaved(uri, true));
+                    }
                     self.load_playlists();
                     if !followed && matches!(self.page(), Page::Playlist(current) if *current == id)
                     {
@@ -3061,7 +3084,12 @@ impl App {
                         (_, true) => "Saved to Your Library",
                         (_, false) => "Removed from Your Library",
                     };
-                    self.toast(message);
+                    match uris.as_slice() {
+                        [uri] if !saved => {
+                            self.toast_undo(message, Action::SetSaved(uri.clone(), true))
+                        }
+                        _ => self.toast(message),
+                    }
                 }
                 Err(error) => {
                     for uri in &uris {
@@ -4314,7 +4342,11 @@ impl App {
             self.leave_repeat_one();
         }
         match action {
-            Action::Open(page) => self.open(page),
+            Action::Open(page) => {
+                // the full player would hide the page it was asked for.
+                self.stage_open = false;
+                self.open(page);
+            }
             Action::Back => {
                 if self.can_go_back() {
                     self.history_index -= 1;
@@ -4363,9 +4395,9 @@ impl App {
                     let request = PlayRequest::tracks(uris).starting_at_index(index);
                     self.play_request(request, false);
                 }
-                RowContext::View { uris, context_uri } => {
-                    self.play_view(context_uri, uris, index, false)
-                }
+                RowContext::View {
+                    uris, context_uri, ..
+                } => self.play_view(context_uri, uris, index, false),
             },
             Action::ShufflePlay { uri, view } => match view {
                 Some(uris) => self.play_view(uri, uris, 0, true),
@@ -4434,6 +4466,11 @@ impl App {
                 let saved = self.saved.get(&uri).copied().unwrap_or(false);
                 self.set_saved(uri, !saved);
             }
+            Action::SetSaved(uri, saved) => self.set_saved(uri, saved),
+            Action::ClearSearchHistory => {
+                self.settings.search_history.clear();
+                self.settings_dirty = true;
+            }
             Action::AddToPlaylist {
                 playlist_id,
                 playlist_name,
@@ -4453,6 +4490,21 @@ impl App {
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
+                    // Spotify takes every copy of a song out at once.
+                    let entries: Vec<(u32, String)> = page
+                        .items
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| {
+                            let uri = item.playable()?.uri();
+                            uris.iter()
+                                .any(|gone| gone == uri)
+                                .then(|| (index as u32, uri.to_string()))
+                        })
+                        .collect();
+                    self.playlist_undo =
+                        (!entries.is_empty()).then(|| (playlist_id.clone(), entries));
                     page.items.items.retain(|item| {
                         item.playable()
                             .is_none_or(|playable| !uris.iter().any(|uri| uri == playable.uri()))
@@ -4465,6 +4517,16 @@ impl App {
                     snapshot_id,
                 });
             }
+            Action::RestoreToPlaylist {
+                playlist_id,
+                entries,
+            } => {
+                self.playlist_busy = true;
+                self.backend.api(ApiRequest::RestoreToPlaylist {
+                    playlist_id,
+                    entries,
+                });
+            }
             Action::MoveInPlaylist {
                 playlist_id,
                 from,
@@ -4475,8 +4537,20 @@ impl App {
                     .get(&playlist_id)
                     .and_then(|page| page.playlist.get())
                     .and_then(|playlist| playlist.snapshot_id.clone());
+                let (mut from, mut to) = (from, to);
                 if let Some(page) = self.playlist_pages.get_mut(&playlist_id) {
                     let items = &mut page.items.items;
+                    // songs Spotify no longer has keep their place in the
+                    // playlist but have no row, so rows are counted past them.
+                    let place = |row: u32| {
+                        items
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, item)| item.playable().is_some())
+                            .nth(row as usize)
+                            .map_or(items.len() as u32, |(index, _)| index as u32)
+                    };
+                    (from, to) = (place(from), place(to));
                     if (from as usize) < items.len() && (to as usize) <= items.len() {
                         let item = items.remove(from as usize);
                         let insert_at = if to > from { to - 1 } else { to } as usize;
@@ -4643,7 +4717,10 @@ impl App {
                 self.settings_dirty = true;
             }
             Action::ToggleQueuePanel => {
-                self.show_queue_panel = !self.show_queue_panel;
+                // from the full player it always means show me: the sheet
+                // would open unseen behind it.
+                self.show_queue_panel = self.stage_open || !self.show_queue_panel;
+                self.stage_open = false;
                 if self.show_queue_panel {
                     self.show_lyrics_panel = false;
                     self.refresh_queue(true);
@@ -4704,6 +4781,8 @@ impl App {
                     // No window exists; the outer loop creates one.
                     self.wants_show = true;
                 } else {
+                    // a minimised window takes no focus until it is back up.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
             }
@@ -4893,8 +4972,23 @@ impl App {
             message: message.into(),
             kind: ToastKind::Info,
             created: Instant::now(),
+            undo: None,
         });
-        self.toasts.truncate(4);
+        self.trim_toasts();
+    }
+
+    /// A toast that can take back what it reports.
+    fn toast_undo(&mut self, message: impl Into<String>, undo: Action) {
+        self.toast(message);
+        if let Some(toast) = self.toasts.last_mut() {
+            toast.undo = Some(undo);
+        }
+    }
+
+    /// Keeps the newest few.
+    fn trim_toasts(&mut self) {
+        let old = self.toasts.len().saturating_sub(4);
+        self.toasts.drain(..old);
     }
 
     pub fn toast_error(&mut self, message: impl Into<String>) {
@@ -4904,7 +4998,9 @@ impl App {
             message,
             kind: ToastKind::Error,
             created: Instant::now(),
+            undo: None,
         });
+        self.trim_toasts();
     }
 
     /// Playlists the signed-in user can add to.
@@ -5787,6 +5883,78 @@ mod tests {
             volume: percent_to_volume(percent),
             ..LocalState::default()
         }
+    }
+
+    /// Taking a song out of a playlist takes every copy, so putting it back
+    /// has to remember where each one stood.
+    #[test]
+    fn a_removed_song_can_be_put_back_where_it_was() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        let ctx = egui::Context::default();
+        let playlist_id = "pl1".to_string();
+        let items = &mut app.playlist_pages.get_mut("pl1").unwrap().items.items;
+        let copy = items[1].clone();
+        items.insert(4, copy);
+        let uri = items[1].playable().unwrap().uri().to_string();
+
+        app.apply(
+            Action::RemoveFromPlaylist {
+                playlist_id: playlist_id.clone(),
+                uris: vec![uri.clone()],
+            },
+            &ctx,
+        );
+        app.handle_api(ApiResponse::PlaylistItemsChanged {
+            id: playlist_id,
+            message: "Removed from playlist".into(),
+            result: Ok(None),
+        });
+        let undo = app.toasts.last().and_then(|toast| toast.undo.clone());
+        let Some(Action::RestoreToPlaylist { entries, .. }) = undo else {
+            panic!("the toast offers no undo")
+        };
+        assert_eq!(entries, [(1, uri.clone()), (4, uri)]);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn only_an_unlike_offers_to_be_undone() {
+        let mut app = headless_app();
+        for (saved, undoable) in [(true, false), (false, true)] {
+            app.handle_api(ApiResponse::SavedChanged {
+                uris: vec!["spotify:track:trk1".into()],
+                saved,
+                result: Ok(()),
+            });
+            let undo = app.toasts.last().and_then(|toast| toast.undo.clone());
+            assert_eq!(undo.is_some(), undoable);
+        }
+        app.backend.shutdown();
+    }
+
+    /// A sleeve offers to pause what it is playing, whether it stands for
+    /// the song or for the list the song comes from.
+    #[test]
+    fn the_player_knows_the_song_and_the_list_it_holds() {
+        let mut app = headless_app();
+        assert_eq!(app.holds("spotify:track:t1"), None);
+
+        app.handle_local(LocalState {
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:t1".to_owned(),
+                ..Default::default()
+            }),
+            ..LocalState::default()
+        });
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:album:a1".to_owned(),
+            at: Instant::now(),
+        });
+        assert_eq!(app.holds("spotify:track:t1"), Some(true));
+        assert_eq!(app.holds("spotify:album:a1"), Some(true));
+        assert_eq!(app.holds("spotify:album:a2"), None);
     }
 
     #[test]

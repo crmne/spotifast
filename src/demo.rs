@@ -564,6 +564,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
     for surface in show.unwrap_or("").split(',').map(str::trim) {
         match surface {
             "queue" => app.show_queue_panel = true,
+            "toast" => {
+                app.toast("Removed from Liked Songs");
+                if let Some(toast) = app.toasts.last_mut() {
+                    toast.undo = Some(Action::SetSaved("spotify:track:trk1".into(), true));
+                }
+            }
             "devices" => app.show_devices = true,
             "shortcuts" => app.dialog = Some(Dialog::Shortcuts),
             "compact" => {
@@ -1137,10 +1143,7 @@ mod tests {
             app: &mut App,
             events: Vec<egui::Event>,
         ) -> crate::ui::widgets::CardResponse {
-            let mut result = crate::ui::widgets::CardResponse {
-                clicked: false,
-                play: false,
-            };
+            let mut result = crate::ui::widgets::CardResponse::default();
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -1156,6 +1159,7 @@ mod tests {
                         app,
                         None,
                         "A very long artist name",
+                        "spotify:artist:a",
                     );
                 },
             );
@@ -1203,7 +1207,7 @@ mod tests {
         };
         let mut output = ctx.run_ui(input, |ui| {
             let start = ui.cursor().min;
-            crate::ui::widgets::card(ui, &mut app, None, "Bonobo", "Artist", true, true);
+            crate::ui::widgets::card(ui, &mut app, None, "Bonobo", "Artist", true, Some("a"));
             let width = ui.min_rect().right() - start.x;
             let used = 4.0 * width + 3.0 * crate::ui::widgets::CARD_GAP;
             assert!((0.0..4.0).contains(&(880.0 - used)));

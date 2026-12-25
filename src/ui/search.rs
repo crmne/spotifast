@@ -30,6 +30,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Loadable::Failed(error) => {
             let error = error.clone();
             widgets::error_row(ui, app, &error, None);
+            ui.add_space(8.0);
+            if theme::soft_button(ui, &palette, Some(Icon::Refresh), "Try again", false).clicked() {
+                let query = app.search.committed.clone();
+                app.actions.push(Action::Search(query));
+            }
             return;
         }
     };
@@ -68,6 +73,12 @@ fn recent(app: &mut App, ui: &mut egui::Ui) {
                 if theme::soft_button(ui, &palette, Some(Icon::Clock), query, false).clicked() {
                     app.actions.push(Action::Search(query.clone()));
                 }
+            }
+            if theme::soft_button(ui, &palette, Some(Icon::X), "Clear", false)
+                .on_hover_text("Forget these searches")
+                .clicked()
+            {
+                app.actions.push(Action::ClearSearchHistory);
             }
         });
         ui.add_space(28.0);
@@ -114,7 +125,9 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                     app,
                     pick_image(&artist.images, 640),
                     &artist.name,
-                );
+                    &artist.uri,
+                )
+                .menu(app, &artist.uri, &artist.name);
                 if card.play {
                     app.actions.push(Action::PlayContext {
                         uri: artist.uri.clone(),
@@ -141,6 +154,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                     &format!("Song, {}", track.artist_names()),
                     &track.uri,
                     page,
+                    Some(track),
                 );
             } else if let Some(album) = results.albums.as_ref().and_then(|page| page.items.first())
             {
@@ -157,6 +171,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                     ),
                     &album.uri,
                     Page::Album(album.id.clone()),
+                    None,
                 );
             } else if let Some(playlist) = results
                 .playlists
@@ -171,6 +186,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                     &format!("Playlist, {}", playlist.owner_name()),
                     &playlist.uri,
                     Page::Playlist(playlist.id.clone()),
+                    None,
                 );
             } else if let Some(show) = results.shows.as_ref().and_then(|page| page.items.first()) {
                 top_result(
@@ -181,6 +197,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                     &format!("Podcast, {}", show.publisher),
                     &show.uri,
                     Page::Show(show.id.clone()),
+                    None,
                 );
             }
         });
@@ -212,6 +229,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
 }
 
 /// The best match as a wide sleeve, with a play button of its own.
+#[allow(clippy::too_many_arguments)]
 fn top_result(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -220,9 +238,14 @@ fn top_result(
     subtitle: &str,
     uri: &str,
     page: Page,
+    song: Option<&crate::api::models::Track>,
 ) {
     let size = vec2(ui.available_width(), 248.0);
-    let card = widgets::feature(ui, app, image, title, subtitle, size);
+    let card = widgets::feature(ui, app, image, title, subtitle, uri, size);
+    let card = match song {
+        Some(track) => card.song_menu(app, track),
+        None => card.menu(app, uri, title),
+    };
     if card.play {
         app.actions.push(if uri.starts_with("spotify:track:") {
             Action::PlayUris {
@@ -289,8 +312,9 @@ fn artist_card(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
         &artist.name,
         "Artist",
         true,
-        true,
-    );
+        Some(&artist.uri),
+    )
+    .menu(app, &artist.uri, &artist.name);
     if card.play {
         app.actions.push(Action::PlayContext {
             uri: artist.uri.clone(),
@@ -339,8 +363,9 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
         &album.name,
         subtitle.trim_start_matches(" · "),
         false,
-        true,
-    );
+        Some(&album.uri),
+    )
+    .menu(app, &album.uri, &album.name);
     if card.play {
         app.actions.push(Action::PlayContext {
             uri: album.uri.clone(),
@@ -384,8 +409,9 @@ fn playlist_card(app: &mut App, ui: &mut egui::Ui, playlist: &crate::api::models
         &playlist.name,
         &format!("By {}", playlist.owner_name()),
         false,
-        true,
-    );
+        Some(&playlist.uri),
+    )
+    .menu(app, &playlist.uri, &playlist.name);
     if card.play {
         app.actions.push(Action::PlayContext {
             uri: playlist.uri.clone(),
@@ -433,8 +459,9 @@ fn show_card(app: &mut App, ui: &mut egui::Ui, show: &crate::api::models::Show) 
         &show.name,
         &show.publisher,
         false,
-        false,
-    );
+        None,
+    )
+    .menu(app, &show.uri, &show.name);
     if card.clicked {
         app.actions.push(Action::Open(Page::Show(show.id.clone())));
     }

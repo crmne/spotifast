@@ -191,7 +191,7 @@ impl Album {
         {
             "single" => "Single",
             "compilation" => "Compilation",
-            "appears_on" => "Appears On",
+            "appears_on" => "Appears on",
             _ => "Album",
         }
     }

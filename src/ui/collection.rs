@@ -459,7 +459,7 @@ fn list_head(
 }
 
 /// Ascending, descending, back to the list's own order.
-fn choose_sort(app: &mut App, page: &Page, column: SortColumn) {
+pub(super) fn choose_sort(app: &mut App, page: &Page, column: SortColumn) {
     let next = match app.table_sorts.get(page) {
         Some(sort) if sort.column == column && sort.ascending => Some(TableSort {
             column,
@@ -530,6 +530,7 @@ fn collection_action(
             context: RowContext::View {
                 uris,
                 context_uri: uri,
+                editable_playlist: None,
             },
             uri: String::new(),
             index: 0,
@@ -673,9 +674,13 @@ pub fn table(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let context = if custom_order {
         let uris = view_uris(table.items, &visible);
         match &table.context {
-            RowContext::Context { uri, .. } => RowContext::View {
+            RowContext::Context {
+                uri,
+                editable_playlist,
+            } => RowContext::View {
                 uris,
                 context_uri: uri.clone(),
+                editable_playlist: editable_playlist.clone(),
             },
             _ => RowContext::Uris(uris),
         }
@@ -1430,7 +1435,9 @@ mod tests {
             assert!(play("no matches", None, shuffle).is_none());
         }
         let Some(Action::PlayFromRow {
-            context: RowContext::View { uris, context_uri },
+            context: RowContext::View {
+                uris, context_uri, ..
+            },
             index: 0,
             ..
         }) = play(" SUN ", None, false)

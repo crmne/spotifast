@@ -341,3 +341,25 @@ music played on this computer.
 The sample library holds real records and podcasts, with titles, lengths and
 artwork from Apple's public catalogue. The song playing in it is "Scarborough
 Fair", whose words are traditional, so pictures with lyrics can be published.
+
+## 2026-12-25 · Make what is there easier to reach
+
+A pass over the signed-in app on Windows, adding no new surfaces.
+
+- The menu behind "…" also opens with a right click on sleeves, tiles and top
+  songs, and stands in the full player beside the heart. The full player also
+  reaches the devices and the queue.
+- Unliking, unfollowing and removing from a playlist can be undone for eight
+  seconds. A song goes back to every place it was taken from.
+- The library page has a filter and a sort, recent searches can be cleared,
+  and a failed search can be tried again.
+- A sleeve pauses what it is playing instead of starting it over.
+- The queue can't be reordered or thinned out: neither Spotify's Web API nor
+  librespot offers it.
+- A volume set while nothing plays here is applied when playback starts.
+  librespot ignores it until then.
+- On Windows the app alone remembers the window. The size of a maximised
+  window is no longer saved as its ordinary size.
+- A second launch reaches the running instance before it opens the log, which
+  it used to wipe.
+- `--demo-input` plays clicks and keys before a `--demo-shot`.
