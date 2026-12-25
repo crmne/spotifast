@@ -5913,7 +5913,10 @@ impl App {
     /// Whether MilkDrop is showing in the Winamp frame: open, beside a
     /// classic skin's mini player.
     pub fn milkdrop_framed(&self) -> bool {
-        self.settings.milkdrop_open && self.settings.winamp_window && self.winamp.skin.wmp.is_none()
+        self.settings.milkdrop_open
+            && self.settings.winamp_window
+            && self.winamp.skin.wmp.is_none()
+            && self.winamp.skin.wal.is_none()
     }
 
     /// Puts the demo in full screen lyrics with MilkDrop behind them.
