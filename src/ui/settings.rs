@@ -848,6 +848,7 @@ fn system(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            super::update::button(app, ui);
             let check_label = if app.update_checking {
                 "Checking…"
             } else {

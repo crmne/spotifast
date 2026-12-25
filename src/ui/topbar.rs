@@ -304,12 +304,7 @@ fn account_menu(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     if app.backend.activity().busy(patience) {
         theme::paint_spinner(ui, rect.center(), PILL + 4.0, palette.accent);
     }
-    // a newer release waits in the menu behind this dot.
-    if app.update.is_some() {
-        let at = face.center() + vec2(1.0, -1.0) * face.width() * 0.36;
-        ui.painter().circle_filled(at, 7.0, palette.window);
-        ui.painter().circle_filled(at, 5.0, palette.accent);
-    }
+    super::update::badge(app, ui, face);
     egui::Popup::menu(&response)
         .frame(widgets::menu_frame(&palette))
         .align(egui::RectAlign::BOTTOM_END)
@@ -348,16 +343,7 @@ fn account_menu(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
                     app.actions.push(action);
                 }
             }
-            if let Some(update) = app.update.clone()
-                && widgets::menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Sparkles),
-                    &format!("Update to {}", update.version),
-                )
-            {
-                app.actions.push(Action::OpenUrl(update.url));
-            }
+            super::update::menu_item(app, ui);
             widgets::menu_separator(ui, &palette);
             if widgets::menu_item(ui, &palette, Some(Icon::LogOut), "Sign out") {
                 app.actions.push(Action::SignOut);

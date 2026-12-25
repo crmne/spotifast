@@ -36,6 +36,7 @@ marketplace, and a UI direction the upstream maintainer does not want. Read
 | `src/plugins/catalog.rs` | The `woofer://install` resolver: registry fetch, slug lookup, sha256 check |
 | `src/ui/` | One file per page/panel; `backdrop.rs` paints the room (the playing cover, blurred) and dissolves page edges under glass |
 | `src/theme.rs` | The design system: Palette (glass, rim, veil), Phosphor icons, glass and ink buttons, display type |
+| `src/updates.rs` | Is there a newer release, which file fits this copy, and what the checksums say; `updates/install.rs` downloads, verifies, swaps and relaunches |
 | `src/settings.rs` | The one JSON settings file; `SessionState` for restore |
 | `src/paths.rs` | Platform directories + the one-time `fastpotify` → `woofer` migration |
 | `src/single_instance.rs` | The control socket: `woofer next`, `woofer nowplaying`, … |

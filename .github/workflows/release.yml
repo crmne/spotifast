@@ -81,6 +81,9 @@ jobs:
             version="${cargo_version}-dev.${GITHUB_RUN_NUMBER}"
           fi
 
+          # a release without notes stops here, not after an hour of builds.
+          bash packaging/release/notes.sh "$version" >/dev/null
+
           source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
           [[ "$source_date_epoch" =~ ^[0-9]+$ ]] || source_date_epoch=0
           prerelease=false
@@ -462,6 +465,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           name: release-assets
@@ -469,9 +473,12 @@ jobs:
       - name: Verify checksums before publishing
         working-directory: dist
         run: sha256sum -c checksums.txt
+      # the app shows these notes too, so they come from the changelog alone.
+      - name: Write the release notes
+        run: bash packaging/release/notes.sh '${{ needs.prepare.outputs.version }}' > "$RUNNER_TEMP/notes.md"
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md
           prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}

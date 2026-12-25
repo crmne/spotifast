@@ -7,10 +7,10 @@ description: Install Woofer, sign in through your browser, and enable playback o
 
 ## Install
 
-Woofer v0.4.0 is tagged and verified, but public installers and archives are
-not available yet. The [Download page](/download) tracks publication status.
+The [Download page](/download) has installers and archives for Windows, macOS
+and Linux, and says how each one updates.
 
-For now, build from source with [Rust](https://rustup.rs) 1.95 or newer:
+To build from source instead, use [Rust](https://rustup.rs) 1.95 or newer:
 
 ```sh
 git clone https://github.com/kreatzzz/woofer

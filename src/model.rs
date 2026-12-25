@@ -458,6 +458,8 @@ pub enum Dialog {
     Shortcuts,
     /// The signed-in account is not Premium, so nothing will play.
     PremiumNeeded,
+    /// What a newer release changes, and the way to it.
+    Update,
     /// A `woofer://install` link resolved to a plugin. The facts are what
     /// the catalog published; the domains are the trust contract, since
     /// the host refuses the plugin any other reach.
@@ -600,6 +602,9 @@ pub enum Action {
     ToggleDevicesPopup,
     /// Ask GitHub for the latest release and report the result to the user.
     CheckForUpdates,
+    /// Download the newer release, install it, and restart into it.
+    InstallUpdate,
+    CancelUpdate,
     SettingsChanged,
     RestartEngine,
     EnablePlayback,

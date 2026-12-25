@@ -5,10 +5,13 @@ description: The reproducible runbook for publishing Woofer builds and package-m
 
 # Release and packaging runbook
 
-State: **v0.4.0 was published with verified assets on Sep 5, 2026**.
+State: **v0.5.0 is prepared and not yet tagged**. `Cargo.toml` says `0.5.0`
+and `CHANGELOG.md` holds its notes.
+
+**v0.4.0 was published with verified assets on Sep 5, 2026**.
 The Homebrew cask is live, the winget submission is open as
 `microsoft/winget-pkgs#429939`, and AUR is waiting for an authenticated
-maintainer SSH key. The repository version remains `0.4.0` in `Cargo.toml`.
+maintainer SSH key.
 
 ## 0. Cut, verify, and publish a release
 
@@ -17,12 +20,27 @@ It also accepts a manual dispatch: a branch run is an isolated smoke build
 named `<version>-dev.<run-number>`, while a dispatch from a release tag can
 publish only when the `publish` input is explicitly set to `true`.
 
-For a verified tag that has not yet been published, start the publish pass
-from that tag:
+For each release, in this order:
+
+1. Set the version in `Cargo.toml` and `Cargo.lock`, and give it a
+   `## X.Y.Z` section in `CHANGELOG.md`. That section becomes the GitHub
+   release notes, and the app shows it before updating. The workflow stops at
+   once if it is missing.
+2. Merge to `main` with CI green, then tag that commit `vX.Y.Z` and push the
+   tag. This builds and checks everything and publishes nothing.
+3. Install the Windows build from that run by hand and go through
+   [Trying an update](#trying-an-update).
+4. Start the publish pass from the tag:
 
 ```bash
 gh workflow run Release --repo kreatzzz/woofer --ref vX.Y.Z -f publish=true
 ```
+
+Publishing is what sends the update out: installed copies ask
+`releases/latest` once a day, so everyone hears within a day. Marking the
+release as a pre-release, or deleting it, stops that. Never replace a file of
+a published release; its checksum is what copies verify. Publish a new patch
+version instead, because no copy ever goes back to an older one.
 
 The assemble job validates every name, archive path, and checksum before the
 publish job uploads anything. Each successful build contains:
@@ -39,6 +57,71 @@ certificate secrets exist. macOS signing and notarization are optional too,
 but require the complete six-secret Apple contract; otherwise the DMG is
 ad-hoc/unsigned and needs the usual first-open approval. Tag-push smoke runs
 never receive signing secrets.
+
+### What the app relies on
+
+`src/updates.rs` builds every address and file name itself, so these can't
+change without breaking the copies already installed:
+
+- the repository `kreatzzz/woofer`, tags named `vX.Y.Z`, and `checksums.txt`;
+- `woofer-vX.Y.Z-<arch>-pc-windows-msvc-setup.exe` for installed Windows
+  copies and `….zip`, with `woofer.exe` in a folder of the same name, for
+  portable ones;
+- `woofer-vX.Y.Z-<arch>-unknown-linux-gnu.AppImage`;
+- the installer's `AppId`, its `unins000.exe`, and `skipifsilent` on its
+  launch step; and
+- the state file `update.json`, which the new version deletes after drawing
+  its first frame. If it ends without doing so, the old version goes back.
+
+### Trying an update
+
+`packaging/release/rehearse.sh` serves a pretend release on loopback, and a
+build with the `demo` feature asks it when `WOOFER_UPDATE_PORT` is set.
+Release builds have no such switch. Build two versions, the newer one with a
+raised version in `Cargo.toml`, package the newer, and:
+
+```bash
+bash packaging/release/rehearse.sh 0.5.1 8765 dist/woofer-v0.5.1-*.zip
+WOOFER_UPDATE_PORT=8765 ./woofer
+```
+
+On Windows run the script from Git Bash with Python installed, and start the
+app from PowerShell with `$env:WOOFER_UPDATE_PORT = 8765`. Check each of:
+
+1. **Installed copy.** Install the older version with its setup file, play a
+   song, and press **Update and restart**. The music plays until the restart,
+   no installer window or administrator prompt appears, the new version opens
+   and says so, and Windows' installed apps list shows the new number once.
+2. **Portable copy** with no `unins000.exe` beside it, such as one placed by
+   hand at `%LOCALAPPDATA%\Programs\Woofer\woofer.exe`. The same, and
+   `woofer.exe.before-update` is gone about ten seconds later.
+3. **A folder with a space and an accent** in its name, for both kinds.
+4. **A version that doesn't start.** Serve a zip whose `woofer.exe` is another
+   program that exits at once. The old version comes back and says so.
+5. **A folder that can't be written**, such as a portable copy in
+   `C:\Program Files`. Nothing changes and the message says why.
+6. **Cancel**, and pulling the network cable, halfway through a download.
+7. **Quit while it installs.** Woofer ends after the installer does, and the
+   next start is the new version.
+8. **On ARM64**, that the arm64 build stays arm64.
+
+### Signing updates
+
+`checksums.txt` comes from the same release as the files, so it proves a
+download arrived whole, not that Krish made it. Someone who could publish on
+the repository could ship an update. A signature closes that gap, and needs a
+key that only Krish holds:
+
+1. On his own computer: `minisign -G -p woofer.pub -s woofer.key`.
+2. The public key goes into `src/updates.rs`, and the check is Ed25519 through
+   `ring`, which is already compiled in for TLS.
+3. After each build, he downloads `checksums.txt`, checks it, signs it with
+   `minisign -S`, and adds `checksums.txt.minisig` before publishing. Keeping
+   the key off GitHub is the point; a key in the repository's secrets protects
+   against much less.
+
+Copies released before the check exists accept unsigned updates, so it only
+protects people from the version that adds it onwards.
 
 ## 1. Homebrew tap (live for v0.4.0)
 
@@ -167,7 +250,9 @@ Future versions: a new version folder per release.
 
 ## After each release
 
-- Bump the tap (version + sha256) — one commit.
+- Bump the tap (version + sha256) — one commit. Do it the same day: the app
+  tells people who installed with Homebrew to run
+  `brew upgrade --cask woofer`, which finds nothing until the tap moves.
 - Keep `docs/_guide/download.md` aligned with the package managers that are
   actually live.
 - The update checker (`src/updates.rs`) watches

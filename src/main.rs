@@ -33,7 +33,7 @@ struct Cli {
     demo_page: Option<String>,
 
     /// Extra demo surfaces: a comma-separated list of `queue`, `devices`,
-    /// `shortcuts`, `create`, `install`, `light`, `focus`.
+    /// `shortcuts`, `create`, `install`, `update`, `light`, `focus`.
     #[cfg(feature = "demo")]
     #[arg(long)]
     demo_show: Option<String>,
@@ -574,8 +574,16 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    if let Some(mut app) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+    let ended = slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+    let relaunch = ended.and_then(|mut app| {
         app.shutdown();
+        app.updater.finish()
+    });
+    if let Some(relaunch) = relaunch {
+        // the tray, the media controls and the instance guard are given up
+        // by now, so the new version can have them.
+        drop(instance);
+        relaunch.run();
     }
     Ok(())
 }

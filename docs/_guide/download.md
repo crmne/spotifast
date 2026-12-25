@@ -52,6 +52,24 @@ Use the accompanying `checksums.txt` to verify a manual download. The
 [release plan](/dev/release-plan) records the package-manager rollout and the
 unsigned macOS first-open note.
 
+## Updating
+
+From v0.5.0 on, Woofer looks for a new version once a day. When there is one,
+a dot appears on your account button. Open the menu and choose **Update to…**
+to read what changed.
+
+- **Windows**, installed or portable, and the **Linux AppImage**: press
+  **Update and restart**. The music plays on while Woofer downloads and checks
+  the new version, then Woofer restarts into it. If anything goes wrong, the
+  version you have stays.
+- **Homebrew**: run `brew upgrade --cask woofer`.
+- **The macOS disk image and the Linux archive**: download the new version and
+  put it in place of the old one.
+
+**Settings → System** has **Check for updates**, and **Settings → General**
+turns the daily check off. Version 0.4.0 only links to the release, so that
+one step to v0.5.0 is by hand.
+
 ## Platform notes
 
 ### macOS

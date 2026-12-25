@@ -1747,13 +1747,10 @@ impl Worker {
     }
 
     fn check_for_updates(&self, manual: bool) {
-        let http = self.http.clone();
         let events = self.events.clone();
         let waker = self.waker.clone();
-        tokio::spawn(async move {
-            let result = crate::updates::newer_release(&http)
-                .await
-                .map_err(|error| format!("{error:#}"));
+        std::thread::spawn(move || {
+            let result = crate::updates::newer_release().map_err(|error| error.to_string());
             let _ = events.send(Event::UpdateChecked { manual, result });
             waker.wake();
         });
