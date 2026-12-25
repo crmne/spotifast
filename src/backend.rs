@@ -278,6 +278,11 @@ pub enum ApiRequest {
         offset: u32,
         generation: u64,
     },
+    /// Every song in one of the account's own playlists, read over the
+    /// playback session for the hearts' playlist index.
+    PlaylistUris {
+        id: String,
+    },
     CreatePlaylist {
         name: String,
         public: bool,
@@ -300,13 +305,6 @@ pub enum ApiRequest {
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
-    },
-    /// Whether a playlist holds a song, answered by the playback session
-    /// alone: paging a long playlist for a check mark is not worth Web API
-    /// quota.
-    PlaylistHolds {
-        id: String,
-        uri: String,
     },
     AddToPlaylist {
         playlist_id: String,
@@ -483,6 +481,7 @@ impl ApiRequest {
                 | Self::MyPlaylists { .. }
                 | Self::PlaylistCover { .. }
                 | Self::PlaylistSample { .. }
+                | Self::PlaylistUris { .. }
                 | Self::Contains { .. }
         )
     }
@@ -582,17 +581,17 @@ pub enum ApiResponse {
         id: String,
         result: ApiResult<()>,
     },
-    PlaylistHolds {
-        id: String,
-        uri: String,
-        result: ApiResult<bool>,
-    },
     PlaylistDuplicatesChecked {
         playlist_id: String,
         playlist_name: String,
         items: Vec<PlayableItem>,
         position: Option<u32>,
         result: ApiResult<Vec<String>>,
+    },
+    PlaylistUris {
+        id: String,
+        /// Every row's song, and when the newest row was added.
+        result: ApiResult<(Vec<String>, Option<i64>)>,
     },
     PlaylistItemsChanged {
         id: String,
@@ -1635,7 +1634,6 @@ impl Backend {
             request,
             ApiRequest::AddToPlaylist { .. }
                 | ApiRequest::CheckPlaylistDuplicates { .. }
-                | ApiRequest::PlaylistHolds { .. }
                 | ApiRequest::UpdatePlaylist { .. }
                 | ApiRequest::ReorderPlaylist { .. }
         ) {
@@ -5714,7 +5712,7 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         }
         ApiRequest::PlaylistItems { id, .. }
         | ApiRequest::PlaylistSample { id, .. }
-        | ApiRequest::PlaylistHolds { id, .. }
+        | ApiRequest::PlaylistUris { id }
         | ApiRequest::CheckPlaylistDuplicates {
             playlist_id: id, ..
         } => Operation::PlaylistItems(api.playlist_access(id)),
@@ -6147,21 +6145,27 @@ async fn handle(
         };
         return (ApiResponse::HiddenSongs { generation, result }, Vec::new());
     }
-    if let ApiRequest::PlaylistHolds { id, uri } = request {
+    if let ApiRequest::PlaylistUris { id } = request {
+        // Only the session reads a whole playlist in one request; paging
+        // through the Web API for every playlist would spend its rate
+        // limit, so without a session the index waits for one.
         let result = match playback_session(api, engine) {
             Ok(session) => {
                 let _permit = background_session.acquire().await.ok();
-                let wanted = std::slice::from_ref(&uri);
-                let read = session_reads::playlist_duplicates(session, &id, wanted);
-                match tokio::time::timeout(SESSION_READ_TIMEOUT, read).await {
-                    Ok(Ok(found)) => Ok(!found.is_empty()),
+                match tokio::time::timeout(
+                    SESSION_READ_TIMEOUT,
+                    session_reads::playlist_uris(session, &id),
+                )
+                .await
+                {
+                    Ok(Ok((_, uris, last_added))) => Ok((uris, last_added)),
                     Ok(Err(error)) => Err(ApiError::Network(format!("{error:#}"))),
-                    Err(_) => Err(ApiError::Network("The read timed out.".into())),
+                    Err(_) => Err(ApiError::Network("The playlist read timed out.".into())),
                 }
             }
             Err(error) => Err(error),
         };
-        return (ApiResponse::PlaylistHolds { id, uri, result }, Vec::new());
+        return (ApiResponse::PlaylistUris { id, result }, Vec::new());
     }
     if let ApiRequest::SetHiddenInPlaylist {
         playlist_uri,
@@ -6375,7 +6379,7 @@ async fn handle(
         | ApiRequest::NewReleases { .. }
         | ApiRequest::NewReleaseTracks { .. }
         | ApiRequest::HiddenSongs { .. }
-        | ApiRequest::PlaylistHolds { .. }
+        | ApiRequest::PlaylistUris { .. }
         | ApiRequest::SetHiddenInPlaylist { .. } => unreachable!("handled before Web API routing"),
         ApiRequest::MyPlaylists { offset, generation } => ApiResponse::MyPlaylists {
             offset,
