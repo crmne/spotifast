@@ -238,6 +238,29 @@ Links in a playlist's description stand out from the rest of it and can be
 clicked: a link to a Spotify playlist, artist or other page opens it here, and
 a web link opens in your browser.
 
+## Finding artists with Connections
+
+Choose **Connections** on an artist's page to see a map of artists with fans in
+common. The artist you started from is in the middle, and lines join artists
+that Spotify lists as similar to each other.
+
+- Select an artist to add the artists closest to them. **Previous artist** goes
+  back a step.
+- The bar below the map plays the selected artist, opens their page, or starts
+  a new map around them. Right-click an artist for their usual menu.
+- Drag the background to move around, scroll or pinch to zoom, and drag an
+  artist to put them where you like. **Show the whole map** brings everything
+  back into view.
+- **Start from another artist** lists your top and followed artists.
+- With the keyboard, Tab moves between artists and Enter selects one. `+` and
+  `-` zoom, and `0` shows the whole map.
+
+A thicker line means an artist ranks higher in Spotify's list of similar
+artists, and thicker still when each is in the other's list. Spotify doesn't
+say how many listeners two artists share, so the map doesn't show a number. A
+map holds up to 40 artists. After that, selecting another one makes room by
+removing artists added earlier that you haven't selected.
+
 ## Release dates
 
 Hover over the year at the top of an album, single or EP page to see its full release
@@ -385,6 +408,7 @@ Winamp skins do not yet have equivalent accessibility coverage.
 | `Ctrl+X` | Copy the selected songs' links and remove the songs from your playlist |
 | `Shift+Q` | Add the selected songs to the queue, or show the queue if none are selected |
 | `Shift+N` | Play the selected songs next, on this computer |
+| `+` / `-` / `0` | Connections: zoom in, zoom out, show it all |
 | `Ctrl+M` | Mini player |
 | `Ctrl+Shift+K` | MilkDrop |
 | `Ctrl+,` | Settings |

@@ -112,6 +112,9 @@ clients. Spotifast uses its session for:
   Spotify's own clients, with the session's Login5 bearer and client token.
   It uses the configured HTTP transport and falls back to the Web API, which
   answers only a shared grant from before 0.14.2, if that read is unavailable. A different account's session is never used.
+  The answer is a ranked list of up to about 20 artists. It gives no score and
+  no number of shared listeners, so the Connections map draws its lines from
+  the ranking alone.
 - **Upcoming album pages.** Artist overviews supply countdown cards without a
   prior pre-save. Prerelease metadata supplies the real album mapping,
   cover and release time. Pathfinder supplies ordered preview rows and explicit

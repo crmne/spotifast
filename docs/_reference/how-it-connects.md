@@ -144,6 +144,14 @@ private response falls back to the Web API, with the same limits as popular
 tracks. This uses the
 same session-read deadline and does not request another grant or permission.
 
+The Connections map is drawn from the same lists and contacts nothing else.
+Opening it reads the list of the artist in the middle, and selecting an artist
+reads theirs. While the playback session is available, it also reads the lists
+of the other artists shown, to find the lines between them, at most four at a
+time. Without that session it skips those extra reads, so they never use up the
+Web API allowance. Lists are kept in memory until the app closes or the account
+changes, for up to 150 artists, and are not written to disk.
+
 Background reads have separate four-request budgets for the shared Web API,
 the personal Web API, and the playback session. Waiting for shared sign-in or
 rate-limit recovery therefore cannot occupy the personal app's or playback
