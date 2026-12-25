@@ -426,6 +426,16 @@ impl Engine {
         }
     }
 
+    /// Takes over playback at the volume chosen here. librespot ignores a
+    /// volume set while nothing plays on this device, and would start at
+    /// the one it was launched with.
+    fn activate(&self) -> Result<()> {
+        let volume = self.state.lock().unwrap_or_else(|p| p.into_inner()).volume;
+        self.spirc.activate()?;
+        self.spirc.set_volume(volume)?;
+        Ok(())
+    }
+
     fn note_volume(&self, volume: u16, preview: bool) -> Result<()> {
         self.mixer.set_volume(volume);
         self.state.lock().unwrap_or_else(|p| p.into_inner()).volume = volume;
@@ -556,7 +566,7 @@ impl Engine {
                     spirc.repeat_track(true)?;
                 }
             },
-            PlayerCommand::Activate => spirc.activate()?,
+            PlayerCommand::Activate => self.activate()?,
             PlayerCommand::Load(spec) => {
                 let playing_track = spec
                     .offset_uri
@@ -579,7 +589,7 @@ impl Engine {
                 } else {
                     anyhow::bail!("nothing to play");
                 };
-                spirc.activate()?;
+                self.activate()?;
                 spirc.load(request)?;
             }
         }
