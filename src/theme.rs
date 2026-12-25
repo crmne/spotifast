@@ -1830,10 +1830,11 @@ pub(crate) mod tests {
                 output.textures_delta.clear();
             }
             let next = frame.indicator.expect("the spinner asked for a frame");
+            let expected =
+                std::time::Duration::from_secs_f64(32.0 / fastframe_ui::motion::SMOOTH_FPS - 1.06);
             assert!(
-                next.abs_diff(std::time::Duration::from_millis(40))
-                    < std::time::Duration::from_millis(1),
-                "{next:?}"
+                next.abs_diff(expected) < std::time::Duration::from_millis(1),
+                "{next:?} (expected ~{expected:?})"
             );
             assert_eq!(frame.delay, frame.indicator);
         }
