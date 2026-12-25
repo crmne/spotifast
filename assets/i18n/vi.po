@@ -4377,3 +4377,52 @@ msgstr ""
 "Spotifast cần trình điều khiển đồ họa hỗ trợ OpenGL 2.0 trở lên, nhưng máy "
 "tính hoặc máy ảo này không có. Hãy cài đặt trình điều khiển đồ họa hoặc bật "
 "tăng tốc GPU cho máy ảo. Mở {url} để đọc thêm?"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "Tiếp theo trong hàng đợi"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "Tiếp theo từ:"
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "Bài hát này đang phát"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "Phát một bài hát để sắp xếp lại hàng đợi"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "Hàng đợi vẫn đang cập nhật. Hãy thử lại sau giây lát."
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast chưa thấy hàng đợi của thiết bị này. Hãy thử lại sau giây lát."
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "Các bài hát vừa thêm vẫn đang được gửi đi. Hãy thử lại sau giây lát."
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "Thiết bị này không cho phép Spotifast sắp xếp lại hàng đợi"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Thiết bị này không cho phép Spotifast chèn bài hát vào hàng đợi"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "Hàng đợi đã thay đổi. Hãy kéo lại bài hát."
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "Không thể thay đổi hàng đợi: {error}"
