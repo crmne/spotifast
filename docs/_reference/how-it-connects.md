@@ -706,9 +706,42 @@ control another device.
 A Sonos is recognised by its receiver endpoint (`/spotifyzc` on port 1400)
 and is offered in the picker from the network even while Spotify does not list
 it. Its receiver asks for an OAuth authorization code instead of the librespot
-credential. Spotifast does not send a login blob or access token to that HTTP
-endpoint. Transfer and player commands go through Spotify using the existing
-playback session. Other receivers keep the encrypted login blob described above.
+credential. Transfer and player commands go through Spotify using the existing
+playback session. If both transfer routes, or a Play, Resume, Next or Previous
+to a known Sonos, return HTTP 404, Spotifast probes the receiver again and checks its
+device ID and token type.
+It then exchanges the session's existing Login5 token at
+`https://accounts.spotify.com/api/token` for an authorization code with the fixed
+Sonos audience and the `streaming` scope. This exchange follows the playback
+session's proxy configuration. The access token and reusable login credential
+are never sent to the speaker.
+
+Only the resulting authorization code is sent to the speaker's `/spotifyzc`
+endpoint using `addUser`, together with the account username and this computer's
+Connect device ID. The probe and this request use the speaker's encrypted port
+(1443, TLS 1.3) and never fall back to plain HTTP, so other devices on the
+network cannot read the code as it passes. Sonos does not publish the authority
+that signs its speakers' certificates, so Spotifast cannot verify them: the
+connection is encrypted, but does not prove that the receiver is the speaker it
+says it is. LAN requests bypass proxies, do not follow redirects, and limit replies
+to 64 KiB. Activation has a 20-second limit. A successful activation is followed
+by at most five attempts to complete the original request, 300 ms apart while
+Spotify still returns HTTP 404. Transfers retain the session-source fallback.
+Play, Resume, Next and Previous are sent again unchanged; one that needs the
+playback Spotify still holds on another device first moves it to the speaker.
+If there is no playback to move, a successful activation leaves the speaker
+selected for the next command, and Play then starts the remembered song there.
+Other failures do not trigger activation. Codes and token responses are neither
+saved nor logged. If Spotify or Sonos refuses activation, start the speaker in
+Spotify once, then select it again in Spotifast.
+
+A Sonos transfer or playback command, waking included, has a 30-second limit,
+and the two steps of a shuffled play share one. Requests to a Sonos take
+turns, so a speaker is woken once, and Pause or a seek, which never wake one,
+land after the command that started it. A new device
+choice, including going back to this computer, cancels a transfer still on its
+way and drops Sonos commands still waiting.
+Other receivers keep the encrypted login blob described above.
 
 ## Google Cast devices
 
