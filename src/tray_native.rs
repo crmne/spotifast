@@ -220,10 +220,10 @@ impl TrayService {
 }
 
 /// Waits while the app lives in the tray without a window. Windows has
-/// nothing to pump here: the item runs on its own thread.
+/// nothing to pump here: the item runs on its own thread and rings the waker.
 #[cfg(windows)]
-pub fn idle(duration: Duration) {
-    std::thread::sleep(duration);
+pub fn idle(longest: Duration, waker: &crate::backend::Waker) {
+    waker.sleep(longest);
 }
 
 #[cfg(target_os = "macos")]
@@ -409,10 +409,10 @@ impl TrayService {
 }
 
 /// Waits while the app lives in the tray without a window, keeping AppKit
-/// served meanwhile.
+/// served meanwhile. The pump does not hear the waker, so it stays short.
 #[cfg(target_os = "macos")]
-pub fn idle(duration: Duration) {
-    host::pump(duration);
+pub fn idle(longest: Duration, _waker: &crate::backend::Waker) {
+    host::pump(longest.min(Duration::from_millis(150)));
 }
 
 #[cfg(all(test, target_os = "macos"))]

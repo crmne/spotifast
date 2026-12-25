@@ -551,15 +551,16 @@ fn main() -> eframe::Result<()> {
             .expect("application state present")
             .window_gone();
         loop {
-            {
+            let due = {
                 let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
                 let app = guard.as_mut().expect("application state present");
                 app.background_frame(&headless);
                 if app.quit_requested || app.wants_show {
                     break;
                 }
-            }
-            woofer::tray::idle(std::time::Duration::from_millis(150));
+                app.headless_wait()
+            };
+            woofer::tray::idle(due, &waker);
         }
         let quit = {
             let guard = slot.lock().unwrap_or_else(|p| p.into_inner());

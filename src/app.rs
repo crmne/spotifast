@@ -31,11 +31,23 @@ const REMOTE_POLL_IDLE: Duration = Duration::from_secs(20);
 /// The shortest regular gap between playback polls, which spend the Web API
 /// quota every install shares.
 const REMOTE_POLL_MIN: Duration = Duration::from_secs(15);
+/// The gap while the playback session is up. Spotify pushes every change on
+/// another device there and each push polls, so this is only a safety net.
+const REMOTE_POLL_PUSHED: Duration = Duration::from_secs(60);
+/// Least time between polls that pushes ask for: a turned volume knob or a
+/// scrubbed song pushes several a second.
+const REMOTE_PUSH_SPACING: Duration = Duration::from_secs(1);
+/// The longest the logic sleeps in the tray with nothing due.
+const HEADLESS_SLEEP: Duration = Duration::from_secs(2);
+/// The shortest, which a play still pending keeps to.
+const HEADLESS_TICK: Duration = Duration::from_millis(150);
 /// How long after a command to another device, or a switch to one, polls are
 /// not held to `REMOTE_POLL_MIN`, so the result is confirmed before the
 /// optimistic holds run out.
 const REMOTE_COMMAND_WINDOW: Duration = Duration::from_secs(10);
-const REMOTE_FRESH: Duration = Duration::from_secs(60);
+/// How long an answer about another device is believed: past the longest gap
+/// between polls, or its song would vanish for a moment before each one.
+const REMOTE_FRESH: Duration = Duration::from_secs(90);
 /// How old the saved resume point may grow while music plays.
 const SESSION_REFRESH: Duration = Duration::from_secs(30);
 /// How far into a song Previous restarts it rather than stepping back,
@@ -206,6 +218,10 @@ pub struct App {
     pub local: LocalState,
     pub remote: Option<RemoteSnapshot>,
     remote_polled_at: Instant,
+    /// The next poll is due now, whatever the interval.
+    remote_poll_wanted: bool,
+    /// When Spotify pushed a change that no poll has asked about yet.
+    remote_pushed_at: Option<Instant>,
     remote_poll_pending: bool,
     /// When another device last accepted a command or a switch from here.
     remote_command_at: Option<Instant>,
@@ -471,7 +487,9 @@ impl App {
             local_playback: LocalPlayback::Unavailable,
             local: LocalState::default(),
             remote: None,
-            remote_polled_at: Instant::now() - REMOTE_POLL_IDLE,
+            remote_polled_at: Instant::now(),
+            remote_poll_wanted: true,
+            remote_pushed_at: None,
             remote_poll_pending: false,
             remote_command_at: None,
             remote_poll_seq: 0,
@@ -1009,6 +1027,12 @@ impl App {
                     }
                 }
                 Event::Local(state) => self.handle_local(*state),
+                Event::RemoteChanged => {
+                    self.remote_pushed_at.get_or_insert_with(Instant::now);
+                }
+                Event::RemoteVolume { device_id, volume } => {
+                    self.handle_remote_volume(&device_id, volume);
+                }
                 Event::Api(response) => self.handle_api(*response),
                 Event::Accent { url, color } => {
                     self.accent_pending.remove(&url);
@@ -1226,6 +1250,24 @@ impl App {
         self.devices_fetched_at = None;
         self.search.results = Loadable::NotLoaded;
         self.search.committed.clear();
+    }
+
+    /// A volume turned on the device playing elsewhere, shown without a poll.
+    fn handle_remote_volume(&mut self, device_id: &str, volume: u16) {
+        if self.remote_poll_pending {
+            // the answer on its way may still carry the volume from before.
+            self.remote_pushed_at.get_or_insert_with(Instant::now);
+        }
+        if let Some(device) = self
+            .remote
+            .as_mut()
+            .and_then(|remote| remote.state.device.as_mut())
+            // some devices have no id in the Web API; the push names the one
+            // that plays, so it is them.
+            && device.id.as_deref().is_none_or(|id| id == device_id)
+        {
+            device.volume_percent = Some(volume_to_percent(volume));
+        }
     }
 
     fn handle_local(&mut self, state: LocalState) {
@@ -1553,8 +1595,7 @@ impl App {
         }
 
         if self.is_connected() && !self.offline {
-            let interval = self.remote_poll_interval();
-            if !self.remote_poll_pending && self.remote_polled_at.elapsed() >= interval {
+            if self.remote_poll_due_in().is_some_and(|due| due.is_zero()) {
                 self.poll_remote(false);
             }
             if let Some(due) = self.remote_recheck_at
@@ -1571,8 +1612,7 @@ impl App {
             {
                 self.refresh_devices();
             }
-            let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if self.queue_visible()
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -2300,6 +2340,9 @@ impl App {
             return;
         }
         self.remote_poll_pending = true;
+        self.remote_poll_wanted = false;
+        // this read covers every push up to now.
+        self.remote_pushed_at = None;
         self.remote_polled_at = Instant::now();
         self.remote_poll_seq += 1;
         self.backend.api(ApiRequest::PlaybackState {
@@ -3245,8 +3288,9 @@ impl App {
     }
 
     /// The regular gap between playback polls: never shorter than
-    /// `REMOTE_POLL_MIN`, except within `REMOTE_COMMAND_WINDOW` of a command
-    /// or a switch to another device.
+    /// `REMOTE_POLL_MIN`, or `REMOTE_POLL_PUSHED` while the playback session
+    /// pushes other devices' changes, except within `REMOTE_COMMAND_WINDOW` of
+    /// a command or a switch to another device.
     fn remote_poll_interval(&self) -> Duration {
         let base = match self.target() {
             Target::Local if self.local.is_active() => REMOTE_POLL_IDLE,
@@ -3257,14 +3301,85 @@ impl App {
             .is_some_and(|at| at.elapsed() < REMOTE_COMMAND_WINDOW)
         {
             Duration::ZERO
+        } else if self.local.connected {
+            REMOTE_POLL_PUSHED
         } else {
             REMOTE_POLL_MIN
         };
         base.max(floor)
     }
 
+    /// How long until playback should be polled; `None` while an answer is
+    /// still out, which wakes the app itself when it lands.
+    fn remote_poll_due_in(&self) -> Option<Duration> {
+        if !self.is_connected() || self.offline || self.remote_poll_pending {
+            return None;
+        }
+        if self.remote_poll_wanted {
+            return Some(Duration::ZERO);
+        }
+        let since = self.remote_polled_at.elapsed();
+        let regular = self.remote_poll_interval().saturating_sub(since);
+        Some(match self.remote_pushed_at {
+            Some(_) => regular.min(REMOTE_PUSH_SPACING.saturating_sub(since)),
+            None => regular,
+        })
+    }
+
     fn poll_remote_soon(&mut self) {
-        self.remote_polled_at = Instant::now() - REMOTE_POLL_IDLE + Duration::from_millis(700);
+        self.remote_poll_wanted = true;
+    }
+
+    /// Asks for the next pass that playback, a pending play or a poll needs.
+    /// eframe skips drawing a hidden or minimised window but still runs its
+    /// logic, so this belongs to the logic or such a window falls asleep.
+    fn schedule_next_pass(&self, ctx: &egui::Context) {
+        if let Some(due) = self.next_pass() {
+            ctx.request_repaint_after(due);
+        }
+    }
+
+    /// The soonest anything needs the logic to run again without an event to
+    /// wake it.
+    fn next_pass(&self) -> Option<Duration> {
+        let when = |needed: bool, after: Duration| needed.then_some(after);
+        let recheck = self
+            .remote_recheck_at
+            .filter(|_| self.is_connected() && !self.offline)
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        [
+            when(
+                self.now_playing().is_some_and(|now| now.playing),
+                Duration::from_millis(250),
+            ),
+            when(self.any_play_pending(), Duration::from_millis(120)),
+            // open lists refresh on their own clock.
+            when(
+                self.is_connected() && (self.show_devices || self.queue_visible()),
+                REMOTE_POLL_ACTIVE,
+            ),
+            when(self.settings_dirty || self.session_dirty, HEADLESS_SLEEP),
+            self.remote_poll_due_in(),
+            recheck,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// How long the app may sleep in the tray. The timers in `tick` that have
+    /// no pass of their own still get one every `HEADLESS_SLEEP`.
+    pub fn headless_wait(&self) -> Duration {
+        self.next_pass()
+            .unwrap_or(HEADLESS_SLEEP)
+            .clamp(HEADLESS_TICK, HEADLESS_SLEEP)
+    }
+
+    /// Whether the queue is on screen somewhere.
+    fn queue_visible(&self) -> bool {
+        self.show_queue_panel
+            || matches!(self.page(), Page::Queue)
+            || (self.settings.winamp_window && self.settings.playlist_open)
     }
 
     fn check_for_updates(&mut self, manual: bool) {
@@ -4941,6 +5056,7 @@ impl App {
         self.tick(ctx);
         self.apply_actions(ctx);
         self.sync_media_controls();
+        self.schedule_next_pass(ctx);
     }
 
     pub fn frame_ui(&mut self, ui: &mut egui::Ui) {
@@ -4974,19 +5090,11 @@ impl App {
             }
         }
 
-        let playing = self.now_playing().is_some_and(|now| now.playing);
-        if playing {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
         if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
-        if self.any_play_pending() {
-            ctx.request_repaint_after(Duration::from_millis(120));
-        }
-        if self.is_connected() {
-            ctx.request_repaint_after(REMOTE_POLL_ACTIVE);
-        }
+        // what was just clicked may need a pass sooner than the logic knew.
+        self.schedule_next_pass(ctx);
         if ctx.input(|input| input.viewport().close_requested())
             && !self.quit_requested
             && !self.switch_intent
@@ -6168,6 +6276,56 @@ mod tests {
         app.remote_command_at =
             Some(Instant::now() - REMOTE_COMMAND_WINDOW - Duration::from_secs(1));
         assert!(app.remote_poll_interval() >= REMOTE_POLL_MIN);
+        app.remote_command_at = None;
+        app.local.connected = true;
+        assert_eq!(app.remote_poll_interval(), REMOTE_POLL_PUSHED);
+        assert!(REMOTE_FRESH > REMOTE_POLL_PUSHED);
+        app.backend.shutdown();
+    }
+
+    fn signed_in_app() -> App {
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app
+    }
+
+    /// a push polls at once, a burst folds into one more poll a second later,
+    /// and nothing spins while an answer is out.
+    #[test]
+    fn a_pushed_change_polls_at_once_and_a_burst_waits_its_turn() {
+        let mut app = signed_in_app();
+        app.poll_remote(true);
+        app.remote_pushed_at = Some(Instant::now());
+        assert_eq!(app.remote_poll_due_in(), None, "wait for the answer");
+        app.remote_poll_pending = false;
+        let wait = app.remote_poll_due_in().unwrap();
+        assert!(!wait.is_zero() && wait <= REMOTE_PUSH_SPACING, "{wait:?}");
+        app.remote_polled_at = Instant::now() - REMOTE_PUSH_SPACING;
+        assert_eq!(app.remote_poll_due_in(), Some(Duration::ZERO));
+        app.poll_remote(true);
+        assert!(app.remote_pushed_at.is_none(), "the poll covers the push");
+        app.backend.shutdown();
+    }
+
+    /// the logic alone keeps a hidden window awake, and with nothing playing
+    /// it sleeps until the next poll rather than ticking.
+    #[test]
+    fn the_logic_wakes_for_what_is_due_and_no_sooner() {
+        let mut app = signed_in_app();
+        app.settings_dirty = false;
+        app.session_dirty = false;
+        app.local.connected = true;
+        app.poll_remote(true);
+        app.remote_poll_pending = false;
+        assert!(app.next_pass().unwrap() > Duration::from_secs(50));
+        assert_eq!(app.headless_wait(), HEADLESS_SLEEP);
+        app.local.track = Some(crate::player::LocalTrack::default());
+        app.local.playback = Playback::Playing;
+        assert_eq!(app.next_pass(), Some(Duration::from_millis(250)));
+        app.poll_remote_soon();
+        assert_eq!(app.headless_wait(), HEADLESS_TICK);
         app.backend.shutdown();
     }
 

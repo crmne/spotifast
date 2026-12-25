@@ -156,7 +156,8 @@ impl TrayService {
 }
 
 /// Waits while the app lives in the tray without a window. Linux has
-/// nothing to pump here: the tray and MPRIS run on their own threads.
-pub fn idle(duration: Duration) {
-    std::thread::sleep(duration);
+/// nothing to pump here: the tray and MPRIS run on their own threads and ring
+/// the waker, so the wait can be as long as nothing is due.
+pub fn idle(longest: Duration, waker: &crate::backend::Waker) {
+    waker.sleep(longest);
 }

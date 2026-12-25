@@ -6857,6 +6857,7 @@ dependencies = [
  "egui_extras",
  "env_logger",
  "flate2",
+ "futures-util",
  "hmac",
  "image",
  "jiff",

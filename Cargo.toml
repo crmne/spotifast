@@ -68,6 +68,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 # mpris-server dependency happens to turn it on, which is why leaving it out
 # built there and nowhere else.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
+# reads the dealer's stream of Connect pushes; librespot hands it out as a
+# futures stream, so this is already compiled.
+futures-util = { version = "0.3", default-features = false }
 sha1 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"

@@ -538,6 +538,13 @@ pub enum Event {
         result: Result<(), String>,
     },
     Local(Box<LocalState>),
+    /// Playback on another device changed; ask about it now.
+    RemoteChanged,
+    /// The volume of the device playing elsewhere, on librespot's scale.
+    RemoteVolume {
+        device_id: String,
+        volume: u16,
+    },
     Api(Box<ApiResponse>),
     Accent {
         url: String,
@@ -618,21 +625,48 @@ pub enum LocalPlayback {
 /// again on demand. They therefore hold this handle instead of an
 /// `egui::Context`.
 #[derive(Clone, Default)]
-pub struct Waker(Arc<std::sync::Mutex<Option<egui::Context>>>);
+pub struct Waker(Arc<WakerState>);
+
+#[derive(Default)]
+struct WakerState {
+    window: std::sync::Mutex<Option<egui::Context>>,
+    /// a wake that arrived while there was no window to repaint.
+    woken: std::sync::Mutex<bool>,
+    bell: std::sync::Condvar,
+}
 
 impl Waker {
     pub fn attach(&self, ctx: &egui::Context) {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(ctx.clone());
+        *self.0.window.lock().unwrap_or_else(|p| p.into_inner()) = Some(ctx.clone());
     }
 
     pub fn detach(&self) {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.0.window.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     pub fn wake(&self) {
-        if let Some(ctx) = self.0.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        if let Some(ctx) = self
+            .0
+            .window
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+        {
             ctx.request_repaint();
         }
+        *self.0.woken.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        self.0.bell.notify_all();
+    }
+
+    /// Sleeps the windowless loop until something wakes it, or `longest`.
+    pub fn sleep(&self, longest: Duration) {
+        let woken = self.0.woken.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut woken, _) = self
+            .0
+            .bell
+            .wait_timeout_while(woken, longest, |woken| !*woken)
+            .unwrap_or_else(|p| p.into_inner());
+        *woken = false;
     }
 }
 
@@ -1294,6 +1328,14 @@ impl Worker {
             EngineEvent::SessionEnded => {
                 let _ = commands.send(Command::Reconnect);
             }
+            EngineEvent::RemoteChanged => {
+                let _ = events.send(Event::RemoteChanged);
+                waker.wake();
+            }
+            EngineEvent::RemoteVolume { device_id, volume } => {
+                let _ = events.send(Event::RemoteVolume { device_id, volume });
+                waker.wake();
+            }
         })
     }
 
@@ -1619,7 +1661,8 @@ impl Worker {
                     self.resume = None;
                     self.stop_kept_player();
                 }
-                if !quiet {
+                // the song playing on is still ours to control meanwhile.
+                if !quiet && self.kept_player.is_none() {
                     self.emit(Event::Playback(LocalPlayback::Failed(message)));
                 }
             }
@@ -2780,6 +2823,20 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// a wake while the tray loop is busy counts for its next sleep, and only
+    /// that one.
+    #[test]
+    fn a_wake_cuts_the_tray_sleep_short_once() {
+        let waker = Waker::default();
+        waker.wake();
+        let started = Instant::now();
+        waker.sleep(Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let started = Instant::now();
+        waker.sleep(Duration::from_millis(50));
+        assert!(started.elapsed() >= Duration::from_millis(50));
     }
 
     /// signing out drops the connection in flight, so the account that left
