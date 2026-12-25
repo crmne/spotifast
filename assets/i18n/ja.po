@@ -4413,6 +4413,10 @@ msgstr ""
 "するか、仮想マシンの GPU アクセラレーションを有効にしてください。詳しくは "
 "{url} を開きますか？"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "カバーを選択"
+
 #~ msgid "Go to anything"
 #~ msgstr "どこへでも移動"
 

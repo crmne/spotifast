@@ -4432,6 +4432,10 @@ msgstr ""
 "este PC ou máquina virtual não oferece um. Instale o driver gráfico ou ative "
 "a aceleração por GPU da máquina virtual. Abrir {url} para saber mais?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Escolher capa"
+
 #~ msgid "Go to anything"
 #~ msgstr "Ir para qualquer lugar"
 

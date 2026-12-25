@@ -4359,6 +4359,10 @@ msgstr ""
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "커버 선택"
+
 #~ msgid "Go to anything"
 #~ msgstr "어디로든 이동"
 

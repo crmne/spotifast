@@ -4442,6 +4442,10 @@ msgstr ""
 "stuurprogramma of zet GPU-versnelling aan voor de virtuele machine. {url} "
 "openen voor meer informatie?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Cover kiezen"
+
 #~ msgid "Go to anything"
 #~ msgstr "Ga naar alles"
 

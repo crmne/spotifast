@@ -4460,6 +4460,10 @@ msgstr ""
 "драйвер или включите GPU-ускорение для виртуальной машины. Открыть {url}, "
 "чтобы узнать больше?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Выбрать обложку"
+
 #~ msgid "Go to anything"
 #~ msgstr "Перейти куда угодно"
 

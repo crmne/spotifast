@@ -4430,6 +4430,10 @@ msgstr ""
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Kapak seç"
+
 #~ msgid "Go to anything"
 #~ msgstr "Herhangi bir yere git"
 

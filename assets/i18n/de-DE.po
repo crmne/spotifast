@@ -4467,6 +4467,10 @@ msgstr ""
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "Cover auswählen"
+
 #~ msgid "Go to anything"
 #~ msgstr "Zu allem springen"
 

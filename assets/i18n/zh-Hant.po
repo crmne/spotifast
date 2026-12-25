@@ -4274,6 +4274,10 @@ msgstr ""
 "器沒有提供。請安裝顯示卡驅動程式，或為虛擬機器開啟 GPU 加速。要開啟 {url} 了"
 "解更多嗎？"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "選擇封面"
+
 #~ msgid "Go to anything"
 #~ msgstr "前往任意位置"
 

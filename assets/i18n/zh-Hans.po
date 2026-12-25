@@ -4268,6 +4268,10 @@ msgstr ""
 "有提供。请安装显卡驱动程序，或为虚拟机开启 GPU 加速。要打开 {url} 了解更多"
 "吗？"
 
+#: src/ui/dialogs.rs:387
+msgid "Choose cover"
+msgstr "选择封面"
+
 #~ msgid "Go to anything"
 #~ msgstr "前往任意位置"
 
