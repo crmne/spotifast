@@ -659,6 +659,7 @@ mod tests {
         ] {
             assert_eq!(format_relative_date(Locale::Spanish, added, now), expected);
         }
+
         // Each language orders the date its own way.
         assert_eq!(format_date(Locale::Swedish, "2024-01-05"), "5 jan. 2024");
         assert_eq!(format_date(Locale::English, "2024-01-05"), "Jan 5, 2024");
@@ -666,6 +667,7 @@ mod tests {
             format_relative_date(Locale::Swedish, "2026-08-30T12:00:00Z", now),
             "för 1 dag sedan"
         );
+
         assert_eq!(format_date(Locale::Turkish, "2024-01-05"), "5 Oca 2024");
         assert_eq!(format_date(Locale::Turkish, "2024-09"), "Eyl 2024");
         assert_eq!(format_total_ms(Locale::Turkish, 7_980_000), "2 sa 13 dk");
@@ -678,6 +680,7 @@ mod tests {
         ] {
             assert_eq!(format_relative_date(Locale::Turkish, added, now), expected);
         }
+
         assert_eq!(
             format_date(Locale::Ukrainian, "2024-01-05"),
             "5 січ. 2024 р."
@@ -697,6 +700,7 @@ mod tests {
                 expected
             );
         }
+
         assert_eq!(format_date(Locale::Korean, "2024-01-05"), "2024년 1월 5일");
         assert_eq!(format_date(Locale::Korean, "2024-09"), "2024년 9월");
         assert_eq!(format_total_ms(Locale::Korean, 7_980_000), "2시간 13분");
@@ -710,6 +714,7 @@ mod tests {
         ] {
             assert_eq!(format_relative_date(Locale::Korean, added, now), expected);
         }
+
         assert_eq!(format_date(Locale::Indonesian, "2024-01-05"), "5 Jan 2024");
         assert_eq!(format_date(Locale::Indonesian, "2024-09"), "Sep 2024");
         assert_eq!(
@@ -729,6 +734,7 @@ mod tests {
                 expected
             );
         }
+
         assert_eq!(
             format_date(Locale::Vietnamese, "2024-01-05"),
             "5 Thg 1 2024"
@@ -748,6 +754,35 @@ mod tests {
         ] {
             assert_eq!(
                 format_relative_date(Locale::Vietnamese, added, now),
+                expected
+            );
+        }
+
+        assert_eq!(
+            format_date(Locale::Hungarian, "2024-01-05"),
+            "2024. jan. 5."
+        );
+        assert_eq!(
+            format_date(Locale::Hungarian, "2024-09"),
+            "2024. szept."
+        );
+        assert_eq!(
+            format_total_ms(Locale::Hungarian, 7_980_000),
+            "2 hr 13 min"
+        );
+        assert_eq!(
+            format_episode_ms(Locale::Hungarian, 2_280_000),
+            "38 min"
+        );
+        for (added, expected) in [
+            ("2026-08-31T11:59:59Z", "1 másodperce"),
+            ("2026-08-31T11:58:00Z", "2 perce"),
+            ("2026-08-31T07:00:00Z", "5 órája"),
+            ("2026-08-30T12:00:00Z", "1 napja"),
+            ("2026-08-17T12:00:00Z", "2 hete"),
+        ] {
+            assert_eq!(
+                format_relative_date(Locale::Hungarian, added, now),
                 expected
             );
         }
