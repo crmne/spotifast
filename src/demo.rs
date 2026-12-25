@@ -14718,6 +14718,103 @@ mod tests {
         }
     }
 
+    /// The Library's scroll bar touches the Library's edge, and the page's
+    /// the window's.
+    #[test]
+    fn scroll_bars_touch_the_edges_they_run_along() {
+        let (ctx, mut app) = accessible_app("scroll-bars-touch-edges");
+        app.open(Page::Playlist("pl1".into()));
+        let mut bars: Vec<f64> = Vec::new();
+        for _ in 0..4 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 480.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            bars = output
+                .platform_output
+                .accesskit_update
+                .expect("screen-reader tree")
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == egui::accesskit::Role::ScrollBar)
+                .filter_map(|(_, node)| node.bounds())
+                .map(|bounds| bounds.x1)
+                .collect();
+        }
+        let library =
+            egui::containers::panel::PanelState::load(&ctx, crate::ui::root_panel_id("sidebar"))
+                .expect("the Library was drawn")
+                .outer_rect
+                .right();
+        for (name, edge) in [("Library", f64::from(library)), ("page", 1280.0)] {
+            assert!(
+                bars.iter().any(|bar| (bar - edge).abs() < 0.1),
+                "the {name}'s bar must end at {edge}: {bars:?}"
+            );
+        }
+        app.backend.shutdown();
+    }
+
+    /// Once a touch screen was used, a scrolled page takes drags itself. A
+    /// press just past the Library's edge still resizes the Library.
+    #[test]
+    fn the_library_resizes_beside_a_page_that_takes_drags() {
+        let (ctx, mut app) = accessible_app("library-resizes-on-touch");
+        app.open(Page::Playlist("pl1".into()));
+        let mut frame = |events| {
+            accessible_frame_height(&ctx, &mut app, events, 480.0);
+        };
+        let touch = |phase| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: egui::pos2(700.0, 300.0),
+            force: None,
+        };
+        frame(vec![touch(egui::TouchPhase::Start)]);
+        frame(vec![touch(egui::TouchPhase::End)]);
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let sidebar = crate::ui::root_panel_id("sidebar");
+        let edge = || {
+            egui::containers::panel::PanelState::load(&ctx, sidebar)
+                .expect("the Library was drawn")
+                .outer_rect
+                .right()
+        };
+        let before = edge();
+        let from = egui::pos2(before + 1.5, 300.0);
+        let to = from + egui::vec2(40.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(from)]);
+        frame(vec![button(from, true)]);
+        frame(vec![egui::Event::PointerMoved(to)]);
+        frame(vec![button(to, false)]);
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let after = edge();
+        assert!(
+            (after - to.x).abs() < 3.0,
+            "the Library's edge follows the pointer to {}: {before} then {after}",
+            to.x
+        );
+        app.backend.shutdown();
+    }
+
     #[test]
     fn side_panels_keep_their_full_height_beside_the_page_toolbar() {
         for theme in ["dark", "light"] {
