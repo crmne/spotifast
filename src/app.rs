@@ -55,6 +55,9 @@ const REMOTE_FRESH: Duration = Duration::from_secs(90);
 /// How often the open Friend activity panel asks for news.
 const FRIENDS_POLL: Duration = Duration::from_secs(15);
 const DEVICES_FRESH: Duration = Duration::from_secs(12);
+/// How long a list fetched by resting on a device button serves the picker
+/// without asking again.
+const DEVICES_WARM: Duration = Duration::from_secs(5);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(280);
 /// Spotify's search answers offsets up to 1000 and no further.
 const MAX_SEARCH_OFFSET: u32 = 1000;
@@ -155,6 +158,8 @@ const PLAYLIST_CHECK: Duration = Duration::from_secs(5 * 60);
 const OWN_PLAYLIST_CHECK: Duration = Duration::from_secs(15 * 60);
 /// A header this recent is current enough to play from.
 const PLAYLIST_PLAY_CHECK: Duration = Duration::from_secs(60);
+/// A queue on show fetched this recently is current enough to keep.
+const QUEUE_FRESH: Duration = Duration::from_secs(20);
 /// Delay before reading a playlist's metadata again while Spotify still
 /// reports the snapshot from before a write.
 const PLAYLIST_SNAPSHOT_RECHECK: Duration = Duration::from_secs(1);
@@ -883,6 +888,11 @@ pub struct App {
     /// When that failure happened. Kept apart from `devices_fetched_at`,
     /// which a manual refresh clears before the new read arrives.
     devices_failed_at: Option<Instant>,
+    /// When resting on a device button last fetched the list.
+    devices_warmed_at: Option<Instant>,
+    /// The device read on the way was started by a rest on a device button,
+    /// so nobody is waiting for it and its failure stays quiet.
+    devices_warm_pending: bool,
     pub selected_device: Option<String>,
     /// A switch reported while our own play or transfer was settling.
     deferred_takeover: Option<(String, String)>,
@@ -943,6 +953,12 @@ pub struct App {
     playlist_cache_write_in_flight: bool,
     load_generation: u64,
     pub album_pages: HashMap<String, AlbumPage>,
+    /// The album fetched ahead of a click, while it is on its way.
+    album_preloading: Option<String>,
+    /// An album a visit asked for while its preload was still on the way:
+    /// the first of its two answers to fail leaves the page loading for
+    /// the other.
+    album_read_twice: Option<String>,
     pub artist_pages: HashMap<String, ArtistPage>,
     /// Never reset on page eviction or account reset, so old replies cannot match.
     artist_top_tracks_generation: u64,
@@ -1046,6 +1062,14 @@ pub struct App {
     pub softened_covers: crate::images::SoftenedCovers,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
+    /// Lyrics on either side of the playing song, including an outstanding read.
+    adjacent_lyrics: Vec<(String, Loadable<Option<crate::lyrics::Lyrics>>)>,
+    /// Songs in `adjacent_lyrics` whose read began before Spotify's session
+    /// was ready and is still on its way: it counts only if it finds lyrics.
+    adjacent_unready: Vec<String>,
+    /// The song after the playing one whose lyrics `adjacent_lyrics` reads
+    /// ahead, until it plays or another song takes its place.
+    adjacent_next: Option<String>,
     /// How many of `LYRICS_RETRIES` this song has used.
     lyrics_retries: usize,
     /// When to ask again for lyrics a busy service didn't answer for.
@@ -1764,6 +1788,8 @@ impl App {
             devices_failed: false,
             devices_failure: None,
             devices_failed_at: None,
+            devices_warmed_at: None,
+            devices_warm_pending: false,
             selected_device: None,
             deferred_takeover: None,
             transfer_started: None,
@@ -1818,6 +1844,8 @@ impl App {
             playlist_cache_write_in_flight: false,
             load_generation: 0,
             album_pages: HashMap::new(),
+            album_preloading: None,
+            album_read_twice: None,
             artist_pages: HashMap::new(),
             artist_top_tracks_generation: 0,
             show_pages: HashMap::new(),
@@ -1874,6 +1902,9 @@ impl App {
             lyrics_backdrop: Default::default(),
             softened_covers: Default::default(),
             lyrics_uri: None,
+            adjacent_lyrics: Vec::new(),
+            adjacent_unready: Vec::new(),
+            adjacent_next: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
             lyrics: Loadable::NotLoaded,
@@ -3350,13 +3381,26 @@ impl App {
         crate::api::models::art_target(self.pixels_per_point, points)
     }
 
+    /// The rendition the playing art takes for a cover drawn `points` wide:
+    /// the 64 pixel one while it is sharp enough, else the 640 pixel one, the
+    /// two the playing song keeps. The next song's cover is fetched ahead in
+    /// the same one.
+    pub fn playing_art_px(&self, points: f32) -> u32 {
+        let small = crate::api::models::SMALL_ART_WIDTH;
+        if self.art_px(points) > small {
+            640
+        } else {
+            small
+        }
+    }
+
     /// The playing art for a cover drawn `points` wide: the small rendition
     /// while it is sharp enough, the large one once the display needs more
     /// pixels than the small one has.
     pub fn small_art<'a>(&self, now: &'a NowPlaying, points: f32) -> Option<&'a str> {
         let small = now.art_small.as_deref();
         let large = now.art_url.as_deref();
-        if self.art_px(points) > crate::api::models::SMALL_ART_WIDTH {
+        if self.playing_art_px(points) > crate::api::models::SMALL_ART_WIDTH {
             large.or(small)
         } else {
             small.or(large)
@@ -3809,11 +3853,24 @@ impl App {
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
                 Event::Lyrics { uri, result } => {
-                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                    let missed = self.unready_read_missed(&uri, &result);
+                    if missed && self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        // Asked for again, now with Spotify's session.
+                        self.lyrics = Loadable::NotLoaded;
+                        if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
+                            self.request_lyrics();
+                        }
+                    } else if missed {
+                        self.adjacent_lyrics.retain(|(held, _)| *held != uri);
+                    } else if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
                         };
+                    } else if let Some((_, state)) =
+                        self.adjacent_lyrics.iter_mut().find(|(id, _)| id == &uri)
+                    {
+                        *state = Loadable::from_result(result);
                     }
                 }
                 Event::PlaylistCache {
@@ -4357,6 +4414,20 @@ impl App {
                                 self.request_lyrics();
                             }
                         }
+                        // Lyrics read ahead without the session are asked
+                        // for again, unless they were found. A read still
+                        // on its way is not asked twice: it counts only if
+                        // it finds them.
+                        let unready = &mut self.adjacent_unready;
+                        unready.clear();
+                        self.adjacent_lyrics.retain(|(uri, state)| match state {
+                            Loadable::Loaded(Some(_)) => true,
+                            Loadable::Loading => {
+                                unready.push(uri.clone());
+                                true
+                            }
+                            _ => false,
+                        });
                     }
                 }
                 self.replay_queued_play();
@@ -4647,6 +4718,14 @@ impl App {
         self.liked_fill = false;
         self.liked_artist_counts.clear();
         self.liked_artist_counts_rev = u64::MAX;
+        self.adjacent_lyrics.clear();
+        self.adjacent_unready.clear();
+        self.adjacent_next = None;
+        // Recent is the account's own history; the next account reads its
+        // own, and a page still on its way is dropped.
+        self.recents.reset();
+        self.recents_generation = self.recents_generation.wrapping_add(1);
+        self.rebuild_recents();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.chosen_repeat = None;
@@ -4703,6 +4782,8 @@ impl App {
         self.playlist_pages.clear();
         self.album_pages.clear();
         self.song_playlists.clear();
+        self.album_preloading = None;
+        self.album_read_twice = None;
         self.hidden_songs.clear();
         self.hidden_songs_revision = self.hidden_songs_revision.wrapping_add(1);
         self.hidden_songs_requested = false;
@@ -4740,6 +4821,8 @@ impl App {
         self.devices_failed = false;
         self.devices_failure = None;
         self.devices_failed_at = None;
+        self.devices_warmed_at = None;
+        self.devices_warm_pending = false;
         self.search.results = Loadable::NotLoaded;
         self.search.committed.clear();
         self.search.committed_run = None;
@@ -5370,6 +5453,7 @@ impl App {
         }
         if matches!(self.page(), Page::Queue)
             || self.show_queue_panel
+            || (!self.metered() && (self.show_lyrics_panel || self.lyrics_fullscreen.is_some()))
             || (self.settings.winamp_window && self.settings.playlist_open)
         {
             self.refresh_queue(true);
@@ -5453,13 +5537,30 @@ impl App {
         {
             return;
         }
+        let mut prepared = None;
         if self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
+            prepared = self
+                .adjacent_lyrics
+                .iter()
+                .position(|(uri, _)| uri == &now.uri)
+                .map(|at| self.adjacent_lyrics.remove(at).1);
+            if let Some(uri) = self.lyrics_uri.take()
+                && matches!(self.lyrics, Loadable::Loaded(_))
+            {
+                let lyrics = std::mem::take(&mut self.lyrics);
+                self.remember_adjacent_lyrics(uri, lyrics);
+            }
             self.lyrics_retries = 0;
             self.lyrics_retry_at = None;
+            self.adjacent_next = None;
         }
         self.lyrics_uri = Some(now.uri.clone());
         self.lyrics_following = true;
         self.lyrics_line_shown = None;
+        if let Some(state @ (Loadable::Loaded(_) | Loadable::Loading)) = prepared {
+            self.lyrics = state;
+            return;
+        }
         if now.is_episode || self.offline {
             self.lyrics = Loadable::Loaded(None);
             return;
@@ -5480,6 +5581,143 @@ impl App {
             },
             local_file,
         })));
+    }
+
+    fn remember_adjacent_lyrics(
+        &mut self,
+        uri: String,
+        state: Loadable<Option<crate::lyrics::Lyrics>>,
+    ) {
+        self.adjacent_lyrics.retain(|(held, _)| *held != uri);
+        // Keep the previous song and the next one.
+        if self.adjacent_lyrics.len() == 2 {
+            self.adjacent_lyrics.remove(0);
+        }
+        self.adjacent_lyrics.push((uri, state));
+    }
+
+    /// Whether `result` answers a read begun before Spotify's session was
+    /// ready and found nothing, so the song asks again instead of keeping it.
+    fn unready_read_missed(
+        &mut self,
+        uri: &str,
+        result: &Result<Option<crate::lyrics::Lyrics>, String>,
+    ) -> bool {
+        let Some(at) = self.adjacent_unready.iter().position(|held| held == uri) else {
+            return false;
+        };
+        self.adjacent_unready.remove(at);
+        !matches!(result, Ok(Some(_)))
+    }
+
+    /// Starts reading ahead the lyrics of `uri`, the song after the playing
+    /// one. A song it replaced as next gives up its place, not the song
+    /// before, which a skip back still wants.
+    fn remember_next_lyrics(&mut self, uri: String) {
+        if let Some(replaced) = self.adjacent_next.take() {
+            self.adjacent_lyrics.retain(|(held, _)| *held != replaced);
+        }
+        self.remember_adjacent_lyrics(uri.clone(), Loadable::Loading);
+        self.adjacent_next = Some(uri);
+    }
+
+    /// Whether the playing song's own lookup has ended, found or not, or
+    /// waits to ask again: the next song's lookup need not wait for it.
+    fn lyrics_settled(&self) -> bool {
+        matches!(self.lyrics, Loadable::Loaded(_) | Loadable::Failed(_))
+            || self.lyrics_retry_at.is_some()
+    }
+
+    /// Readies the song after the playing one while it plays: its cover,
+    /// and its lyrics while they are on show, so both are there when it
+    /// starts. Waits for the playing song's cover, and for a connection
+    /// that is not metered.
+    fn prepare_next_song(&mut self, ctx: &egui::Context) {
+        let reading = self.show_lyrics_panel || self.lyrics_fullscreen.is_some();
+        let Some(now) = &self.frame_now else {
+            return;
+        };
+        // The playing song's own lookup comes first. A track change, or
+        // opening the lyrics, starts it.
+        if reading && self.lyrics_uri.as_deref() != Some(now.uri.as_str()) {
+            return;
+        }
+        // A paused song, or one on Repeat One, is not about to give way.
+        if now.loading
+            || now.resuming
+            || !now.playing
+            || now.repeat == RepeatMode::Track
+            || self.offline
+            || self.metered()
+            || !self.network_reachable
+        {
+            return;
+        }
+        let Some(queue) = self.queue.get() else {
+            return;
+        };
+        if queue.currently_playing.as_ref().map(PlayableItem::uri) != Some(now.uri.as_str()) {
+            return;
+        }
+        let Some(item @ PlayableItem::Track(track)) = queue.queue.first() else {
+            return;
+        };
+        if track.uri == now.uri || !self.row_playable(item) {
+            return;
+        }
+        let art = self.backend.art();
+        let fullscreen = self.lyrics_fullscreen.is_some();
+        let size = if fullscreen { 320.0 } else { 56.0 };
+        if self
+            .small_art(now, size)
+            .is_some_and(|url| !art.is_settled(url))
+        {
+            return;
+        }
+        if let Some(url) = self.item_image(item, self.playing_art_px(size)) {
+            art.prefetch(ctx, &url);
+        }
+        // Once the playing song's lookup has ended or waits to ask again.
+        if !reading
+            || !self.lyrics_settled()
+            || self
+                .adjacent_lyrics
+                .iter()
+                .any(|(uri, state)| uri == &track.uri || state.is_loading())
+        {
+            return;
+        }
+        let Some(query) = Self::read_ahead_query(track) else {
+            return;
+        };
+        let uri = track.uri.clone();
+        let local_file = self.local_file(&uri).map(std::path::Path::to_path_buf);
+        self.remember_next_lyrics(uri.clone());
+        self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
+            uri,
+            query,
+            local_file,
+        })));
+    }
+
+    /// The lyrics lookup for the next song, read ahead. A song added by its
+    /// link alone has no artist or length in the queue yet, and a lookup
+    /// without them could only find nothing: it is looked up as it plays.
+    fn read_ahead_query(track: &crate::api::models::Track) -> Option<crate::lyrics::Query> {
+        let artist = track.artists.first()?;
+        if track.duration_ms == 0 {
+            return None;
+        }
+        Some(crate::lyrics::Query {
+            artist: artist.name.clone(),
+            title: track.name.clone(),
+            album: track
+                .album
+                .as_ref()
+                .map(|album| album.name.clone())
+                .unwrap_or_default(),
+            duration_ms: track.duration_ms,
+        })
     }
 
     /// Pushes the Winamp window's always-on-top level to the live window.
@@ -5663,11 +5901,16 @@ impl App {
                 self.refresh_devices();
             }
             let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            let reading =
+                !self.metered() && (self.show_lyrics_panel || self.lyrics_fullscreen.is_some());
+            if (self.show_queue_panel
+                || matches!(self.page(), Page::Queue)
+                || playlist_open
+                || reading)
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
-                    .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
+                    .is_none_or(|at| at.elapsed() > QUEUE_FRESH)
             {
                 self.refresh_queue(false);
             }
@@ -7678,8 +7921,16 @@ impl App {
                     );
                 }
                 let page = self.album_pages.entry(id.clone()).or_default();
-                if page.album.needs_load() && self.network_reachable {
+                // A read a rest on its card started may still wait behind
+                // other background reads, so the visit asks in the foreground.
+                let preload_waiting = self.album_preloading.as_ref() == Some(&id)
+                    && matches!(page.album, Loadable::Loading);
+                if (page.album.needs_load() || preload_waiting) && self.network_reachable {
                     page.album = Loadable::Loading;
+                    if preload_waiting {
+                        self.album_preloading = None;
+                        self.album_read_twice = Some(id.clone());
+                    }
                     self.backend.api(ApiRequest::Album { id: id.clone() });
                 }
                 if self.network_reachable {
@@ -8659,6 +8910,71 @@ impl App {
         }
         self.devices_loading = true;
         self.backend.api(ApiRequest::Devices);
+    }
+
+    /// Fetches the device list and looks for receivers while the pointer
+    /// rests on a device button, so the picker opens on a current list. A
+    /// list fetched within `DEVICES_FRESH` is current enough, and on a
+    /// metered connection the picker waits for the click.
+    fn warm_devices(&mut self) {
+        let fresh = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < DEVICES_FRESH);
+        if self.show_devices
+            || !self.is_connected()
+            || self.metered()
+            || fresh(self.devices_fetched_at)
+            || fresh(self.devices_warmed_at)
+        {
+            return;
+        }
+        self.devices_warmed_at = Some(Instant::now());
+        // A read already on the way keeps the listener it has.
+        if !self.devices_loading {
+            self.devices_warm_pending = true;
+        }
+        self.refresh_devices();
+        self.backend.send(Command::DiscoverReceivers);
+    }
+
+    /// Fetches an album while the pointer rests on its card, so its page
+    /// opens complete. One album at a time, never on a metered connection,
+    /// and never one already held. Nobody has visited the page this makes,
+    /// so it is the first to go when pages are evicted.
+    fn preload_album(&mut self, id: String) {
+        if id.is_empty()
+            || self.user.is_none()
+            || !self.network_reachable
+            || self.metered()
+            || self.album_preloading.is_some()
+            || self.album_pages.contains_key(&id)
+        {
+            return;
+        }
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.album_pages.insert(
+            id.clone(),
+            AlbumPage {
+                generation: self.load_generation,
+                album: Loadable::Loading,
+                ..Default::default()
+            },
+        );
+        self.album_preloading = Some(id.clone());
+        self.backend.api(ApiRequest::AlbumPreload { id });
+    }
+
+    /// The queue panel shows a current queue, and its Recent tab loads now
+    /// rather than when it is chosen. Both are Web API reads.
+    fn open_queue_panel(&mut self) {
+        if self
+            .queue_fetched_at
+            .is_none_or(|at| at.elapsed() > QUEUE_FRESH)
+            || self.queue.needs_load()
+        {
+            self.refresh_queue(false);
+        }
+        if !self.metered() && !self.recents.loaded_once && self.recents.error.is_none() {
+            self.load_recents(false);
+        }
     }
 
     fn refresh_queue(&mut self, force: bool) {
@@ -9817,6 +10133,7 @@ impl App {
                 }
             },
             ApiResponse::Devices(result) => {
+                let warm = std::mem::take(&mut self.devices_warm_pending);
                 self.devices_loading = false;
                 self.devices_fetched_at = Some(Instant::now());
                 self.devices_failed = result.is_err();
@@ -9874,18 +10191,26 @@ impl App {
                             self.settle_gone_device_check(check);
                         }
                     }
-                    Err(error) => match self.gone_device_check.take() {
-                        // A play waiting on this list fails with its own
-                        // error, which now carries the failed list's hint.
-                        Some(check) => self.play_failed(check.error),
-                        // The switch is tried again whatever the list says.
-                        None if self.waking_device.is_some() => {}
-                        None => self.toast_error(
-                            // Translators: {error} is an error message.
-                            gettext(self.locale, "Couldn't list devices: {error}")
-                                .replace("{error}", &error.to_string()),
-                        ),
-                    },
+                    Err(error) => {
+                        // A failed read is not a fresh list, so the next
+                        // opening asks again.
+                        self.devices_warmed_at = None;
+                        if let Some(check) = self.gone_device_check.take() {
+                            // A play waiting on this list fails with its own
+                            // error, which now carries the failed list's hint.
+                            self.play_failed(check.error);
+                        } else if self.waking_device.is_none() && (!warm || self.show_devices) {
+                            // A device being woken is tried again whatever
+                            // the list says.
+                            // A rest on the button asked, not the listener, so
+                            // its failure stays quiet.
+                            self.toast_error(
+                                // Translators: {error} is an error message.
+                                gettext(self.locale, "Couldn't list devices: {error}")
+                                    .replace("{error}", &error.to_string()),
+                            );
+                        }
+                    }
                 }
                 self.log_unverified_soloist(listed);
             }
@@ -11465,6 +11790,17 @@ impl App {
                 }
             }
             ApiResponse::Album { id, result } => {
+                if self.album_preloading.as_ref() == Some(&id) {
+                    self.album_preloading = None;
+                }
+                if self.album_read_twice.as_ref() == Some(&id) {
+                    self.album_read_twice = None;
+                    // Of a visit's read and the preload it overtook, the
+                    // first to fail leaves the page loading for the other.
+                    if result.is_err() {
+                        return;
+                    }
+                }
                 // An earlier Web API header has no page generation. Once the
                 // session resolves a countdown page, its preview and playable
                 // cache own this album; a late generic header cannot replace it.
@@ -11472,6 +11808,15 @@ impl App {
                     .album_pages
                     .get(&id)
                     .is_some_and(|page| page.prerelease.is_some())
+                {
+                    return;
+                }
+                // Only a page that needs its album asks for it, so an answer
+                // for a loaded page is the preload a visit overtook.
+                if self
+                    .album_pages
+                    .get(&id)
+                    .is_some_and(|page| matches!(page.album, Loadable::Loaded(_)))
                 {
                     return;
                 }
@@ -16592,6 +16937,8 @@ impl App {
                 self.refresh_devices();
                 self.backend.send(Command::DiscoverReceivers);
             }
+            Action::WarmDevices => self.warm_devices(),
+            Action::PreloadAlbum(id) => self.preload_album(id),
             Action::ClearQueue => self.clear_queue(),
             Action::SaveQueueAsPlaylist => self.save_queue_as_playlist(),
             Action::SaveRadio(seed) => self.save_radio(&seed),
@@ -16766,7 +17113,7 @@ impl App {
                 if self.show_queue_panel {
                     self.show_lyrics_panel = false;
                     self.show_friends_panel = false;
-                    self.refresh_queue(true);
+                    self.open_queue_panel();
                 }
             }
             Action::ToggleLyricsPanel => {
@@ -16841,6 +17188,14 @@ impl App {
             Action::ToggleDevicesPopup => {
                 self.show_devices = !self.show_devices;
                 if self.show_devices {
+                    // The open picker waits for a read a rest started.
+                    self.devices_warm_pending = false;
+                }
+                // A rest on the button has just fetched the list and searched.
+                let warmed = self
+                    .devices_warmed_at
+                    .is_some_and(|at| at.elapsed() < DEVICES_WARM);
+                if self.show_devices && !warmed {
                     self.refresh_devices();
                     // Receivers waiting on the network are invisible to the
                     // Web API, so look for them ourselves.
@@ -18401,6 +18756,7 @@ impl App {
         let drawn_from = Instant::now();
         self.pixels_per_point = ctx.pixels_per_point();
         self.refresh_frame_now();
+        self.prepare_next_song(ctx);
         self.apply_theme(ctx);
         let autoscroll_on = crate::autoscroll::enabled(self.settings.middle_click_autoscroll);
         self.autoscroll.begin(ctx, autoscroll_on);
@@ -22206,6 +22562,119 @@ mod tests {
         assert!(app.lyrics_retry_at.is_none(), "the next song starts clean");
         assert_eq!(app.lyrics_retries, 0);
         app.backend.shutdown();
+    }
+
+    /// Lyrics read ahead for the next song show the moment it plays, and
+    /// the song before keeps its answer for a skip back.
+    #[test]
+    fn lyrics_prepared_for_the_next_song_show_when_it_plays() {
+        let mut app = headless_app();
+        let play = |app: &mut App, uri: &str| {
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+            app.request_lyrics();
+        };
+        app.local.playback = Playback::Playing;
+        play(&mut app, "spotify:track:a");
+        assert!(matches!(app.lyrics, Loadable::Loading));
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:a".into(),
+            result: Ok(None),
+        }]);
+        assert!(matches!(app.lyrics, Loadable::Loaded(None)));
+        app.remember_adjacent_lyrics("spotify:track:b".into(), Loadable::Loading);
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:b".into(),
+            result: Ok(Some(crate::lyrics::Lyrics::default())),
+        }]);
+        assert!(
+            matches!(app.lyrics, Loadable::Loaded(None)),
+            "the playing song keeps its own"
+        );
+        play(&mut app, "spotify:track:b");
+        assert!(
+            matches!(app.lyrics, Loadable::Loaded(Some(_))),
+            "shown without asking again"
+        );
+        play(&mut app, "spotify:track:a");
+        assert!(
+            matches!(app.lyrics, Loadable::Loaded(None)),
+            "the song before kept its answer"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A song chosen to play next in place of one whose lyrics were read
+    /// ahead takes that one's place, and the song before keeps its answer.
+    #[test]
+    fn a_new_next_song_replaces_the_lyrics_read_ahead_not_the_song_before() {
+        let mut app = headless_app();
+        let play = |app: &mut App, uri: &str| {
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: uri.into(),
+                ..Default::default()
+            });
+            app.request_lyrics();
+        };
+        app.local.playback = Playback::Playing;
+        play(&mut app, "spotify:track:a");
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:a".into(),
+            result: Ok(None),
+        }]);
+        play(&mut app, "spotify:track:b");
+        app.remember_next_lyrics("spotify:track:c".into());
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:c".into(),
+            result: Ok(Some(crate::lyrics::Lyrics::default())),
+        }]);
+        app.remember_next_lyrics("spotify:track:d".into());
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(held, ["spotify:track:a", "spotify:track:d"]);
+        app.backend.shutdown();
+    }
+
+    /// The next song's lyrics wait while the playing song's lookup is on its
+    /// way, not while it waits to ask again.
+    #[test]
+    fn a_lyrics_retry_waiting_leaves_the_next_song_free_to_read_ahead() {
+        let mut app = headless_app();
+        app.lyrics = Loadable::Loading;
+        assert!(!app.lyrics_settled(), "a lookup is on its way");
+        app.lyrics = app.lyrics_failed("busy".into(), Instant::now());
+        assert!(matches!(app.lyrics, Loadable::Loading));
+        assert!(app.lyrics_settled(), "the retry waits");
+        app.backend.shutdown();
+    }
+
+    /// A song added by its link alone is not read ahead: its queue entry
+    /// has no artist or length, so the lookup waits until it plays.
+    #[test]
+    fn lyrics_are_read_ahead_only_for_a_described_song() {
+        let described = crate::api::models::Track {
+            name: "Song".into(),
+            uri: "spotify:track:b".into(),
+            duration_ms: 180_000,
+            artists: vec![crate::api::models::ArtistRef {
+                name: "Artist".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let query = App::read_ahead_query(&described).expect("a described song");
+        assert_eq!(query.artist, "Artist");
+        assert_eq!(query.duration_ms, 180_000);
+        let link_only = crate::api::models::Track {
+            uri: "spotify:track:b".into(),
+            ..Default::default()
+        };
+        assert!(App::read_ahead_query(&link_only).is_none());
     }
 
     #[test]
@@ -33085,6 +33554,15 @@ mod tests {
         app.show_friends_panel = true;
         app.friends = Loadable::Failed("no session".into());
         app.lyrics = Loadable::Loaded(None);
+        // Lyrics read ahead before the session could be asked.
+        app.adjacent_lyrics = vec![
+            (
+                "spotify:track:a".into(),
+                Loadable::Loaded(Some(crate::lyrics::Lyrics::default())),
+            ),
+            ("spotify:track:b".into(), Loadable::Loaded(None)),
+            ("spotify:track:c".into(), Loadable::Loading),
+        ];
         let generation = app.friends_generation;
         app.handle_playback(LocalPlayback::Ready {
             device_id: "built-in".into(),
@@ -33095,6 +33573,28 @@ mod tests {
         assert!(app.friends_in_flight);
         assert!(app.friends.is_loading());
         assert!(matches!(app.lyrics, Loadable::NotLoaded));
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(
+            held,
+            ["spotify:track:a", "spotify:track:c"],
+            "found or on their way"
+        );
+        // The read on its way finds nothing: the song asks again, so no
+        // later read can be overtaken by it.
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: "spotify:track:c".into(),
+            result: Ok(None),
+        }]);
+        let held: Vec<&str> = app
+            .adjacent_lyrics
+            .iter()
+            .map(|(uri, _)| uri.as_str())
+            .collect();
+        assert_eq!(held, ["spotify:track:a"], "only lyrics found are kept");
         app.receive_friends(generation, Err("stale missing-session error".into()));
         assert!(app.friends.is_loading());
         let retried = app.friends_generation;
@@ -33105,6 +33605,23 @@ mod tests {
             app.friends_generation, retried,
             "no repeated refresh on ready updates"
         );
+        app.backend.shutdown();
+    }
+
+    /// Opening the queue panel loads its Recent tab at once, so choosing the
+    /// tab shows it without a wait; a metered connection waits for the tab.
+    #[test]
+    fn opening_the_queue_panel_loads_recent_at_once() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        change_power(&app, |conditions| conditions.metered = true);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        assert!(app.show_queue_panel);
+        assert!(!app.recents.loading, "a metered connection waits");
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        change_power(&app, |conditions| conditions.metered = false);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        assert!(app.recents.loading);
         app.backend.shutdown();
     }
 
@@ -36502,6 +37019,208 @@ mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
+    /// Resting on a device button fetches the list, so the picker opens on
+    /// it without asking again; a metered connection waits for the click.
+    #[test]
+    fn resting_on_a_device_button_fetches_the_list_ahead_of_the_click() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        change_power(&app, |conditions| conditions.metered = true);
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(!app.devices_loading, "a metered connection waits");
+        change_power(&app, |conditions| conditions.metered = false);
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(app.devices_loading);
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(!app.devices_loading, "a fresh list is not fetched again");
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(app.show_devices);
+        assert!(
+            !app.devices_loading,
+            "the picker shows the list just fetched"
+        );
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        app.devices_warmed_at = Some(Instant::now() - DEVICES_WARM);
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(
+            app.devices_loading,
+            "an older list is fetched again on opening"
+        );
+        app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(!app.show_devices);
+        app.devices_fetched_at = None;
+        app.devices_warmed_at = None;
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(app.devices_loading);
+        let toasts = app.toasts.len();
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.toasts.len(), toasts, "a rest that fails says nothing");
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(app.devices_loading, "the click asks again");
+    }
+
+    /// A read a rest started stays quiet however long it waits, and once the
+    /// picker opens on it, its failure is the listener's to see.
+    #[test]
+    fn a_slow_rest_on_a_device_button_fails_quietly_until_the_picker_opens() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.apply(Action::WarmDevices, &ctx);
+        assert!(app.devices_loading);
+        app.devices_warmed_at = Some(Instant::now() - DEVICES_WARM);
+        let toasts = app.toasts.len();
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.toasts.len(), toasts, "nobody opened the picker");
+
+        app.devices_fetched_at = None;
+        app.devices_warmed_at = None;
+        app.apply(Action::WarmDevices, &ctx);
+        app.apply(Action::ToggleDevicesPopup, &ctx);
+        assert!(app.show_devices);
+        app.handle_api(ApiResponse::Devices(Err(crate::api::ApiError::RateLimited)));
+        assert_eq!(app.toasts.len(), toasts + 1, "the open picker reports it");
+        assert_eq!(app.devices_warmed_at, None, "the next opening asks again");
+    }
+
+    /// Opening an album whose preload still waits asks in the foreground, and
+    /// the preload's later answer leaves the page as the visit loaded it.
+    #[test]
+    fn opening_an_album_while_its_preload_waits_asks_in_the_foreground() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.user = Some(crate::api::models::User::default());
+        app.apply(Action::PreloadAlbum("a1".into()), &ctx);
+        assert_eq!(app.album_preloading.as_deref(), Some("a1"));
+        app.ensure_loaded(Page::Album("a1".into()));
+        assert_eq!(app.album_preloading, None, "the visit took the read over");
+        let album = |name: &str| crate::api::models::Album {
+            id: "a1".into(),
+            uri: "spotify:album:a1".into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(album("Visited")),
+        });
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(album("Preloaded")),
+        });
+        let Some(Loadable::Loaded(album)) = app.album_pages.get("a1").map(|page| &page.album)
+        else {
+            panic!("the album loaded")
+        };
+        assert_eq!(album.name, "Visited");
+    }
+
+    /// A preload that fails while a visit's read of the same album is on its
+    /// way leaves the page loading, and the visit's answer fills it.
+    #[test]
+    fn a_failed_preload_a_visit_overtook_shows_no_error() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "alice".into(),
+        };
+        app.user = Some(crate::api::models::User::default());
+        app.apply(Action::PreloadAlbum("a1".into()), &ctx);
+        app.ensure_loaded(Page::Album("a1".into()));
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Err(crate::api::ApiError::RateLimited),
+        });
+        let album = |app: &App| app.album_pages.get("a1").map(|page| page.album.clone());
+        assert!(matches!(album(&app), Some(Loadable::Loading)));
+        app.handle_api(ApiResponse::Album {
+            id: "a1".into(),
+            result: Ok(crate::api::models::Album {
+                id: "a1".into(),
+                uri: "spotify:album:a1".into(),
+                ..Default::default()
+            }),
+        });
+        assert!(matches!(album(&app), Some(Loadable::Loaded(_))));
+    }
+
+    /// The next song's cover fetched ahead is the rendition the player bar
+    /// and full screen lyrics draw once it plays, not one between.
+    #[test]
+    fn the_next_cover_fetched_ahead_is_the_one_drawn() {
+        use crate::api::models::{Album, Image, PlayableItem, Track};
+        let mut app = headless_app();
+        app.pixels_per_point = 1.0;
+        let image = |width: u32| Image {
+            url: width.to_string(),
+            width: Some(width),
+            height: Some(width),
+        };
+        let item = PlayableItem::Track(Track {
+            album: Some(Album {
+                images: vec![image(640), image(300), image(64)],
+                ..Album::default()
+            }),
+            ..Track::default()
+        });
+        for points in [56.0, 320.0] {
+            assert_eq!(
+                app.item_image(&item, app.playing_art_px(points)).as_deref(),
+                Some("640"),
+                "{points} points"
+            );
+        }
+        assert_eq!(app.playing_art_px(20.0), 64);
+        app.backend.shutdown();
+    }
+
+    /// Resting on an album's card fetches the album, one at a time and never
+    /// on a metered connection; the page it makes is the first evicted.
+    #[test]
+    fn resting_on_an_album_fetches_it_ahead_one_at_a_time() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.user = Some(crate::api::models::User::default());
+        change_power(&app, |conditions| conditions.metered = true);
+        app.apply(Action::PreloadAlbum("a".into()), &ctx);
+        assert!(app.album_pages.is_empty(), "a metered connection waits");
+        change_power(&app, |conditions| conditions.metered = false);
+        app.apply(Action::PreloadAlbum("a".into()), &ctx);
+        assert!(matches!(app.album_pages["a"].album, Loadable::Loading));
+        app.apply(Action::PreloadAlbum("b".into()), &ctx);
+        assert!(!app.album_pages.contains_key("b"), "one album at a time");
+        app.handle_api(ApiResponse::Album {
+            id: "a".into(),
+            result: Ok(crate::api::models::Album {
+                id: "a".into(),
+                uri: "spotify:album:a".into(),
+                ..Default::default()
+            }),
+        });
+        assert!(matches!(app.album_pages["a"].album, Loadable::Loaded(_)));
+        app.apply(Action::PreloadAlbum("b".into()), &ctx);
+        assert!(matches!(app.album_pages["b"].album, Loadable::Loading));
+        for index in 0..16 {
+            let id = format!("opened{index}");
+            app.album_pages.insert(id.clone(), AlbumPage::default());
+            app.touch_page(&Page::Album(id));
+        }
+        app.evict_stale_pages();
+        assert!(!app.album_pages.contains_key("a"));
+        assert!(!app.album_pages.contains_key("b"));
+        assert!((0..16).all(|index| app.album_pages.contains_key(&format!("opened{index}"))));
+    }
+
     /// Changes the conditions as the power reader would.
     fn change_power(app: &App, change: impl FnOnce(&mut crate::power::Conditions)) {
         let mut conditions = app.power.conditions();
@@ -39791,6 +40510,20 @@ mod tests {
         app.reset_data();
         assert!(app.page_used.is_empty());
         assert!(app.track_used.is_empty());
+    }
+
+    /// Recent belongs to the account: the next one reads its own, and a
+    /// page still on its way for the last one is dropped.
+    #[test]
+    fn reset_data_forgets_the_last_accounts_recent() {
+        let mut app = headless_app();
+        app.recents.loaded_once = true;
+        app.recents.after = Some("cursor".into());
+        let generation = app.recents_generation;
+        app.reset_data();
+        assert!(!app.recents.loaded_once);
+        assert!(app.recents.after.is_none());
+        assert_ne!(app.recents_generation, generation);
     }
 
     #[test]
