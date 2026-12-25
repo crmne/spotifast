@@ -626,6 +626,7 @@ mod tests {
             crate::app::engine_config(
                 &dirs,
                 &crate::settings::Settings::default(),
+                crate::settings::SessionState::DEFAULT_VOLUME,
                 crate::settings::ProxyConfig::Off,
                 crate::vis::AudioTap::new(),
                 crate::eq::shared(),
@@ -3241,6 +3242,7 @@ mod pipewire {
                 let config = crate::app::engine_config(
                     &dirs,
                     &crate::settings::Settings::default(),
+                    crate::settings::SessionState::DEFAULT_VOLUME,
                     crate::settings::ProxyConfig::Off,
                     crate::vis::AudioTap::new(),
                     crate::eq::shared(),
@@ -3789,6 +3791,7 @@ mod pipewire {
             let config = crate::app::engine_config(
                 &dirs,
                 &crate::settings::Settings::default(),
+                crate::settings::SessionState::DEFAULT_VOLUME,
                 crate::settings::ProxyConfig::Off,
                 tap.clone(),
                 eq,

@@ -442,7 +442,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
         && super::panel_width_chosen(ui, "lyrics-panel", &fit)
     {
         app.lyrics_width = current_width;
-        app.actions.push(Action::SettingsChanged);
+        app.session_dirty = true;
     }
 }
 
