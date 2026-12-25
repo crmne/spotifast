@@ -1,0 +1,4491 @@
+# Hungarian translation of the Spotifast navigation pilot.
+# Distributed under the same MIT license as Spotifast.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Spotifast\n"
+"Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
+"template=translation.yml\n"
+"POT-Creation-Date: 2026-12-25 14:01+0100\n"
+"PO-Revision-Date: 2026-12-25 13:57+0100\n"
+"Last-Translator: Spotifast contributors\n"
+"Language-Team: Hungarian\n"
+"Language: hu\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:180
+#, rust-format
+msgid "Pause {name}"
+msgstr "{name} szüneteltetése"
+
+#. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:183
+#, rust-format
+msgid "Play {name}"
+msgstr "{name} lejátszása"
+
+#: src/ui/sidebar.rs:341 src/app.rs:5021 src/app.rs:35472
+#: src/ui/collection.rs:3685 src/ui/collection.rs:3980
+msgid "Playlist"
+msgstr "Lejátszási lista"
+
+#: src/ui/sidebar.rs:347 src/ui/friends.rs:304 src/ui/widgets.rs:1131
+#: src/app.rs:4995 src/app.rs:35477 src/ui/artist.rs:443 src/ui/artist.rs:470
+#: src/ui/artist.rs:598 src/ui/collection.rs:3972 src/ui/home.rs:93
+#: src/ui/keys.rs:399 src/ui/palette.rs:126 src/ui/winamp/playlist.rs:658
+msgid "Liked Songs"
+msgstr "Kedvelt dalok"
+
+#: src/ui/sidebar.rs:388
+msgid "Library order"
+msgstr "Könyvtár sorrendje"
+
+#: src/ui/sidebar.rs:391 src/ui/home.rs:529 src/ui/home.rs:540
+#: src/ui/home.rs:568
+msgid "Recently played"
+msgstr "Nemrég lejátszottak"
+
+#: src/ui/sidebar.rs:393 src/ui/dialogs.rs:390 src/ui/dialogs.rs:547
+msgid "Name"
+msgstr "Név"
+
+#: src/ui/sidebar.rs:396
+msgid "Recently added"
+msgstr "Nemrég hozzáadottak"
+
+#: src/ui/sidebar.rs:398
+msgid "Local custom order"
+msgstr "Egyéni sorrend ezen az eszközön"
+
+#: src/ui/sidebar.rs:401
+msgid "Spotify custom order"
+msgstr "Spotify szerinti egyéni sorrend"
+
+#: src/ui/sidebar.rs:825
+msgid "Folder"
+msgstr "Mappa"
+
+#. Translators: {owner} is the name of the playlist's owner.
+#: src/ui/sidebar.rs:1005 src/ui/search.rs:237
+#, rust-format
+msgid "Playlist • {owner}"
+msgstr "Lejátszási lista • {owner}"
+
+#: src/ui/sidebar.rs:1063 src/i18n.rs:290 src/i18n.rs:291 src/i18n.rs:297
+#: src/ui/keys.rs:395 src/ui/palette.rs:123 src/ui/topbar.rs:322
+msgid "Home"
+msgstr "Kezdőlap"
+
+#: src/ui/sidebar.rs:1074 src/app.rs:11347 src/app.rs:11381 src/ui/keys.rs:374
+#: src/ui/palette.rs:124
+msgid "Search"
+msgstr "Keresés"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Oldalsáv elrejtése (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Oldalsáv elrejtése (Cmd+B)"
+
+#: src/ui/sidebar.rs:1123
+msgid "Show as list"
+msgstr "Megjelenítés listaként"
+
+#: src/ui/sidebar.rs:1125
+msgid "Show as grid"
+msgstr "Megjelenítés rácsként"
+
+#: src/ui/sidebar.rs:1138
+msgid "Create a playlist"
+msgstr "Lejátszási lista létrehozása"
+
+#: src/ui/sidebar.rs:1154
+msgid "Search Your Library"
+msgstr "Keresés a könyvtáradban"
+
+#: src/ui/sidebar.rs:1170
+msgid "Library"
+msgstr "Könyvtár"
+
+#: src/ui/sidebar.rs:1190 src/app.rs:11312 src/model.rs:922
+#: src/ui/search.rs:683
+msgid "Playlists"
+msgstr "Lejátszási listák"
+
+#: src/ui/sidebar.rs:1191 src/model.rs:921 src/model.rs:1092
+#: src/ui/library.rs:17 src/ui/palette.rs:131 src/ui/search.rs:610
+msgid "Albums"
+msgstr "Albumok"
+
+#: src/ui/sidebar.rs:1192 src/model.rs:920 src/ui/library.rs:22
+#: src/ui/palette.rs:132 src/ui/search.rs:535
+msgid "Artists"
+msgstr "Előadók"
+
+#: src/ui/sidebar.rs:1193 src/model.rs:923 src/ui/library.rs:27
+#: src/ui/palette.rs:133 src/ui/search.rs:734
+msgid "Podcasts"
+msgstr "Podcastok"
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
+msgstr "Általad létrehozott"
+
+#: src/ui/sidebar.rs:1229
+msgid "Search in Your Library"
+msgstr "Keresés a könyvtáradban"
+
+#: src/ui/sidebar.rs:1333 src/ui/widgets.rs:1564 src/app.rs:5056
+#: src/ui/artist.rs:293 src/ui/artist.rs:781 src/ui/home.rs:817
+#: src/ui/library.rs:113 src/ui/search.rs:168 src/ui/search.rs:499
+#: src/ui/winamp/playlist.rs:751
+msgid "Artist"
+msgstr "Előadó"
+
+#. Translators: {publisher} is the podcast's publisher.
+#: src/ui/sidebar.rs:1368 src/ui/search.rs:262
+#, rust-format
+msgid "Podcast • {publisher}"
+msgstr "Podcast • {publisher}"
+
+#: src/ui/sidebar.rs:1426 src/app.rs:12789
+msgid "Nothing here yet."
+msgstr "Itt még nincs semmi."
+
+#: src/ui/sidebar.rs:1428
+msgid "No matches."
+msgstr "Nincs találat."
+
+#: src/ui/sidebar.rs:2066
+msgid "Sort by recently played"
+msgstr "Rendezés a legutóbbi lejátszás szerint"
+
+#: src/ui/sidebar.rs:2085 src/ui/player_bar.rs:909 src/ui/widgets.rs:1652
+#: src/ui/artist.rs:863 src/ui/collection.rs:384 src/ui/new_releases.rs:117
+#: src/ui/prerelease.rs:373 src/ui/search.rs:417 src/ui/show.rs:396
+msgid "Play"
+msgstr "Lejátszás"
+
+#: src/ui/sidebar.rs:2103
+msgid "Unpin"
+msgstr "Rögzítés feloldása"
+
+#: src/ui/sidebar.rs:2105
+msgid "Pin to top"
+msgstr "Rögzítés felülre"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of liked songs.
+#: src/i18n.rs:208
+#, rust-format
+msgid "Playlist • {count} song"
+msgid_plural "Playlist • {count} songs"
+msgstr[0] "Lejátszási lista • {count} dal"
+msgstr[1] "Lejátszási lista • {count} dal"
+
+#. Translators: Keep {count} exactly as written. It becomes a number of songs.
+#. Translators: Keep {count} exactly as written. It becomes the number of selected songs.
+#. Translators: {count} is a number of songs.
+#: src/i18n.rs:219 src/ui/widgets.rs:807 src/ui/collection.rs:4088
+#, rust-format
+msgid "{count} song"
+msgid_plural "{count} songs"
+msgstr[0] "{count} dal"
+msgstr[1] "{count} dal"
+
+#. Translators: Keep {count} exactly as written. It becomes a number of playlists.
+#: src/i18n.rs:230
+#, rust-format
+msgid "{count} playlist"
+msgid_plural "{count} playlists"
+msgstr[0] "{count} lejátszási lista"
+msgstr[1] "{count} lejátszási lista"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playlists a folder holds.
+#: src/i18n.rs:241
+#, rust-format
+msgid "Folder • {count} playlist"
+msgid_plural "Folder • {count} playlists"
+msgstr[0] "Mappa • {count} lejátszási lista"
+msgstr[1] "Mappa • {count} lejátszási lista"
+
+#: src/i18n.rs:251
+#, rust-format
+msgid "{name}, folder, collapsed"
+msgstr "{name}, mappa, összecsukva"
+
+#: src/i18n.rs:253
+#, rust-format
+msgid "{name}, folder, expanded"
+msgstr "{name}, mappa, kibontva"
+
+#: src/ui/player_bar.rs:119
+msgid "Click to change the visualizer"
+msgstr "Kattints a vizualizáció megváltoztatásához"
+
+#: src/ui/player_bar.rs:442 src/ui/lyrics.rs:456 src/ui/lyrics.rs:1296
+msgid "Nothing playing"
+msgstr "Nincs lejátszás"
+
+#: src/ui/player_bar.rs:448 src/app.rs:13532
+msgid "Pick a song, album, or playlist"
+msgstr "Válassz egy dalt, albumot vagy lejátszási listát"
+
+#: src/ui/player_bar.rs:662 src/ui/widgets.rs:885
+msgid "Add to playlist"
+msgstr "Hozzáadás lejátszási listához"
+
+#: src/ui/player_bar.rs:669 src/ui/widgets.rs:850 src/ui/widgets.rs:1376
+msgid "Save to Liked Songs"
+msgstr "Mentés a Kedvelt dalok közé"
+
+#: src/ui/player_bar.rs:739 src/ui/dialogs.rs:42
+msgid "Done"
+msgstr "Kész"
+
+#: src/ui/player_bar.rs:848 src/ui/player_bar.rs:855 src/ui/collection.rs:438
+#: src/ui/new_releases.rs:146
+msgid "Shuffle"
+msgstr "Véletlenszerű lejátszás"
+
+#: src/ui/player_bar.rs:872
+msgid "Previous"
+msgstr "Előző"
+
+#: src/ui/player_bar.rs:887 src/ui/lyrics.rs:827 src/ui/widgets.rs:3547
+#: src/ui/widgets.rs:3618 src/ui/widgets.rs:3645 src/app.rs:14499
+#: src/app.rs:14556 src/app.rs:18905 src/ui/collection.rs:1344
+msgid "Loading…"
+msgstr "Betöltés…"
+
+#: src/ui/player_bar.rs:907 src/ui/friends.rs:208 src/ui/collection.rs:382
+msgid "Pause"
+msgstr "Szüneteltetés"
+
+#: src/ui/player_bar.rs:928
+msgid "Next"
+msgstr "Következő"
+
+#: src/ui/player_bar.rs:936
+msgid "Repeat"
+msgstr "Ismétlés"
+
+#: src/ui/player_bar.rs:940
+msgid "Repeat one"
+msgstr "Egy dal ismétlése"
+
+#: src/ui/player_bar.rs:945
+msgid "Repeat off"
+msgstr "Ismétlés kikapcsolva"
+
+#: src/ui/player_bar.rs:1007
+msgid "Playback position (%)"
+msgstr "Lejátszási pozíció (%)"
+
+#: src/ui/player_bar.rs:1068 src/ui/lyrics.rs:1234
+msgid "Leave full screen (Esc)"
+msgstr "Kilépés a teljes képernyős nézetből (Esc)"
+
+#: src/ui/player_bar.rs:1070 src/ui/lyrics.rs:415 src/ui/keys.rs:325
+msgid "Full screen lyrics"
+msgstr "Dalszöveg teljes képernyőn"
+
+#: src/ui/player_bar.rs:1084
+msgid "Mini player (Ctrl+M)"
+msgstr "Minilejátszó (Ctrl+M)"
+
+#: src/ui/player_bar.rs:1085
+msgid "Mini player (Cmd+Shift+M)"
+msgstr "Minilejátszó (Cmd+Shift+M)"
+
+#: src/ui/player_bar.rs:1097
+msgid "Volume (%)"
+msgstr "Hangerő (%)"
+
+#: src/ui/player_bar.rs:1127
+msgid "Unmute"
+msgstr "Hang bekapcsolása"
+
+#: src/ui/player_bar.rs:1129
+msgid "Mute"
+msgstr "Némítás"
+
+#: src/ui/player_bar.rs:1145
+msgid "This device's volume can't be changed from Spotifast"
+msgstr "Ennek az eszköznek a hangereje nem módosítható a Spotifastból"
+
+#: src/ui/player_bar.rs:1165 src/ui/devices.rs:400
+msgid "Connect to a device"
+msgstr "Csatlakozás egy eszközhöz"
+
+#: src/ui/player_bar.rs:1187 src/ui/queue.rs:23 src/ui/queue.rs:79
+#: src/ui/queue.rs:226 src/ui/palette.rs:130
+msgid "Queue"
+msgstr "Várólista"
+
+#: src/ui/player_bar.rs:1213 src/ui/lyrics.rs:392 src/ui/lyrics.rs:1223
+msgid "Lyrics"
+msgstr "Dalszöveg"
+
+#: src/ui/player_bar.rs:1228
+msgid "Format"
+msgstr "Formátum"
+
+#: src/ui/player_bar.rs:1230
+msgid "lossless"
+msgstr "veszteségmentes"
+
+#: src/ui/player_bar.rs:1236
+msgid "Bit depth"
+msgstr "Bitmélység"
+
+#: src/ui/player_bar.rs:1240
+msgid "Sample rate"
+msgstr "Mintavételezési frekvencia"
+
+#: src/ui/player_bar.rs:1246
+msgid "Bitrate"
+msgstr "Bitráta"
+
+#: src/ui/player_bar.rs:1253
+msgid "Quality tier"
+msgstr "Minőségi szint"
+
+#: src/ui/player_bar.rs:1260
+msgid "Decoded as"
+msgstr "Dekódolás formátuma"
+
+#: src/ui/player_bar.rs:1265
+msgid "Output"
+msgstr "Kimenet"
+
+#: src/ui/player_bar.rs:1268 src/ui/settings.rs:1475
+msgid "Off"
+msgstr "Ki"
+
+#: src/ui/player_bar.rs:1270
+msgid "On"
+msgstr "Be"
+
+#: src/ui/player_bar.rs:1275
+msgid "Normalization"
+msgstr "Hangerő-kiegyenlítés"
+
+#: src/ui/queue.rs:80 src/ui/queue.rs:227
+msgid "Recent"
+msgstr "Legutóbbiak"
+
+#: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:403
+#: src/ui/friends.rs:65 src/ui/mod.rs:735 src/window.rs:35
+msgid "Close"
+msgstr "Bezárás"
+
+#: src/ui/queue.rs:298
+msgid "Save as a playlist"
+msgstr "Mentés lejátszási listaként"
+
+#: src/ui/queue.rs:315
+msgid "Clear queue"
+msgstr "Várólista ürítése"
+
+#: src/ui/queue.rs:392
+msgid "Playing from"
+msgstr "Lejátszás innen"
+
+#: src/ui/queue.rs:412
+msgid "Now playing"
+msgstr "Most szól"
+
+#: src/ui/queue.rs:462
+msgid "Nothing queued"
+msgstr "A várólista üres"
+
+#: src/ui/queue.rs:463
+msgid "Queued songs appear here."
+msgstr "A várólistára helyezett dalok itt jelennek meg."
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:486
+msgid "Playing next"
+msgstr "Következőként lejátszandó"
+
+#. Translators: Upcoming songs from the current playlist or album, after manually queued songs.
+#: src/ui/queue.rs:601
+msgid "Next up"
+msgstr "Ezután következik"
+
+#: src/ui/queue.rs:644 src/ui/queue.rs:677 src/ui/widgets.rs:3679
+#: src/ui/collection.rs:2594 src/ui/prerelease.rs:291
+msgid "Retry"
+msgstr "Újrapróbálás"
+
+#: src/ui/queue.rs:659
+msgid "No recent plays"
+msgstr "Nincsenek legutóbbi lejátszások"
+
+#: src/ui/queue.rs:660
+msgid "Played songs appear here."
+msgstr "A lejátszott dalok itt jelennek meg."
+
+#: src/ui/queue.rs:739 src/ui/artist.rs:252
+msgid "Load more"
+msgstr "Továbbiak betöltése"
+
+#: src/ui/lyrics.rs:427 src/ui/lyrics.rs:1246
+msgctxt "lyrics"
+msgid "Follow"
+msgstr "Követés"
+
+#: src/ui/lyrics.rs:457 src/ui/lyrics.rs:1297
+msgid "Play a song to see its lyrics."
+msgstr "A dalszöveg megjelenítéséhez indíts el egy dalt."
+
+#: src/ui/lyrics.rs:468 src/ui/lyrics.rs:485 src/ui/artist.rs:350
+#: src/ui/artist.rs:378 src/ui/artist.rs:522 src/ui/collection.rs:798
+#: src/ui/collection.rs:3177 src/ui/collection.rs:3315
+#: src/ui/collection.rs:3341 src/ui/collection.rs:3505
+#: src/ui/collection.rs:3623 src/ui/collection.rs:3649
+#: src/ui/collection.rs:3952 src/ui/home.rs:25 src/ui/library.rs:275
+#: src/ui/search.rs:100 src/ui/show.rs:66 src/ui/show.rs:112 src/ui/show.rs:142
+msgid "You're offline"
+msgstr "Nincs internetkapcsolat"
+
+#: src/ui/lyrics.rs:471 src/ui/lyrics.rs:488 src/ui/artist.rs:353
+#: src/ui/artist.rs:381 src/ui/artist.rs:525 src/ui/collection.rs:801
+#: src/ui/collection.rs:3180 src/ui/collection.rs:3318
+#: src/ui/collection.rs:3344 src/ui/collection.rs:3508
+#: src/ui/collection.rs:3626 src/ui/collection.rs:3652
+#: src/ui/collection.rs:3955 src/ui/home.rs:34 src/ui/library.rs:278
+#: src/ui/show.rs:69 src/ui/show.rs:115 src/ui/show.rs:145
+msgid "Spotifast will reconnect automatically when your connection returns."
+msgstr ""
+"A Spotifast automatikusan újracsatlakozik, amint helyreáll az "
+"internetkapcsolat."
+
+#. Translators: Keep {error} unchanged. It is the original failure detail.
+#: src/ui/lyrics.rs:496 src/ui/lyrics.rs:820 src/ui/lyrics.rs:1310
+#, rust-format
+msgid "Couldn't fetch the lyrics: {error}"
+msgstr "Nem sikerült lekérni a dalszöveget: {error}"
+
+#: src/ui/lyrics.rs:502 src/ui/lyrics.rs:847 src/ui/lyrics.rs:1316
+#: src/ui/settings.rs:436 src/ui/settings.rs:737 src/ui/soloist.rs:481
+#: src/ui/soloist.rs:712 src/ui/soloist.rs:722 src/ui/soloist.rs:766
+#: src/ui/soloist.rs:774 src/ui/soloist.rs:1050
+msgid "Try again"
+msgstr "Próbáld újra"
+
+#: src/ui/lyrics.rs:513 src/ui/lyrics.rs:813 src/ui/lyrics.rs:1327
+msgid "No lyrics"
+msgstr "Nincs dalszöveg"
+
+#: src/ui/lyrics.rs:514 src/ui/lyrics.rs:814 src/ui/lyrics.rs:1328
+msgid "No lyrics found for this track."
+msgstr "Ehhez a számhoz nem található dalszöveg."
+
+#: src/ui/lyrics.rs:523 src/ui/lyrics.rs:809 src/ui/lyrics.rs:1337
+msgid "Instrumental"
+msgstr "Instrumentális"
+
+#: src/ui/lyrics.rs:524 src/ui/lyrics.rs:810 src/ui/lyrics.rs:1338
+msgid "No timed lyrics for this track."
+msgstr "Ehhez a számhoz nem érhető el időzített dalszöveg."
+
+#: src/ui/friends.rs:53 src/ui/topbar.rs:699
+msgid "Listening activity"
+msgstr "Hallgatási tevékenység"
+
+#: src/ui/friends.rs:99
+msgid "Connect Spotify to see listening activity."
+msgstr "Csatlakoztasd a Spotifyt a hallgatási tevékenység megtekintéséhez."
+
+#: src/ui/friends.rs:129
+msgid "No listening activity"
+msgstr "Nincs hallgatási tevékenység"
+
+#: src/ui/friends.rs:132
+msgid "What the people you follow play on Spotify shows here."
+msgstr ""
+"Itt jelennek meg azok a dalok, amelyeket a Spotifyon általad követett "
+"emberek hallgatnak."
+
+#: src/ui/friends.rs:210
+#, rust-format
+msgid "Play {song}"
+msgstr "{song} lejátszása"
+
+#: src/ui/friends.rs:239
+msgid "Listening now"
+msgstr "Most hallgatja"
+
+#: src/ui/widgets.rs:821 src/ui/widgets.rs:1330
+msgid "Play next"
+msgstr "Lejátszás következőként"
+
+#: src/ui/widgets.rs:832 src/ui/widgets.rs:1341 src/ui/widgets.rs:1674
+msgid "Add to queue"
+msgstr "Hozzáadás a várólistához"
+
+#: src/ui/widgets.rs:847 src/ui/widgets.rs:1373
+msgid "Remove from Liked Songs"
+msgstr "Eltávolítás a Kedvelt dalok közül"
+
+#: src/ui/widgets.rs:866 src/ui/widgets.rs:1437 src/ui/keys.rs:349
+msgid "Remove from this playlist"
+msgstr "Eltávolítás ebből a lejátszási listából"
+
+#: src/ui/widgets.rs:1087
+msgid "Filter playlists"
+msgstr "Lejátszási listák szűrése"
+
+#: src/ui/widgets.rs:1098 src/ui/dialogs.rs:383
+msgid "New playlist"
+msgstr "Új lejátszási lista"
+
+#: src/ui/widgets.rs:1148
+msgid "No editable playlists"
+msgstr "Nincs szerkeszthető lejátszási lista"
+
+#: src/ui/widgets.rs:1150
+msgid "No matching playlists"
+msgstr "Nincs egyező lejátszási lista"
+
+#: src/ui/widgets.rs:1357
+msgid "Remove from queue"
+msgstr "Eltávolítás a várólistáról"
+
+#: src/ui/widgets.rs:1386
+msgid "Save episode"
+msgstr "Epizód mentése"
+
+#: src/ui/widgets.rs:1411
+msgid "Move up"
+msgstr "Mozgatás felfelé"
+
+#: src/ui/widgets.rs:1424
+msgid "Move down"
+msgstr "Mozgatás lefelé"
+
+#: src/ui/widgets.rs:1458
+msgid "Show in this playlist"
+msgstr "Megjelenítés ebben a lejátszási listában"
+
+#: src/ui/widgets.rs:1460
+msgid "Hide in this playlist"
+msgstr "Elrejtés ebben a lejátszási listában"
+
+#: src/ui/widgets.rs:1477
+msgid "Go to song radio"
+msgstr "Ugrás a dalrádióhoz"
+
+#: src/ui/widgets.rs:1494 src/ui/widgets.rs:1501
+msgid "Go to artist"
+msgstr "Ugrás az előadóhoz"
+
+#: src/ui/widgets.rs:1519
+msgid "Go to album"
+msgstr "Ugrás az albumhoz"
+
+#: src/ui/widgets.rs:1532
+msgid "Go to podcast"
+msgstr "Ugrás a podcasthoz"
+
+#: src/ui/widgets.rs:1544 src/ui/widgets.rs:1737 src/ui/prerelease.rs:275
+msgid "Copy link"
+msgstr "Hivatkozás másolása"
+
+#: src/ui/widgets.rs:1557
+msgid "Copy details"
+msgstr "Adatok másolása"
+
+#: src/ui/widgets.rs:1561
+msgid "Song title"
+msgstr "Dal címe"
+
+#: src/ui/widgets.rs:1573
+msgid "Artist and song title"
+msgstr "Előadó és dalcím"
+
+#: src/ui/widgets.rs:1587 src/ui/widgets.rs:1745 src/ui/prerelease.rs:279
+msgid "Open in Spotify"
+msgstr "Megnyitás a Spotifyban"
+
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr "A szám vége"
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr "Elalvási időzítő"
+
+#. Translators: A length of time, abbreviated. Keep {minutes}.
+#: src/ui/widgets.rs:1614 src/util.rs:52
+#, rust-format
+msgid "{minutes} min"
+msgstr "{minutes} min"
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
+msgstr "Időzítő megszakítása"
+
+#: src/ui/widgets.rs:1664
+msgid "Shuffle play"
+msgstr "Véletlenszerű lejátszás"
+
+#: src/ui/widgets.rs:1684
+msgctxt "artist"
+msgid "Unfollow"
+msgstr "Követés leállítása"
+
+#: src/ui/widgets.rs:1685 src/ui/artist.rs:879
+msgctxt "artist"
+msgid "Follow"
+msgstr "Követés"
+
+#: src/ui/widgets.rs:1686 src/ui/collection.rs:3767 src/ui/collection.rs:3790
+#: src/ui/show.rs:243
+msgid "Remove from Your Library"
+msgstr "Eltávolítás a könyvtáradból"
+
+#: src/ui/widgets.rs:1687 src/ui/collection.rs:3766
+msgid "Add to Your Library"
+msgstr "Hozzáadás a könyvtáradhoz"
+
+#: src/ui/widgets.rs:1697 src/ui/dialogs.rs:482
+msgid "Edit details"
+msgstr "Adatok szerkesztése"
+
+#: src/ui/widgets.rs:1711 src/ui/dialogs.rs:106
+msgid "Delete"
+msgstr "Törlés"
+
+#: src/ui/widgets.rs:1722
+msgid "Go to playlist radio"
+msgstr "Ugrás a lejátszásilista-rádióhoz"
+
+#: src/ui/widgets.rs:1723
+msgid "Go to album radio"
+msgstr "Ugrás az albumrádióhoz"
+
+#: src/ui/widgets.rs:1724
+msgid "Go to artist radio"
+msgstr "Ugrás az előadórádióhoz"
+
+#. Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
+#: src/ui/widgets.rs:2253
+#, rust-format
+msgid "Play {title}, {subtitle}"
+msgstr "{title} lejátszása, {subtitle}"
+
+#. Translators: The label beside the pointer while songs are dragged. {name} is the first song's name and {count} how many more songs are dragged with it.
+#: src/ui/widgets.rs:3072
+#, rust-format
+msgid "{name} + {count} more"
+msgid_plural "{name} + {count} more"
+msgstr[0] "{name} + további {count}"
+msgstr[1] "{name} + további {count}"
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr "Görgetés balra"
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr "Görgetés jobbra"
+
+#: src/ui/widgets.rs:3656 src/app.rs:19292 src/app.rs:19306
+msgid "Network connection error. Check your connection."
+msgstr "Hálózati kapcsolati hiba. Ellenőrizd az internetkapcsolatodat."
+
+#: src/ui/widgets.rs:3966
+msgid "Cut"
+msgstr "Kivágás"
+
+#: src/ui/widgets.rs:3971 src/ui/widgets.rs:4414
+msgid "Copy"
+msgstr "Másolás"
+
+#: src/ui/widgets.rs:3976
+msgid "Paste"
+msgstr "Beillesztés"
+
+#: src/ui/widgets.rs:3993
+msgid "Select all"
+msgstr "Összes kijelölése"
+
+#: src/ui/widgets.rs:4100
+msgid "Clear"
+msgstr "Törlés"
+
+#. Translators: {name} is replaced by the author's name, shown as a link.
+#: src/ui/widgets.rs:4129
+#, rust-format
+msgid "Built with love by {name}"
+msgstr "Szeretettel készítette: {name}"
+
+#: src/ui/widgets.rs:4265
+msgid "Host"
+msgstr "Kiszolgáló"
+
+#: src/ui/widgets.rs:4282
+msgid "Port"
+msgstr "Port"
+
+#: src/ui/widgets.rs:4300
+msgid "Username"
+msgstr "Felhasználónév"
+
+#: src/ui/widgets.rs:4311
+msgid "Password"
+msgstr "Jelszó"
+
+#: src/ui/widgets.rs:4329
+msgid ""
+"Proxy login applies to Web requests. Local playback uses this proxy only "
+"without a login."
+msgstr ""
+"A proxy hitelesítési adatai a webes kérésekre vonatkoznak. A helyi lejátszás "
+"csak bejelentkezés nélkül használja ezt a proxyt."
+
+#: src/ui/widgets.rs:4333
+msgid ""
+"Spotify hostnames are resolved by the proxy. Local playback connects "
+"directly."
+msgstr ""
+"A Spotify gazdagépneveit a proxy oldja fel. A helyi lejátszás közvetlenül "
+"csatlakozik."
+
+#. Translators: shown on the Copy button for a moment after it copied.
+#: src/ui/widgets.rs:4416 src/app.rs:16613
+msgid "Copied"
+msgstr "Másolva"
+
+#: src/app.rs:1596
+msgid "Restoring proxy settings"
+msgstr "Proxybeállítások visszaállítása"
+
+#: src/app.rs:2251
+msgid "Couldn't change how Spotifast starts with your computer."
+msgstr ""
+"Nem sikerült módosítani, hogyan induljon el a Spotifast a számítógéppel "
+"együtt."
+
+#: src/app.rs:2590 src/ui/soloist.rs:894
+msgid "Starting Soloist…"
+msgstr "A Soloist indítása…"
+
+#: src/app.rs:2591
+msgid "Downloading Soloist from Spotify…"
+msgstr "A Soloist letöltése a Spotifytól…"
+
+#: src/app.rs:2592 src/ui/soloist.rs:660 src/ui/soloist.rs:893
+msgid "Verifying Soloist…"
+msgstr "A Soloist ellenőrzése…"
+
+#: src/app.rs:2594 src/ui/settings.rs:433 src/ui/settings.rs:723
+#: src/ui/login.rs:273
+msgid "Connecting to Spotify…"
+msgstr "Csatlakozás a Spotifyhoz…"
+
+#. Translators: {size} includes its unit, such as 12.5 MB.
+#: src/app.rs:3619
+#, rust-format
+msgid "Cleared {size} of audio"
+msgstr "{size} hangadat törölve"
+
+#. Translators: Files in the audio cache that Spotifast did not put there, such as .DS_Store. They were not deleted.
+#: src/app.rs:3629
+#, rust-format
+msgid "{count} unrecognized file was left in place."
+msgid_plural "{count} unrecognized files were left in place."
+msgstr[0] "{count} fel nem ismert fájl a helyén maradt."
+msgstr[1] "{count} fel nem ismert fájl a helyén maradt."
+
+#: src/app.rs:3642
+msgid "Playback is reconnecting. Try again once it is ready."
+msgstr "A lejátszás újracsatlakozik. Próbáld újra, ha már készen áll."
+
+#: src/app.rs:3647
+msgid "The audio cache folder is a symbolic link."
+msgstr "A hanggyorsítótár mappája szimbolikus link."
+
+#. Translators: {error} describes a filesystem or playback error.
+#: src/app.rs:3654
+#, rust-format
+msgid "Couldn't clear audio cache: {error}"
+msgstr "Nem sikerült törölni a hanggyorsítótárat: {error}"
+
+#. Translators: {name} is the name of a speaker or other playback device.
+#: src/app.rs:3718
+#, rust-format
+msgid "{name} is ready"
+msgstr "{name} készen áll"
+
+#. Translators: {error} is a sentence saying why the proxy password could not be stored.
+#: src/app.rs:3775
+#, rust-format
+msgid ""
+"{error} The original settings file is kept intact; changed preferences are "
+"not saved yet."
+msgstr ""
+"{error} Az eredeti beállításfájl érintetlen marad; a módosított beállítások "
+"még nincsenek mentve."
+
+#. Translators: {version} is a version number such as 1.4.0.
+#: src/app.rs:3966
+#, rust-format
+msgid "Spotifast {version} is available"
+msgstr "Elérhető a Spotifast {version} verziója"
+
+#: src/app.rs:3977
+msgid "Spotifast is up to date"
+msgstr "A Spotifast naprakész"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:3985
+#, rust-format
+msgid "Couldn't check for updates: {error}"
+msgstr "Nem sikerült frissítéseket keresni: {error}"
+
+#: src/app.rs:4069
+msgid ""
+"Soloist could not download its renewal. It will retry tomorrow; the current "
+"build is still installed."
+msgstr ""
+"A Soloist nem tudta letölteni a megújított verziót. Holnap újra próbálkozik; "
+"a jelenlegi build továbbra is telepítve van."
+
+#: src/app.rs:4070
+msgid ""
+"Spotify's new Soloist build kept crashing on this computer, so Spotifast "
+"went back to the previous one."
+msgstr ""
+"A Spotify új Soloist-buildje folyamatosan összeomlott ezen a számítógépen, "
+"ezért a Spotifast visszaállt az előző verzióra."
+
+#: src/app.rs:4081
+msgid ""
+"Soloist will use this key until Spotifast quits, but can't save it: no "
+"Secret portal backend answered. Enable one, such as GNOME Keyring or "
+"KWallet, to keep the key."
+msgstr ""
+"A Soloist a Spotifast bezárásáig használja ezt a kulcsot, de nem tudja "
+"menteni: egyetlen Secret portal háttérszolgáltatás sem válaszolt. A kulcs "
+"megőrzéséhez engedélyezz egyet, például a GNOME Keyringet vagy a KWalletet."
+
+#: src/app.rs:4083
+msgid ""
+"Soloist will use this key until Spotifast quits, but can't save it: the "
+"system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr ""
+"A Soloist a Spotifast bezárásáig használja ezt a kulcsot, de nem tudja "
+"menteni: a rendszer hitelesítőadat-tárolója nem érhető el. A kulcs "
+"megőrzéséhez oldd fel vagy engedélyezd a tárolót."
+
+#: src/app.rs:4377
+#, rust-format
+msgid "Spotify connection: {error}"
+msgstr "Spotify-kapcsolat: {error}"
+
+#: src/app.rs:4379
+#, rust-format
+msgid "Local playback: {error}"
+msgstr "Helyi lejátszás: {error}"
+
+#: src/app.rs:4387
+msgid "Opening your browser to connect Spotify"
+msgstr "A böngésző megnyitása a Spotify csatlakoztatásához"
+
+#: src/app.rs:4389
+msgid "Opening your browser to set up local playback"
+msgstr "A böngésző megnyitása a helyi lejátszás beállításához"
+
+#: src/app.rs:4883
+msgid "Spotify audio disconnected. Reconnecting local playback"
+msgstr ""
+"A Spotify hangkapcsolata megszakadt. Helyi lejátszás újracsatlakoztatása"
+
+#: src/app.rs:5003 src/app/radio.rs:191 src/ui/radio.rs:35 src/ui/radio.rs:78
+msgid "Radio"
+msgstr "Rádió"
+
+#: src/app.rs:5037 src/api/models.rs:299 src/ui/artist.rs:690
+#: src/ui/prerelease.rs:86
+msgid "Album"
+msgstr "Album"
+
+#: src/app.rs:5075 src/ui/show.rs:190
+msgid "Podcast"
+msgstr "Podcast"
+
+#. Translators: {count} is the number of visualizer presets added.
+#: src/app.rs:5823
+#, rust-format
+msgid "Added {count} MilkDrop preset"
+msgid_plural "Added {count} MilkDrop presets"
+msgstr[0] "{count} MilkDrop-előbeállítás hozzáadva"
+msgstr[1] "{count} MilkDrop-előbeállítás hozzáadva"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:5844
+#, rust-format
+msgid "Couldn't fetch presets: {error}"
+msgstr "Nem sikerült lekérni az előbeállításokat: {error}"
+
+#: src/app.rs:5937
+msgid "Downloading MilkDrop preset packs"
+msgstr "MilkDrop-előbeállításcsomagok letöltése"
+
+#. Translators: {folder} is a folder path and {error} is an error message.
+#: src/app.rs:6143
+#, rust-format
+msgid "Couldn't open {folder}: {error}"
+msgstr "Nem sikerült megnyitni a(z) {folder} mappát: {error}"
+
+#. Translators: {skin} is the name of a Winamp skin.
+#: src/app.rs:6434
+#, rust-format
+msgid "Added {skin} skin"
+msgstr "A(z) {skin} felület hozzáadva"
+
+#: src/app.rs:6538
+msgid "Proxy applied. Restarting local playback."
+msgstr "A proxy alkalmazva. A helyi lejátszás újraindítása."
+
+#: src/app.rs:6540
+msgid "Proxy settings applied"
+msgstr "Proxybeállítások alkalmazva"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:6547
+#, rust-format
+msgid ""
+"Proxy could not be applied: {error}. Previous connection settings are still "
+"in use."
+msgstr ""
+"Nem sikerült alkalmazni a proxyt: {error}. Továbbra is az előző kapcsolati "
+"beállítások vannak érvényben."
+
+#: src/app.rs:8328
+msgid ""
+"Spotify hasn't confirmed your playlist changes yet. Try refreshing again."
+msgstr ""
+"A Spotify még nem erősítette meg a lejátszási listád módosításait. Próbáld "
+"meg újra frissíteni."
+
+#: src/app.rs:8939
+msgid "Queue cleared"
+msgstr "Várólista kiürítve"
+
+#. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
+#: src/app.rs:8969 src/app.rs:35462
+#, rust-format
+msgid "Queue {date}"
+msgstr "Várólista – {date}"
+
+#: src/app.rs:9806 src/ui/login.rs:185
+msgid "Your Spotify sign-in expired. Please sign in again."
+msgstr "Lejárt a Spotify-bejelentkezésed. Jelentkezz be újra."
+
+#. Translators: {error} is an error message.
+#: src/app.rs:9813
+#, rust-format
+msgid "Couldn't load your profile: {error}"
+msgstr "Nem sikerült betölteni a profilodat: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:9885
+#, rust-format
+msgid "Couldn't list devices: {error}"
+msgstr "Nem sikerült lekérni az eszközök listáját: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10393
+#, rust-format
+msgid "Couldn't load more playlists: {error}"
+msgstr "Nem sikerült további lejátszási listákat betölteni: {error}"
+
+#. Translators: {name} is a playlist name.
+#: src/app.rs:10686
+#, rust-format
+msgid "Created {name}"
+msgstr "Létrehozva: {name}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10718
+#, rust-format
+msgid "Couldn't create the playlist: {error}"
+msgstr "Nem sikerült létrehozni a lejátszási listát: {error}"
+
+#: src/app.rs:10773
+msgid "Playlist cover updated"
+msgstr "A lejátszási lista borítója frissítve"
+
+#: src/app.rs:10782
+msgid "Playlist updated"
+msgstr "Lejátszási lista frissítve"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10792 src/app.rs:10961
+#, rust-format
+msgid "Couldn't update the playlist: {error}"
+msgstr "Nem sikerült frissíteni a lejátszási listát: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10898
+#, rust-format
+msgid "Playlist change failed: {error}"
+msgstr "A lejátszási lista módosítása nem sikerült: {error}"
+
+#: src/app.rs:10943
+msgid "Added to Your Library"
+msgstr "Hozzáadva a könyvtáradhoz"
+
+#: src/app.rs:10945 src/app.rs:11220
+msgid "Removed from Your Library"
+msgstr "Eltávolítva a könyvtáradból"
+
+#: src/app.rs:11213
+msgid "Added to Liked Songs"
+msgstr "Hozzáadva a Kedvelt dalokhoz"
+
+#: src/app.rs:11215
+msgid "Removed from Liked Songs"
+msgstr "Eltávolítva a Kedvelt dalok közül"
+
+#: src/app.rs:11217
+msgid "Following artist"
+msgstr "Mostantól követed az előadót"
+
+#: src/app.rs:11218
+msgid "Unfollowed artist"
+msgstr "Előadó követésének megszüntetése"
+
+#: src/app.rs:11219
+msgid "Saved to Your Library"
+msgstr "Elmentve a könyvtáradba"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11230
+#, rust-format
+msgid "Couldn't update your library: {error}"
+msgstr "Nem sikerült frissíteni a könyvtáradat: {error}"
+
+#. Translators: {query} is the words someone searched for.
+#: src/app.rs:11282
+#, rust-format
+msgid "Nothing on Spotify matches “{query}”"
+msgstr "A Spotifyon nincs találat erre: „{query}”"
+
+#. Translators: {query} is the words someone searched for; {error} is an error message.
+#: src/app.rs:11290
+#, rust-format
+msgid "Couldn't search for “{query}”: {error}"
+msgstr "Nem sikerült rákeresni erre: „{query}”: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11643
+#, rust-format
+msgid "Cannot open this song: {error}"
+msgstr "Nem lehet megnyitni ezt a dalt: {error}"
+
+#: src/app.rs:11657
+msgid "This episode's podcast is not on Spotify"
+msgstr "Ennek az epizódnak a podcastja nem található meg a Spotifyon"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11662
+#, rust-format
+msgid "Cannot open this episode: {error}"
+msgstr "Nem lehet megnyitni ezt az epizódot: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11797 src/app.rs:11821
+#, rust-format
+msgid "Couldn't add to queue: {error}"
+msgstr "Nem sikerült hozzáadni a várólistához: {error}"
+
+#: src/app.rs:11993
+msgid "This song's album is not on Spotify"
+msgstr "Ennek a dalnak az albuma nem található meg a Spotifyon"
+
+#: src/app.rs:12010
+msgid "Spotifast cannot open this kind of Spotify link"
+msgstr "A Spotifast nem tud ilyen típusú Spotify-hivatkozást megnyitni"
+
+#: src/app.rs:12036 src/app.rs:14437 src/app.rs:14455 src/app.rs:14464
+#: src/app.rs:14520 src/app.rs:14580 src/app.rs:14593 src/app.rs:14602
+#: src/app.rs:14623
+msgid "Couldn't load the album's songs in order. Try again"
+msgstr "Nem sikerült sorrendben betölteni az album dalait. Próbáld újra."
+
+#: src/app.rs:12411
+msgid "Nothing is playing. Pick something first"
+msgstr "Jelenleg semmi sem szól. Először válassz ki valamit."
+
+#: src/app.rs:12776 src/ui/collection.rs:1342
+msgid "You're offline. Reconnect to load more songs."
+msgstr "Nincs internetkapcsolat. Csatlakozz újra további dalok betöltéséhez."
+
+#: src/app.rs:13004
+msgid "Choose a device, or enable playback on this computer"
+msgstr "Válassz egy eszközt, vagy engedélyezd a lejátszást ezen a számítógépen"
+
+#: src/app.rs:13504
+msgid "Pick something to play"
+msgstr "Válassz valamit a lejátszáshoz"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:14290
+#, rust-format
+msgid "Couldn't switch device: {error}"
+msgstr "Nem sikerült eszközt váltani: {error}"
+
+#. Translators: {name} is an album name.
+#: src/app.rs:14409
+#, rust-format
+msgid "Loading {name} to queue…"
+msgstr "{name} betöltése a várólistára…"
+
+#: src/app.rs:14428
+msgid "Playback device changed. Add the album to queue again"
+msgstr ""
+"A lejátszóeszköz megváltozott. Add hozzá újra az albumot a várólistához."
+
+#. Translators: {name} is an album name and {error} is an error message.
+#: src/app.rs:14444
+#, rust-format
+msgid "Couldn't add {name} to queue: {error}"
+msgstr "Nem sikerült hozzáadni a(z) {name} elemet a várólistához: {error}"
+
+#: src/app.rs:14674
+msgid "This album has no playable songs to queue"
+msgstr "Ebben az albumban nincs várólistára tehető, lejátszható dal"
+
+#. Translators: {count} is a number of songs and {name} is an album name.
+#: src/app.rs:14683
+#, rust-format
+msgid "{count} song from {name} added to queue"
+msgid_plural "{count} songs from {name} added to queue"
+msgstr[0] "{count} dal hozzáadva a(z) {name} albumról a várólistához"
+msgstr[1] "{count} dal hozzáadva a(z) {name} albumról a várólistához"
+
+#. Translators: {count} is a number of songs.
+#: src/app.rs:14731
+#, rust-format
+msgid "{count} song added to queue"
+msgid_plural "{count} songs added to queue"
+msgstr[0] "{count} dal hozzáadva a várólistához"
+msgstr[1] "{count} dal hozzáadva a várólistához"
+
+#. Translators: {name} is a song, episode, album, or playlist name.
+#: src/app.rs:14771
+#, rust-format
+msgid "{name} added to queue"
+msgstr "{name} hozzáadva a várólistához"
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Ez az epizód csak a podcast feliratkozói számára érhető el."
+
+#: src/app.rs:15556
+msgid "The clipboard has no Spotify song links"
+msgstr "A vágólapon nincsenek Spotify-dalhivatkozások"
+
+#. Translators: {count} is the number of pasted links that failed.
+#: src/app.rs:15637
+#, rust-format
+msgid "{count} pasted link could not be added"
+msgid_plural "{count} pasted links could not be added"
+msgstr[0] "{count} beillesztett hivatkozást nem sikerült hozzáadni"
+msgstr[1] "{count} beillesztett hivatkozást nem sikerült hozzáadni"
+
+#: src/app.rs:16543
+msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
+msgstr ""
+"A Spotify nem engedi az alkalmazásoknak a lejátszási lista leírásának "
+"eltávolítását, ezért a leírás megmaradt"
+
+#: src/app.rs:16607 src/app.rs:16626
+msgid "Link copied"
+msgstr "Hivatkozás másolva"
+
+#. Translators: {count} is a number of song links, always more than one.
+#: src/app.rs:16630
+#, rust-format
+msgid "{count} link copied"
+msgid_plural "{count} links copied"
+msgstr[0] "{count} hivatkozás másolva"
+msgstr[1] "{count} hivatkozás másolva"
+
+#: src/app.rs:16935
+msgid ""
+"Spotify doesn't let apps reorder your playlists, so this order is saved on "
+"this computer"
+msgstr ""
+"A Spotify nem engedi az alkalmazásoknak a lejátszási listák átrendezését, "
+"ezért ez a sorrend ezen a számítógépen van elmentve"
+
+#: src/app.rs:17111
+msgid "Restarting local playback"
+msgstr "Helyi lejátszás újraindítása"
+
+#: src/app.rs:17147
+msgid "Local playback needs Spotify Premium"
+msgstr "A helyi lejátszáshoz Spotify Premium szükséges"
+
+#: src/app.rs:17199
+msgid "Play history cleared"
+msgstr "Lejátszási előzmények törölve"
+
+#. Translators: {size} is a size in megabytes, such as 12.5.
+#: src/app.rs:17218
+#, rust-format
+msgid "Cleared {size} MB of artwork"
+msgstr "{size} MB borítókép-adat törölve"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:17224
+#, rust-format
+msgid "Couldn't clear artwork: {error}"
+msgstr "Nem sikerült törölni a borítóképek gyorsítótárát: {error}"
+
+#. Translators: {name} is the name of a visualizer preset pack.
+#: src/app.rs:17537
+#, rust-format
+msgid "Downloading {name} presets"
+msgstr "A(z) {name} előbeállításainak letöltése"
+
+#: src/app.rs:17623
+msgid "The update is installed. Restart your computer to finish it."
+msgstr "A frissítés telepítve. A befejezéshez indítsd újra a számítógépet."
+
+#: src/app.rs:19173
+msgid "Couldn't start playback"
+msgstr "Nem sikerült elindítani a lejátszást"
+
+#: src/app.rs:19174
+msgid "Couldn't pause"
+msgstr "Nem sikerült szüneteltetni"
+
+#: src/app.rs:19175
+msgid "Couldn't skip"
+msgstr "Nem sikerült továbblépni"
+
+#: src/app.rs:19176
+msgid "Couldn't go back"
+msgstr "Nem sikerült visszalépni"
+
+#: src/app.rs:19177
+msgid "Couldn't seek"
+msgstr "Nem sikerült a kívánt pozícióra ugrani"
+
+#: src/app.rs:19178
+msgid "Couldn't change the volume"
+msgstr "Nem sikerült módosítani a hangerőt"
+
+#: src/app.rs:19179
+msgid "Couldn't change shuffle"
+msgstr "Nem sikerült módosítani a véletlenszerű lejátszást"
+
+#: src/app.rs:19180
+msgid "Couldn't change repeat"
+msgstr "Nem sikerült módosítani az ismétlést"
+
+#: src/app.rs:19229
+msgid ""
+"Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr ""
+"A Spotify korlátozza a kérések gyakoriságát, vagy szolgáltatáskiesés "
+"tapasztalható; próbáld újra egy kis idő múlva."
+
+#: src/app.rs:19232
+msgid "Choose a device from the devices menu first."
+msgstr "Először válassz egy eszközt az eszközök menüben."
+
+#: src/app.rs:19276 src/ui/mod.rs:493
+msgid "Spotify won't let this computer play this song right now."
+msgstr ""
+"A Spotify jelenleg nem engedi, hogy ez a számítógép lejátssza ezt a dalt."
+
+#: src/app.rs:19283
+msgid ""
+"No audio output device was found. Connect or enable one, then press play "
+"again."
+msgstr ""
+"Nem található hangkimeneti eszköz. Csatlakoztass vagy engedélyezz egyet, "
+"majd nyomd meg újra a lejátszás gombot."
+
+#: src/app.rs:19297
+msgid ""
+"Spotify doesn't make this playlist's songs available to third-party apps."
+msgstr ""
+"A Spotify nem teszi elérhetővé ennek a lejátszási listának a dalait harmadik "
+"féltől származó alkalmazások számára."
+
+#: src/app.rs:19543
+msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
+msgstr ""
+"A Spotify-bejelentkezés lejárt. Jelentkezz be újra, majd próbáld meg ismét "
+"feltölteni a borítóképet."
+
+#: src/app.rs:19548
+msgid ""
+"Spotify refused this cover. Check that you own the playlist, then sign in "
+"again to grant image upload permission. If you use your own Client ID, "
+"authorize it again in Settings too."
+msgstr ""
+"A Spotify elutasította ezt a borítóképet. Ellenőrizd, hogy te vagy-e a "
+"lejátszási lista tulajdonosa, majd jelentkezz be újra, hogy engedélyezd a "
+"képfeltöltést. Ha saját Client ID-t használsz, a Beállításokban is "
+"engedélyezd újra."
+
+#: src/app.rs:19552
+msgid "Spotify rejected the image size. Choose a smaller image."
+msgstr "A Spotify elutasította a kép méretét. Válassz kisebb képet."
+
+#. Translators: {error} is an error message.
+#: src/app.rs:19555
+#, rust-format
+msgid "Couldn't upload the cover: {error}. Try again."
+msgstr "Nem sikerült feltölteni a borítóképet: {error}. Próbáld újra."
+
+#. Translators: Keep {track} unchanged. It is the name of the song,
+#. playlist, album, or artist the radio is based on, not translated.
+#: src/app.rs:35482 src/app/radio.rs:38
+#, rust-format
+msgid "{track} Radio"
+msgstr "{track} rádió"
+
+#: src/ui/settings.rs:86
+msgid "Preset name"
+msgstr "Előbeállítás neve"
+
+#. Translators: a search keyword for saving equalizer presets.
+#: src/ui/settings.rs:101 src/ui/settings.rs:2277
+msgid "Save preset"
+msgstr "Előbeállítás mentése"
+
+#. Translators: {name} is the name of an equalizer preset the user saved.
+#: src/ui/settings.rs:118
+#, rust-format
+msgid "Delete “{name}”"
+msgstr "„{name}” törlése"
+
+#: src/ui/settings.rs:400
+msgid ""
+"Play the local files your playlists list from a folder on this computer."
+msgstr ""
+"A lejátszási listáid által hivatkozott helyi fájlok lejátszása a számítógép "
+"egyik mappájából."
+
+#. Translators: {count} is a number of songs, {folder} a folder on this computer.
+#: src/ui/settings.rs:409
+#, rust-format
+msgid "{count} song in {folder}"
+msgid_plural "{count} songs in {folder}"
+msgstr[0] "{count} dal itt: {folder}"
+msgstr[1] "{count} dal itt: {folder}"
+
+#. Translators: {folder} is a folder on this computer.
+#: src/ui/settings.rs:416
+#, rust-format
+msgid "Looking for songs in {folder}…"
+msgstr "Dalok keresése a(z) {folder} mappában…"
+
+#: src/ui/settings.rs:427
+msgid "Connected"
+msgstr "Csatlakoztatva"
+
+#: src/ui/settings.rs:429 src/ui/settings.rs:718
+msgid "Finish authorizing in your browser."
+msgstr "Fejezd be az engedélyezést a böngészőben."
+
+#: src/ui/settings.rs:434
+msgid "Waiting for network…"
+msgstr "Várakozás a hálózatra…"
+
+#: src/ui/settings.rs:435 src/ui/settings.rs:700
+msgid "Authorize"
+msgstr "Engedélyezés"
+
+#: src/ui/settings.rs:471 src/ui/keys.rs:431 src/ui/palette.rs:129
+#: src/ui/topbar.rs:600 src/ui/topbar.rs:661
+msgid "Settings"
+msgstr "Beállítások"
+
+#: src/ui/settings.rs:489
+msgid "Search settings"
+msgstr "Keresés a beállítások között"
+
+#: src/ui/settings.rs:505
+msgid "Spotify Soloist"
+msgstr "Spotify Soloist"
+
+#: src/ui/settings.rs:510
+msgid "Playback lossless setup key download updates"
+msgstr "Lejátszás veszteségmentes beállítás kulcs letöltés frissítések"
+
+#: src/ui/settings.rs:525
+msgid "Open folder"
+msgstr "Mappa megnyitása"
+
+#: src/ui/settings.rs:537 src/ui/topbar.rs:520
+msgid "Account"
+msgstr "Fiók"
+
+#: src/ui/settings.rs:538 src/ui/topbar.rs:618
+msgid "Sign out"
+msgstr "Kijelentkezés"
+
+#: src/ui/settings.rs:541
+msgid "Spotify registration"
+msgstr "Spotify-regisztráció"
+
+#: src/ui/settings.rs:545
+msgid ""
+"You're still on the shared sign-in Spotifast used before, which Spotify can "
+"stop accepting at any time. Register Spotifast to keep listening."
+msgstr ""
+"Továbbra is azt a közös bejelentkezést használod, amelyet a Spotifast "
+"korábban alkalmazott, és amelyet a Spotify bármikor megszüntethet. A "
+"zenehallgatás folytatásához regisztráld a Spotifastot."
+
+#: src/ui/settings.rs:550
+msgid "Spotifast connects with the Client ID you registered with Spotify."
+msgstr "A Spotifast a Spotify-nál regisztrált Client ID-ddal csatlakozik."
+
+#: src/ui/settings.rs:555 src/ui/dialogs.rs:62 src/ui/login.rs:456
+#: src/ui/mod.rs:468
+msgid "Register Spotifast"
+msgstr "Spotifast regisztrálása"
+
+#: src/ui/settings.rs:558
+msgid "It takes about two minutes in Spotify's developer dashboard."
+msgstr ""
+"A Spotify fejlesztői irányítópultján ez körülbelül két percet vesz igénybe."
+
+#: src/ui/settings.rs:563
+msgid "Spotifast registered"
+msgstr "A Spotifast regisztrálva"
+
+#: src/ui/settings.rs:567
+msgid ""
+"Supported requests use your Client ID. Other requests use the shared sign-in."
+msgstr ""
+"A támogatott kérések a Client ID-dat használják. A többi kérés a közös "
+"bejelentkezést használja."
+
+#: src/ui/settings.rs:572
+msgid "Spotifast uses your Client ID for Spotify's Web API."
+msgstr "A Spotifast a Client ID-dat használja a Spotify Web API-jához."
+
+#: src/ui/settings.rs:578
+msgid "Authorize your Client ID"
+msgstr "Client ID engedélyezése"
+
+#: src/ui/settings.rs:581
+msgid "Spotify opens in your browser to verify the account."
+msgstr "A Spotify megnyílik a böngésződben a fiók ellenőrzéséhez."
+
+#: src/ui/settings.rs:611
+msgid "Spotify Free, local playback needs Premium"
+msgstr "Spotify Free – a helyi lejátszáshoz Premium szükséges"
+
+#. Translators: {username} is the Spotify account's user name.
+#: src/ui/settings.rs:625
+#, rust-format
+msgid "Connected as {username}"
+msgstr "Bejelentkezve: {username}"
+
+#: src/ui/settings.rs:658 src/ui/login.rs:386
+msgid "Client ID"
+msgstr "Client ID"
+
+#: src/ui/settings.rs:688
+msgid "Setup guide"
+msgstr "Beállítási útmutató"
+
+#: src/ui/settings.rs:712
+msgctxt "playback status"
+msgid "Ready"
+msgstr "Készen áll"
+
+#: src/ui/settings.rs:713
+msgid "This computer is a Spotify Connect device."
+msgstr "Ez a számítógép Spotify Connect-eszköz."
+
+#: src/ui/settings.rs:717
+msgctxt "playback status"
+msgid "Setting up"
+msgstr "Beállítás folyamatban"
+
+#: src/ui/settings.rs:722
+msgctxt "playback status"
+msgid "Connecting"
+msgstr "Csatlakozás"
+
+#: src/ui/settings.rs:727
+msgctxt "playback status"
+msgid "Waiting for network"
+msgstr "Várakozás a hálózatra"
+
+#: src/ui/settings.rs:730
+msgid "Waiting for network connectivity to resume playback."
+msgstr ""
+"Várakozás az internetkapcsolat helyreállására a lejátszás folytatásához."
+
+#: src/ui/settings.rs:735
+msgctxt "playback status"
+msgid "Unavailable"
+msgstr "Nem érhető el"
+
+#: src/ui/settings.rs:740
+msgctxt "playback status"
+msgid "Not set up"
+msgstr "Nincs beállítva"
+
+#: src/ui/settings.rs:743
+msgid "Requires Spotify Premium and a one-time browser sign-in."
+msgstr "Spotify Premium és egyszeri böngészős bejelentkezés szükséges."
+
+#: src/ui/settings.rs:745
+msgid "Enable playback here"
+msgstr "Lejátszás engedélyezése ezen az eszközön"
+
+#: src/ui/settings.rs:752
+msgid "Playback on this computer"
+msgstr "Lejátszás ezen a számítógépen"
+
+#: src/ui/settings.rs:754
+msgid "Application"
+msgstr "Alkalmazás"
+
+#: src/ui/settings.rs:756 src/ui/soloist.rs:861 src/ui/soloist.rs:974
+msgid "Normalize volume"
+msgstr "Hangerő kiegyenlítése"
+
+#: src/ui/settings.rs:757
+msgid "Autoplay"
+msgstr "Automatikus lejátszás"
+
+#: src/ui/settings.rs:758
+msgid "Gapless playback"
+msgstr "Szünet nélküli lejátszás"
+
+#: src/ui/settings.rs:759
+msgid "Keep music playing when the window closes"
+msgstr "Zenelejátszás folytatása az ablak bezárásakor"
+
+#: src/ui/settings.rs:760
+msgid "Audio cache"
+msgstr "Hanggyorsítótár"
+
+#: src/ui/settings.rs:761
+msgid "Apply and restart playback"
+msgstr "Alkalmazás és a lejátszás újraindítása"
+
+#: src/ui/settings.rs:762
+msgid "Restart local playback to apply these settings."
+msgstr "A beállítások alkalmazásához indítsd újra a helyi lejátszást."
+
+#: src/ui/settings.rs:763
+msgid "Show in Dock"
+msgstr "Megjelenítés a Dockban"
+
+#: src/ui/settings.rs:764
+msgid "Start with your computer"
+msgstr "Indítás a számítógéppel együtt"
+
+#. Translators: {status} is a playback state such as Ready or Not set up.
+#: src/ui/settings.rs:778
+#, rust-format
+msgid "Status: {status}"
+msgstr "Állapot: {status}"
+
+#: src/ui/settings.rs:782
+msgid "Device name"
+msgstr "Eszköz neve"
+
+#: src/ui/settings.rs:783
+msgid "How this computer appears in Spotify Connect."
+msgstr "Így jelenik meg ez a számítógép a Spotify Connectben."
+
+#: src/ui/settings.rs:786 src/ui/soloist.rs:856 src/ui/soloist.rs:1035
+msgid "Audio quality"
+msgstr "Hangminőség"
+
+#: src/ui/settings.rs:787
+msgid "Higher bitrates use more data and cache space."
+msgstr "A magasabb bitráta több adatforgalmat és gyorsítótár-helyet igényel."
+
+#: src/ui/settings.rs:791
+msgid "Keep loud and quiet tracks at a similar level."
+msgstr "A hangos és halk számok hangerejét hasonló szinten tartja."
+
+#: src/ui/settings.rs:795
+msgid "Keep playing similar songs when your music ends."
+msgstr "Ha véget ér a zene, hasonló dalokkal folytatódik a lejátszás."
+
+#: src/ui/settings.rs:799
+msgid "Play tracks without silence between them."
+msgstr "A számok szünet nélkül követik egymást."
+
+#: src/ui/settings.rs:806
+msgid ""
+"Spotifast hides to the system tray. Quit from the tray menu or with Ctrl+Q."
+msgstr ""
+"A Spotifast a rendszertálcára rejtőzik. A tálca menüjéből vagy a Ctrl+Q "
+"billentyűkombinációval léphetsz ki."
+
+#: src/ui/settings.rs:811
+msgid ""
+"Spotifast hides to the menu bar. Quit from its menu-bar icon or with Cmd+Q."
+msgstr ""
+"A Spotifast a menüsorra rejtőzik. A menüsor ikonjának menüjéből vagy a Cmd+Q "
+"billentyűkombinációval léphetsz ki."
+
+#: src/ui/settings.rs:817
+msgid "Output buffer"
+msgstr "Kimeneti puffer"
+
+#: src/ui/settings.rs:820
+msgid ""
+"More buffering can prevent clicks on busy computers. Less buffering makes "
+"controls respond sooner."
+msgstr ""
+"A nagyobb pufferelés megakadályozhatja a hangkattogást a leterhelt "
+"számítógépeken. A kisebb pufferelés gyorsabb vezérlési reakciókat tesz "
+"lehetővé."
+
+#: src/ui/settings.rs:826
+msgid "Save downloaded audio for later playback."
+msgstr "A letöltött hangadatok mentése későbbi lejátszáshoz."
+
+#: src/ui/settings.rs:829
+msgid "Playback settings applied"
+msgstr "Lejátszási beállítások alkalmazva"
+
+#: src/ui/settings.rs:831 src/ui/settings.rs:1078
+msgid "MacBook notch widget"
+msgstr "Widget a MacBook kijelzőbevágásánál"
+
+#: src/ui/settings.rs:834
+msgid "Show interactive Now Playing widget when hovering over the notch."
+msgstr ""
+"Interaktív „Most szól” widget megjelenítése, amikor az egérmutató a "
+"kijelzőbevágás fölé kerül."
+
+#: src/ui/settings.rs:838
+msgid "Local files"
+msgstr "Helyi fájlok"
+
+#: src/ui/settings.rs:843
+msgid ""
+"When off, Spotifast lives in the menu bar and leaves Cmd+Tab. Open it from "
+"its menu-bar icon."
+msgstr ""
+"Kikapcsolt állapotban a Spotifast a menüsoron marad, és nem jelenik meg a "
+"Cmd+Tab alkalmazásváltóban. A menüsor ikonjáról nyithatod meg."
+
+#: src/ui/settings.rs:849
+msgid "Tray icon"
+msgstr "Tálcaikon"
+
+#: src/ui/settings.rs:850
+msgid "White or black can match your panel or taskbar."
+msgstr "A fehér vagy fekete ikon illeszkedhet a panel vagy a tálca színéhez."
+
+#: src/ui/settings.rs:871
+msgid "Reconnect"
+msgstr "Újracsatlakozás"
+
+#: src/ui/settings.rs:903
+msgid "Normal · 96 kbps"
+msgstr "Normál · 96 kbps"
+
+#: src/ui/settings.rs:904
+msgid "High · 160 kbps"
+msgstr "Magas · 160 kbps"
+
+#: src/ui/settings.rs:905
+msgid "Very high · 320 kbps"
+msgstr "Nagyon magas · 320 kbps"
+
+#: src/ui/settings.rs:1010
+msgctxt "tray icon"
+msgid "Colour"
+msgstr "Színes"
+
+#: src/ui/settings.rs:1011
+msgctxt "tray icon"
+msgid "White"
+msgstr "Fehér"
+
+#: src/ui/settings.rs:1012
+msgctxt "tray icon"
+msgid "Black"
+msgstr "Fekete"
+
+#: src/ui/settings.rs:1103
+msgid "Choose folder"
+msgstr "Mappa kiválasztása"
+
+#: src/ui/settings.rs:1104 src/ui/dialogs.rs:108
+msgid "Remove"
+msgstr "Eltávolítás"
+
+#: src/ui/settings.rs:1194
+msgid "Playback settings applied."
+msgstr "Lejátszási beállítások alkalmazva."
+
+#: src/ui/settings.rs:1201
+msgid "Appearance"
+msgstr "Megjelenés"
+
+#: src/ui/settings.rs:1202
+msgid "Theme"
+msgstr "Téma"
+
+#: src/ui/settings.rs:1203
+msgid "How to make a theme"
+msgstr "Témakészítési útmutató"
+
+#: src/ui/settings.rs:1204
+msgid "Open themes folder"
+msgstr "Témák mappájának megnyitása"
+
+#: src/ui/settings.rs:1205
+msgid "Colour from album art"
+msgstr "Szín az albumborítóból"
+
+#: src/ui/settings.rs:1206
+msgid "Compact library sidebar"
+msgstr "Kompakt könyvtár-oldalsáv"
+
+#: src/ui/settings.rs:1207
+msgid "Compact track list"
+msgstr "Kompakt számlista"
+
+#: src/ui/settings.rs:1208
+msgid "Middle-click autoscroll"
+msgstr "Automatikus görgetés középső kattintással"
+
+#: src/ui/settings.rs:1209
+msgid "Custom title bar"
+msgstr "Egyéni címsor"
+
+#: src/ui/settings.rs:1211
+msgid "Player bar visualizer"
+msgstr "Lejátszósáv-vizualizáció"
+
+#: src/ui/settings.rs:1212
+msgid "Click player bar to change visualizer"
+msgstr "Vizualizáció váltása a lejátszósávra kattintva"
+
+#: src/ui/settings.rs:1221
+msgid "Light mode theme"
+msgstr "Világos mód témája"
+
+#: src/ui/settings.rs:1224
+msgid ""
+"Used while your computer is in light mode. Only light themes are listed."
+msgstr ""
+"Akkor használatos, amikor a számítógép világos módban van. Csak a világos "
+"témák jelennek meg a listában."
+
+#: src/ui/settings.rs:1228
+msgid "Dark mode theme"
+msgstr "Sötét mód témája"
+
+#: src/ui/settings.rs:1231
+msgid "Used while your computer is in dark mode. Only dark themes are listed."
+msgstr ""
+"Akkor használatos, amikor a számítógép sötét módban van. Csak a sötét témák "
+"jelennek meg a listában."
+
+#: src/ui/settings.rs:1248
+msgid "Follow system uses your Omarchy colours."
+msgstr "A rendszer követése az Omarchy színeit használja."
+
+#: src/ui/settings.rs:1252
+msgid "Follow system uses your desktop's light or dark appearance."
+msgstr ""
+"A rendszer követése az asztali környezet világos vagy sötét megjelenését "
+"használja."
+
+#: src/ui/settings.rs:1257 src/ui/settings.rs:2806
+msgid "Language"
+msgstr "Nyelv"
+
+#: src/ui/settings.rs:1260
+msgid ""
+"System follows your computer's language. Untranslated text stays in English."
+msgstr ""
+"A „Rendszer” beállítás a számítógép nyelvét követi. A le nem fordított "
+"szövegek angolul maradnak."
+
+#: src/ui/settings.rs:1267
+msgid "Use the current cover's colour on pages and the player bar."
+msgstr ""
+"Az aktuális borítókép színének használata az oldalakon és a lejátszósávon."
+
+#: src/ui/settings.rs:1272
+msgid "Show names without covers in the sidebar."
+msgstr "Borító nélküli nevek megjelenítése az oldalsávon."
+
+#: src/ui/settings.rs:1276
+msgid "Show each track on one line without a cover."
+msgstr "Minden szám megjelenítése egy sorban, borítókép nélkül."
+
+#: src/ui/settings.rs:1279
+msgid "Interface zoom"
+msgstr "Felület nagyítása"
+
+#: src/ui/settings.rs:1283
+msgid "Ctrl+Plus and Ctrl+Minus work anywhere; Ctrl+0 resets."
+msgstr ""
+"A Ctrl+Plus és Ctrl+Minus billentyűkombinációk bárhol működnek; a Ctrl+0 "
+"visszaállítja az alapértelmezett méretet."
+
+#: src/ui/settings.rs:1287
+msgid "Cmd+Plus and Cmd+Minus work anywhere; Cmd+0 resets."
+msgstr ""
+"A Cmd+Plus és Cmd+Minus billentyűkombinációk bárhol működnek; a Cmd+0 "
+"visszaállítja az alapértelmezett méretet."
+
+#: src/ui/settings.rs:1296
+msgid ""
+"Middle-click a list, then move the pointer to scroll it. Off by default, "
+"because a middle click usually pastes on Linux."
+msgstr ""
+"Kattints középső gombbal egy listára, majd mozgasd az egérmutatót a "
+"görgetéshez. Alapértelmezés szerint ki van kapcsolva, mert Linuxon a középső "
+"kattintás általában beillesztést végez."
+
+#: src/ui/settings.rs:1304
+msgid ""
+"Draw Spotifast's own title bar and window buttons instead of the desktop's."
+msgstr ""
+"Az asztali környezet címsora és ablakgombjai helyett a Spotifast saját "
+"címsorának és ablakgombjainak használata."
+
+#: src/ui/settings.rs:1312
+msgid ""
+"Show the song moving behind the player bar's controls while it plays here."
+msgstr ""
+"A dal mozgó vizualizációjának megjelenítése a lejátszósáv vezérlőelemei "
+"mögött, amíg itt szól."
+
+#: src/ui/settings.rs:1317
+msgid "Allow clicks on empty player bar space to cycle the visualizer."
+msgstr ""
+"A lejátszósáv üres területére kattintva lehessen váltani a vizualizációk "
+"között."
+
+#: src/ui/settings.rs:1320 src/ui/settings.rs:2114
+msgid "Frame rate"
+msgstr "Képkockasebesség"
+
+#: src/ui/settings.rs:1323
+msgid ""
+"How often the player bar and mini player visualizers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Milyen gyakran frissüljön a lejátszósáv és a minilejátszó vizualizációja. Az "
+"alacsonyabb érték kevesebb erőforrást használ. A MilkDrop saját beállítással "
+"rendelkezik."
+
+#: src/ui/settings.rs:1476
+msgid "Spectrum"
+msgstr "Spektrum"
+
+#: src/ui/settings.rs:1477
+msgid "Waveform"
+msgstr "Hullámforma"
+
+#: src/ui/settings.rs:1672
+msgid "Proxy"
+msgstr "Proxy"
+
+#: src/ui/settings.rs:1674
+msgid "Mode, host, port, username and password"
+msgstr "Mód, kiszolgáló, port, felhasználónév és jelszó"
+
+#: src/ui/settings.rs:1677
+msgid "Off, System, HTTP or SOCKS5 proxy for network requests."
+msgstr "Hálózati kérésekhez használt proxy: ki, rendszer, HTTP vagy SOCKS5."
+
+#: src/ui/settings.rs:1687
+msgctxt "proxy"
+msgid "Mode"
+msgstr "Mód"
+
+#: src/ui/settings.rs:1690
+msgid ""
+"Off ignores environment variables. System uses them, and the OS proxy on "
+"macOS and Windows."
+msgstr ""
+"A Ki mód figyelmen kívül hagyja a környezeti változókat. A Rendszer mód "
+"ezeket, valamint macOS és Windows alatt az operációs rendszer "
+"proxybeállítását használja."
+
+#: src/ui/settings.rs:1742 src/ui/login.rs:609
+msgid "Apply settings"
+msgstr "Beállítások alkalmazása"
+
+#: src/ui/settings.rs:1754
+msgid "Not using a proxy."
+msgstr "Nincs proxy használatban."
+
+#: src/ui/settings.rs:1755
+msgid "Using the system proxy."
+msgstr "A rendszer proxyjának használata."
+
+#: src/ui/settings.rs:1767 src/ui/keys.rs:409
+msgid "Mini player"
+msgstr "Minilejátszó"
+
+#: src/ui/settings.rs:1768 src/ui/winamp/mod.rs:874 src/ui/winamp/mod.rs:1022
+msgid "Always on top"
+msgstr "Mindig felül"
+
+#: src/ui/settings.rs:1769
+msgid "Show the mini player in taskbar"
+msgstr "Minilejátszó megjelenítése a tálcán"
+
+#: src/ui/settings.rs:1770
+msgid "Random skin"
+msgstr "Véletlenszerű felület"
+
+#: src/ui/settings.rs:1771
+msgid "Winamp"
+msgstr "Winamp"
+
+#: src/ui/settings.rs:1772
+msgid "Windows Media Player"
+msgstr "Windows Media Player"
+
+#: src/ui/settings.rs:1784
+msgid "Show the mini player"
+msgstr "Minilejátszó megjelenítése"
+
+#: src/ui/settings.rs:1788
+msgid ""
+"Use a Winamp or Windows Media Player skin. Press Ctrl+M to return. Drop a "
+"skin on either window to add it."
+msgstr ""
+"Winamp- vagy Windows Media Player-felület használata. A visszatéréshez nyomd "
+"meg a Ctrl+M billentyűkombinációt. Felület hozzáadásához húzd azt bármelyik "
+"ablakra."
+
+#: src/ui/settings.rs:1792
+msgid ""
+"Use a Winamp or Windows Media Player skin. Press Cmd+Shift+M to return. Drop "
+"a skin on either window to add it."
+msgstr ""
+"Winamp- vagy Windows Media Player-felület használata. A visszatéréshez nyomd "
+"meg a Cmd+Shift+M billentyűkombinációt. Felület hozzáadásához húzd azt "
+"bármelyik ablakra."
+
+#: src/ui/settings.rs:1803 src/ui/settings.rs:1890
+msgid "Classic .wsz skins. Find more at the Winamp Skin Museum."
+msgstr ""
+"Klasszikus .wsz felületek. Továbbiakat a Winamp Skin Museum oldalán találsz."
+
+#: src/ui/settings.rs:1814 src/ui/settings.rs:1943
+msgid ""
+"Windows Media Player .wmz skins. Find more in the Internet Archive's "
+"collection."
+msgstr ""
+"Windows Media Player .wmz felületek. Továbbiakat az Internet Archive "
+"gyűjteményében találsz."
+
+#: src/ui/settings.rs:1821
+msgid "Pick another skin each time the mini player opens."
+msgstr "Másik felület kiválasztása a minilejátszó minden megnyitásakor."
+
+#: src/ui/settings.rs:1824 src/ui/winamp/mod.rs:861
+msgid "Size"
+msgstr "Méret"
+
+#: src/ui/settings.rs:1825
+msgid "Whole-number scaling keeps skin pixels sharp."
+msgstr "Az egész számú méretezés élesen tartja a felület képpontjait."
+
+#: src/ui/settings.rs:1830
+msgid "Keep the mini player above everything else."
+msgstr "A minilejátszó mindig legyen a többi ablak fölött."
+
+#: src/ui/settings.rs:1836 src/ui/winamp/mod.rs:884
+msgid "Show in taskbar"
+msgstr "Megjelenítés a tálcán"
+
+#: src/ui/settings.rs:1839
+msgid ""
+"Keep a taskbar button for the mini player. The tray icon stays available "
+"when hidden."
+msgstr ""
+"A minilejátszó gombjának megjelenítése a tálcán. Elrejtésekor a tálcaikon "
+"továbbra is elérhető marad."
+
+#: src/ui/settings.rs:1844
+msgid "Skins folder"
+msgstr "Felületek mappája"
+
+#: src/ui/settings.rs:1847
+msgid "Winamp and Windows Media Player skins are both kept here."
+msgstr "A Winamp- és Windows Media Player-felületek egyaránt itt találhatók."
+
+#: src/ui/settings.rs:1855
+msgid "Switch to it"
+msgstr "Váltás erre"
+
+#: src/ui/settings.rs:1899
+msgid "Skin Museum"
+msgstr "Skin Museum"
+
+#: src/ui/settings.rs:1951
+msgid "Windows Media Player Skins Collection"
+msgstr "Windows Media Player-felületek gyűjteménye"
+
+#: src/ui/settings.rs:1974
+#, rust-format
+msgid "Installed skins are in {folder}. None of this kind yet."
+msgstr ""
+"A telepített felületek itt találhatók: {folder}. Még nincs ilyen típusú "
+"felület."
+
+#: src/ui/settings.rs:2063
+msgid "MilkDrop window"
+msgstr "MilkDrop-ablak"
+
+#: src/ui/settings.rs:2071
+msgid ""
+"A projectM visualiser for local playback. Open it here, from the top bar, "
+"with Ctrl+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
+"shortcuts."
+msgstr ""
+"A projectM vizualizációja a helyi lejátszáshoz. Innen, a felső sávból, a "
+"Ctrl+Shift+K billentyűkombinációval vagy a minilejátszó V menüjéből "
+"nyithatod meg. A billentyűparancsokhoz nyomd meg a ? vagy az F1 billentyűt."
+
+#: src/ui/settings.rs:2075
+msgid ""
+"A projectM visualiser for local playback. Open it here, from the top bar, "
+"with Cmd+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
+"shortcuts."
+msgstr ""
+"A projectM vizualizációja a helyi lejátszáshoz. Innen, a felső sávból, a "
+"Cmd+Shift+K billentyűkombinációval vagy a minilejátszó V menüjéből nyithatod "
+"meg. A billentyűparancsokhoz nyomd meg a ? vagy az F1 billentyűt."
+
+#: src/ui/settings.rs:2081 src/ui/settings.rs:2260
+msgid "Presets"
+msgstr "Előbeállítások"
+
+#. Translators: {folder} is the path of the MilkDrop presets folder.
+#: src/ui/settings.rs:2086
+#, rust-format
+msgid ""
+"None yet in {folder}. Add .milk files here. Spotifast downloads presets when "
+"MilkDrop first opens with an empty folder."
+msgstr ""
+"Még nincs egy sem itt: {folder}. Adj hozzá .milk fájlokat. Ha a MilkDrop "
+"első megnyitásakor a mappa üres, a Spotifast letölti az előbeállításokat."
+
+#. Translators: {folder} is the path of the MilkDrop presets folder.
+#: src/ui/settings.rs:2092
+#, rust-format
+msgid ""
+"One preset in {folder}. Add .milk files here. Spotifast downloads presets "
+"when MilkDrop first opens with an empty folder."
+msgstr ""
+"Egy előbeállítás található itt: {folder}. Adj hozzá .milk fájlokat. Ha a "
+"MilkDrop első megnyitásakor a mappa üres, a Spotifast letölti az "
+"előbeállításokat."
+
+#. Translators: {count} is the number of presets, {folder} the path of the MilkDrop presets folder.
+#: src/ui/settings.rs:2098
+#, rust-format
+msgid ""
+"{count} preset in {folder}. Add .milk files here. Spotifast downloads "
+"presets when MilkDrop first opens with an empty folder."
+msgid_plural ""
+"{count} presets in {folder}. Add .milk files here. Spotifast downloads "
+"presets when MilkDrop first opens with an empty folder."
+msgstr[0] ""
+"{count} előbeállítás található itt: {folder}. Adj hozzá .milk fájlokat. Ha a "
+"MilkDrop első megnyitásakor a mappa üres, a Spotifast letölti az "
+"előbeállításokat."
+msgstr[1] ""
+"{count} előbeállítás található itt: {folder}. Adj hozzá .milk fájlokat. Ha a "
+"MilkDrop első megnyitásakor a mappa üres, a Spotifast letölti az "
+"előbeállításokat."
+
+#: src/ui/settings.rs:2107
+msgid "Time per preset"
+msgstr "Előbeállítás időtartama"
+
+#: src/ui/settings.rs:2110
+msgid "How long each preset plays before the next fades in."
+msgstr ""
+"Mennyi ideig játsszon egy előbeállítás, mielőtt a következő fokozatosan "
+"megjelenik."
+
+#: src/ui/settings.rs:2118
+msgid "Lower rates use fewer resources. Uncapped draws as fast as possible."
+msgstr ""
+"Az alacsonyabb értékek kevesebb erőforrást használnak. A korlátlan mód a "
+"lehető leggyorsabban rajzolja ki a képet."
+
+#. Translators: {hz} is the screen's refresh rate in hertz.
+#: src/ui/settings.rs:2123
+#, rust-format
+msgid ""
+"Your screen refreshes at {hz} Hz. Higher rates do not add visible frames. "
+"Uncapped draws as fast as possible."
+msgstr ""
+"A képernyőd {hz} Hz-es frissítési frekvenciával működik. A magasabb értékek "
+"nem eredményeznek több látható képkockát. A korlátlan mód a lehető "
+"leggyorsabban rajzolja ki a képet."
+
+#: src/ui/settings.rs:2130
+msgid "Resolution"
+msgstr "Felbontás"
+
+#: src/ui/settings.rs:2133
+msgid "Half and Quarter use fewer resources and scale the image back up."
+msgstr ""
+"A Fél és a Negyed mód kevesebb erőforrást használ, majd nagyítva jeleníti "
+"meg a képet."
+
+#. Translators: search keywords for the MilkDrop preset download buttons.
+#: src/ui/settings.rs:2140
+msgid "Get presets"
+msgstr "Előbeállítások letöltése"
+
+#: src/ui/settings.rs:2178
+msgid "Fetching..."
+msgstr "Lekérés…"
+
+#. Translators: {pack} is the name of a MilkDrop preset pack.
+#: src/ui/settings.rs:2181
+#, rust-format
+msgid "Get {pack}"
+msgstr "A(z) {pack} letöltése"
+
+#: src/ui/settings.rs:2232
+msgctxt "resolution"
+msgid "Full"
+msgstr "Teljes"
+
+#: src/ui/settings.rs:2233
+msgctxt "resolution"
+msgid "Half"
+msgstr "Fél"
+
+#: src/ui/settings.rs:2234
+msgctxt "resolution"
+msgid "Quarter"
+msgstr "Negyed"
+
+#: src/ui/settings.rs:2248
+msgid "Equalizer"
+msgstr "Hangszínszabályzó"
+
+#: src/ui/settings.rs:2254
+msgid ""
+"A ten-band equalizer for playback on this computer. It does not affect other "
+"devices."
+msgstr ""
+"Tízsávos hangszínszabályzó az ezen a számítógépen történő lejátszáshoz. Más "
+"eszközökre nincs hatással."
+
+#. Translators: a search keyword for the equalizer's preamplifier slider.
+#: src/ui/settings.rs:2262
+msgid "Preamp"
+msgstr "Előerősítés"
+
+#. Translators: a search keyword for the equalizer's frequency band sliders.
+#: src/ui/settings.rs:2264
+msgid "Bands"
+msgstr "Sávok"
+
+#. Translators: short label under the equalizer's preamplifier slider.
+#: src/ui/settings.rs:2346
+msgctxt "equalizer"
+msgid "Pre"
+msgstr "Elő"
+
+#: src/ui/settings.rs:2363
+msgid "Storage"
+msgstr "Tárhely"
+
+#: src/ui/settings.rs:2366
+msgid "Artwork cache"
+msgstr "Borítóképek gyorsítótára"
+
+#. Translators: {folder} is the path of a cache folder.
+#: src/ui/settings.rs:2368 src/ui/settings.rs:2374
+#, rust-format
+msgid "Stored in {folder}"
+msgstr "Tárolási hely: {folder}"
+
+#: src/ui/settings.rs:2381
+msgid "Play history"
+msgstr "Lejátszási előzmények"
+
+#. Translators: {file} is the path of the play history file.
+#: src/ui/settings.rs:2385
+#, rust-format
+msgid "Tracks played here are stored in {file}. This file is never uploaded."
+msgstr ""
+"Az itt lejátszott számok a(z) {file} fájlba kerülnek. Ez a fájl soha nem "
+"kerül feltöltésre."
+
+#: src/ui/settings.rs:2390
+msgid "Sign-in"
+msgstr "Bejelentkezés"
+
+#: src/ui/settings.rs:2393
+msgid "Sign-ins are saved in the system credential store when available."
+msgstr ""
+"A bejelentkezési adatok – ha elérhető – a rendszer hitelesítőadat-tárolójába "
+"kerülnek."
+
+#: src/ui/settings.rs:2402 src/ui/settings.rs:2510
+msgid "Checking…"
+msgstr "Ellenőrzés…"
+
+#: src/ui/settings.rs:2404 src/ui/collection.rs:1336 src/ui/collection.rs:1368
+msgid "Unavailable"
+msgstr "Nem érhető el"
+
+#: src/ui/settings.rs:2414
+msgid "Clear artwork"
+msgstr "Borítóképek gyorsítótárának törlése"
+
+#: src/ui/settings.rs:2424
+msgid "Clearing…"
+msgstr "Törlés…"
+
+#: src/ui/settings.rs:2426
+msgid "Clear audio"
+msgstr "Hanggyorsítótár törlése"
+
+#: src/ui/settings.rs:2443
+msgid "Clear history"
+msgstr "Előzmények törlése"
+
+#: src/ui/settings.rs:2455
+msgid "Updates"
+msgstr "Frissítések"
+
+#: src/ui/settings.rs:2456
+msgid "Automatic update checks"
+msgstr "Automatikus frissítéskeresés"
+
+#: src/ui/settings.rs:2457
+msgid "Update automatically"
+msgstr "Automatikus frissítés"
+
+#: src/ui/settings.rs:2463
+msgid "Checks GitHub once a day. No personal data is sent."
+msgstr ""
+"Naponta egyszer ellenőrzi a GitHubot. Személyes adat nem kerül elküldésre."
+
+#: src/ui/settings.rs:2470
+msgid ""
+"Downloads new releases in the background and installs them the next time "
+"Spotifast starts."
+msgstr ""
+"A háttérben letölti az új kiadásokat, és a Spotifast következő indításakor "
+"telepíti őket."
+
+#: src/ui/settings.rs:2504 src/ui/show.rs:42
+msgid "About"
+msgstr "Névjegy"
+
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr ""
+"Rust, egui, fastframe és librespot használatával készült. Nem áll "
+"kapcsolatban a Spotifyjal."
+
+#: src/ui/settings.rs:2509
+msgid "Check for updates"
+msgstr "Frissítések keresése"
+
+#: src/ui/settings.rs:2511 src/ui/dialogs.rs:180 src/ui/keys.rs:441
+#: src/ui/topbar.rs:608
+msgid "Keyboard shortcuts"
+msgstr "Billentyűparancsok"
+
+#: src/ui/settings.rs:2512 src/ui/update.rs:67
+msgid "Release notes"
+msgstr "Kiadási megjegyzések"
+
+#: src/ui/settings.rs:2513
+msgid "Source code"
+msgstr "Forráskód"
+
+#. Translators: {query} is the text typed into the settings search field.
+#: src/ui/settings.rs:2603
+#, rust-format
+msgid "No settings for “{query}”"
+msgstr "Nincs beállítás erre: „{query}”"
+
+#: src/ui/settings.rs:2604
+msgid "Try fewer words, or check the spelling."
+msgstr "Próbálkozz kevesebb szóval, vagy ellenőrizd a helyesírást."
+
+#: src/ui/settings.rs:2625
+msgctxt "start with your computer"
+msgid "Off"
+msgstr "Ki"
+
+#: src/ui/settings.rs:2626
+msgid "With the window"
+msgstr "Ablakkal"
+
+#: src/ui/settings.rs:2630
+msgid "In the menu bar"
+msgstr "A menüsoron"
+
+#: src/ui/settings.rs:2632
+msgid "In the tray"
+msgstr "A rendszertálcán"
+
+#: src/ui/settings.rs:2651
+msgid "Allow Spotifast in System Settings, General, Login Items."
+msgstr ""
+"Engedélyezd a Spotifastot a Rendszerbeállítások > Általános > Bejelentkezési "
+"elemek menüpontban."
+
+#: src/ui/settings.rs:2657
+msgid ""
+"Starting in the menu bar needs Keep music playing when the window closes. "
+"Until then, the window opens."
+msgstr ""
+"A menüsoron történő indításhoz engedélyezni kell a „Zenelejátszás folytatása "
+"az ablak bezárásakor” beállítást. Addig az alkalmazás ablaka fog megnyílni."
+
+#: src/ui/settings.rs:2662
+msgid ""
+"Starting in the tray needs Keep music playing when the window closes. Until "
+"then, the window opens."
+msgstr ""
+"A rendszertálcán történő indításhoz engedélyezni kell a „Zenelejátszás "
+"folytatása az ablak bezárásakor” beállítást. Addig az alkalmazás ablaka fog "
+"megnyílni."
+
+#: src/ui/settings.rs:2668
+msgid "Open Spotifast when you log in, with its window or in the menu bar."
+msgstr "A Spotifast megnyitása bejelentkezéskor, ablakkal vagy a menüsoron."
+
+#: src/ui/settings.rs:2673
+msgid "Open Spotifast when you log in, with its window or in the tray."
+msgstr ""
+"A Spotifast megnyitása bejelentkezéskor, ablakkal vagy a rendszertálcán."
+
+#: src/ui/settings.rs:2779
+msgctxt "language"
+msgid "System"
+msgstr "Rendszer"
+
+#: src/ui/soloist.rs:131 src/ui/dialogs.rs:65
+msgid "Not now"
+msgstr "Most nem"
+
+#: src/ui/soloist.rs:148 src/ui/soloist.rs:706 src/ui/soloist.rs:746
+msgid "Use the built-in player"
+msgstr "A beépített lejátszó használata"
+
+#. Translators: {step} and {steps} are numbers, as in "Step 2 of 3".
+#: src/ui/soloist.rs:204
+#, rust-format
+msgid "Step {step} of {steps}"
+msgstr "{step}/{steps}. lépés"
+
+#: src/ui/soloist.rs:317 src/ui/soloist.rs:836
+msgid "Listen with Spotify Soloist"
+msgstr "Hallgatás a Spotify Soloisttal"
+
+#: src/ui/soloist.rs:320
+msgid ""
+"Spotify's own player, running on this computer. Spotifast sets it up and "
+"keeps it updated."
+msgstr ""
+"A Spotify saját lejátszója, amely ezen a számítógépen fut. A Spotifast "
+"beállítja és naprakészen tartja."
+
+#: src/ui/soloist.rs:326
+msgid "Get your personal key from Spotify."
+msgstr "Szerezd be a személyes kulcsodat a Spotifytól."
+
+#: src/ui/soloist.rs:327
+msgid "Spotifast downloads the player."
+msgstr "A Spotifast letölti a lejátszót."
+
+#: src/ui/soloist.rs:328
+msgid "Choose it once in the Spotify app."
+msgstr "Válaszd ki egyszer a Spotify alkalmazásban."
+
+#: src/ui/soloist.rs:337 src/ui/soloist.rs:957
+msgid "Set up Soloist"
+msgstr "Soloist beállítása"
+
+#: src/ui/soloist.rs:343
+msgid "Requires Spotify Premium."
+msgstr "Spotify Premium szükséges."
+
+#: src/ui/soloist.rs:354 src/ui/soloist.rs:993
+msgid "Setup, privacy and limitations"
+msgstr "Beállítás, adatvédelem és korlátozások"
+
+#: src/ui/soloist.rs:370
+msgid "Get your Soloist key"
+msgstr "Soloist-kulcs beszerzése"
+
+#: src/ui/soloist.rs:373
+msgid ""
+"Spotify gives each Premium account its own key. Spotifast keeps it in your "
+"system's credential store."
+msgstr ""
+"A Spotify minden Premium-fiókhoz külön kulcsot biztosít. A Spotifast ezt a "
+"rendszer hitelesítőadat-tárolójában őrzi."
+
+#: src/ui/soloist.rs:389
+msgid "Copy your key from Spotify's Soloist page."
+msgstr "Másold ki a kulcsodat a Spotify Soloist oldaláról."
+
+#: src/ui/soloist.rs:404
+msgid "Paste it here."
+msgstr "Illeszd be ide."
+
+#: src/ui/soloist.rs:417
+msgid "Soloist key"
+msgstr "Soloist-kulcs"
+
+#: src/ui/soloist.rs:448
+msgid "Download Soloist"
+msgstr "Soloist letöltése"
+
+#: src/ui/soloist.rs:465
+msgid "Starting Soloist"
+msgstr "Soloist indítása"
+
+#: src/ui/soloist.rs:466
+msgid "Checking your key and starting Spotify's player."
+msgstr "A kulcs ellenőrzése és a Spotify lejátszójának indítása."
+
+#: src/ui/soloist.rs:477
+msgid ""
+"This is taking longer than usual. Spotify may be busy, so it's safe to wait."
+msgstr ""
+"Ez a szokásosnál tovább tart. Lehet, hogy a Spotify leterhelt, ezért "
+"nyugodtan várhatsz."
+
+#: src/ui/soloist.rs:493 src/ui/soloist.rs:791
+msgid "Downloading Soloist"
+msgstr "Soloist letöltése"
+
+#: src/ui/soloist.rs:494 src/ui/soloist.rs:789
+msgid "Directly from Spotify, to this computer."
+msgstr "Közvetlenül a Spotifytól erre a számítógépre."
+
+#. Translators: {received} and {total} are numbers of megabytes.
+#. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
+#: src/ui/soloist.rs:501 src/ui/update.rs:93
+#, rust-format
+msgid "{received} of {total} MB"
+msgstr "{received} / {total} MB"
+
+#: src/ui/soloist.rs:553
+msgid "Choose Soloist in Spotify"
+msgstr "A Soloist kiválasztása a Spotifyban"
+
+#: src/ui/soloist.rs:554
+msgid "You only do this once, on the same network."
+msgstr "Ezt csak egyszer kell megtenned, ugyanazon a hálózaton."
+
+#: src/ui/soloist.rs:562
+msgid "Open the Spotify desktop app, on the same account."
+msgstr "Nyisd meg a Spotify asztali alkalmazását ugyanazzal a fiókkal."
+
+#: src/ui/soloist.rs:571
+msgid "Play a song. Soloist often only appears while one plays."
+msgstr ""
+"Indíts el egy dalt. A Soloist gyakran csak lejátszás közben jelenik meg."
+
+#: src/ui/soloist.rs:579
+msgid "Open its list of devices and choose:"
+msgstr "Nyisd meg az eszközök listáját, és válaszd ki ezt:"
+
+#: src/ui/soloist.rs:584 src/ui/soloist.rs:900 src/ui/topbar.rs:712
+msgid "Waiting for Spotify…"
+msgstr "Várakozás a Spotifyra…"
+
+#: src/ui/soloist.rs:592
+msgid "Soloist isn't in the list"
+msgstr "A Soloist nincs a listában"
+
+#: src/ui/soloist.rs:621
+msgid ""
+"Phones and the web player may not list it until it has been chosen once. "
+"Start with the desktop app, on this computer."
+msgstr ""
+"Előfordulhat, hogy a telefonok és a webes lejátszó nem jelenítik meg, amíg "
+"egyszer ki nem választottad. Először ezen a számítógépen, az asztali "
+"alkalmazásban próbáld meg."
+
+#: src/ui/soloist.rs:625
+msgid ""
+"A firewall, VPN or guest Wi-Fi can hide it. Allow Soloist on your local "
+"network, or pair once over your phone's hotspot."
+msgstr ""
+"A tűzfal, a VPN vagy a vendég-Wi-Fi elrejtheti. Engedélyezd a Soloist "
+"használatát a helyi hálózaton, vagy párosítsd egyszer a telefonod hotspotján "
+"keresztül."
+
+#: src/ui/soloist.rs:632
+msgid "More help in the guide"
+msgstr "További segítség az útmutatóban"
+
+#: src/ui/soloist.rs:651
+msgid "Almost there"
+msgstr "Már majdnem kész"
+
+#: src/ui/soloist.rs:654
+msgid "Soloist is connected. Spotify is confirming it's on your account."
+msgstr ""
+"A Soloist csatlakozott. A Spotify most megerősíti, hogy a fiókodhoz tartozik."
+
+#: src/ui/soloist.rs:668
+msgid ""
+"Spotify is slow to answer. Playing a song on Soloist from the Spotify app "
+"can help."
+msgstr ""
+"A Spotify lassan válaszol. Segíthet, ha a Spotify alkalmazásból elindítasz "
+"egy dalt a Soloiston."
+
+#: src/ui/soloist.rs:682
+msgid "Ready to listen"
+msgstr "Készen áll a zenehallgatásra"
+
+#: src/ui/soloist.rs:683
+msgid "Soloist will play your music on this computer."
+msgstr "A Soloist ezen a számítógépen fogja lejátszani a zenét."
+
+#: src/ui/soloist.rs:686
+msgid "Start listening"
+msgstr "Zenehallgatás indítása"
+
+#: src/ui/soloist.rs:699
+msgid "Soloist didn't start"
+msgstr "A Soloist nem indult el"
+
+#: src/ui/soloist.rs:728
+msgid "Enter a different key"
+msgstr "Adj meg egy másik kulcsot"
+
+#: src/ui/soloist.rs:749 src/ui/soloist.rs:1054
+msgid "Connect in Spotify"
+msgstr "Csatlakozás a Spotifyban"
+
+#: src/ui/soloist.rs:750
+msgid "Reconnecting Soloist…"
+msgstr "A Soloist újracsatlakoztatása…"
+
+#: src/ui/soloist.rs:753
+msgid "Keep browsing. A song you choose now starts when it's back."
+msgstr ""
+"Böngéssz tovább. A most kiválasztott dal elindul, amint a lejátszó újra "
+"elérhető lesz."
+
+#: src/ui/soloist.rs:761 src/ui/soloist.rs:770
+msgid "Soloist isn't running"
+msgstr "A Soloist nem fut"
+
+#: src/ui/soloist.rs:779
+msgid "Soloist needs your key"
+msgstr "A Soloistnak szüksége van a kulcsodra"
+
+#: src/ui/soloist.rs:780 src/ui/soloist.rs:901
+msgid "Spotifast can't find the key you saved."
+msgstr "A Spotifast nem találja az elmentett kulcsot."
+
+#: src/ui/soloist.rs:783 src/ui/soloist.rs:1052
+msgid "Add your key"
+msgstr "Kulcs hozzáadása"
+
+#: src/ui/soloist.rs:798
+msgid "Soloist needs to connect again"
+msgstr "A Soloistnak újra csatlakoznia kell"
+
+#: src/ui/soloist.rs:801
+msgid "Spotify signed it out on this computer. Choose it once more in Spotify."
+msgstr ""
+"A Spotify kijelentkeztette ezen a számítógépen. Válaszd ki újra a Spotifyban."
+
+#: src/ui/soloist.rs:807
+msgid "Spotify hasn't listed Soloist yet"
+msgstr "A Spotify még nem jelenítette meg a Soloistot"
+
+#: src/ui/soloist.rs:810
+msgid ""
+"Soloist is running. Playing a song on it from the Spotify app usually helps."
+msgstr ""
+"A Soloist fut. Általában segít, ha a Spotify alkalmazásból elindítasz rajta "
+"egy dalt."
+
+#: src/ui/soloist.rs:840
+msgid "Spotify's own player, running on this computer. Requires Premium."
+msgstr ""
+"A Spotify saját lejátszója, amely ezen a számítógépen fut. Premium-"
+"előfizetés szükséges."
+
+#: src/ui/soloist.rs:847
+msgid "Status"
+msgstr "Állapot"
+
+#: src/ui/soloist.rs:848
+msgid "Version"
+msgstr "Verzió"
+
+#: src/ui/soloist.rs:857
+msgid "Soloist restarts to apply a change."
+msgstr "A módosítás alkalmazásához a Soloist újraindul."
+
+#: src/ui/soloist.rs:864
+msgid ""
+"Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr ""
+"A dalok hangerejének kiegyenlítése. Kikapcsolt állapotban minden dal az "
+"eredeti masterelés szerinti hangerővel szól."
+
+#: src/ui/soloist.rs:869
+msgid "Spotify access"
+msgstr "Spotify-hozzáférés"
+
+#: src/ui/soloist.rs:872
+msgid "Made for you, listening activity and Spotify lyrics."
+msgstr ""
+"Személyre szabott tartalmak, hallgatási tevékenység és Spotify-dalszövegek."
+
+#: src/ui/soloist.rs:877
+msgid "Turn off Soloist"
+msgstr "Soloist kikapcsolása"
+
+#: src/ui/soloist.rs:880
+msgid "Go back to the built-in player. Your key stays saved."
+msgstr ""
+"Visszatérés a beépített lejátszóhoz. A kulcsod továbbra is elmentve marad."
+
+#: src/ui/soloist.rs:891
+msgid "Ready on this computer."
+msgstr "Készen áll ezen a számítógépen."
+
+#: src/ui/soloist.rs:896
+msgid "Downloading Soloist…"
+msgstr "Soloist letöltése…"
+
+#: src/ui/soloist.rs:924
+#, rust-format
+msgid "{version}, good until {date}. Updates automatically."
+msgstr "{version}, eddig érvényes: {date}. Automatikusan frissül."
+
+#: src/ui/soloist.rs:936
+msgid "Update ready. It will install when Soloist is inactive."
+msgstr "A frissítés készen áll. Akkor települ, amikor a Soloist nem aktív."
+
+#: src/ui/soloist.rs:986
+msgid "Turn off"
+msgstr "Kikapcsolás"
+
+#: src/ui/soloist.rs:1009
+msgid "Spotify's default"
+msgstr "Spotify-alapértelmezés"
+
+#: src/ui/soloist.rs:1010
+msgid "Normal"
+msgstr "Normál"
+
+#: src/ui/soloist.rs:1011
+msgid "High"
+msgstr "Magas"
+
+#: src/ui/soloist.rs:1012
+msgid "Very high"
+msgstr "Nagyon magas"
+
+#: src/ui/soloist.rs:1013
+msgid "Lossless"
+msgstr "Veszteségmentes"
+
+#: src/soloist/mod.rs:79
+msgid ""
+"Spotify has not published Soloist for this platform. The built-in player "
+"remains available."
+msgstr ""
+"A Spotify nem tette közzé a Soloistot ehhez a platformhoz. A beépített "
+"lejátszó továbbra is használható."
+
+#: src/soloist/mod.rs:83
+msgid "Spotify hasn't confirmed your sign-in yet. Try again in a moment."
+msgstr ""
+"A Spotify még nem erősítette meg a bejelentkezésedet. Próbáld újra egy kis "
+"idő múlva."
+
+#: src/soloist/mod.rs:85
+msgid "That doesn't look like a Soloist key."
+msgstr "Ez nem tűnik Soloist-kulcsnak."
+
+#: src/soloist/mod.rs:88
+msgid ""
+"Spotifast couldn't reach your saved key. Unlock the system credential store "
+"and try again."
+msgstr ""
+"A Spotifast nem tudta elérni az elmentett kulcsodat. Oldd fel a rendszer "
+"hitelesítőadat-tárolóját, majd próbáld újra."
+
+#: src/soloist/mod.rs:92
+msgid ""
+"Spotifast couldn't download Soloist. Check your connection and try again."
+msgstr ""
+"A Spotifast nem tudta letölteni a Soloistot. Ellenőrizd a kapcsolatodat, "
+"majd próbáld újra."
+
+#: src/soloist/mod.rs:96
+msgid ""
+"Soloist stopped while starting. Check your key and this computer's audio "
+"service."
+msgstr ""
+"A Soloist indítás közben leállt. Ellenőrizd a kulcsodat és a számítógép "
+"hangszolgáltatását."
+
+#: src/soloist/mod.rs:98
+msgid "Soloist took too long to start."
+msgstr "A Soloist indítása túl sokáig tartott."
+
+#: src/soloist/mod.rs:99
+msgid "Soloist stopped unexpectedly."
+msgstr "A Soloist váratlanul leállt."
+
+#: src/soloist/mod.rs:100
+msgid "Soloist keeps losing its connection."
+msgstr "A Soloist kapcsolata folyamatosan megszakad."
+
+#: src/soloist/mod.rs:101
+msgid "Soloist lost its audio output."
+msgstr "A Soloist elveszítette a hangkimenetet."
+
+#: src/soloist/mod.rs:104
+msgid ""
+"This Soloist build has expired, and Spotify hasn't published a new one yet."
+msgstr ""
+"Ez a Soloist-build lejárt, a Spotify pedig még nem tett közzé új verziót."
+
+#: src/soloist/mod.rs:108
+msgid ""
+"Spotify's current Soloist build keeps crashing on this computer. Use the "
+"built-in player until Spotify publishes a new one."
+msgstr ""
+"A Soloist jelenlegi buildje folyamatosan összeomlik ezen a számítógépen. "
+"Használd a beépített lejátszót, amíg a Spotify közzé nem tesz egy új verziót."
+
+#: src/api/models.rs:296
+msgid "Single"
+msgstr "Kislemez"
+
+#: src/api/models.rs:297
+msgid "Compilation"
+msgstr "Válogatás"
+
+#: src/api/models.rs:298 src/model.rs:1095
+msgid "Appears On"
+msgstr "Közreműködések"
+
+#: src/milkdrop.rs:73
+msgid "Uncapped"
+msgstr "Korlátlan"
+
+#. Translators: A frame rate that matches the display. Keep {rate}.
+#: src/milkdrop.rs:77
+#, rust-format
+msgid "{rate} fps, your screen"
+msgstr "{rate} fps, a képernyőd"
+
+#: src/model.rs:761
+msgid "Last 4 weeks"
+msgstr "Elmúlt 4 hét"
+
+#: src/model.rs:762
+msgid "Last 6 months"
+msgstr "Elmúlt 6 hónap"
+
+#: src/model.rs:763
+msgid "Past year"
+msgstr "Elmúlt év"
+
+#: src/model.rs:772
+msgid "Calculated from your listening over approximately the last 4 weeks."
+msgstr "Az elmúlt körülbelül 4 hét hallgatási adatai alapján számítva."
+
+#: src/model.rs:776
+msgid "Calculated from your listening over approximately the last 6 months."
+msgstr "Az elmúlt körülbelül 6 hónap hallgatási adatai alapján számítva."
+
+#: src/model.rs:780
+msgid "Calculated from several years of listening history."
+msgstr "Több évnyi hallgatási előzmény alapján számítva."
+
+#: src/model.rs:918 src/model.rs:1091
+msgctxt "filter"
+msgid "All"
+msgstr "Összes"
+
+#: src/model.rs:919 src/ui/search.rs:450
+msgid "Songs"
+msgstr "Dalok"
+
+#: src/model.rs:924 src/ui/library.rs:32 src/ui/search.rs:295
+msgid "Episodes"
+msgstr "Epizódok"
+
+#: src/model.rs:1093
+msgid "Singles & EPs"
+msgstr "Kislemezek és EP-k"
+
+#: src/model.rs:1094
+msgid "Compilations"
+msgstr "Válogatások"
+
+#: src/settings.rs:172
+msgctxt "theme"
+msgid "Dark"
+msgstr "Sötét"
+
+#: src/settings.rs:173
+msgctxt "theme"
+msgid "Light"
+msgstr "Világos"
+
+#: src/settings.rs:174
+msgid "Follow system"
+msgstr "Rendszer követése"
+
+#: src/settings.rs:200
+msgctxt "proxy"
+msgid "Off"
+msgstr "Ki"
+
+#: src/settings.rs:201
+msgctxt "proxy"
+msgid "System"
+msgstr "Rendszer"
+
+#: src/theme.rs:229
+msgid "Loading local themes…"
+msgstr "Helyi témák betöltése…"
+
+#: src/theme.rs:232
+msgid ""
+"The selected theme is unavailable. Keeping the last usable appearance. See "
+"the log for details."
+msgstr ""
+"A kiválasztott téma nem érhető el. Az utoljára használható megjelenés marad "
+"érvényben. A részleteket a naplóban találod."
+
+#: src/theme.rs:236
+msgid "The themes folder could not be read. See the log for details."
+msgstr ""
+"Nem sikerült beolvasni a témák mappáját. A részleteket a naplóban találod."
+
+#: src/theme.rs:240
+msgid ""
+"The themes folder has more than 512 entries. Keep fewer files there to list "
+"the custom palettes."
+msgstr ""
+"A témák mappája több mint 512 elemet tartalmaz. Az egyéni paletták "
+"listázásához tarts kevesebb fájlt ebben a mappában."
+
+#: src/theme.rs:244
+msgid ""
+"Only 128 custom palettes can be listed. Keep fewer JSON files in the themes "
+"folder to see the rest."
+msgstr ""
+"Legfeljebb 128 egyéni paletta listázható. A többi megjelenítéséhez tarts "
+"kevesebb JSON-fájlt a témák mappájában."
+
+#: src/theme.rs:248
+msgid ""
+"The Omarchy palette could not be loaded. Keeping the last usable appearance. "
+"See the log for details."
+msgstr ""
+"Nem sikerült betölteni az Omarchy-palettát. Az utoljára használható "
+"megjelenés marad érvényben. A részleteket a naplóban találod."
+
+#: src/theme.rs:252
+msgid ""
+"Custom themes could not be loaded. Run spotifast reload-themes to try again."
+msgstr ""
+"Nem sikerült betölteni az egyéni témákat. Próbáld újra a spotifast reload-"
+"themes parancs futtatásával."
+
+#: src/ui/artist.rs:54
+msgid "Popular"
+msgstr "Népszerű"
+
+#: src/ui/artist.rs:111
+msgid "Show less"
+msgstr "Kevesebb megjelenítése"
+
+#: src/ui/artist.rs:113
+msgid "See more"
+msgstr "Továbbiak megtekintése"
+
+#: src/ui/artist.rs:124
+msgid "No popular songs to show."
+msgstr "Nincsenek megjeleníthető népszerű dalok."
+
+#: src/ui/artist.rs:144
+msgid "Discography"
+msgstr "Diszkográfia"
+
+#: src/ui/artist.rs:244
+msgid "Nothing in this category."
+msgstr "Ebben a kategóriában nincs semmi."
+
+#: src/ui/artist.rs:294
+msgid "Fans also like"
+msgstr "A rajongók ezeket is kedvelik"
+
+#: src/ui/artist.rs:445
+#, rust-format
+msgid "Liked songs by {artist}"
+msgstr "{artist} kedvelt dalai"
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr "Ennek az előadónak nincsenek kedvelt dalai."
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+#, rust-format
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] "{count} kedvelt dalod van"
+msgstr[1] "{count} kedvelt dalod van"
+
+#: src/ui/artist.rs:687
+msgid "Release countdown"
+msgstr "Visszaszámlálás a megjelenésig"
+
+#. Translators: {count} is the number of people who listened
+#. to an artist in the last 28 days, as Spotify counts them.
+#: src/ui/artist.rs:806
+#, rust-format
+msgid "{count} monthly listener"
+msgid_plural "{count} monthly listeners"
+msgstr[0] "{count} havi hallgató"
+msgstr[1] "{count} havi hallgató"
+
+#. Translators: {count} is the number of people who follow an artist.
+#: src/ui/artist.rs:819
+#, rust-format
+msgid "{count} follower"
+msgid_plural "{count} followers"
+msgstr[0] "{count} követő"
+msgstr[1] "{count} követő"
+
+#: src/ui/artist.rs:854 src/ui/collection.rs:370 src/ui/show.rs:220
+#: src/ui/show.rs:387
+msgid "Starting…"
+msgstr "Indítás…"
+
+#: src/ui/artist.rs:877
+msgctxt "artist"
+msgid "Following"
+msgstr "Követed"
+
+#: src/ui/artist.rs:893 src/ui/collection.rs:491 src/ui/show.rs:261
+#: src/ui/show.rs:474
+msgid "More"
+msgstr "Továbbiak"
+
+#: src/ui/collection.rs:129
+msgid "Enlarge cover"
+msgstr "Borítókép nagyítása"
+
+#: src/ui/collection.rs:389
+msgid "No playable songs in this view"
+msgstr "Ebben a nézetben nincs lejátszható dal"
+
+#: src/ui/collection.rs:436 src/ui/new_releases.rs:144
+msgid "Shuffle off"
+msgstr "Véletlenszerű lejátszás kikapcsolva"
+
+#: src/ui/collection.rs:474 src/ui/collection.rs:502
+msgid "Save as playlist"
+msgstr "Mentés lejátszási listaként"
+
+#: src/ui/collection.rs:529
+msgid "Filter"
+msgstr "Szűrés"
+
+#: src/ui/collection.rs:549
+msgid "Refreshing…"
+msgstr "Frissítés…"
+
+#: src/ui/collection.rs:551 src/ui/devices.rs:413
+msgid "Refresh"
+msgstr "Frissítés"
+
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "ELŐADÓ"
+
+#: src/ui/collection.rs:1012
+msgid "Sort by duration"
+msgstr "Rendezés időtartam szerint"
+
+#: src/ui/collection.rs:2230
+msgid "Nothing here yet"
+msgstr "Itt még nincs semmi"
+
+#: src/ui/collection.rs:2231
+msgid "Added songs appear here."
+msgstr "A hozzáadott dalok itt jelennek meg."
+
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+#, rust-format
+msgid "Disc {number}"
+msgstr "{number}. lemez"
+
+#: src/ui/collection.rs:3058 src/ui/home.rs:931
+msgid "Your top songs"
+msgstr "Legtöbbet hallgatott dalaid"
+
+#: src/ui/collection.rs:3676
+msgid "Collaborative Playlist"
+msgstr "Közös lejátszási lista"
+
+#: src/ui/collection.rs:3681
+msgid "Public Playlist"
+msgstr "Nyilvános lejátszási lista"
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
+msgstr "Privát lejátszási lista"
+
+#: src/ui/collection.rs:3789
+msgid "Save to Your Library"
+msgstr "Mentés a könyvtáradba"
+
+#. Translators: {count} is the number of people who saved a playlist.
+#: src/ui/collection.rs:4100
+#, rust-format
+msgid "{count} save"
+msgid_plural "{count} saves"
+msgstr[0] "{count} mentés"
+msgstr[1] "{count} mentés"
+
+#. Translators: {count} is a number of songs and {duration} their total
+#. length, such as "2 hr 13 min".
+#: src/ui/collection.rs:4113
+#, rust-format
+msgid "{count} song, {duration}"
+msgid_plural "{count} songs, {duration}"
+msgstr[0] "{count} dal, {duration}"
+msgstr[1] "{count} dal, {duration}"
+
+#. Translators: {name} is the name of someone who added songs to the playlist.
+#: src/ui/collection.rs:4183
+#, rust-format
+msgid "with {name}"
+msgstr "{name} közreműködésével"
+
+#. Translators: {first} and {second} are names of people who added songs.
+#: src/ui/collection.rs:4187
+#, rust-format
+msgid "with {first} and {second}"
+msgstr "{first} és {second} közreműködésével"
+
+#. Translators: {count} is how many other people added songs to the playlist.
+#: src/ui/collection.rs:4194
+#, rust-format
+msgid "and {count} other"
+msgid_plural "and {count} others"
+msgstr[0] "és még {count} másik"
+msgstr[1] "és még {count} másik"
+
+#. Translators: {name} is the name this computer uses in Spotify Connect.
+#: src/ui/devices.rs:134 src/ui/devices.rs:540
+#, rust-format
+msgid "{name} (this computer)"
+msgstr "{name} (ez a számítógép)"
+
+#: src/ui/devices.rs:142
+msgid "Setting up…"
+msgstr "Beállítás…"
+
+#: src/ui/devices.rs:144
+msgid "Set up playback here"
+msgstr "Lejátszás beállítása itt"
+
+#: src/ui/devices.rs:207
+msgid "Connecting…"
+msgstr "Csatlakozás…"
+
+#: src/ui/devices.rs:209
+msgid "On your network, click to connect"
+msgstr "A hálózatodon van, kattints a csatlakozáshoz"
+
+#: src/ui/devices.rs:253
+msgid "System default"
+msgstr "Rendszer alapértelmezése"
+
+#: src/ui/devices.rs:254
+msgid "Audio output"
+msgstr "Hangkimenet"
+
+#: src/ui/devices.rs:366
+msgid "Couldn't list this computer's audio outputs."
+msgstr "Nem sikerült lekérni a számítógép hangkimeneteinek listáját."
+
+#: src/ui/devices.rs:370
+msgid "Finding audio outputs…"
+msgstr "Hangkimenetek keresése…"
+
+#: src/ui/devices.rs:519
+msgid "No devices found. Open Spotify on another device, then refresh."
+msgstr ""
+"Nem található eszköz. Nyisd meg a Spotifyt egy másik eszközön, majd frissíts."
+
+#: src/ui/devices.rs:537
+msgid "This computer"
+msgstr "Ez a számítógép"
+
+#: src/ui/devices.rs:580
+msgid "Listening on this device"
+msgstr "Lejátszás ezen az eszközön"
+
+#: src/ui/devices.rs:582
+msgid "Restricted"
+msgstr "Korlátozott"
+
+#: src/ui/devices.rs:584
+msgid "Play here"
+msgstr "Lejátszás itt"
+
+#: src/ui/dialogs.rs:56
+msgid "Register Spotifast with Spotify"
+msgstr "A Spotifast regisztrálása a Spotify-nál"
+
+#: src/ui/dialogs.rs:58
+msgid ""
+"You're on the shared sign-in Spotifast used before. Spotifast no longer "
+"offers it, and Spotify can stop accepting it at any time. Register Spotifast "
+"so nothing stops your music. It takes about two minutes."
+msgstr ""
+"A Spotifast által korábban használt közös bejelentkezést használod. A "
+"Spotifast már nem kínálja ezt, a Spotify pedig bármikor megszüntetheti az "
+"elfogadását. Regisztráld a Spotifastot, hogy a zenehallgatás zavartalanul "
+"folytatódhasson. Ez körülbelül két percet vesz igénybe."
+
+#: src/ui/dialogs.rs:76
+msgid "Delete playlist?"
+msgstr "Törlöd a lejátszási listát?"
+
+#: src/ui/dialogs.rs:78
+msgid "Remove from Your Library?"
+msgstr "Eltávolítod a könyvtáradból?"
+
+#. Translators: {name} is a playlist name.
+#: src/ui/dialogs.rs:86
+#, rust-format
+msgid "Delete “{name}”? You can recover it from Spotify for 90 days."
+msgstr "Törlöd ezt: „{name}”? A Spotifyon 90 napig visszaállíthatod."
+
+#. Translators: {name} is a playlist name.
+#: src/ui/dialogs.rs:89
+#, rust-format
+msgid "“{name}” will no longer appear in Your Library."
+msgstr "A(z) „{name}” többé nem fog megjelenni a könyvtáradban."
+
+#: src/ui/dialogs.rs:116 src/ui/dialogs.rs:174 src/ui/dialogs.rs:449
+#: src/ui/dialogs.rs:630 src/ui/login.rs:264
+msgid "Cancel"
+msgstr "Mégse"
+
+#: src/ui/dialogs.rs:133
+msgid "Songs already in this playlist"
+msgstr "A lejátszási listában már szereplő dalok"
+
+#: src/ui/dialogs.rs:135
+msgid "Song already in this playlist"
+msgstr "A dal már szerepel ebben a lejátszási listában"
+
+#: src/ui/dialogs.rs:155
+msgid "Add anyway"
+msgstr "Hozzáadás mindenképpen"
+
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr "Ismétlődők kihagyása"
+
+#: src/ui/dialogs.rs:226
+msgid "This account cannot play music here"
+msgstr "Ezzel a fiókkal itt nem lehet zenét lejátszani"
+
+#: src/ui/dialogs.rs:235
+msgid ""
+"Playback needs Spotify Premium. Free accounts can browse and search, but "
+"cannot play music through Spotifast."
+msgstr ""
+"A lejátszáshoz Spotify Premium szükséges. Az ingyenes fiókokkal böngészhetsz "
+"és kereshetsz, de a Spotifaston keresztül nem játszhatsz le zenét."
+
+#: src/ui/dialogs.rs:244
+msgid "OK"
+msgstr "OK"
+
+#: src/ui/dialogs.rs:287
+#, rust-format
+msgid "This song is already in “{playlist}”. Add it again?"
+msgstr "Ez a dal már szerepel ebben: „{playlist}”. Hozzáadod még egyszer?"
+
+#: src/ui/dialogs.rs:294
+#, rust-format
+msgid "This song is already in “{playlist}”. Add them anyway?"
+msgstr "Ez a dal már szerepel ebben: „{playlist}”. Ennek ellenére hozzáadod?"
+
+#. Translators: {name} is a song name and {playlist} a playlist name.
+#: src/ui/dialogs.rs:299
+#, rust-format
+msgid "“{name}” is already in “{playlist}”. Add it again?"
+msgstr "A(z) „{name}” már szerepel ebben: „{playlist}”. Hozzáadod még egyszer?"
+
+#: src/ui/dialogs.rs:307
+#, rust-format
+msgid "“{name}” is already in “{playlist}”. Add them anyway?"
+msgstr ""
+"A(z) „{name}” már szerepel ebben: „{playlist}”. Ennek ellenére hozzáadod?"
+
+#: src/ui/dialogs.rs:316
+#, rust-format
+msgid "“{first}” and “{second}” are already in “{playlist}”. Add them anyway?"
+msgstr ""
+"„{first}” és „{second}” már szerepel ebben: „{playlist}”. Ennek ellenére "
+"hozzáadod őket?"
+
+#. Translators: {first} and {second} are song names, {count} is how many more songs are already in the playlist, and {playlist} is a playlist name.
+#: src/ui/dialogs.rs:325
+#, rust-format
+msgid ""
+"“{first}”, “{second}”, and {count} more are already in “{playlist}”. Add "
+"them anyway?"
+msgid_plural ""
+"“{first}”, “{second}”, and {count} more are already in “{playlist}”. Add "
+"them anyway?"
+msgstr[0] ""
+"„{first}”, „{second}” és még {count} dal már szerepel ebben: „{playlist}”. "
+"Ennek ellenére hozzáadod őket?"
+msgstr[1] ""
+"„{first}”, „{second}” és még {count} dal már szerepel ebben: „{playlist}”. "
+"Ennek ellenére hozzáadod őket?"
+
+#: src/ui/dialogs.rs:400
+msgid "My playlist"
+msgstr "Saját lejátszási listám"
+
+#: src/ui/dialogs.rs:405 src/ui/dialogs.rs:408 src/ui/dialogs.rs:595
+#: src/ui/dialogs.rs:604
+msgid "Public playlist"
+msgstr "Nyilvános lejátszási lista"
+
+#. Translators: {count} is the number of songs.
+#: src/ui/dialogs.rs:421
+#, rust-format
+msgid "{count} song will be added."
+msgid_plural "{count} songs will be added."
+msgstr[0] "{count} dal lesz hozzáadva."
+msgstr[1] "{count} dal lesz hozzáadva."
+
+#: src/ui/dialogs.rs:439
+msgid "Create"
+msgstr "Létrehozás"
+
+#: src/ui/dialogs.rs:498
+msgid "Selected playlist cover"
+msgstr "Kiválasztott lejátszásilista-borító"
+
+#: src/ui/dialogs.rs:505
+msgid "Current playlist cover"
+msgstr "Jelenlegi lejátszásilista-borító"
+
+#: src/ui/dialogs.rs:514
+msgid "Uploading cover…"
+msgstr "Borítókép feltöltése…"
+
+#: src/ui/dialogs.rs:516
+msgid "Choosing cover…"
+msgstr "Borítókép kiválasztása…"
+
+#: src/ui/dialogs.rs:522
+msgid "Change cover"
+msgstr "Borítókép módosítása"
+
+#: src/ui/dialogs.rs:531
+msgid "Upload cover"
+msgstr "Borítókép feltöltése"
+
+#: src/ui/dialogs.rs:557
+msgid "Playlist name"
+msgstr "Lejátszási lista neve"
+
+#: src/ui/dialogs.rs:563
+msgid "Description"
+msgstr "Leírás"
+
+#: src/ui/dialogs.rs:578
+msgid "Optional description"
+msgstr "Leírás (nem kötelező)"
+
+#: src/ui/dialogs.rs:620
+msgid "Save"
+msgstr "Mentés"
+
+#: src/ui/home.rs:348
+msgid "Made for you"
+msgstr "Neked készült"
+
+#: src/ui/home.rs:378
+msgid "Your top mixes"
+msgstr "Legjobb mixeid"
+
+#: src/ui/home.rs:400 src/ui/new_releases.rs:25
+msgid "New releases"
+msgstr "Újdonságok"
+
+#. Translators: {owner} is the name of the playlist's owner.
+#: src/ui/home.rs:476 src/ui/search.rs:638
+#, rust-format
+msgid "By {owner}"
+msgstr "{owner} összeállításában"
+
+#: src/ui/home.rs:705
+msgid "Your podcasts"
+msgstr "Podcastjaid"
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+#, rust-format
+msgid "Subscribers only • {show}"
+msgstr "Csak feliratkozóknak • {show}"
+
+#. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
+#: src/ui/home.rs:718
+#, rust-format
+msgid "{time} left • {show}"
+msgstr "{time} van hátra • {show}"
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:727
+#, rust-format
+msgid "New • {show}"
+msgstr "Új • {show}"
+
+#: src/ui/home.rs:778 src/ui/home.rs:789 src/ui/home.rs:805
+msgid "Your top artists"
+msgstr "Legtöbbet hallgatott előadóid"
+
+#: src/ui/home.rs:932
+msgid "Show more top songs"
+msgstr "További sokat hallgatott dalok"
+
+#: src/ui/home.rs:1010
+msgid "Recommended for you"
+msgstr "Neked ajánlva"
+
+#: src/ui/keys.rs:301
+msgctxt "key"
+msgid "Space"
+msgstr "Szóköz"
+
+#: src/ui/keys.rs:302
+msgid "Play or pause"
+msgstr "Lejátszás vagy szüneteltetés"
+
+#: src/ui/keys.rs:306
+msgid "Previous or next"
+msgstr "Előző vagy következő"
+
+#: src/ui/keys.rs:310
+msgid "Seek 10 seconds"
+msgstr "Ugrás 10 másodperccel"
+
+#: src/ui/keys.rs:314
+msgid "Volume up or down"
+msgstr "Hangerő növelése vagy csökkentése"
+
+#: src/ui/keys.rs:316
+msgid "Mute or unmute"
+msgstr "Némítás be- vagy kikapcsolása"
+
+#: src/ui/keys.rs:319
+msgid "Like or unlike the playing song"
+msgstr "A lejátszott dal kedvelése vagy a kedvelés visszavonása"
+
+#: src/ui/keys.rs:321
+msgid "Toggle shuffle"
+msgstr "Véletlenszerű lejátszás be- vagy kikapcsolása"
+
+#: src/ui/keys.rs:322
+msgid "Cycle repeat"
+msgstr "Ismétlési mód váltása"
+
+#: src/ui/keys.rs:323
+msgid "Show the queue"
+msgstr "Várólista megjelenítése"
+
+#: src/ui/keys.rs:324
+msgid "Show the lyrics"
+msgstr "Dalszöveg megjelenítése"
+
+#: src/ui/keys.rs:329
+msgid "Full screen lyrics: MilkDrop behind the words"
+msgstr "Dalszöveg teljes képernyőn: MilkDrop a szöveg mögött"
+
+#: src/ui/keys.rs:334
+msgid "Full screen lyrics: next or previous preset"
+msgstr "Dalszöveg teljes képernyőn: következő vagy előző előbeállítás"
+
+#: src/ui/keys.rs:336
+msgid "Lyrics: leave full screen"
+msgstr "Dalszöveg: kilépés a teljes képernyős nézetből"
+
+#: src/ui/keys.rs:339
+msgid "Song list: extend or shrink the selection"
+msgstr "Dalok listája: kijelölés bővítése vagy szűkítése"
+
+#: src/ui/keys.rs:343
+msgid "Song list: add the selected songs to the queue"
+msgstr "Dalok listája: a kijelölt dalok hozzáadása a várólistához"
+
+#: src/ui/keys.rs:347
+msgid "Song list: play the selected songs next"
+msgstr "Dalok listája: a kijelölt dalok lejátszása következőként"
+
+#: src/ui/keys.rs:352
+msgid "Song list: select all"
+msgstr "Dalok listája: összes kijelölése"
+
+#: src/ui/keys.rs:356
+msgid "Song list: copy the selected songs' links"
+msgstr "Dalok listája: a kijelölt dalok hivatkozásainak másolása"
+
+#: src/ui/keys.rs:360
+msgid "Playlist: cut the selected songs"
+msgstr "Lejátszási lista: a kijelölt dalok kivágása"
+
+#: src/ui/keys.rs:364
+msgid "Playlist: add the pasted song links"
+msgstr "Lejátszási lista: a beillesztett dalhivatkozások hozzáadása"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:369
+msgid "Cmd+F  or  /"
+msgstr "Cmd+F  vagy  /"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:372
+msgid "Ctrl+F  or  /"
+msgstr "Ctrl+F  vagy  /"
+
+#: src/ui/keys.rs:378
+msgid "Show or hide the sidebar"
+msgstr "Oldalsáv megjelenítése vagy elrejtése"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "Ugrás egy oldalra, lejátszási listára vagy korábbi keresésre"
+
+#: src/ui/keys.rs:384
+msgid "Back or forward"
+msgstr "Vissza vagy előre"
+
+#: src/ui/keys.rs:387
+msgid "Scroll the page"
+msgstr "Oldal görgetése"
+
+#: src/ui/keys.rs:391
+msgid "Top or bottom of the page"
+msgstr "Az oldal teteje vagy alja"
+
+#: src/ui/keys.rs:403
+msgid "Go to the playing artist"
+msgstr "Ugrás a lejátszott dal előadójához"
+
+#: src/ui/keys.rs:407
+msgid "Go to the playing album"
+msgstr "Ugrás a lejátszott dal albumához"
+
+#: src/ui/keys.rs:412
+msgid "MilkDrop, under the mini player"
+msgstr "MilkDrop a minilejátszó alatt"
+
+#. Translators: Keep the key name F. Translate "or" and "double-click".
+#: src/ui/keys.rs:416
+msgid "F  or  double-click"
+msgstr "F  vagy  dupla kattintás"
+
+#: src/ui/keys.rs:417
+msgid "MilkDrop: fill the screen"
+msgstr "MilkDrop: teljes képernyő"
+
+#: src/ui/keys.rs:419
+msgid "MilkDrop: next preset"
+msgstr "MilkDrop: következő előbeállítás"
+
+#: src/ui/keys.rs:422
+msgid "MilkDrop: previous preset"
+msgstr "MilkDrop: előző előbeállítás"
+
+#: src/ui/keys.rs:424
+msgid "MilkDrop: keep this preset"
+msgstr "MilkDrop: előbeállítás megtartása"
+
+#: src/ui/keys.rs:427
+msgid "MilkDrop: leave full screen, or close"
+msgstr "MilkDrop: kilépés a teljes képernyős nézetből vagy bezárás"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:436
+msgid "Cmd+/ or ?"
+msgstr "Cmd+/ vagy ?"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:439
+msgid "Ctrl+/ or ?"
+msgstr "Ctrl+/ vagy ?"
+
+#: src/ui/keys.rs:445
+msgid "Close the window"
+msgstr "Ablak bezárása"
+
+#: src/ui/keys.rs:447 src/ui/winamp/mod.rs:908
+msgid "Quit"
+msgstr "Kilépés"
+
+#: src/ui/library.rs:18
+msgid "No saved albums"
+msgstr "Nincsenek mentett albumok"
+
+#: src/ui/library.rs:19
+msgid "Saved albums appear here."
+msgstr "A mentett albumok itt jelennek meg."
+
+#: src/ui/library.rs:23
+msgid "No followed artists"
+msgstr "Nincsenek követett előadók"
+
+#: src/ui/library.rs:24
+msgid "Followed artists appear here."
+msgstr "A követett előadók itt jelennek meg."
+
+#: src/ui/library.rs:28
+msgid "No podcasts yet"
+msgstr "Még nincsenek podcastok"
+
+#: src/ui/library.rs:29
+msgid "Followed podcasts appear here."
+msgstr "A követett podcastok itt jelennek meg."
+
+#: src/ui/library.rs:33
+msgid "No saved episodes"
+msgstr "Nincsenek mentett epizódok"
+
+#: src/ui/library.rs:34
+msgid "Saved episodes appear here."
+msgstr "A mentett epizódok itt jelennek meg."
+
+#: src/ui/new_releases.rs:34
+msgid "The latest releases from artists you follow, newest first."
+msgstr ""
+"Az általad követett előadók legújabb kiadványai, a legfrissebbekkel kezdve."
+
+#: src/ui/new_releases.rs:59
+msgid "No new releases"
+msgstr "Nincsenek új kiadványok"
+
+#: src/ui/new_releases.rs:62
+msgid "New albums and singles from artists you follow will appear here."
+msgstr "Az általad követett előadók új albumai és kislemezei itt jelennek meg."
+
+#: src/ui/login.rs:156
+#, rust-format
+msgid "Spotifast {version} • not affiliated with Spotify"
+msgstr "Spotifast {version} • nem áll kapcsolatban a Spotifyjal"
+
+#: src/ui/login.rs:170
+msgid ""
+"That doesn't look like a Client ID. It is 32 letters and digits, shown on "
+"Spotify's page for your registration."
+msgstr ""
+"Ez nem tűnik Client ID-nak. A Client ID 32 betűből és számjegyből áll, és a "
+"Spotify regisztrációs oldalán található."
+
+#: src/ui/login.rs:174
+msgid ""
+"Spotify doesn't know this Client ID. Copy it again from Spotify's developer "
+"dashboard."
+msgstr ""
+"A Spotify nem ismeri ezt a Client ID-t. Másold ki újra a Spotify fejlesztői "
+"irányítópultjáról."
+
+#: src/ui/login.rs:178
+msgid ""
+"Spotify didn't let this account use this Client ID. Sign in with the Spotify "
+"account that registered it, which needs Premium."
+msgstr ""
+"A Spotify nem engedélyezte, hogy ez a fiók használja ezt a Client ID-t. "
+"Jelentkezz be azzal a Spotify-fiókkal, amellyel regisztráltad; ehhez Premium-"
+"előfizetés szükséges."
+
+#: src/ui/login.rs:182
+msgid ""
+"Spotify no longer accepts the shared sign-in Spotifast used before. Register "
+"Spotifast to keep listening."
+msgstr ""
+"A Spotify már nem fogadja el a korábban a Spotifast által használt közös "
+"bejelentkezést. A zenehallgatás folytatásához regisztráld a Spotifastot."
+
+#: src/ui/login.rs:219
+msgid "A native Spotify client."
+msgstr "Natív Spotify-kliens."
+
+#: src/ui/login.rs:233
+msgid "Waiting for Spotify in your browser…"
+msgstr "Várakozás a Spotifyra a böngészőben…"
+
+#: src/ui/login.rs:241
+msgid "Didn't open? Open the sign-in page again"
+msgstr "Nem nyílt meg? Nyisd meg újra a bejelentkezési oldalt."
+
+#: src/ui/login.rs:257
+#, rust-format
+msgid ""
+"If Spotify says “Invalid redirect URI”, add {uri} to your registration "
+"exactly, save, and sign in again."
+msgstr ""
+"Ha a Spotify „Invalid redirect URI” hibaüzenetet jelenít meg, pontosan ezt "
+"add hozzá a regisztrációdhoz: {uri}, mentsd el, majd jelentkezz be újra."
+
+#: src/ui/login.rs:310
+msgid "Sign in with Spotify"
+msgstr "Bejelentkezés a Spotify segítségével"
+
+#: src/ui/login.rs:321
+msgid ""
+"Sign in through your browser. Spotifast never sees your password. Local "
+"playback needs Spotify Premium."
+msgstr ""
+"Jelentkezz be a böngészőben. A Spotifast soha nem fér hozzá a jelszavadhoz. "
+"A helyi lejátszáshoz Spotify Premium szükséges."
+
+#: src/ui/login.rs:330
+msgid "How to register Spotifast"
+msgstr "A Spotifast regisztrálása"
+
+#: src/ui/login.rs:354
+msgid "Proxy Settings"
+msgstr "Proxybeállítások"
+
+#: src/ui/login.rs:404
+msgid ""
+"A Client ID is 32 letters and digits. Copy it from Spotify's developer "
+"dashboard."
+msgstr ""
+"A Client ID 32 betűből és számjegyből áll. Másold ki a Spotify fejlesztői "
+"irányítópultjáról."
+
+#: src/ui/login.rs:464
+msgid ""
+"Spotify asks you to register Spotifast once, on an account with Premium. It "
+"takes about two minutes and gives you a Client ID."
+msgstr ""
+"A Spotify arra kér, hogy egyszer regisztráld a Spotifastot egy Premium-"
+"előfizetéssel rendelkező fiókkal. Ez körülbelül két percet vesz igénybe, és "
+"kapsz egy Client ID-t."
+
+#: src/ui/login.rs:474
+msgid "Open Spotify's developer dashboard."
+msgstr "Nyisd meg a Spotify fejlesztői irányítópultját."
+
+#: src/ui/login.rs:495
+msgid ""
+"Click Create app, Spotify's name for this registration. Any name will do."
+msgstr ""
+"Kattints a Create app gombra – a Spotify így nevezi ezt a regisztrációt. "
+"Bármilyen nevet megadhatsz."
+
+#: src/ui/login.rs:503
+msgid "Under Redirect URIs, add exactly:"
+msgstr "A Redirect URIs mezőben add hozzá pontosan ezt:"
+
+#: src/ui/login.rs:512
+msgid "Tick Web API, accept the terms, and save."
+msgstr ""
+"Jelöld be a Web API lehetőséget, fogadd el a feltételeket, majd mentsd el."
+
+#: src/ui/login.rs:519
+msgid "Paste the Client ID into the field and sign in."
+msgstr "Illeszd be a Client ID-t a mezőbe, majd jelentkezz be."
+
+#: src/ui/mod.rs:460
+msgid "Spotify is being slow on the shared sign-in."
+msgstr "A Spotify lassan válaszol a közös bejelentkezésre."
+
+#: src/ui/mod.rs:463
+msgid ""
+"Spotifast no longer offers the shared sign-in, and Spotify can stop "
+"accepting it at any time. Register Spotifast and you won't have to wait."
+msgstr ""
+"A Spotifast már nem kínálja a közös bejelentkezést, és a Spotify bármikor "
+"megszüntetheti annak elfogadását. Regisztráld a Spotifastot, így nem kell "
+"várakoznod."
+
+#. Translators: a button that opens a page explaining why
+#. the banner it sits in appeared.
+#: src/ui/mod.rs:474 src/ui/mod.rs:506
+msgid "Why?"
+msgstr "Miért?"
+
+#: src/ui/mod.rs:497
+msgid ""
+"Spotify refused the key that unlocks the audio. Spotifast can't fix that, "
+"but it sometimes clears up on its own. You can still play on your phone or "
+"another Spotify device."
+msgstr ""
+"A Spotify elutasította a hang lejátszásához szükséges kulcsot. A Spotifast "
+"ezt nem tudja megjavítani, de a probléma néha magától megoldódik. Továbbra "
+"is lejátszhatsz zenét a telefonodon vagy egy másik Spotify-eszközön."
+
+#: src/ui/mod.rs:502
+msgid "Play on another device"
+msgstr "Lejátszás másik eszközön"
+
+#: src/ui/mod.rs:555
+msgid "Close banner"
+msgstr "Sáv bezárása"
+
+#: src/ui/mod.rs:732
+msgid "Minimize"
+msgstr "Kis méret"
+
+#: src/ui/mod.rs:733
+msgid "Maximize"
+msgstr "Teljes méret"
+
+#: src/ui/mod.rs:734
+msgid "Restore"
+msgstr "Visszaállítás"
+
+#: src/ui/palette.rs:154
+#, rust-format
+msgid "Search Spotify for “{query}”"
+msgstr "Keresés a Spotifyon erre: „{query}”"
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr "Ugrás"
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr "Lejátszási listáid"
+
+#: src/ui/palette.rs:170 src/ui/search.rs:121
+msgid "Recent searches"
+msgstr "Korábbi keresések"
+
+#: src/ui/prerelease.rs:143
+msgid "Releases"
+msgstr "Kiadványok"
+
+#: src/ui/prerelease.rs:203
+msgid "Saving…"
+msgstr "Mentés…"
+
+#: src/ui/prerelease.rs:205
+msgid "Pre-saved"
+msgstr "Előre elmentve"
+
+#: src/ui/prerelease.rs:207
+msgid "Pre-save"
+msgstr "Előzetes mentés"
+
+#: src/ui/prerelease.rs:235
+msgid "Pre-save on Spotify"
+msgstr "Előzetes mentés a Spotifyon"
+
+#: src/ui/prerelease.rs:298
+msgid "Track list preview"
+msgstr "Számlista előnézete"
+
+#: src/ui/prerelease.rs:312
+msgctxt "column"
+msgid "Title"
+msgstr "Cím"
+
+#: src/ui/prerelease.rs:328
+msgid "Plays"
+msgstr "Lejátszások"
+
+#: src/ui/prerelease.rs:390 src/ui/prerelease.rs:397
+#, rust-format
+msgid "Track {number}"
+msgstr "{number}. szám"
+
+#: src/ui/prerelease.rs:528
+msgid "days"
+msgstr "days"
+
+#: src/ui/prerelease.rs:529
+msgid "hours"
+msgstr "hours"
+
+#: src/ui/prerelease.rs:530
+msgid "minutes"
+msgstr "minutes"
+
+#: src/ui/prerelease.rs:531
+msgid "seconds"
+msgstr "seconds"
+
+#: src/ui/radio.rs:108
+msgid "Radio comes from playback on this computer. Turn it on in Settings."
+msgstr ""
+"A rádió ezen a számítógépen történő lejátszáson alapul. A Beállításokban "
+"kapcsolhatod be."
+
+#: src/ui/radio.rs:209
+msgid "Based on this playlist"
+msgstr "A lejátszási lista alapján"
+
+#: src/ui/radio.rs:210
+msgid "Based on this album"
+msgstr "Az album alapján"
+
+#: src/ui/radio.rs:211
+msgid "Based on this artist"
+msgstr "Az előadó alapján"
+
+#: src/ui/radio.rs:212
+msgid "Based on this song"
+msgstr "A dal alapján"
+
+#. Translators: {first} is an artist name.
+#: src/ui/radio.rs:231
+#, rust-format
+msgid "With {first}"
+msgstr "{first} közreműködésével"
+
+#. Translators: {first} and {second} are artist names.
+#: src/ui/radio.rs:234
+#, rust-format
+msgid "With {first} and {second}"
+msgstr "{first} és {second} közreműködésével"
+
+#. Translators: {first}, {second} and {third} are artist names.
+#: src/ui/radio.rs:240
+#, rust-format
+msgid "With {first}, {second} and {third}"
+msgstr "{first}, {second} és {third} közreműködésével"
+
+#. Translators: {first}, {second} and {third} are artist names; more follow.
+#: src/ui/radio.rs:247
+#, rust-format
+msgid "With {first}, {second}, {third} and more"
+msgstr "{first}, {second}, {third} és mások közreműködésével"
+
+#. Translators: {query} is the text the user searched for.
+#: src/ui/search.rs:66
+#, rust-format
+msgid "No results for “{query}”"
+msgstr "Nincs találat erre: „{query}”"
+
+#: src/ui/search.rs:68
+msgid "Check the spelling, or try fewer words."
+msgstr "Ellenőrizd a helyesírást, vagy próbálkozz kevesebb szóval."
+
+#: src/ui/search.rs:103
+msgid "Connect to the internet to search songs, artists, and playlists."
+msgstr ""
+"Csatlakozz az internethez dalok, előadók és lejátszási listák kereséséhez."
+
+#: src/ui/search.rs:113 src/ui/winamp/playlist.rs:652
+msgid "Search Spotify"
+msgstr "Keresés a Spotifyon"
+
+#: src/ui/search.rs:116
+msgid "Find songs, artists, albums, playlists, and podcasts."
+msgstr "Dalok, előadók, albumok, lejátszási listák és podcastok keresése."
+
+#: src/ui/search.rs:160
+msgid "Top result"
+msgstr "Legjobb találat"
+
+#. Translators: {artists} is the album's artist names.
+#: src/ui/search.rs:211
+#, rust-format
+msgid "Album • {artists}"
+msgstr "Album • {artists}"
+
+#. Translators: Precedes the song's artist names, which follow as links.
+#: src/ui/search.rs:376
+msgid "Song • "
+msgstr "Dal • "
+
+#: src/ui/show.rs:57
+msgid "All episodes"
+msgstr "Összes epizód"
+
+#. Translators: {count} is the number of episodes of a podcast.
+#: src/ui/show.rs:169
+#, rust-format
+msgid "{count} episode"
+msgid_plural "{count} episodes"
+msgstr[0] "{count} epizód"
+msgstr[1] "{count} epizód"
+
+#: src/ui/show.rs:229
+msgid "Play latest episode"
+msgstr "Legújabb epizód lejátszása"
+
+#: src/ui/show.rs:249
+msgid "Follow podcast"
+msgstr "Podcast követése"
+
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr "Csak a podcast feliratkozói számára"
+
+#. Translators: {duration} is the time left in an episode, such as "12 min".
+#: src/ui/show.rs:424
+#, rust-format
+msgid "{duration} left"
+msgstr "Hátralévő idő: {duration}"
+
+#: src/ui/show.rs:446
+msgid "Played"
+msgstr "Lejátszva"
+
+#: src/ui/topbar.rs:311
+msgid "Show sidebar (Ctrl+B)"
+msgstr "Oldalsáv megjelenítése (Ctrl+B)"
+
+#: src/ui/topbar.rs:312
+msgid "Show sidebar (Cmd+B)"
+msgstr "Oldalsáv megjelenítése (Cmd+B)"
+
+#: src/ui/topbar.rs:331
+msgid "Back"
+msgstr "Vissza"
+
+#: src/ui/topbar.rs:342
+msgid "Forward"
+msgstr "Előre"
+
+#. Translators: {device} is the name of the device playing the music.
+#: src/ui/topbar.rs:363
+#, rust-format
+msgid "Playing on {device}"
+msgstr "Lejátszás ezen: {device}"
+
+#: src/ui/topbar.rs:365
+msgid "Playing on another device"
+msgstr "Lejátszás egy másik eszközön"
+
+#: src/ui/topbar.rs:374
+msgid "Update ready"
+msgstr "A frissítés készen áll"
+
+#: src/ui/topbar.rs:377 src/ui/update.rs:77
+msgid "Downloading update…"
+msgstr "Frissítés letöltése…"
+
+#. Translators: {version} is a version number such as 1.2.0.
+#: src/ui/topbar.rs:381
+#, rust-format
+msgid "Update to {version}"
+msgstr "Frissítés erre: {version}"
+
+#: src/ui/topbar.rs:475
+msgid "What do you want to play?"
+msgstr "Mit szeretnél lejátszani?"
+
+#: src/ui/topbar.rs:650
+msgid ""
+"Spotifast is offline. Reconnecting automatically when connection returns."
+msgstr ""
+"A Spotifast offline állapotban van. A kapcsolat helyreállásakor "
+"automatikusan újracsatlakozik."
+
+#: src/ui/topbar.rs:680
+msgid "MilkDrop visualiser (Ctrl+Shift+K)"
+msgstr "MilkDrop-vizualizáció (Ctrl+Shift+K)"
+
+#: src/ui/topbar.rs:681
+msgid "MilkDrop visualiser (Cmd+Shift+K)"
+msgstr "MilkDrop-vizualizáció (Cmd+Shift+K)"
+
+#: src/ui/topbar.rs:710
+msgid "Updating your library…"
+msgstr "A könyvtárad frissítése…"
+
+#: src/ui/topbar.rs:711
+msgid "Checking for updates…"
+msgstr "Frissítések keresése…"
+
+#. Translators: {version} is a version number such as 1.2.0.
+#: src/ui/topbar.rs:739
+#, rust-format
+msgid "Version {version} is available."
+msgstr "A(z) {version} verzió elérhető."
+
+#: src/ui/update.rs:21
+msgid "Update Spotifast"
+msgstr "Spotifast frissítése"
+
+#: src/ui/update.rs:53
+msgid "Close update"
+msgstr "Frissítés bezárása"
+
+#: src/ui/update.rs:75
+msgid "Checking download…"
+msgstr "Letöltés ellenőrzése…"
+
+#: src/ui/update.rs:109
+msgid "Ready to install"
+msgstr "Telepítésre kész"
+
+#: src/ui/update.rs:118
+msgid "Music playing on this computer will stop when Spotifast restarts."
+msgstr ""
+"A Spotifast újraindításakor leáll az ezen a számítógépen lejátszott zene."
+
+#: src/ui/update.rs:131
+msgid "If you don't restart now, it installs the next time Spotifast starts."
+msgstr ""
+"Ha most nem indítod újra, a frissítés a Spotifast következő indításakor "
+"települ."
+
+#: src/ui/update.rs:139
+msgid "Restart to update"
+msgstr "Újraindítás a frissítéshez"
+
+#: src/ui/update.rs:146
+msgid "Preparing to restart…"
+msgstr "Újraindítás előkészítése…"
+
+#: src/ui/update.rs:200 src/ui/update.rs:204
+msgid "Download from GitHub"
+msgstr "Letöltés a GitHubról"
+
+#: src/ui/update.rs:212
+msgid "Retry download"
+msgstr "Letöltés újrapróbálása"
+
+#: src/ui/update.rs:214
+msgid "Download update"
+msgstr "Frissítés letöltése"
+
+#. Translators: {manager} is a package manager such as Homebrew, dnf or Nix. A command to copy follows.
+#: src/ui/update.rs:254
+#, rust-format
+msgid "Installed with {manager}. Update it with this command:"
+msgstr ""
+"A(z) {manager} segítségével lett telepítve. Ezzel a paranccsal frissítheted:"
+
+#. Translators: {manager} is a package manager such as Nix.
+#: src/ui/update.rs:260
+#, rust-format
+msgid "Installed with {manager}. Update it the way you installed it."
+msgstr ""
+"A(z) {manager} segítségével lett telepítve. A telepítéskor használt módon "
+"frissítsd."
+
+#. Translators: the AUR is the Arch User Repository. A command to copy follows.
+#: src/ui/update.rs:273
+msgid "Installed from the AUR. Update it with this command:"
+msgstr "Az AUR-ból lett telepítve. Ezzel a paranccsal frissítheted:"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+"A Fedora COPR-tárolóból lett telepítve, amely már nem kap új verziókat. "
+"Ezzel a paranccsal válthatsz át a Spotifast csomagtárolójára:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
+msgstr ""
+"Letöltött csomagból lett telepítve. Ezzel a paranccsal adhatod hozzá a "
+"Spotifast csomagtárolóját, így a rendszer többi részével együtt frissül majd:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:303
+msgid ""
+"Installed from a Flatpak bundle. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Flatpak-csomagból lett telepítve. Töltsd le az újat, majd ezzel a paranccsal "
+"telepítsd:"
+
+#: src/ui/winamp/equalizer.rs:59
+msgid "Roll the equalizer up"
+msgstr "Hangszínszabályzó felgördítése"
+
+#: src/ui/winamp/equalizer.rs:223
+msgid "Roll the equalizer down"
+msgstr "Hangszínszabályzó legördítése"
+
+#: src/ui/winamp/mod.rs:584 src/ui/winamp/mod.rs:632 src/ui/winamp/mod.rs:802
+msgid "Back to the big window (Ctrl+M)"
+msgstr "Vissza a nagy ablakhoz (Ctrl+M)"
+
+#: src/ui/winamp/mod.rs:585 src/ui/winamp/mod.rs:630 src/ui/winamp/mod.rs:800
+msgid "Back to the big window (Cmd+Shift+M)"
+msgstr "Vissza a nagy ablakhoz (Cmd+Shift+M)"
+
+#: src/ui/winamp/mod.rs:664
+msgid "Roll the window down"
+msgstr "Ablak legördítése"
+
+#: src/ui/winamp/mod.rs:834
+msgid "Roll the window up"
+msgstr "Ablak felgördítése"
+
+#: src/ui/winamp/mod.rs:899
+msgid "Choose a skin"
+msgstr "Felület kiválasztása"
+
+#: src/ui/winamp/mod.rs:905
+msgid "Big window"
+msgstr "Nagy ablak"
+
+#: src/ui/winamp/mod.rs:1040 src/ui/winamp/playlist.rs:740
+#: src/ui/winamp/playlist.rs:745
+msgid "Song info"
+msgstr "Dal adatai"
+
+#: src/ui/winamp/mod.rs:1065
+msgid "Size: 1x, 2x, 3x, 4x"
+msgstr "Méret: 1x, 2x, 3x, 4x"
+
+#: src/ui/winamp/mod.rs:1080
+msgid "Visualisation"
+msgstr "Vizualizáció"
+
+#: src/ui/winamp/mod.rs:1084
+msgid "Spectrum analyser"
+msgstr "Spektrumanalizátor"
+
+#: src/ui/winamp/mod.rs:1085
+msgid "Oscilloscope"
+msgstr "Oszilloszkóp"
+
+#. Translators: The visualiser choice that shows no visualisation.
+#: src/ui/winamp/mod.rs:1087
+msgctxt "visualiser"
+msgid "Nothing"
+msgstr "Semmi"
+
+#: src/ui/winamp/mod.rs:1229
+msgid "Play in mono"
+msgstr "Lejátszás monóban"
+
+#: src/ui/winamp/mod.rs:1237
+msgid "Play in stereo"
+msgstr "Lejátszás sztereóban"
+
+#. Translators: {percent} is a number from 0 to 100, followed by a percent sign.
+#: src/ui/winamp/mod.rs:1328
+#, rust-format
+msgid "Balance: {percent}% left"
+msgstr "Balansz: {percent}% balra"
+
+#. Translators: {percent} is a number from 0 to 100, followed by a percent sign.
+#: src/ui/winamp/mod.rs:1333
+#, rust-format
+msgid "Balance: {percent}% right"
+msgstr "Balansz: {percent}% jobbra"
+
+#: src/ui/winamp/mod.rs:1336
+msgid "Balance: center"
+msgstr "Balansz: középen"
+
+#. Translators: {percent} is a number from 0 to 100, followed by a percent sign.
+#: src/ui/winamp/mod.rs:1341
+#, rust-format
+msgid "Volume: {percent}%"
+msgstr "Hangerő: {percent}%"
+
+#. Translators: {position} and {duration} are times such as 2:12, {percent} a number from 0 to 100.
+#: src/ui/winamp/mod.rs:1357
+#, rust-format
+msgid "Seek to: {position}/{duration} ({percent}%)"
+msgstr "Ugrás ide: {position}/{duration} ({percent}%)"
+
+#: src/ui/winamp/mod.rs:1711
+msgid "Open the big window"
+msgstr "Nagy ablak megnyitása"
+
+#: src/ui/winamp/playlist.rs:676
+msgid "Remove selected"
+msgstr "Kijelöltek eltávolítása"
+
+#: src/ui/winamp/playlist.rs:680
+msgid "You can only change this computer's queue."
+msgstr "Csak ennek a számítógépnek a várólistáját módosíthatod."
+
+#: src/ui/winamp/playlist.rs:693
+msgid "Remove all"
+msgstr "Összes eltávolítása"
+
+#: src/ui/winamp/playlist.rs:696
+msgid "You can only clear this computer's queue."
+msgstr "Csak ennek a számítógépnek a várólistáját ürítheted."
+
+#. Translators: Selects every song in the list.
+#: src/ui/winamp/playlist.rs:707
+msgctxt "selection"
+msgid "All"
+msgstr "Összes"
+
+#. Translators: Clears the selection of songs in the list.
+#: src/ui/winamp/playlist.rs:709
+msgctxt "selection"
+msgid "None"
+msgstr "Egyik sem"
+
+#. Translators: Selects the songs that are not selected, and clears the rest.
+#: src/ui/winamp/playlist.rs:711
+msgctxt "selection"
+msgid "Invert"
+msgstr "Kijelölés megfordítása"
+
+#: src/ui/winamp/playlist.rs:772
+msgid "Load list"
+msgstr "Lista betöltése"
+
+#: src/ui/winamp/playlist.rs:783
+msgid "No playlists yet"
+msgstr "Még nincsenek lejátszási listák"
+
+#: src/ui/winamp/playlist.rs:803
+msgid "Save list"
+msgstr "Lista mentése"
+
+#: src/ui/winamp/playlist.rs:805
+msgid "Save the queue as a new playlist"
+msgstr "Várólista mentése új lejátszási listaként"
+
+#. Translators: A length of time, abbreviated. Keep {hours} and {minutes}.
+#: src/util.rs:28 src/util.rs:47
+#, rust-format
+msgid "{hours} hr {minutes} min"
+msgstr "{hours} hr {minutes} min"
+
+#. Translators: A length of time, abbreviated. Keep {minutes} and {seconds}.
+#: src/util.rs:33
+#, rust-format
+msgid "{minutes} min {seconds} sec"
+msgstr "{minutes} min {seconds} sec"
+
+#. Translators: A length of time, abbreviated. Keep {seconds}.
+#: src/util.rs:38
+#, rust-format
+msgid "{seconds} sec"
+msgstr "{seconds} sec"
+
+#: src/util.rs:77
+msgctxt "month"
+msgid "Jan"
+msgstr "jan."
+
+#: src/util.rs:78
+msgctxt "month"
+msgid "Feb"
+msgstr "febr."
+
+#: src/util.rs:79
+msgctxt "month"
+msgid "Mar"
+msgstr "márc."
+
+#: src/util.rs:80
+msgctxt "month"
+msgid "Apr"
+msgstr "ápr."
+
+#: src/util.rs:81
+msgctxt "month"
+msgid "May"
+msgstr "máj."
+
+#: src/util.rs:82
+msgctxt "month"
+msgid "Jun"
+msgstr "jún."
+
+#: src/util.rs:83
+msgctxt "month"
+msgid "Jul"
+msgstr "júl."
+
+#: src/util.rs:84
+msgctxt "month"
+msgid "Aug"
+msgstr "aug."
+
+#: src/util.rs:85
+msgctxt "month"
+msgid "Sep"
+msgstr "szept."
+
+#: src/util.rs:86
+msgctxt "month"
+msgid "Oct"
+msgstr "okt."
+
+#: src/util.rs:87
+msgctxt "month"
+msgid "Nov"
+msgstr "nov."
+
+#: src/util.rs:88
+msgctxt "month"
+msgid "Dec"
+msgstr "dec."
+
+#. Translators: A date. {month} is an abbreviated month name; reorder as your language writes dates.
+#: src/util.rs:94
+#, rust-format
+msgid "{month} {day}, {year}"
+msgstr "{year}. {month} {day}."
+
+#. Translators: A month and year. {month} is an abbreviated month name.
+#: src/util.rs:97
+#, rust-format
+msgid "{month} {year}"
+msgstr "{year}. {month}"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:164
+#, rust-format
+msgid "{count} second ago"
+msgid_plural "{count} seconds ago"
+msgstr[0] "{count} másodperccel ezelőtt"
+msgstr[1] "{count} másodperccel ezelőtt"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:174
+#, rust-format
+msgid "{count} minute ago"
+msgid_plural "{count} minutes ago"
+msgstr[0] "{count} perccel ezelőtt"
+msgstr[1] "{count} perccel ezelőtt"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:184
+#, rust-format
+msgid "{count} hour ago"
+msgid_plural "{count} hours ago"
+msgstr[0] "{count} órával ezelőtt"
+msgstr[1] "{count} órával ezelőtt"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:192
+#, rust-format
+msgid "{count} day ago"
+msgid_plural "{count} days ago"
+msgstr[0] "{count} nappal ezelőtt"
+msgstr[1] "{count} nappal ezelőtt"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:199
+#, rust-format
+msgid "{count} week ago"
+msgid_plural "{count} weeks ago"
+msgstr[0] "{count} héttel ezelőtt"
+msgstr[1] "{count} héttel ezelőtt"
+
+#: src/util.rs:351
+msgid "Good morning"
+msgstr "Jó reggelt"
+
+#: src/util.rs:352
+msgid "Good afternoon"
+msgstr "Jó napot"
+
+#: src/util.rs:353
+msgid "Good evening"
+msgstr "Jó estét"
+
+#: src/window.rs:12
+msgid "On Wayland, use your desktop's Keep Above shortcut or window rule."
+msgstr ""
+"Wayland alatt használd az asztali környezet „Keep Above” billentyűparancsát "
+"vagy ablakszabályát."
+
+#: src/window.rs:31
+msgid "Spotifast cannot open its window"
+msgstr "A Spotifast nem tudja megnyitni az ablakát"
+
+#: src/window.rs:34
+msgid "Open page"
+msgstr "Oldal megnyitása"
+
+#: src/window.rs:51
+msgid ""
+"On Windows on ARM, the OpenGL that Spotifast draws with comes from "
+"Microsoft's OpenCL, OpenGL & Vulkan Compatibility Pack. Open its Microsoft "
+"Store page to install or repair it?"
+msgstr ""
+"Windows on ARM rendszeren a Spotifast által használt OpenGL-t a Microsoft "
+"OpenCL, OpenGL & Vulkan Compatibility Pack biztosítja. Megnyitod a Microsoft "
+"Store-oldalát a telepítéséhez vagy javításához?"
+
+#. Translators: Keep {url} exactly as written. It becomes the address
+#. of the Spotifast download page.
+#: src/window.rs:58
+#, rust-format
+msgid ""
+"Spotifast needs a graphics driver with OpenGL 2.0 or newer, and this PC or "
+"virtual machine does not provide one. Install the graphics driver, or turn "
+"on GPU acceleration for the virtual machine. Open {url} to read more?"
+msgstr ""
+"A Spotifastnak OpenGL 2.0-s vagy újabb verziót támogató grafikus "
+"illesztőprogramra van szüksége, de ez a számítógép vagy virtuális gép nem "
+"biztosít ilyet. Telepítsd a grafikus illesztőprogramot, vagy engedélyezd a "
+"GPU-gyorsítást a virtuális gépen. Megnyitod a(z) {url} hivatkozást további "
+"információért?"

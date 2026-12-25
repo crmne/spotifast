@@ -37,6 +37,7 @@ not contact an online translation service.
 | Ukrainian | `uk` | Complete |
 | Indonesian | `id` | Complete |
 | Vietnamese | `vi` | Complete |
+| Hungarian | `hu` | Complete |
 
 The interface is marked for translation throughout: navigation, Home, Search,
 Library and collection pages, menus, the player bar, Queue and Lyrics, dialogs,

@@ -47,6 +47,8 @@ pub enum Locale {
     Indonesian,
     #[value(name = "vi")]
     Vietnamese,
+    #[value(name = "hu")]
+    Hungarian,
 }
 
 impl fastframe_i18n::Locale for Locale {
@@ -71,6 +73,7 @@ impl fastframe_i18n::Locale for Locale {
             Self::Ukrainian => Some(&uk::Translator),
             Self::Indonesian => Some(&id::Translator),
             Self::Vietnamese => Some(&vi::Translator),
+            Self::Hungarian => Some(&hu::Translator),
         }
     }
 }
@@ -99,6 +102,7 @@ impl Locale {
             Self::Ukrainian => "uk",
             Self::Indonesian => "id",
             Self::Vietnamese => "vi",
+            Self::Hungarian => "hu",
         }
     }
 
@@ -132,6 +136,7 @@ impl Locale {
             Self::Ukrainian => "Українська",
             Self::Indonesian => "Bahasa Indonesia",
             Self::Vietnamese => "Tiếng Việt",
+            Self::Hungarian => "Magyar",
         }
     }
 
@@ -173,6 +178,7 @@ impl Locale {
             "uk" => Self::Ukrainian,
             "id" => Self::Indonesian,
             "vi" => Self::Vietnamese,
+            "hu" => Self::Hungarian,
             // Portuguese outside Brazil follows the European standard. A bare
             // "pt" goes to Brazil, where most Portuguese speakers live.
             "pt" => match region {
@@ -266,6 +272,7 @@ pub const LOCALES: &[Locale] = &[
     Locale::Swedish,
     Locale::Vietnamese,
     Locale::Turkish,
+    Locale::Hungarian,
     Locale::Russian,
     Locale::Ukrainian,
     Locale::Japanese,
@@ -281,8 +288,12 @@ mod tests {
     #[test]
     fn missing_messages_use_the_english_source() {
         assert_eq!(gettext(Locale::German, "Home"), "Start");
+        assert_eq!(gettext(Locale::Hungarian, "Home"), "Kezdőlap");
+
         let missing = "Not translated yet";
         assert_eq!(gettext(Locale::German, missing), missing);
+        assert_eq!(gettext(Locale::Hungarian, missing), missing);
+
         assert_eq!(gettext(Locale::English, "Home"), "Home");
         assert_eq!(Locale::default(), Locale::English);
     }
@@ -315,6 +326,9 @@ mod tests {
             ("uk", Locale::Ukrainian),
             ("uk-UA", Locale::Ukrainian),
             ("uk_UA.UTF-8", Locale::Ukrainian),
+            ("hu", Locale::Hungarian),
+            ("hu-HU", Locale::Hungarian),
+            ("hu_HU.UTF-8", Locale::Hungarian),
             ("id", Locale::Indonesian),
             ("id-ID", Locale::Indonesian),
             ("id_ID.UTF-8", Locale::Indonesian),
@@ -361,6 +375,8 @@ mod tests {
         assert_eq!(preferred(&["es-MX", "en-US"]), Locale::Spanish);
         assert_eq!(preferred(&["fi-FI"]), Locale::English);
         assert_eq!(preferred(&["nb-NO", "ko-KR"]), Locale::Korean);
+        assert_eq!(preferred(&["hu-HU", "de-DE"]), Locale::Hungarian);
+        assert_eq!(preferred(&["de-DE", "hu-HU"]), Locale::German);
         assert_eq!(preferred(&[]), Locale::English);
     }
 
@@ -380,6 +396,7 @@ mod tests {
         assert_eq!(Locale::from_tag("en-US"), Some(Locale::English));
         assert_eq!(Locale::from_tag("tr"), Some(Locale::Turkish));
         assert_eq!(Locale::from_tag("uk"), Some(Locale::Ukrainian));
+        assert_eq!(Locale::from_tag("hu"), Some(Locale::Hungarian));
         assert_eq!(Locale::from_tag("id"), Some(Locale::Indonesian));
         assert_eq!(Locale::from_tag("vi"), Some(Locale::Vietnamese));
         assert_eq!(Locale::from_tag("klingon"), None);
@@ -396,6 +413,7 @@ mod tests {
             pgettext(Locale::Vietnamese, context, source),
             "Cuộn theo lời"
         );
+        assert_eq!(pgettext(Locale::Hungarian, context, source), "Követés");
         assert_eq!(pgettext(Locale::English, context, source), source);
         assert_eq!(pgettext(Locale::German, "no such context", source), source);
         assert_eq!(gettext(Locale::German, source), source);
@@ -441,6 +459,7 @@ mod tests {
         assert_eq!(Locale::Vietnamese.song_count(2), "2 bài hát");
         assert_eq!(Locale::Vietnamese.playlist_count(1), "1 danh sách phát");
         assert_eq!(Locale::Vietnamese.playlist_count(2), "2 danh sách phát");
+
         for (locale, count, expected) in [
             (Locale::English, 1, "Folder • 1 playlist"),
             (Locale::English, 2, "Folder • 2 playlists"),
@@ -465,6 +484,11 @@ mod tests {
             (Locale::Indonesian, 2, "Folder • 2 playlist"),
             (Locale::Vietnamese, 1, "Thư mục • 1 danh sách phát"),
             (Locale::Vietnamese, 2, "Thư mục • 2 danh sách phát"),
+            (Locale::Hungarian, 0, "Mappa • 0 lejátszási lista"),
+            (Locale::Hungarian, 1, "Mappa • 1 lejátszási lista"),
+            (Locale::Hungarian, 2, "Mappa • 2 lejátszási lista"),
+            (Locale::Hungarian, 5, "Mappa • 5 lejátszási lista"),
+            (Locale::Hungarian, 21, "Mappa • 21 lejátszási lista"),
         ] {
             assert_eq!(
                 locale.folder_playlist_count(count),
@@ -516,6 +540,14 @@ mod tests {
             Locale::Vietnamese.folder_state_label("Du lịch", false),
             "Du lịch, thư mục, đã mở rộng"
         );
+        assert_eq!(
+            Locale::Hungarian.folder_state_label("Utazás", true),
+            "Utazás, mappa, összecsukva"
+        );
+        assert_eq!(
+            Locale::Hungarian.folder_state_label("Utazás", false),
+            "Utazás, mappa, kibontva"
+        );
     }
 
     #[test]
@@ -564,6 +596,12 @@ mod tests {
             (Locale::Vietnamese, 0, "Danh sách phát • 0 bài hát"),
             (Locale::Vietnamese, 1, "Danh sách phát • 1 bài hát"),
             (Locale::Vietnamese, 2, "Danh sách phát • 2 bài hát"),
+            (Locale::Hungarian, 0, "Lejátszási lista • 0 dal"),
+            (Locale::Hungarian, 1, "Lejátszási lista • 1 dal"),
+            (Locale::Hungarian, 2, "Lejátszási lista • 2 dal"),
+            (Locale::Hungarian, 5, "Lejátszási lista • 5 dal"),
+            (Locale::Hungarian, 21, "Lejátszási lista • 21 dal"),
+            (Locale::Hungarian, 112, "Lejátszási lista • 112 dal"),
         ] {
             assert_eq!(locale.liked_song_count(count), expected);
         }
