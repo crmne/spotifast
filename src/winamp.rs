@@ -39,21 +39,6 @@ const CHOICES_FRESH: Duration = Duration::from_secs(5);
 /// File extensions a skin archive may carry.
 const ARCHIVE_EXTENSIONS: [&str; 2] = ["wsz", "zip"];
 
-/// A skin in the skins folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SkinChoice {
-    /// The file or folder name, which is what the settings store.
-    pub name: String,
-    pub path: PathBuf,
-}
-
-impl SkinChoice {
-    /// The name without its extension, for showing.
-    pub fn label(&self) -> &str {
-        label(&self.name)
-    }
-}
-
 /// A skin's name without the archive extension, for showing.
 pub fn label(name: &str) -> &str {
     name.rsplit_once('.')
@@ -80,7 +65,7 @@ pub struct WinampState {
     textures: HashMap<Sheet, egui::TextureHandle>,
     loading: Option<mpsc::Receiver<Loaded>>,
     /// The skins folder's contents, as last listed.
-    pub choices: Vec<SkinChoice>,
+    pub choices: Vec<String>,
     choices_listed: Option<Instant>,
     /// Count down instead of up; clicking the time toggles it.
     pub time_remaining: bool,
@@ -326,11 +311,11 @@ pub fn is_skin_file(path: &Path) -> bool {
 }
 
 /// The skins in a folder, by name.
-pub fn list_skins(folder: &Path) -> Vec<SkinChoice> {
+pub fn list_skins(folder: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut skins: Vec<SkinChoice> = entries
+    let mut skins: Vec<String> = entries
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
@@ -340,10 +325,10 @@ pub fn list_skins(folder: &Path) -> Vec<SkinChoice> {
             } else {
                 is_skin_file(&path)
             };
-            is_skin.then_some(SkinChoice { name, path })
+            is_skin.then_some(name)
         })
         .collect();
-    skins.sort_by_key(|skin| skin.name.to_lowercase());
+    skins.sort_by_key(|name| name.to_lowercase());
     skins
 }
 
@@ -419,20 +404,16 @@ mod tests {
         std::fs::create_dir_all(dir.join("Unpacked")).unwrap();
         std::fs::write(dir.join("Unpacked").join("MAIN.BMP"), b"").unwrap();
         std::fs::create_dir_all(dir.join("Empty folder")).unwrap();
-        let names: Vec<String> = list_skins(&dir).into_iter().map(|skin| skin.name).collect();
+        let names = list_skins(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(names, ["base.wsz", "Unpacked", "Zaxon.WSZ"]);
     }
 
     #[test]
     fn labels_drop_the_archive_extension_only() {
-        let choice = |name: &str| SkinChoice {
-            name: name.to_string(),
-            path: PathBuf::new(),
-        };
-        assert_eq!(choice("Zaxon Remake 1.0.wsz").label(), "Zaxon Remake 1.0");
-        assert_eq!(choice("Unpacked").label(), "Unpacked");
-        assert_eq!(choice("v2.5").label(), "v2.5");
+        assert_eq!(label("Zaxon Remake 1.0.wsz"), "Zaxon Remake 1.0");
+        assert_eq!(label("Unpacked"), "Unpacked");
+        assert_eq!(label("v2.5"), "v2.5");
     }
 
     #[test]

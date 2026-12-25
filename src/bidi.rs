@@ -43,15 +43,6 @@ pub fn is_rtl(text: &str) -> bool {
     false
 }
 
-/// The edge the text should hug.
-pub fn halign_for(text: &str) -> Align {
-    if is_rtl(text) {
-        Align::RIGHT
-    } else {
-        Align::LEFT
-    }
-}
-
 /// `text` as the engine should receive it: every right-to-left line with
 /// its words reordered. Text that needs no change comes back borrowed.
 pub fn display_text(text: &str) -> Cow<'_, str> {
@@ -67,15 +58,6 @@ pub fn display_text(text: &str) -> Cow<'_, str> {
             .collect::<Vec<_>>()
             .join("\n"),
     )
-}
-
-/// The reordered text, or `None` when `text` can be used as it is. Saves a
-/// copy where the caller already owns a `String`.
-pub fn reorder(text: &str) -> Option<String> {
-    match display_text(text) {
-        Cow::Owned(owned) => Some(owned),
-        Cow::Borrowed(_) => None,
-    }
 }
 
 /// One line. Punctuation, digits, and an ellipsis marking a cut keep the
@@ -307,14 +289,6 @@ mod tests {
             "السماء في غيوم\nHello world\nبالعالم مرحبا"
         );
         assert!(matches!(display_text("Hello\nworld"), Cow::Borrowed(_)));
-        assert_eq!(reorder("Hello world"), None);
-        assert_eq!(reorder("غيوم في").as_deref(), Some("في غيوم"));
-    }
-
-    #[test]
-    fn halign() {
-        assert_eq!(halign_for("غيوم"), Align::RIGHT);
-        assert_eq!(halign_for("Hello"), Align::LEFT);
     }
 
     /// Words fill rows up to the width, and a cut ends the last row.

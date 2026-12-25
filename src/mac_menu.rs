@@ -29,17 +29,6 @@ pub enum MenuCommand {
     SelectAll,
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn init() {}
-
-#[cfg(not(target_os = "macos"))]
-pub fn set_waker(_wake: impl Fn() + Send + Sync + 'static) {}
-
-#[cfg(not(target_os = "macos"))]
-pub fn drain_commands() -> Vec<MenuCommand> {
-    Vec::new()
-}
-
 #[cfg(target_os = "macos")]
 pub use mac_impl::*;
 

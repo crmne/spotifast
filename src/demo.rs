@@ -113,8 +113,6 @@ fn artist(index: usize) -> Artist {
         followers: Some(Followers {
             total: 1_284_930 + index as u64 * 10_431,
         }),
-        popularity: Some(70),
-        ..Artist::default()
     }
 }
 
@@ -133,7 +131,6 @@ fn album(index: usize) -> Album {
         images: image(200 + index as u32),
         artists: vec![artist_ref(artist_index)],
         release_date: Some(format!("{year}-03-1{}", index % 9)),
-        label: Some("Ninja Tune".into()),
         copyrights: vec![Copyright {
             text: format!("{year} Ninja Tune"),
             kind: "C".into(),
@@ -154,9 +151,6 @@ fn track(index: usize) -> Track {
         explicit: index % 7 == 3,
         artists: vec![artist_ref(album_index)],
         album: Some(album),
-        track_number: Some((index % 12) as u32 + 1),
-        disc_number: Some(1),
-        popularity: Some(60 + (index % 40) as u8),
         ..Track::default()
     }
 }
@@ -185,7 +179,6 @@ fn playlist(index: usize) -> Playlist {
             } else {
                 "Carmine".into()
             }),
-            uri: None,
         },
         public: Some(index.is_multiple_of(2)),
         collaborative: false,
@@ -255,8 +248,6 @@ pub fn populate(app: &mut App) {
         display_name: Some("Carmine".into()),
         images: image(1),
         product: Some("premium".into()),
-        country: Some("DE".into()),
-        uri: Some("spotify:user:demo".into()),
     });
 
     let playlists: Vec<Playlist> = (0..PLAYLISTS.len()).map(playlist).collect();
@@ -287,7 +278,6 @@ pub fn populate(app: &mut App) {
                         1 + index % 8,
                         1 + index % 27
                     )),
-                    is_local: false,
                     // A second pair of hands, so the page reads as made
                     // together: the Added By column and the byline show.
                     added_by: Some(crate::api::models::UserRef {
@@ -317,7 +307,6 @@ pub fn populate(app: &mut App) {
                 .take(30)
                 .map(|track| PlaylistItem {
                     added_at: Some("2026-08-24T05:00:00Z".into()),
-                    is_local: false,
                     added_by: None,
                     item: Some(PlayableItem::Track(track.clone())),
                     track: None,
@@ -341,6 +330,7 @@ pub fn populate(app: &mut App) {
     // Artist page.
     let mut artist_page = ArtistPage {
         artist: Loadable::Loaded(artist(0)),
+        overview_requested: true,
         top_tracks: Loadable::Loaded(tracks.iter().take(10).cloned().collect()),
         related: Loadable::Loaded((1..8).map(artist).collect()),
         ..ArtistPage::default()
@@ -382,7 +372,6 @@ pub fn populate(app: &mut App) {
         page(
             (0..8)
                 .map(|index| SavedAlbum {
-                    added_at: None,
                     album: album(index),
                 })
                 .collect(),
@@ -395,10 +384,7 @@ pub fn populate(app: &mut App) {
         0,
         page(
             (0..4)
-                .map(|index| SavedShow {
-                    added_at: None,
-                    show: show(index),
-                })
+                .map(|index| SavedShow { show: show(index) })
                 .collect(),
         ),
     );
@@ -407,7 +393,6 @@ pub fn populate(app: &mut App) {
         page(
             (0..6)
                 .map(|index| SavedEpisode {
-                    added_at: None,
                     episode: episode(index, index % 4),
                 })
                 .collect(),
@@ -415,7 +400,6 @@ pub fn populate(app: &mut App) {
     );
 
     // Home.
-    app.home.requested = true;
     app.home.loaded_at = Some(Instant::now());
     app.home.recently_played = Loadable::Loaded(
         tracks
@@ -424,7 +408,6 @@ pub fn populate(app: &mut App) {
             .take(12)
             .map(|track| PlayHistory {
                 track: track.clone(),
-                played_at: Some("2026-08-26T21:12:00Z".into()),
                 context: None,
             })
             .collect(),
@@ -476,7 +459,6 @@ pub fn populate(app: &mut App) {
             is_active: false,
             is_restricted: false,
             volume_percent: Some(70),
-            supports_volume: Some(true),
             kind: "computer".into(),
         },
         Device {
@@ -485,7 +467,6 @@ pub fn populate(app: &mut App) {
             is_active: true,
             is_restricted: false,
             volume_percent: Some(62),
-            supports_volume: Some(true),
             kind: "speaker".into(),
         },
         Device {
@@ -494,7 +475,6 @@ pub fn populate(app: &mut App) {
             is_active: false,
             is_restricted: false,
             volume_percent: Some(40),
-            supports_volume: Some(true),
             kind: "smartphone".into(),
         },
     ];
@@ -514,13 +494,10 @@ pub fn populate(app: &mut App) {
             shuffle_state: true,
             context: Some(Context {
                 uri: playlists[1].uri.clone(),
-                kind: "playlist".into(),
             }),
-            timestamp: 0,
             progress_ms: Some(83_000),
             is_playing: true,
             item: Some(PlayableItem::Track(tracks[0].clone())),
-            currently_playing_type: Some("track".into()),
         },
         received_at: Instant::now(),
     });
@@ -601,6 +578,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
     if let Some(page) = page.and_then(Page::decode) {
         app.open(page);
     }
+    if !matches!(app.page(), Page::Search) {
+        app.search.query.clear();
+    }
     for surface in show.unwrap_or("").split(',').map(str::trim) {
         match surface {
             "queue" => app.show_queue_panel = true,
@@ -632,7 +612,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 app.settings.theme = crate::settings::ThemeChoice::Light;
                 app.actions.push(Action::SettingsChanged);
             }
-            "focus" => app.settings.sidebar_visible = false,
+            "library" => app.settings.sidebar_visible = true,
             "stage" => app.stage_open = true,
             // The built-in skin, whatever the settings say, so shots are
             // the same everywhere and never show someone else's art.
@@ -803,32 +783,162 @@ mod tests {
         })
     }
 
+    fn panel_fixture(root: &std::path::Path) -> (egui::Context, App) {
+        let ctx = egui::Context::default();
+        let waker = crate::backend::Waker::default();
+        waker.attach(&ctx);
+        let mut app = App::new(
+            &waker,
+            AppDirs {
+                config: root.join("config"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            },
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                tray: false,
+            },
+        );
+        app.attach(&ctx);
+        populate(&mut app);
+        (ctx, app)
+    }
+
     #[test]
-    fn collapsed_search_recovers_focus_with_a_panel_at_the_minimum_window_size() {
+    fn the_player_stays_in_place_when_switching_library_and_queue() {
+        let root = std::env::temp_dir().join(format!("woofer-library-{}", std::process::id()));
+        let (ctx, mut app) = panel_fixture(&root);
+        app.settings.sidebar_visible = true;
+        let size = egui::vec2(1240.0, 800.0);
+        let cover = || {
+            ctx.read_response(egui::Id::new("now-playing-cover"))
+                .unwrap()
+                .rect
+        };
+        for _ in 0..3 {
+            frame_events_at_size(&ctx, &mut app, size, Vec::new());
+        }
+        let before = cover();
+        assert!(before.top() >= size.y - crate::theme::PLAYER_BAR_HEIGHT);
+        for kind in [0_usize, 1] {
+            frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            let pos = ctx
+                .read_response(egui::Id::new(("library-kind", kind)))
+                .expect("library kind")
+                .rect
+                .center();
+            assert!(pos.x < app.settings.sidebar_width);
+            frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, pressed)]);
+            }
+        }
+        app.show_queue_panel = true;
+        // let the closing kind fold its name away.
+        for _ in 0..20 {
+            frame_events_at_size(&ctx, &mut app, size, Vec::new());
+        }
+        let output = frame_events_at_size(&ctx, &mut app, size, Vec::new());
+        assert!(text_bounds(&output, "Albums").unwrap().left() < app.settings.sidebar_width);
+        assert!(text_bounds(&output, "Playlists").is_none());
+        assert!(text_bounds(&output, "Queue").is_some());
+        assert_eq!(cover(), before);
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scrolling_lyrics_reveals_a_working_follow_button_at_minimum_width() {
+        let root = std::env::temp_dir().join(format!("woofer-follow-{}", std::process::id()));
+        let (ctx, mut app) = panel_fixture(&root);
+        let size = egui::vec2(760.0, 520.0);
+        app.show_lyrics_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        app.lyrics_following = true;
+        let pos = egui::pos2(590.0, 230.0);
+        for _ in 0..3 {
+            frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+        }
+        frame_events_at_size(
+            &ctx,
+            &mut app,
+            size,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -18.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!app.lyrics_following);
+        let output = frame_events_at_size(&ctx, &mut app, size, Vec::new());
+        let follow = text_bounds(&output, "Follow").expect("follow button");
+        assert!(follow.bottom() < size.y && follow.right() < size.x);
+        assert!(follow.top() > text_bounds(&output, "Lyrics").unwrap().bottom());
+        let pos = follow.center();
+        frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, pressed)]);
+        }
+        assert!(app.lyrics_following);
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_collection_filter_stays_clickable_beside_the_lyrics_panel() {
+        for (width, height) in [(760.0, 520.0), (1024.0, 680.0), (1280.0, 800.0)] {
+            let root =
+                std::env::temp_dir().join(format!("woofer-filter-{}-{width}", std::process::id()));
+            let (ctx, mut app) = panel_fixture(&root);
+            app.open(Page::Playlist("pl1".into()));
+            app.show_lyrics_panel = true;
+            let size = egui::vec2(width, height);
+            for _ in 0..3 {
+                frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            }
+            let id = egui::Id::new(("collection-filter", "Late night focus"));
+            let field = ctx
+                .read_response(id)
+                .expect("filter must remain visible")
+                .rect;
+            let buttons: Vec<_> = ctx
+                .interactive_rects_last_pass()
+                .into_iter()
+                .filter(|rect| {
+                    rect.height() == 44.0 && rect.top() > 100.0 && rect.left() < field.right()
+                })
+                .collect();
+            assert!(!buttons.is_empty());
+            assert!(
+                buttons.iter().all(|rect| !rect.intersects(field)),
+                "overlapping controls at {width}"
+            );
+            let pos = field.center();
+            frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, pressed)]);
+            }
+            assert!(ctx.memory(|memory| memory.has_focus(id)));
+            frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::Text("sun".into())]);
+            assert_eq!(app.playlist_pages["pl1"].filter, "sun");
+            app.backend.shutdown();
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn search_remains_usable_with_a_panel_at_the_minimum_window_size() {
         let size = egui::vec2(760.0, 520.0);
         for queue in [true, false] {
             let root = std::env::temp_dir().join(format!(
                 "woofer-minimum-search-test-{}-{queue}",
                 std::process::id()
             ));
-            let ctx = egui::Context::default();
-            let waker = crate::backend::Waker::default();
-            waker.attach(&ctx);
-            let mut app = App::new(
-                &waker,
-                AppDirs {
-                    config: root.join("config"),
-                    state: root.join("state"),
-                    cache: root.join("cache"),
-                },
-                Settings::default(),
-                AppOptions {
-                    media_controls: false,
-                    tray: false,
-                },
-            );
-            app.attach(&ctx);
-            populate(&mut app);
+            let (ctx, mut app) = panel_fixture(&root);
+            app.settings.sidebar_visible = true;
             app.show_queue_panel = queue;
             app.show_lyrics_panel = !queue;
             app.lyrics_uri = app.now_playing().map(|now| now.uri);
@@ -837,49 +947,26 @@ mod tests {
                 frame_events_at_size(&ctx, &mut app, size, Vec::new());
             }
             let output = frame_events_at_size(&ctx, &mut app, size, Vec::new());
-            let greeting = text_bounds(&output, crate::util::greeting())
-                .expect("home heading must remain visible with a side panel");
+            let title = text_bounds(&output, "Rosewood").expect("playing record title");
             let panel_heading = text_bounds(&output, if queue { "Queue" } else { "Lyrics" })
                 .expect("side panel heading must remain visible");
             let search_id = egui::Id::new("global-search");
-            assert!(ctx.read_response(search_id).is_none());
-
-            // use the rendered header's hit areas so font and titlebar changes do not move the test.
-            let candidates: Vec<_> = ctx
-                .interactive_rects_last_pass()
-                .into_iter()
-                .filter(|rect| {
-                    rect.center().x > app.settings.sidebar_width
-                        && rect.center().x < panel_heading.left()
-                        && rect.center().y < greeting.top()
-                        && rect.width() <= rect.height() * 1.2
-                        && rect.height() <= greeting.top()
-                })
-                .map(|rect| rect.center())
-                .collect();
-            let mut recovered = false;
-            for pos in candidates {
-                egui::Popup::close_all(&ctx);
-                frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
-                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, true)]);
-                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, false)]);
-                if app.page() == &Page::Search && !app.settings.sidebar_visible {
-                    recovered = true;
-                    break;
-                }
-                app.open(Page::Home);
-                app.settings.sidebar_visible = true;
-                app.show_queue_panel = queue;
-                app.show_lyrics_panel = !queue;
-                frame_events_at_size(&ctx, &mut app, size, Vec::new());
+            let search = ctx
+                .read_response(search_id)
+                .expect("search stays open")
+                .rect;
+            assert!(search.right() < panel_heading.left());
+            assert!(search.bottom() < title.top());
+            let pos = search.center();
+            frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, pressed)]);
             }
+            frame_events_at_size(&ctx, &mut app, size, Vec::new());
             assert!(
-                recovered,
-                "collapsed search must hide the sidebar and open Search"
+                app.settings.sidebar_visible,
+                "a folded sidebar keeps its preference"
             );
-            for _ in 0..2 {
-                frame_events_at_size(&ctx, &mut app, size, Vec::new());
-            }
             assert_eq!(app.page(), &Page::Search);
             assert!(ctx.memory(|memory| memory.has_focus(search_id)));
             assert!(!app.search.focus_requested);
@@ -888,6 +975,42 @@ mod tests {
             app.backend.shutdown();
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn settings_tabs_reach_every_group_at_minimum_width() {
+        let root =
+            std::env::temp_dir().join(format!("woofer-settings-tabs-{}", std::process::id()));
+        let (ctx, mut app) = panel_fixture(&root);
+        app.open(Page::Settings);
+        let size = egui::vec2(760.0, 520.0);
+        for (tab, control) in [
+            ("Playback", "Playback on this computer"),
+            ("Appearance", "Theme"),
+            ("Equalizer", "Sound profile"),
+            ("Lyrics", "Translate lyrics"),
+            ("System", "About"),
+            ("General", "Account"),
+        ] {
+            frame_events_at_size(&ctx, &mut app, size, vec![]);
+            let before = frame_events_at_size(&ctx, &mut app, size, vec![]);
+            let pos = text_bounds(&before, tab).expect("tab is visible").center();
+            assert!(
+                text_bounds(&before, control).is_none(),
+                "{tab} was already showing"
+            );
+            frame_events_at_size(&ctx, &mut app, size, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame_events_at_size(&ctx, &mut app, size, vec![pointer_button(pos, pressed)]);
+            }
+            let after = frame_events_at_size(&ctx, &mut app, size, vec![]);
+            assert!(
+                text_bounds(&after, control).is_some(),
+                "{tab} should reveal {control}"
+            );
+        }
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -921,7 +1044,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(760.0, 520.0),
+                    egui::vec2(760.0, 940.0),
                 )),
                 events,
                 ..Default::default()
@@ -1012,7 +1135,6 @@ mod tests {
                         ui,
                         app,
                         None,
-                        None,
                         "A very long artist name",
                     );
                 },
@@ -1027,7 +1149,7 @@ mod tests {
         let hit_areas = ctx.interactive_rects_last_pass();
         let play = hit_areas
             .iter()
-            .find(|rect| rect.width() == 48.0 && rect.height() == 48.0)
+            .find(|rect| (rect.size() - crate::ui::widgets::PLAY_PILL).length() < 0.1)
             .expect("artist play button must have its own hit area")
             .center();
         let open = hit_areas
@@ -1051,13 +1173,20 @@ mod tests {
         let result = artist_frame(&ctx, &mut app, vec![pointer_button(open, false)]);
         assert!(result.clicked);
         assert!(!result.play);
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        // the shelf should fit four complete covers, with less than one point of rounding per cover.
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(880.0, 520.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
             let start = ui.cursor().min;
             crate::ui::widgets::card(ui, &mut app, None, "Bonobo", "Artist", true, true);
-            assert_eq!(
-                ui.min_rect().right() - start.x,
-                crate::ui::widgets::CARD_WIDTH
-            );
+            let width = ui.min_rect().right() - start.x;
+            let used = 4.0 * width + 3.0 * crate::ui::widgets::CARD_GAP;
+            assert!((0.0..4.0).contains(&(880.0 - used)));
         });
         output.textures_delta.clear();
         app.backend.shutdown();
@@ -1067,8 +1196,8 @@ mod tests {
     /// a slider answers on press, before any movement, follows a held
     /// press, and a plain click commits and clears the held value.
     #[test]
-    fn thin_slider_responds_on_press_and_commits_without_movement() {
-        use crate::ui::widgets::{SliderEvent, thin_slider};
+    fn slider_responds_on_press_and_commits_without_movement() {
+        use crate::ui::widgets::{SliderEvent, SliderKind, slider};
         let ctx = egui::Context::default();
         let id = egui::Id::new("press-slider");
         let size = egui::vec2(300.0, 100.0);
@@ -1082,21 +1211,20 @@ mod tests {
             };
             let mut output = ctx.run_ui(input, |ui| {
                 origin.set(ui.cursor().min);
-                event = thin_slider(
+                event = slider(
                     ui,
                     &crate::theme::Palette::dark(),
                     id,
                     0.2,
                     100.0,
-                    egui::Color32::WHITE,
-                    None,
+                    SliderKind::Seek { live: true },
                 );
             });
             output.textures_delta.clear();
             event
         };
         frame(Vec::new());
-        // the slider is 100 wide and 16 high, laid out at the cursor.
+        // the slider is 100 wide and 20 high, laid out at the cursor.
         let pos = egui::pos2(origin.get().x + 75.0, origin.get().y + 8.0);
         let pressed = frame(vec![
             egui::Event::PointerMoved(pos),
@@ -1143,6 +1271,7 @@ mod tests {
             Page::TopSongs,
             Page::Search,
             Page::LikedSongs,
+            Page::Library,
             Page::Albums,
             Page::Artists,
             Page::Podcasts,
@@ -1267,7 +1396,11 @@ mod tests {
                     from: None,
                 },
             );
+            // the library is closed; carrying a song to the edge opens it.
+            let edge = egui::pos2(8.0, pos.y);
+            frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(edge)]);
             frame_events(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)]);
+            assert!(!app.settings.sidebar_visible);
             frame_events(
                 &ctx,
                 &mut app,
@@ -1314,6 +1447,7 @@ mod tests {
         );
         app.attach(&ctx);
         populate(&mut app);
+        app.settings.sidebar_visible = true;
         app.settings.pinned_contexts =
             vec!["spotify:playlist:pl2".into(), "spotify:playlist:pl4".into()];
         for _ in 0..3 {
@@ -1392,6 +1526,7 @@ mod tests {
         );
         app.attach(&ctx);
         populate(&mut app);
+        app.settings.sidebar_visible = true;
         assert!(app.settings.pinned_contexts.is_empty());
         assert!(app.settings.sidebar_order.is_empty());
         for _ in 0..3 {

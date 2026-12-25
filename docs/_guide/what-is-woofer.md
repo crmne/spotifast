@@ -1,7 +1,6 @@
 ---
 title: What is Woofer?
 description: Why Woofer exists, what it supports, and its current limitations.
-nav_order: 0
 ---
 
 # What is Woofer?

@@ -13,7 +13,6 @@ pub type Rgb = [u8; 3];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mask {
     pub width: u32,
-    pub height: u32,
     /// The visible spans of each row, as `start..end`.
     rows: Vec<Vec<(u32, u32)>>,
 }
@@ -63,21 +62,11 @@ impl Mask {
             }
             rows.push(spans);
         }
-        Self {
-            width,
-            height,
-            rows,
-        }
+        Self { width, rows }
     }
 
     pub fn spans(&self, y: u32) -> &[(u32, u32)] {
         self.rows.get(y as usize).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn contains(&self, x: u32, y: u32) -> bool {
-        self.spans(y)
-            .iter()
-            .any(|(start, end)| x >= *start && x < *end)
     }
 
     /// Whether the shape is the whole rectangle, so masking is pointless.
@@ -164,14 +153,13 @@ pub fn parse_regions(text: &str) -> Regions {
     regions
 }
 
-/// Colours and font for the playlist editor.
+/// Colours for the playlist editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaylistStyle {
     pub normal: Rgb,
     pub current: Rgb,
     pub normal_background: Rgb,
     pub selected_background: Rgb,
-    pub font: String,
 }
 
 impl Default for PlaylistStyle {
@@ -181,7 +169,6 @@ impl Default for PlaylistStyle {
             current: [0xff, 0xff, 0xff],
             normal_background: [0x00, 0x00, 0x00],
             selected_background: [0x00, 0x00, 0xff],
-            font: "Arial".to_string(),
         }
     }
 }
@@ -221,7 +208,6 @@ impl PlaylistStyle {
                 "selectedbg" => {
                     style.selected_background = hex(value).unwrap_or(style.selected_background)
                 }
-                "font" if !value.is_empty() => style.font = value.to_string(),
                 _ => {}
             }
         }
@@ -233,10 +219,9 @@ impl PlaylistStyle {
 /// after the six, so both are taken here.
 pub fn hex(value: &str) -> Option<Rgb> {
     let digits = value.trim().trim_start_matches('#');
-    if digits.len() < 6 || !digits.is_char_boundary(6) {
-        return None;
-    }
-    let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
+    // a stray byte in the file can decode to a wide character, so no slice
+    // may assume it lands on a boundary.
+    let channel = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
     Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
@@ -310,7 +295,6 @@ mod tests {
         );
         assert_eq!(style.normal, [0xa0, 0xb0, 0xc0]);
         assert_eq!(style.normal_background, [0x10, 0x10, 0x10]);
-        assert_eq!(style.font, "Tahoma");
     }
 
     #[test]
@@ -345,18 +329,25 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_with_a_stray_wide_character_is_no_colour() {
+        // the wide character straddles a channel while byte six is a boundary.
+        assert_eq!(hex("#a\u{e9}bcd"), None);
+        assert_eq!(hex("\u{fffd}\u{fffd}"), None);
+        assert_eq!(hex("#12345"), None);
+        assert_eq!(hex("0A0B0C99"), Some([10, 11, 12]));
+    }
+
+    #[test]
     fn a_region_cuts_the_corners_and_a_full_one_is_no_region() {
         let text = "; a comment\n[Normal]\nNumPoints=5\nPointList=10,0,275,0,275,116,0,116,0,10\n[WindowShade]\nNumPoints=4\nPointList=0,0,275,0,275,14,0,14\n";
         let regions = parse_regions(text);
         let normal = regions.normal.expect("the cut corner makes a region");
-        assert_eq!((normal.width, normal.height), (275, 116));
-        assert!(!normal.contains(0, 0));
-        assert!(normal.contains(20, 0));
-        assert!(normal.contains(0, 20));
-        assert!(normal.contains(274, 115));
+        assert_eq!(normal.width, 275);
         // The cut runs from (0,10) to (10,0); at the first row's centre it
         // crosses at 9.5, and the pixel whose centre sits on the edge is in.
         assert_eq!(normal.spans(0), &[(9, 275)]);
+        assert_eq!(normal.spans(20), &[(0, 275)]);
+        assert_eq!(normal.spans(115), &[(0, 275)]);
         assert!(regions.shade.is_none(), "a whole rectangle is no region");
         assert!(regions.equalizer.is_none());
     }

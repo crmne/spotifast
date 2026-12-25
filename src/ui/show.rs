@@ -2,13 +2,13 @@
 
 use egui::{CornerRadius, Layout, Rect, Sense, UiBuilder, Vec2, pos2, vec2};
 
-use crate::api::models::{Episode, PlayableItem, pick_image};
+use crate::api::models::{Episode, PlayableItem, Show, pick_image};
 use crate::app::App;
-use crate::model::{Action, Loadable, Page, RowContext};
+use crate::model::{Action, Loadable, Page, PagedList};
 use crate::theme::{self, Icon};
 use crate::util;
 
-use super::collection::{Hero, hero};
+use super::collection::{Hero, room, waiting};
 use super::widgets;
 
 pub const EPISODE_ROW_HEIGHT: f32 = 128.0;
@@ -25,114 +25,100 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, id: &str) {
             if let Some(total) = show.total_episodes {
                 byline.push((format!("{total} episodes"), None));
             }
-            hero(
+            let hero = Hero {
+                image: pick_image(&show.images, 640),
+                kind: "Podcast",
+                title: &show.name,
+                description: None,
+                byline,
+            };
+            let latest = page.episodes.items.first().map(|item| item.uri.clone());
+            room(
                 app,
                 ui,
-                Hero {
-                    image: pick_image(&show.images, 300),
-                    liked: false,
-                    kind: "Podcast",
-                    title: &show.name,
-                    description: None,
-                    byline,
-                    round: false,
-                },
-            );
-            let saved = app.is_saved(&show.uri).unwrap_or(false);
-            ui.add_space(24.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                if let Some(latest) = page.episodes.items.first() {
-                    let uri = latest.uri.clone();
-                    if app.play_pending(&uri) {
-                        theme::circle_spinner(
-                            ui,
-                            44.0,
-                            palette.text,
-                            palette.on_text(),
-                            "Starting…",
-                        );
-                    } else if theme::icon_pill(
-                        ui,
-                        &palette,
-                        Icon::PlayFilled,
-                        "Play latest",
-                        true,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::PlayUris {
-                            uris: vec![uri],
-                            index: 0,
-                        });
-                    }
-                }
-                let (icon, color, tooltip) = if saved {
-                    (
-                        Icon::CircleCheck,
-                        palette.accent,
-                        "Remove from Your Library",
-                    )
-                } else {
-                    (Icon::CirclePlus, palette.secondary, "Follow podcast")
-                };
-                if theme::round_icon(ui, &palette, icon, color, tooltip).clicked() {
-                    app.actions.push(Action::ToggleSaved(show.uri.clone()));
-                }
-                let more =
-                    theme::round_icon(ui, &palette, Icon::Ellipsis, palette.secondary, "More");
-                egui::Popup::menu(&more)
-                    .frame(widgets::menu_frame(&palette))
-                    .show(|ui| widgets::context_menu_items(ui, app, &show.uri, &show.name, None));
-            });
-            ui.add_space(28.0);
-            if !show.description.is_empty() {
-                widgets::section_header(ui, &palette, "About", None);
-                let description = util::strip_html(&show.description);
-                let galley = crate::bidi::layout(
-                    ui.painter(),
-                    &description,
-                    theme::regular(14.0),
-                    palette.secondary,
-                    ui.available_width().min(760.0),
-                    usize::MAX,
-                    None,
-                );
-                ui.add(egui::Label::new(galley));
-                ui.add_space(28.0);
-            }
-            widgets::section_header(ui, &palette, "All episodes", None);
-            let episodes = page.episodes.items.clone();
-            let show_image = pick_image(&show.images, 64).map(str::to_string);
-            widgets::virtual_rows(ui, episodes.len(), EPISODE_ROW_HEIGHT, |ui, index| {
-                episode_row(app, ui, &episodes[index], show_image.as_deref());
-            });
-            if page.episodes.loading {
-                widgets::loading_row(ui, &palette);
-            }
-            if let Some(error) = &page.episodes.error {
-                let error = error.clone();
-                widgets::error_row(ui, app, &error, Some(Page::Show(id.to_string())));
-            }
-            widgets::load_more_when_near_end(
-                ui,
-                app,
-                Page::Show(id.to_string()),
-                page.episodes.can_load_more(),
+                &Page::Show(id.to_string()),
+                hero,
+                |app, ui| actions(app, ui, show, latest),
+                |app, ui| episodes(app, ui, id, show, &page.episodes),
             );
         }
         Loadable::Loading | Loadable::NotLoaded => {
-            ui.add_space(40.0);
-            widgets::loading_row(ui, &palette);
+            waiting(ui, |ui| widgets::loading_row(ui, &palette));
         }
         Loadable::Failed(error) => {
             let error = error.clone();
-            ui.add_space(40.0);
-            widgets::error_row(ui, app, &error, Some(Page::Show(id.to_string())));
+            let page = Page::Show(id.to_string());
+            waiting(ui, |ui| widgets::error_row(ui, app, &error, Some(page)));
         }
     }
     app.show_pages.insert(id.to_string(), page);
+}
+
+fn actions(app: &mut App, ui: &mut egui::Ui, show: &Show, latest: Option<String>) {
+    let palette = app.palette;
+    let saved = app.is_saved(&show.uri).unwrap_or(false);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if let Some(uri) = latest {
+            if app.play_pending(&uri) {
+                theme::circle_spinner(ui, 44.0, palette.text, palette.on_text(), "Starting…");
+            } else if theme::ink_pill(ui, &palette, Icon::PlayFilled, "Play latest").clicked() {
+                app.actions.push(Action::PlayUris {
+                    uris: vec![uri],
+                    index: 0,
+                });
+            }
+        }
+        let (icon, color, tooltip) = if saved {
+            (
+                Icon::CircleCheck,
+                palette.accent,
+                "Remove from Your Library",
+            )
+        } else {
+            (Icon::CirclePlus, palette.secondary, "Follow podcast")
+        };
+        if theme::round_icon(ui, &palette, icon, color, tooltip).clicked() {
+            app.actions.push(Action::ToggleSaved(show.uri.clone()));
+        }
+        let more = theme::round_icon(ui, &palette, Icon::Ellipsis, palette.secondary, "More");
+        egui::Popup::menu(&more)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| widgets::context_menu_items(ui, app, &show.uri, &show.name, None));
+    });
+}
+
+/// What the podcast is about, then every episode.
+fn episodes(app: &mut App, ui: &mut egui::Ui, id: &str, show: &Show, list: &PagedList<Episode>) {
+    let palette = app.palette;
+    if !show.description.is_empty() {
+        widgets::section_header(ui, &palette, "About", None);
+        let description = util::strip_html(&show.description);
+        let galley = crate::bidi::layout(
+            ui.painter(),
+            &description,
+            theme::regular(14.0),
+            palette.secondary,
+            ui.available_width().min(760.0),
+            usize::MAX,
+            None,
+        );
+        ui.add(egui::Label::new(galley));
+        ui.add_space(28.0);
+    }
+    widgets::section_header(ui, &palette, "Episodes", None);
+    let show_image = pick_image(&show.images, 64).map(str::to_string);
+    widgets::virtual_rows(ui, list.items.len(), EPISODE_ROW_HEIGHT, |ui, index| {
+        episode_row(app, ui, &list.items[index], show_image.as_deref());
+    });
+    if list.loading {
+        widgets::loading_row(ui, &palette);
+    }
+    let page = Page::Show(id.to_string());
+    if let Some(error) = &list.error {
+        widgets::error_row(ui, app, error, Some(page.clone()));
+    }
+    widgets::load_more_when_near_end(ui, app, page, list.can_load_more());
 }
 
 /// One episode with its description, date, length, and progress.
@@ -152,13 +138,16 @@ pub fn episode_row(
     }
     let hovered = ui.rect_contains_pointer(rect);
     if hovered {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(14), palette.surface_hover);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS_PANE),
+            palette.surface_hover,
+        );
     }
     let inner = rect.shrink2(vec2(12.0, 12.0));
     let cover_rect = Rect::from_min_size(inner.min, Vec2::splat(96.0));
     let image = pick_image(&episode.images, 64).or(fallback_image);
-    widgets::paint_cover(ui, &palette, image, cover_rect, 10.0, Icon::Mic);
+    widgets::paint_cover(ui, &palette, image, cover_rect, 14.0, Icon::Mic);
     let text_left = cover_rect.right() + 16.0;
     let text_rect = Rect::from_min_max(
         pos2(text_left, inner.top()),
@@ -187,7 +176,7 @@ pub fn episode_row(
     let description_galley = crate::bidi::layout(
         ui.painter(),
         &description,
-        theme::regular(12.5),
+        theme::regular(13.5),
         palette.secondary,
         text_rect.width(),
         2,
@@ -261,14 +250,14 @@ pub fn episode_row(
         Some(left) => meta.push(format!("{} left", util::format_episode_ms(left))),
         None => meta.push(util::format_episode_ms(episode.duration_ms)),
     }
-    let meta_text = meta.join(" • ");
+    let meta_text = meta.join("  ·  ");
     let meta_galley =
         ui.painter()
-            .layout_no_wrap(meta_text, theme::regular(12.5), palette.secondary);
+            .layout_no_wrap(meta_text, theme::regular(13.5), palette.secondary);
     let meta_pos = pos2(button.right() + 12.0, footer_y - meta_galley.size().y / 2.0);
     ui.painter()
         .galley(meta_pos, meta_galley.clone(), palette.secondary);
-    let mut x = meta_pos.x + meta_galley.size().x + 10.0;
+    let x = meta_pos.x + meta_galley.size().x + 10.0;
     if let Some(resume) = resume {
         if resume.fully_played {
             let check = Rect::from_center_size(pos2(x + 8.0, footer_y), Vec2::splat(14.0));
@@ -289,10 +278,8 @@ pub fn episode_row(
             let filled =
                 Rect::from_min_size(bar.min, vec2(bar.width() * fraction.clamp(0.0, 1.0), 4.0));
             ui.painter().rect_filled(filled, 2.0, palette.accent);
-            x += 80.0;
         }
     }
-    let _ = x;
     // More menu.
     let more_rect = Rect::from_center_size(pos2(inner.right() - 16.0, footer_y), Vec2::splat(32.0));
     let mut more_ui = ui.new_child(
@@ -321,5 +308,4 @@ pub fn episode_row(
             index: 0,
         });
     }
-    let _ = RowContext::Uris(Vec::new());
 }

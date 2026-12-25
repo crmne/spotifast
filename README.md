@@ -17,7 +17,7 @@ Woofer follows in the footsteps of
 layout, access to your library, and a Spotify Connect receiver in one desktop
 application rather than a shell plugin.
 
-![Woofer showing a playlist, with the queue open and a track playing on a remote speaker](docs/screenshot.png)
+![Woofer showing a playlist, with the queue open and a track playing on a remote speaker](docs/public/screenshot.png)
 
 **Documentation:** the guide at
 [usewoofer.com/guide](https://usewoofer.com/guide) — getting started,
@@ -77,8 +77,8 @@ lyrics, and plugins — and in this repository under [docs/](docs/).
   desktop. Quit from the tray menu or `Ctrl+Q`; turn the behaviour off in
   Settings if you prefer close-to-quit. On macOS the Dock icon stays present,
   and clicking it opens the window again.
-- **Visible network activity.** Pages show spinners while they load. An
-  indicator appears in the top bar when a Spotify request takes more than a
+- **Visible network activity.** Pages show spinners while they load. A
+  ring turns around your avatar when a Spotify request takes more than a
   moment or is waiting for a rate limit.
 - **One instance.** Launching it again brings the existing window forward
   instead of starting a second copy, on every platform.

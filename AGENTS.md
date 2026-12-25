@@ -118,9 +118,9 @@ cd plugins/translate && cargo build --release --target wasm32-unknown-unknown
   builds and verifies assets, while a second dispatch from that tag with
   `publish=true` is the only path that creates the public GitHub release.
   Check the Actions tab after either run.
-- The docs folder is now a VitePress site published at the repository Pages
-  path; the legacy Jekyll files remain only as source material while the
-  catalog website is maintained separately.
+- The docs folder is a VitePress site published at the repository Pages path.
+  usewoofer.com is the `woofer-plugins` repository on its own: a push to its
+  `main` goes live, and its `vercel.json` sends older docs addresses to Pages.
 - In zsh, `$VAR` does not word-split, and `sed` via `xargs` hangs on empty
   input (reads stdin) — pipe through `grep … | xargs …` carefully.
 

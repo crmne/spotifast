@@ -1,7 +1,6 @@
 ---
 title: Settings & Files
 description: Where Woofer keeps configuration, credentials, and caches, and what is safe to delete.
-nav_order: 0
 ---
 
 # Settings and files
@@ -55,7 +54,7 @@ main fields are:
 | `audio_cache_mb` | `1024` | On-disk audio cache budget |
 | `audio_buffer_ms` | `100` | Requested Windows output buffer, 20 to 500 ms; other platforms use their native buffer |
 | `theme` | `dark` | `dark`, `light`, or `system` |
-| `accent_from_art` | `true` | Tint pages with album art |
+| `colour_from_art` | `true` | Tint Home, Search and Settings with what is playing |
 | `winamp_window` | `false` | The window is the Winamp mini player |
 | `skin` | none | A file or folder name in the skins folder; the built-in skin when absent |
 | `skin_scale` | by display | Screen pixels per skin pixel, 1 to 4 |
@@ -108,7 +107,7 @@ screenshots in these pages are made:
 
 ```
 cargo run --release --features demo -- \
-  --demo-shot docs/screenshot.png --demo-page playlist:pl1 --demo-show queue
+  --demo-shot docs/public/screenshot.png --demo-page playlist:pl1 --demo-show queue
 ```
 
 The shot is the window's own frame buffer, so it comes out at whatever size

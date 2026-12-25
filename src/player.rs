@@ -174,7 +174,6 @@ pub struct LocalState {
     /// session remains ready to be activated by the next load.
     pub connected: bool,
     pub username: String,
-    pub active_client: String,
     pub error: Option<String>,
     pub seek_sequence: u64,
 }
@@ -783,10 +782,6 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         // In librespot this event means the Connect device became inactive,
         // usually because another device took over. The engine session is
         // still alive, and `Load` activates it again before starting a track.
-        PlayerEvent::SessionDisconnected { .. } => set(&mut state.active_client, String::new()),
-        PlayerEvent::SessionClientChanged { client_name, .. } => {
-            set(&mut state.active_client, client_name)
-        }
         PlayerEvent::ShuffleChanged { shuffle } => set(&mut state.shuffle, shuffle),
         PlayerEvent::RepeatChanged { context, track } => {
             let mode = if track {
@@ -803,7 +798,9 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         | PlayerEvent::EndOfTrack { .. }
         | PlayerEvent::PlayRequestIdChanged { .. }
         | PlayerEvent::AutoPlayChanged { .. }
-        | PlayerEvent::FilterExplicitContentChanged { .. } => false,
+        | PlayerEvent::FilterExplicitContentChanged { .. }
+        | PlayerEvent::SessionDisconnected { .. }
+        | PlayerEvent::SessionClientChanged { .. } => false,
     }
 }
 
@@ -905,20 +902,18 @@ mod tests {
     fn an_inactive_connect_device_keeps_its_engine_session() {
         let mut state = LocalState {
             connected: true,
-            active_client: "Woofer".into(),
             ..LocalState::default()
         };
 
-        assert!(apply_event(
+        apply_event(
             &mut state,
             PlayerEvent::SessionDisconnected {
                 connection_id: "connection".into(),
                 user_name: "listener".into(),
             },
-        ));
+        );
 
         assert!(state.connected, "the Spotify session is still usable");
-        assert!(state.active_client.is_empty());
     }
 
     #[test]

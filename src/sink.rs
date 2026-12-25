@@ -513,7 +513,6 @@ mod tests {
         assert!(!stall.observe(20, woke + STALL / 2));
         assert!(stall.observe(20, woke + STALL), "stuck after waking");
     }
-    use std::sync::Mutex;
 
     #[test]
     fn buffer_duration_scales_with_sample_rate() {

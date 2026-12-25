@@ -3,36 +3,29 @@ title: Plugins
 description: Add reviewed lyrics, translation, and romanization providers to Woofer without giving them control of the app.
 ---
 
-# Plugins, without the takeover
+# Plugins
 
-Woofer plugins are small, reviewed WebAssembly modules that extend the app's
+Woofer plugins are small WebAssembly modules that extend the app's
 lyrics tools. They can provide lyrics, translate a song, or write its words in
 the Latin alphabet. Woofer keeps ownership of the interface, network, files,
 and playback.
 
-The catalog is live at [usewoofer.com](https://usewoofer.com), and Woofer
-v0.4.0 is available from the [download page](/download).
+Only catalog entries go through review. For a local file or direct URL,
+check the source and the requested domains before installing it.
 
-## What you can add today
+## Choosing a provider
 
-The catalog currently offers:
+The [live catalog](https://www.usewoofer.com/catalog) shows which builds
+are available. The repository contains four examples.
 
-- **Translate** — adds a translation beneath each lyric line and skips songs
-  already written in your chosen language.
-- **Romanize** — writes non-Latin lyrics in Latin characters, one line at a
-  time.
+| Provider | What it does | Network access |
+| --- | --- | --- |
+| Translate | Adds a translation below each lyric line. | `clients5.google.com` |
+| Romanize | Writes non-Latin lyrics in Latin characters. | `clients5.google.com` |
+| Offline Romanizer | Transliterates Unicode text on your computer. | None |
+| Lyrics.ovh | Looks for plain lyrics after Spotify and LRCLIB. | `api.lyrics.ovh` |
 
-The next catalog update adds:
-
-- **Offline Romanizer.** Performs best-effort Unicode transliteration inside
-  the sandbox and requests no network access.
-- **Lyrics.ovh.** Checks one more plain-lyrics source after Spotify and
-  LRCLIB have no match.
-
-Their source and ABI tests live in the repository now. Woofer's own Spotify
-and LRCLIB lyrics flow remains available before every catalog lyrics provider.
-
-[Browse the plugin catalog](https://usewoofer.com/plugins) ·
+[Browse the plugin catalog](https://www.usewoofer.com/catalog) ·
 [Read the complete architecture](/dev/plugin-architecture)
 
 ## How installation works
@@ -66,6 +59,35 @@ lyrics, and LRCLIB remain built-in fallbacks, so a clean installation is useful
 on its own. Removing every plugin returns Woofer to that baseline.
 
 ## Build a provider
+
+Run these commands in the Woofer repository with Rust and the
+[desktop build dependencies](https://github.com/kreatzzz/woofer/blob/main/CONTRIBUTING.md)
+installed. The starter handles one Japanese phrase locally.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --locked --manifest-path plugins/starter/Cargo.toml
+module=plugins/starter/target/wasm32-unknown-unknown/release/woofer_plugin_starter.wasm
+cargo run -- plugin check "$module"
+cargo run -- plugin run "$module" --kind translate --target en おはよう
+cargo run -- plugin run "$module" --kind romanize おはよう
+cargo run -- plugin run "$module" --kind translate --target en --set 'greeting=Morning!' おはよう
+```
+
+Expect “Good morning”, “Ohayō”, then “Morning!”. Other phrases return
+`{"miss":true}` so another provider can answer. With a custom Cargo target
+directory, replace `plugins/starter/target` in the path above.
+
+`plugin check` lists the names and allowed values for the module’s settings.
+`plugin run` rejects unknown keys and invalid choices. Use `--set` once per
+override. Keep private keys out of shell history.
+
+To try it in the app, open **Plugins** from sign-in or the sidebar, drop
+the compiled file onto the window and review its permissions. Open
+**Phrase book → Settings** to change the greeting. Each feature has its
+own switch and provider order. To start a new provider, copy the starter’s
+`Cargo.toml` and `src` to a sibling folder, rename the crate and manifest
+ID, and adapt the tests alongside the handlers.
 
 The repository includes a Rust SDK, an offline wasmi test harness, and the
 source for the official providers. Start with the

@@ -20,7 +20,7 @@ use crate::plugins::PluginManifest;
 
 /// The catalog the deep links resolve against; Settings may override it
 /// later, so keep this the single place the default lives.
-pub const DEFAULT_CATALOG_URL: &str = "https://usewoofer.com/registry.json";
+pub const DEFAULT_CATALOG_URL: &str = "https://www.usewoofer.com/registry.json";
 
 /// One plugin as the catalog lists it. Only what an install needs is
 /// carried; the manifest inside the wasm stays the source of truth the
@@ -33,12 +33,8 @@ pub struct CatalogEntry {
     pub version: String,
     pub capabilities: Vec<String>,
     pub domains: Vec<String>,
-    pub homepage: String,
     /// Where the wasm is downloaded from. Absolute, checked below.
     pub wasm: String,
-    /// The wasm's size in bytes, as the catalog says; the download is not
-    /// held to it, it is carried for a future "is this plausible" look.
-    pub size: u64,
     /// The hex sha256 the downloaded wasm must hash to. Normalized to
     /// lowercase when the entry is read.
     pub sha256: String,
@@ -74,15 +70,26 @@ struct Entry {
     version: String,
     capabilities: Vec<String>,
     domains: Vec<String>,
-    homepage: String,
     wasm: String,
-    size: u64,
     sha256: String,
 }
 
 impl Entry {
     /// Whether this entry is something an install may act on.
-    fn validate(self) -> Result<CatalogEntry, String> {
+    fn validate(mut self) -> Result<CatalogEntry, String> {
+        PluginManifest::validate_id(&self.id)?;
+        // the first public registry used root-relative paths and the old
+        // capability spelling. keep the same digest and manifest checks.
+        if self.wasm == format!("/plugins/{}/plugin.wasm", self.id) {
+            self.wasm = format!("https://www.usewoofer.com{}", self.wasm);
+        }
+        for capability in &mut self.capabilities {
+            match capability.as_str() {
+                "translation-provider:translate" => *capability = "provider:translate".into(),
+                "translation-provider:romanize" => *capability = "provider:romanize".into(),
+                _ => {}
+            }
+        }
         if self.id.trim().is_empty() {
             return Err("the catalog lists an entry with no id".to_string());
         }
@@ -117,9 +124,7 @@ impl Entry {
             version: self.version,
             capabilities: self.capabilities,
             domains: self.domains,
-            homepage: self.homepage,
             wasm: self.wasm,
-            size: self.size,
         })
     }
 }
@@ -318,6 +323,33 @@ mod tests {
     }
 
     #[test]
+    fn the_original_registry_resolves_only_the_matching_module_path() {
+        let registry = serde_json::json!([{
+            "id":"translate", "name":"Translate", "sha256":"a".repeat(64),
+            "wasm":"/plugins/translate/plugin.wasm", "capabilities":["translation-provider:translate"]
+        }]).to_string();
+        let entry = find("translate", &registry).unwrap();
+        assert_eq!(
+            entry.wasm,
+            "https://www.usewoofer.com/plugins/translate/plugin.wasm"
+        );
+        assert_eq!(entry.capabilities, ["provider:translate"]);
+        for path in [
+            "//example.org/plugin.wasm",
+            "/plugins/other/plugin.wasm",
+            "/../plugin.wasm",
+        ] {
+            assert!(
+                find(
+                    "translate",
+                    &registry.replace("/plugins/translate/plugin.wasm", path)
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn a_registry_that_cannot_be_read_or_trusted_is_refused() {
         assert!(
             find("translate", "not json")
@@ -383,9 +415,7 @@ mod tests {
             version: "1.0.0".into(),
             capabilities: vec!["provider:translate".into()],
             domains: vec!["clients5.google.com".into()],
-            homepage: String::new(),
             wasm: "https://usewoofer.com/plugins/translate.wasm".into(),
-            size: 1,
             sha256: "a".repeat(64),
         };
         let manifest = PluginManifest {

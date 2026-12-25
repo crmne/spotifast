@@ -1,7 +1,6 @@
 //! Window layout: panels, overlays, keyboard shortcuts.
 
 pub mod artist;
-mod backdrop;
 pub mod collection;
 mod devices;
 mod dialogs;
@@ -40,30 +39,177 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let connecting = matches!(app.auth, AuthStatus::Connecting | AuthStatus::Starting)
         || (app.is_connected() && app.user.is_none());
     if !signed_in {
-        login::show(app, ui, connecting);
+        if matches!(app.page(), Page::Plugins) {
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(app.palette.window))
+                .show(ui, |ui| {
+                    ui.add_space(theme::titlebar_inset(ctx) + 12.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        if theme::soft_button(
+                            ui,
+                            &app.palette,
+                            Some(Icon::ArrowLeft),
+                            "Back to sign in",
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(if app.can_go_back() {
+                                Action::Back
+                            } else {
+                                Action::Open(Page::Home)
+                            });
+                        }
+                    });
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let margin = ((ui.available_width() - 820.0) / 2.0).max(24.0);
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(margin - 8.0);
+                                ui.vertical(|ui| {
+                                    ui.set_width((ui.available_width() - margin).max(0.0));
+                                    plugins::show(app, ui);
+                                });
+                            });
+                        });
+                });
+        } else {
+            login::show(app, ui, connecting);
+        }
+        if matches!(
+            app.dialog,
+            Some(crate::model::Dialog::ConfirmInstall { .. })
+        ) {
+            dialogs::show(app, ctx);
+        }
         toasts(app, ctx, 24.0);
         window_controls(ui, &app.palette);
         window_resize(ui);
         return;
     }
-    backdrop::paint(app, ctx);
-    if app.settings.sidebar_visible {
-        sidebar::show(app, ui);
+    // a collection sets the whole window in its own colour; the side sheets
+    // float over it beside the page.
+    let house = app.palette;
+    let page = app.page().clone();
+    if let Some(hue) = collection::room_hue(app, ctx, &page) {
+        app.palette = house.toned(hue, theme::Depth::Room);
     }
+    ui.painter()
+        .rect_filled(ctx.content_rect(), 0, app.palette.window);
     if app.show_queue_panel {
         queue::side_panel(app, ui);
     }
     if app.show_lyrics_panel {
         lyrics::side_panel(app, ui);
     }
-    central(app, ui);
+    let sidebar = library_open(app, ui);
+    if sidebar {
+        sidebar::show(app, ui);
+    }
+    // the player floats over the pages, centred on everything right of the
+    // library so the other side sheets never move it.
+    let pages = ui.available_rect_before_wrap();
+    central(app, ui, sidebar);
+    app.palette = house;
+    player_bar::show(app, ui, pages.left()..=ctx.content_rect().right());
     stage::show(app, ctx);
     devices::popup(app, ctx);
     dialogs::show(app, ctx);
     widgets::drag_ghost(ctx, &app.palette);
-    toasts(app, ctx, theme::DOCK_HEIGHT + theme::DOCK_GAP + 16.0);
+    toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
     window_controls(ui, &app.palette);
     window_resize(ui);
+}
+
+/// The narrowest page the library opens beside.
+const LIBRARY_MIN_WIDTH: f32 = 650.0;
+/// The space around a side sheet.
+const SHEET_GAP: i8 = 10;
+
+/// Whether the library stands beside the page: because it was opened, or
+/// because a song is being carried to the window's left edge, where it
+/// comes out to take it.
+fn library_open(app: &App, ui: &egui::Ui) -> bool {
+    let id = egui::Id::new("library-reached-for");
+    let carrying = egui::DragAndDrop::has_payload_of_type::<crate::model::DragTrack>(ui.ctx());
+    let reached = carrying
+        && (ui.data(|data| data.get_temp(id).unwrap_or(false))
+            || ui
+                .ctx()
+                .pointer_latest_pos()
+                .is_some_and(|pos| pos.x < 28.0));
+    ui.data_mut(|data| data.insert_temp(id, reached));
+    (app.settings.sidebar_visible || reached) && ui.available_width() >= LIBRARY_MIN_WIDTH
+}
+
+/// The player's own palette.
+fn playing_palette(app: &mut App, ctx: &egui::Context) -> theme::Palette {
+    let hue = app.playing_hue();
+    let hue = theme::ease_color(ctx, egui::Id::new("playing-hue"), hue);
+    app.palette.toned(hue, theme::Depth::Raised)
+}
+
+/// The palette of a sheet beside the page: the player's colour, a shade
+/// deeper so the player still stands out where it floats over one.
+fn sheet_palette(app: &mut App, ctx: &egui::Context) -> theme::Palette {
+    let hue = app.playing_hue();
+    let hue = theme::ease_color(ctx, egui::Id::new("sheet-hue"), hue);
+    app.palette.toned(hue, theme::Depth::Room)
+}
+
+/// The frame of a sheet standing beside the page: rounded, and set in a
+/// little from the window.
+fn sheet(ctx: &egui::Context, palette: &theme::Palette, inner: Margin) -> Frame {
+    let top = SHEET_GAP as f32 + theme::titlebar_inset(ctx);
+    Frame::new()
+        .fill(palette.window)
+        .corner_radius(CornerRadius::same(theme::RADIUS_PANE + 4))
+        .outer_margin(Margin {
+            left: SHEET_GAP,
+            right: SHEET_GAP,
+            top: top as i8,
+            bottom: SHEET_GAP,
+        })
+        .inner_margin(inner)
+}
+
+/// The scroll bar's own lane at a sheet's edge, so it never crosses rows.
+const SHEET_GUTTER: f32 = 9.0;
+
+/// The line every sheet opens with: its name, then `controls` laid out
+/// from the right.
+fn sheet_head(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    controls: impl FnOnce(&mut egui::Ui),
+) {
+    let row = vec2(ui.available_width() - SHEET_GUTTER, 40.0);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(row, layout, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        controls(ui);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add_space(10.0);
+            theme::title(ui, title, 22.0, palette.text);
+        });
+    });
+}
+
+/// Dissolves a sheet's list under its head and, `foot` points up, over its
+/// lower edge.
+fn sheet_melt(ui: &egui::Ui, list: Rect, ground: Color32, offset: f32, foot: f32) {
+    let strength = (offset / 24.0).clamp(0.0, 1.0);
+    let head = list.with_max_y(list.top() + 28.0);
+    let shade = ground.gamma_multiply(strength);
+    widgets::paint_melt(ui.painter(), head, shade, widgets::Melt::Up);
+    // clear of the scroll bar and of the sheet's round corner.
+    let foot = list
+        .with_min_y(list.bottom() - foot)
+        .with_max_x(list.right() - SHEET_GUTTER);
+    widgets::paint_melt(ui.painter(), foot, ground, widgets::Melt::Down);
 }
 
 /// Makes the restored macOS titlebar area behave like a native drag region.
@@ -130,53 +276,7 @@ fn windows_chrome_visible_here(ctx: &egui::Context) -> bool {
     windows_chrome_visible(cfg!(windows), fullscreen)
 }
 
-/// A floating pane's place in the paint order, taken before its contents
-/// are laid out so the glass lands beneath them.
-pub(super) fn pane_slot(ui: &egui::Ui) -> egui::layers::ShapeIdx {
-    ui.painter().add(egui::Shape::Noop)
-}
-
-/// Fills a slot taken with [`pane_slot`] with a sheet of glass. Painted
-/// from the window's own painter, so the pane's shadow is not clipped at
-/// the panel's edge.
-pub(super) fn paint_pane(
-    ui: &egui::Ui,
-    slot: egui::layers::ShapeIdx,
-    rect: Rect,
-    palette: &theme::Palette,
-) {
-    ui.painter()
-        .set(slot, theme::glass_shape(palette, rect, theme::RADIUS_PANE));
-}
-
-/// The room a floating pane keeps around itself: a gap from the window's
-/// edge on three sides, and none toward the page, which pads itself.
-pub(super) fn pane_margin(left: bool) -> Margin {
-    let gap = theme::PANE_GAP as i8;
-    Margin {
-        left: if left { gap } else { 0 },
-        right: if left { 0 } else { gap },
-        top: gap,
-        bottom: gap,
-    }
-}
-
-/// The glass of a pane, given the panel's outer rect and its margin.
-pub(super) fn pane_rect(outer: Rect, left: bool) -> Rect {
-    let gap = theme::PANE_GAP;
-    Rect::from_min_max(
-        pos2(
-            outer.left() + if left { gap } else { 0.0 },
-            outer.top() + gap,
-        ),
-        pos2(
-            outer.right() - if left { 0.0 } else { gap },
-            outer.bottom() - gap,
-        ),
-    )
-}
-
-/// How far down a page starts: under the floating navigation, and under
+/// How far down a page starts: under the navigation, and under
 /// the traffic lights where the platform draws them over the content.
 pub(super) fn content_top(ctx: &egui::Context) -> f32 {
     theme::TOP_BAR_HEIGHT + theme::titlebar_inset(ctx)
@@ -208,7 +308,7 @@ pub fn window_controls(ui: &mut egui::Ui, palette: &theme::Palette) {
                 ),
                 vec2(3.0 * 36.0, 36.0),
             );
-            theme::paint_glass(ui, palette, ground, 12);
+            ui.painter().rect_filled(ground, 6, palette.window);
             ui.horizontal(|ui| {
                 for (icon, tooltip, command) in [
                     (
@@ -299,133 +399,131 @@ fn resize_direction(
     }
 }
 
-/// The page, with the navigation floating over its head and the dock over
-/// its foot. The page scrolls beneath both and dissolves into the room
-/// where they ride.
-fn central(app: &mut App, ui: &mut egui::Ui) {
+/// The page: its content first, running up under the navigation, then an
+/// edge that dissolves what scrolls beneath, then the navigation itself.
+fn central(app: &mut App, ui: &mut egui::Ui, sidebar: bool) {
+    let page = app.page().clone();
+    let ground = app.palette.window;
     egui::CentralPanel::default()
-        .frame(Frame::new())
+        .frame(Frame::new().fill(ground))
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let top = content_top(ui.ctx());
-            let dock = player_bar::dock_rect(rect);
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            let page = app.page().clone();
-            let side = if rect.width() < 440.0 {
-                16
-            } else {
-                widgets::PAGE_PADDING as i8
-            };
-            let scroll = egui::ScrollArea::vertical()
-                .id_salt(("page", page.encode()))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    Frame::new()
-                        .inner_margin(Margin {
-                            left: side,
-                            right: side,
-                            top: top as i8 + 8,
-                            bottom: (theme::DOCK_HEIGHT + 2.0 * theme::DOCK_GAP + 28.0) as i8,
-                        })
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            // a new page arrives: it fades up and rises 16 points.
-                            let arrival = page_arrival(ui, &page.encode());
-                            ui.set_opacity(arrival);
-                            ui.add_space((1.0 - arrival) * 16.0);
-                            match page {
-                                Page::Home => home::show(app, ui),
-                                Page::TopSongs => collection::top_songs(app, ui),
-                                Page::Search => search::show(app, ui),
-                                Page::LikedSongs => collection::liked(app, ui),
-                                Page::Albums | Page::Artists | Page::Podcasts | Page::Episodes => {
-                                    library::show(app, ui, page)
-                                }
-                                Page::Playlist(id) => collection::playlist(app, ui, &id),
-                                Page::Album(id) => collection::album(app, ui, &id),
-                                Page::Artist(id) => artist::show(app, ui, &id),
-                                Page::Show(id) => show::show(app, ui, &id),
-                                Page::Queue => queue::page(app, ui),
-                                Page::Settings => settings::show(app, ui),
-                                Page::Plugins => plugins::show(app, ui),
-                            }
-                        });
-                });
-
-            // at rest a page's header shows whole under the navigation; once
-            // it has scrolled, what passes beneath dissolves into the room.
-            let scrolled = ui.ctx().animate_bool_with_time(
-                egui::Id::new("page-scrolled"),
-                scroll.state.offset.y > 4.0,
-                0.18,
-            );
-            let solid = rect.top() + top - 14.0;
-            backdrop::dissolve(
-                ui,
-                Rect::from_min_max(rect.min, pos2(rect.right(), solid)),
-                scrolled,
-                scrolled,
-            );
-            backdrop::dissolve(
-                ui,
-                Rect::from_min_max(pos2(rect.left(), solid), pos2(rect.right(), solid + 34.0)),
-                scrolled,
-                0.0,
-            );
-            // the foot always dissolves: nothing sharp reaches the dock.
-            let sunk = dock.top() + 10.0;
-            backdrop::dissolve(
-                ui,
-                Rect::from_min_max(pos2(rect.left(), sunk - 64.0), pos2(rect.right(), sunk)),
-                0.0,
-                1.0,
-            );
-            backdrop::dissolve(
-                ui,
-                Rect::from_min_max(pos2(rect.left(), sunk), rect.max),
-                1.0,
-                1.0,
-            );
-
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), top));
-            // the drag handle goes down after the page and before the
-            // controls, so it wins over what scrolled under it and loses
-            // to the buttons that float on it.
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            let arrival = arrival(ui.ctx(), &page);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_opacity(arrival);
+                let rise = 12.0 * (1.0 - arrival);
+                match &page {
+                    Page::Playlist(id) => collection::playlist(app, ui, id),
+                    Page::Album(id) => collection::album(app, ui, id),
+                    Page::LikedSongs => collection::liked(app, ui),
+                    Page::TopSongs => collection::top_songs(app, ui),
+                    Page::Artist(id) => artist::show(app, ui, id),
+                    Page::Show(id) => show::show(app, ui, id),
+                    Page::Queue => queue::page(app, ui),
+                    _ => plain(app, ui, &page, rise),
+                }
+            });
+            // claim the strip, so what has scrolled under it takes no clicks.
+            ui.interact(bar, ui.id().with("top-strip"), egui::Sense::click());
             titlebar_drag(ui, bar);
-            topbar::show(app, ui, bar);
-            player_bar::show(app, ui, dock);
+            topbar::show(app, ui, bar, sidebar);
         });
 }
 
-/// How far the page has arrived, 0 to 1 (ease-out cubic over 260 ms),
-/// counted from the frame its key first appeared.
-fn page_arrival(ui: &egui::Ui, key: &str) -> f32 {
-    const SECONDS: f64 = 0.26;
-    let id = egui::Id::new("page-arrival");
-    let time = ui.input(|input| input.time);
-    let (last, since) = ui
-        .data(|data| data.get_temp::<(String, f64)>(id))
-        .unwrap_or_default();
-    let since = if last == key {
-        since
-    } else {
-        ui.data_mut(|data| data.insert_temp(id, (key.to_string(), time)));
-        time
+/// A page without a colour of its own: one centred column that scrolls.
+fn plain(app: &mut App, ui: &mut egui::Ui, page: &Page, rise: f32) {
+    let rect = ui.max_rect();
+    let measure = match page {
+        Page::Settings | Page::Plugins => 760.0,
+        _ => 1480.0,
     };
-    let t = ((time - since) / SECONDS).clamp(0.0, 1.0) as f32;
-    if t < 1.0 {
-        ui.ctx().request_repaint();
-    }
-    1.0 - (1.0 - t).powi(3)
+    let side = widgets::page_side(rect.width()).max((rect.width() - measure) / 2.0);
+    let top = content_top(ui.ctx());
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt(("page", page.encode()))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            // a page that opens on a shelf brings the shelf's own space.
+            let lead = if matches!(page, Page::Home) {
+                -20.0
+            } else {
+                14.0
+            };
+            ui.add_space(top + lead + rise);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(side);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    ui.set_width((rect.width() - side * 2.0).max(0.0));
+                    match page {
+                        Page::Search => search::show(app, ui),
+                        Page::Library
+                        | Page::Albums
+                        | Page::Artists
+                        | Page::Podcasts
+                        | Page::Episodes => library::show(app, ui, page.clone()),
+                        Page::Settings => settings::show(app, ui),
+                        Page::Plugins => plugins::show(app, ui),
+                        _ => home::show(app, ui),
+                    }
+                });
+            });
+            ui.add_space(collection::PLAYER_CLEARANCE);
+        });
+    scroll_edge(ui, rect, app.palette.window, scroll.state.offset.y);
+    list_foot(ui, rect, app.palette.window);
 }
 
-pub fn blend(base: Color32, tint: Color32, amount: f32) -> Color32 {
-    let a = egui::Rgba::from(base);
-    let b = egui::Rgba::from(tint);
-    let mixed = a * (1.0 - amount) + b * amount;
-    let mut color = Color32::from(mixed);
-    color[3] = 255;
-    color
+/// Dissolves the top of a scrolling column under the navigation.
+/// It comes in with the scroll, so artwork at rest reaches the top.
+fn scroll_edge(ui: &egui::Ui, column: Rect, ground: Color32, offset: f32) {
+    let strength = (offset / 36.0).clamp(0.0, 1.0);
+    if strength == 0.0 {
+        return;
+    }
+    // solid behind the pills' upper half, gone just under them.
+    let turn = column.top() + theme::titlebar_inset(ui.ctx()) + 34.0;
+    let edge = Rect::from_min_max(
+        pos2(column.left(), turn),
+        pos2(column.right(), column.top() + content_top(ui.ctx()) + 14.0),
+    );
+    let ground = ground.gamma_multiply(strength);
+    ui.painter().rect_filled(column.with_max_y(turn), 0, ground);
+    widgets::paint_melt(ui.painter(), edge, ground, widgets::Melt::Up);
+}
+
+/// Dissolves a list's foot under the player, all but a trace of it.
+fn list_foot(ui: &egui::Ui, column: Rect, ground: Color32) {
+    let mut foot = column;
+    foot.min.y = column.bottom() - collection::PLAYER_CLEARANCE - 12.0;
+    let ground = ground.gamma_multiply(0.92);
+    widgets::paint_melt(ui.painter(), foot, ground, widgets::Melt::Down);
+}
+
+/// How far a newly opened page has come into place: it rises a few
+/// points and fades in over a fifth of a second, then stays put.
+fn arrival(ctx: &egui::Context, page: &Page) -> f32 {
+    const SECONDS: f64 = 0.24;
+    let id = egui::Id::new("page-arrival");
+    let now = ctx.input(|input| input.time);
+    let key = page.encode();
+    let since = match ctx.data(|data| data.get_temp::<(String, f64)>(id)) {
+        Some((last, since)) if last == key => since,
+        _ => {
+            ctx.data_mut(|data| data.insert_temp(id, (key, now)));
+            now
+        }
+    };
+    let t = ((now - since) / SECONDS).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    // never wholly transparent, so a page is legible from its first frame.
+    0.35 + 0.65 * (1.0 - (1.0 - t).powi(3))
 }
 
 fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
@@ -434,7 +532,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
     }
     let palette = app.palette;
     egui::Area::new(egui::Id::new("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-20.0, -bottom_offset))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -bottom_offset))
         .order(egui::Order::Tooltip)
         .interactable(false)
         .show(ctx, |ui| {
@@ -452,8 +550,8 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                 Frame::new()
                     .fill(palette.overlay)
                     .stroke(Stroke::new(1.0, palette.rim()))
-                    .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-                    .inner_margin(Margin::symmetric(16, 11))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
+                    .inner_margin(Margin::symmetric(18, 12))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 10],
                         blur: 30,

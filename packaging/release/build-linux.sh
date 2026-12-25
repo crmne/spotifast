@@ -56,7 +56,6 @@ bash "$(dirname "${BASH_SOURCE[0]}")/archive.sh" \
 appimage_args=(
     --binary "$binary"
     --target "$target"
-    --version "$version"
     --output "$output_dir/$name.AppImage"
     --appimage-tool "$appimage_tool"
 )

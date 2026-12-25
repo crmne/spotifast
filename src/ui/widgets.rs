@@ -10,13 +10,23 @@ use crate::model::{Action, Dialog, DragEntry, DragTrack, Page, RowContext};
 use crate::theme::{self, Icon, Palette};
 use crate::util;
 
-pub const CARD_WIDTH: f32 = 176.0;
-pub const CARD_GAP: f32 = 20.0;
-pub const PAGE_PADDING: f32 = 36.0;
-/// Type set on artwork is white in either theme: the artwork under it is
-/// always veiled dark.
+// fit whole covers between the page margins at any panel width.
+fn card_width(width: f32) -> f32 {
+    let columns = ((width + CARD_GAP) / 216.0).round().max(2.0);
+    ((width + CARD_GAP) / columns - CARD_GAP).floor().max(1.0)
+}
+/// What a sleeve adds under its square of artwork, for two lines of type.
+const SLEEVE_FOOT: f32 = 58.0;
+pub const CARD_GAP: f32 = 16.0;
+pub const PAGE_PADDING: f32 = 40.0;
+/// The margin at a page's sides.
+pub fn page_side(width: f32) -> f32 {
+    if width < 560.0 { 20.0 } else { PAGE_PADDING }
+}
+/// Every section on a page is named at one size, the way a shelf is.
+pub const SECTION_SIZE: f32 = 22.0;
+/// Type set straight on a photograph is white in either theme.
 pub const ON_ART: Color32 = Color32::from_rgb(0xf7, 0xf7, 0xf9);
-pub const ON_ART_QUIET: Color32 = Color32::from_rgba_premultiplied(186, 186, 190, 190);
 
 /// Draws an image (or a placeholder) in a square.
 pub fn cover(
@@ -106,131 +116,92 @@ pub fn paint_cover(
 /// The deep, soft shadow a large cover casts on the room.
 pub fn paint_shadow(ui: &Ui, palette: &Palette, rect: Rect, radius: f32) {
     let shadow = egui::epaint::Shadow {
-        offset: [0, 16],
-        blur: 44,
+        offset: [0, 5],
+        blur: 15,
         spread: 0,
-        color: Color32::from_black_alpha(if palette.dark { 130 } else { 62 }),
+        color: Color32::from_black_alpha(if palette.dark { 65 } else { 28 }),
     };
     ui.painter()
         .add(shadow.as_shape(rect, CornerRadius::same(radius.min(127.0) as u8)));
 }
 
-/// A card filled with a blur of its own artwork under a dark veil, so the
-/// white type set on it reads in either theme. Until the artwork loads it
-/// is a quiet dark card.
-pub fn art_panel(ui: &Ui, rect: Rect, image: Option<&str>, radius: u8) {
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let corner = CornerRadius::same(radius);
-    ui.painter()
-        .rect_filled(rect, corner, Color32::from_rgb(0x22, 0x22, 0x29));
-    let blur = image.and_then(|url| texture(ui, &crate::images::blurred_art_uri(url), rect.size()));
-    if let Some(blur) = blur {
-        egui::Image::new(blur)
-            .corner_radius(corner)
-            .paint_at(ui, rect);
-    }
-    ui.painter().rect(
-        rect,
-        corner,
-        Color32::from_black_alpha(88),
-        Stroke::new(1.0, Color32::from_white_alpha(26)),
-        egui::StrokeKind::Inside,
-    );
+/// Paints artwork to cover `rect`, drawn `zoom` times larger than it needs
+/// to be. Answers whether there was any to paint yet.
+pub fn paint_art(ui: &Ui, url: Option<&str>, rect: Rect, corner: CornerRadius, zoom: f32) -> bool {
+    let Some(texture) = url.and_then(|url| texture(ui, url, rect.size())) else {
+        return false;
+    };
+    let (source, frame) = (texture.size.x / texture.size.y, rect.aspect_ratio());
+    let kept = if source > frame {
+        vec2(frame / source, 1.0)
+    } else {
+        vec2(1.0, source / frame)
+    };
+    egui::Image::new(texture)
+        .uv(Rect::from_center_size(pos2(0.5, 0.5), kept / zoom))
+        .corner_radius(corner)
+        .paint_at(ui, rect);
+    true
 }
 
-/// The wash behind a page's header: a blur of the page's own artwork, or a
-/// flat colour where it has none, across the full width of the page from
-/// under the navigation down, thinning to nothing. Call it first thing, with
-/// the cursor still at the top of the page.
-pub fn header_wash(
-    ui: &Ui,
-    app: &App,
-    image: Option<&str>,
-    fallback: Option<Color32>,
-    height: f32,
-) {
-    if !app.settings.accent_from_art {
-        return;
-    }
-    let clip = ui.clip_rect();
-    let top = ui.cursor().top() - super::content_top(ui.ctx()) - 8.0;
-    let rect = Rect::from_min_max(pos2(clip.left(), top), pos2(clip.right(), top + height));
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let blur = image.and_then(|url| texture(ui, &crate::images::blurred_art_uri(url), rect.size()));
-    let (mut mesh, tint, strength) = match (blur, fallback) {
-        (Some(blur), _) => (
-            egui::Mesh::with_texture(blur.id),
-            Color32::WHITE,
-            if app.palette.dark { 0.62 } else { 0.5 },
-        ),
-        (None, Some(color)) => (
-            egui::Mesh::default(),
-            color,
-            if app.palette.dark { 0.38 } else { 0.26 },
-        ),
-        (None, None) => return,
-    };
-    // full strength over the head of the wash, then thinning to nothing.
-    for (down, alpha) in [(0.0, strength), (0.38, strength), (1.0, 0.0)] {
-        let y = rect.top() + rect.height() * down;
-        for (x, across) in [(rect.left(), 0.0), (rect.right(), 1.0)] {
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: pos2(x, y),
-                uv: if blur.is_some() {
-                    pos2(across, down)
+#[derive(Clone, Copy)]
+pub enum Melt {
+    Down,
+    Right,
+    Left,
+    /// from solid at the top to nothing, for the edge a list scrolls under.
+    Up,
+}
+
+/// Dissolves whatever is under `rect` into `ground`. The curve eases at
+/// both ends, so artwork has no edge where it meets its page.
+pub fn paint_melt(painter: &egui::Painter, rect: Rect, ground: Color32, melt: Melt) {
+    const STEPS: u32 = 16;
+    let mut mesh = egui::Mesh::default();
+    for step in 0..=STEPS {
+        let t = step as f32 / STEPS as f32;
+        let eased = t * t * (3.0 - 2.0 * t);
+        let (a, b, strength) = match melt {
+            Melt::Right | Melt::Left => {
+                let x = egui::lerp(rect.x_range(), t);
+                let strength = if matches!(melt, Melt::Left) {
+                    1.0 - eased
                 } else {
-                    egui::epaint::WHITE_UV
-                },
-                color: tint.gamma_multiply(alpha),
-            });
+                    eased
+                };
+                (pos2(x, rect.top()), pos2(x, rect.bottom()), strength)
+            }
+            Melt::Down | Melt::Up => {
+                let y = egui::lerp(rect.y_range(), t);
+                let strength = if matches!(melt, Melt::Up) {
+                    1.0 - eased
+                } else {
+                    eased
+                };
+                (pos2(rect.left(), y), pos2(rect.right(), y), strength)
+            }
+        };
+        mesh.colored_vertex(a, ground.gamma_multiply(strength));
+        mesh.colored_vertex(b, ground.gamma_multiply(strength));
+        if step > 0 {
+            let i = step * 2;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i + 1, i);
         }
     }
-    for row in [0, 2] {
-        mesh.add_triangle(row, row + 1, row + 3);
-        mesh.add_triangle(row, row + 3, row + 2);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The colour a thing is set in: its artwork's, or one its name picks.
+/// Liked Songs keeps the green of the sign-in poster.
+pub fn hue_of(app: &mut App, image: Option<&str>, name: &str) -> Color32 {
+    match image {
+        Some(url) => app.art_hue(url),
+        None if name == LIKED_SONGS => theme::SIGNATURE,
+        None => theme::field_for(name),
     }
-    ui.painter().add(egui::Shape::mesh(mesh));
 }
-
-/// Shades the foot of a rounded image so white type reads on it: clear at
-/// `from` (a share of the height down from the top), deepening to a black
-/// of `depth` alpha at the bottom. The last stretch is a solid strip that
-/// takes the image's rounded corners, which a gradient mesh cannot.
-pub fn paint_foot_shade(ui: &Ui, rect: Rect, radius: u8, from: f32, depth: u8) {
-    let shade = Color32::from_black_alpha(depth);
-    let foot = rect.bottom() - f32::from(radius);
-    let fade = Rect::from_min_max(
-        pos2(rect.left(), rect.top() + rect.height() * from),
-        pos2(rect.right(), foot),
-    );
-    paint_vertical_gradient(ui, fade, Color32::TRANSPARENT, shade);
-    ui.painter().rect_filled(
-        Rect::from_min_max(pos2(rect.left(), foot), rect.max),
-        CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: radius,
-            se: radius,
-        },
-        shade,
-    );
-}
-
-/// Fills `rect` with a vertical gradient from `top` to `bottom`.
-pub fn paint_vertical_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.right_bottom(), bottom);
-    mesh.colored_vertex(rect.left_bottom(), bottom);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(mesh));
-}
+pub const LIKED_SONGS: &str = "Liked Songs";
 
 /// Lays out only the rows that intersect the visible area of the enclosing
 /// scroll view. Every row must occupy exactly `row_height`.
@@ -288,7 +259,7 @@ pub fn menu_item_enabled(
 ) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, 30.0),
+        vec2(width, 34.0),
         if enabled {
             Sense::click()
         } else {
@@ -298,7 +269,7 @@ pub fn menu_item_enabled(
     if ui.is_rect_visible(rect) {
         if response.hovered() && enabled {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(7), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(12), palette.surface_hover);
         }
         let color = if enabled { palette.text } else { palette.dim };
         let mut x = rect.left() + 10.0;
@@ -358,7 +329,7 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(palette.overlay)
         .stroke(Stroke::new(1.0, palette.rim()))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
+        .corner_radius(CornerRadius::same(18))
         .inner_margin(egui::Margin::same(6))
         .shadow(egui::epaint::Shadow {
             offset: [0, 12],
@@ -429,7 +400,7 @@ pub fn item_menu(
         app.actions.push(Action::ToggleSaved(uri.clone()));
     }
     if let Some(RowContext::Context {
-        editable_playlist: Some((playlist_id, _)),
+        editable_playlist: Some(playlist_id),
         ..
     }) = context
     {
@@ -527,7 +498,10 @@ pub fn context_menu_items(
         });
     }
     if kind != "artist" && menu_item(ui, &palette, Some(Icon::Shuffle), "Shuffle play") {
-        app.actions.push(Action::ShufflePlay(uri.to_string()));
+        app.actions.push(Action::ShufflePlay {
+            uri: uri.to_string(),
+            view: None,
+        });
     }
     if kind == "album" && menu_item(ui, &palette, Some(Icon::ListEnd), "Add to queue") {
         app.actions.push(Action::AddToQueue {
@@ -597,10 +571,11 @@ pub struct TrackRow<'a> {
     pub shift: f32,
 }
 
-/// Column widths of the track table, computed from the available width.
+/// Column widths of a track list, computed from the available width.
 struct Columns {
-    number: f32,
-    cover: f32,
+    /// the cover, or the number where the list has no covers: either way
+    /// it is what a click plays from.
+    lead: f32,
     album: f32,
     added_by: f32,
     added: f32,
@@ -610,34 +585,22 @@ struct Columns {
 }
 
 fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
-    let extra_wide = width > 920.0;
-    let wide = width > 760.0;
-    let medium = width > 560.0;
+    let show = |shown: bool, width: f32| if shown { width } else { 0.0 };
     Columns {
-        number: if row.compact { 0.0 } else { 44.0 },
-        cover: if row.show_cover {
-            if row.compact { 44.0 } else { 52.0 }
-        } else {
-            0.0
+        lead: match (row.show_cover, row.compact) {
+            (true, true) => 40.0 + 12.0,
+            (true, false) => 44.0 + 14.0,
+            (false, _) => 40.0,
         },
-        album: if row.show_album && medium {
-            (width * 0.28).clamp(140.0, 360.0)
-        } else {
-            0.0
-        },
-        added_by: if row.show_added_by && extra_wide {
-            130.0
-        } else {
-            0.0
-        },
-        added: if row.added_at.is_some() && wide {
-            120.0
-        } else {
-            0.0
-        },
-        heart: if row.compact { 0.0 } else { 36.0 },
-        duration: if row.compact { 44.0 } else { 56.0 },
-        more: if row.compact { 0.0 } else { 36.0 },
+        album: show(
+            row.show_album && width > 540.0,
+            (width * 0.28).clamp(130.0, 340.0),
+        ),
+        added_by: show(row.show_added_by && width > 900.0, 120.0),
+        added: show(row.added_at.is_some() && width > 760.0, 110.0),
+        heart: show(!row.compact, 36.0),
+        duration: 48.0,
+        more: show(!row.compact, 36.0),
     }
 }
 
@@ -691,7 +654,7 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
         // other target keeps treating the drop as a copy.
         let from = match row.context {
             RowContext::Context {
-                editable_playlist: Some((id, _)),
+                editable_playlist: Some(id),
                 ..
             } => Some((id.clone(), row.index as u32)),
             _ => None,
@@ -716,84 +679,77 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
         PlayableItem::Episode(_) => false,
     };
 
-    // the current song keeps a soft wash of the accent; hover fades in over it.
-    let corner = CornerRadius::same(10);
-    if is_current {
-        ui.painter()
-            .rect_filled(rect, corner, palette.accent.gamma_multiply(0.12));
-    }
+    // the row in hand or under the pointer lifts off the page; the playing
+    // one stays lifted.
+    let corner = CornerRadius::same(theme::RADIUS + 2);
     let hover = ui
         .ctx()
-        .animate_bool_with_time(response.id.with("hover"), hovered, 0.10);
-    if hover > 0.0 {
+        .animate_bool_with_time(response.id.with("hover"), hovered, 0.12);
+    let veil = hover.max(if is_current { 0.8 } else { 0.0 });
+    if veil > 0.0 {
         ui.painter()
-            .rect_filled(rect, corner, palette.surface_hover.gamma_multiply(hover));
+            .rect_filled(rect, corner, palette.surface_hover.gamma_multiply(veil));
     }
     let cols = columns(width, &row);
     let painter = ui.painter().clone();
-    let mut x = rect.left() + 8.0;
-    // a list without covers is ruled, the way a printed track listing is.
-    if cols.cover == 0.0 && cols.number > 0.0 && !is_current && hover == 0.0 {
-        painter.hline(
-            (x + cols.number)..=(rect.right() - 12.0),
-            rect.bottom() - 0.5,
-            Stroke::new(1.0, palette.hairline()),
-        );
-    }
+    let inset = 8.0;
+    let mut x = rect.left() + inset;
 
-    // Number / play.
-    if cols.number > 0.0 {
-        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.number, row_height));
-        if app.play_pending(row.item.uri()) {
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(cell)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            theme::spinner(&mut child, 16.0, palette.accent);
-        } else if hovered && !unavailable {
-            let icon = if playing {
-                Icon::PauseFilled
-            } else {
-                Icon::PlayFilled
-            };
-            theme::paint_icon(ui, icon, cell, 14.0, palette.text);
-        } else if is_current {
-            paint_equalizer(ui, cell.center(), palette.accent, playing);
-        } else {
-            let label = row.number.unwrap_or(row.index + 1).to_string();
-            painter.text(
-                cell.center(),
-                egui::Align2::CENTER_CENTER,
-                label,
-                theme::medium(13.5),
-                palette.dim,
-            );
-        }
-        x += cols.number;
-    }
-    // Cover.
-    if cols.cover > 0.0 {
-        let size = if row.compact { 36.0 } else { 40.0 };
-        let cover_rect = Rect::from_center_size(
-            pos2(x + size / 2.0 + 2.0, rect.center().y),
-            Vec2::splat(size),
-        );
+    // the lead: a cover, or a number. under the pointer it offers to play,
+    // and on the playing row it carries the dancing bars.
+    let lead = if row.show_cover {
+        let size = if row.compact { 40.0 } else { 44.0 };
+        let cover = Rect::from_min_size(pos2(x, rect.center().y - size / 2.0), Vec2::splat(size));
         paint_cover(
             ui,
             &palette,
             row.item.image(64),
-            cover_rect,
-            6.0,
+            cover,
+            10.0,
             if row.item.is_track() {
                 Icon::Music
             } else {
                 Icon::Mic
             },
         );
-        x += cols.cover;
+        cover
+    } else {
+        Rect::from_min_size(pos2(x, rect.top()), vec2(cols.lead - 6.0, row_height))
+    };
+    let pending = app.play_pending(row.item.uri());
+    let offers = hovered && !unavailable;
+    if row.show_cover && (pending || offers || is_current) {
+        painter.rect_filled(lead, CornerRadius::same(10), Color32::from_black_alpha(140));
     }
-    let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
+    let mark = if row.show_cover {
+        ON_ART
+    } else if is_current {
+        palette.accent
+    } else {
+        palette.text
+    };
+    if pending {
+        theme::paint_spinner(ui, lead.center(), 18.0, mark);
+    } else if offers {
+        let icon = if playing {
+            Icon::PauseFilled
+        } else {
+            Icon::PlayFilled
+        };
+        theme::paint_icon(ui, icon, lead, 16.0, mark);
+    } else if is_current {
+        paint_equalizer(ui, lead.center(), mark, playing);
+    } else if !row.show_cover {
+        painter.text(
+            lead.center(),
+            egui::Align2::CENTER_CENTER,
+            row.number.unwrap_or(row.index + 1).to_string(),
+            theme::medium(14.0),
+            palette.dim,
+        );
+    }
+    x += cols.lead;
+    let right_fixed = cols.heart + cols.duration + cols.more + 6.0;
     let text_right = rect.right() - right_fixed - cols.added - cols.added_by - cols.album;
     let title_rect =
         Rect::from_min_max(pos2(x, rect.top()), pos2(text_right - 12.0, rect.bottom()));
@@ -822,7 +778,7 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
         theme::text(
             &mut child,
             row.item.name(),
-            theme::medium(14.0),
+            theme::semibold(14.5),
             title_color,
         );
         match row.item {
@@ -876,13 +832,13 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
                 .layout(Layout::top_down(Align::LEFT)),
         );
         child.set_clip_rect(title_rect.intersect(ui.clip_rect()));
-        child.spacing_mut().item_spacing = vec2(6.0, 1.0);
+        child.spacing_mut().item_spacing = vec2(6.0, 2.0);
         child.spacing_mut().interact_size.y = 16.0;
-        let vertical_pad = ((row_height - 37.0) / 2.0).max(4.0);
+        let vertical_pad = ((row_height - 38.0) / 2.0).max(4.0);
         child.add_space(vertical_pad);
         child.horizontal(|ui| {
             ui.set_max_width(title_rect.width());
-            theme::text(ui, row.item.name(), theme::medium(14.0), title_color);
+            theme::text(ui, row.item.name(), theme::semibold(14.5), title_color);
         });
         child.horizontal(|ui| {
             ui.set_max_width(title_rect.width());
@@ -893,7 +849,7 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
                     }
                     let names = track.artist_names();
                     let first_artist = track.artists.iter().find_map(|artist| artist.id.clone());
-                    let response = theme::link(ui, names, theme::regular(12.5), subtitle_color);
+                    let response = theme::link(ui, names, theme::regular(13.0), subtitle_color);
                     if response.clicked()
                         && let Some(id) = first_artist
                     {
@@ -907,7 +863,7 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
                         .map(|show| show.name.clone())
                         .unwrap_or_default();
                     let show_id = episode.show.as_ref().map(|show| show.id.clone());
-                    let response = theme::link(ui, subtitle, theme::regular(12.5), subtitle_color);
+                    let response = theme::link(ui, subtitle, theme::regular(13.0), subtitle_color);
                     if response.clicked()
                         && let Some(id) = show_id
                     {
@@ -1059,14 +1015,11 @@ pub fn track_row(ui: &mut Ui, app: &mut App, row: TrackRow<'_>) {
             uri: row.item.uri().to_string(),
             index: row.index as u32,
         });
-    } else if response.clicked() && cols.number > 0.0 {
-        let number_rect = Rect::from_min_size(
-            pos2(rect.left() + 8.0, rect.top()),
-            vec2(cols.number, row_height),
-        );
+    } else if response.clicked() {
+        let play_zone = Rect::from_min_max(rect.min, pos2(lead.right() + 4.0, rect.bottom()));
         if response
             .interact_pointer_pos()
-            .is_some_and(|pos| number_rect.contains(pos))
+            .is_some_and(|pos| play_zone.contains(pos))
             && !unavailable
         {
             if is_current {
@@ -1114,7 +1067,7 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette) {
                 .fill(palette.overlay)
                 .stroke(Stroke::new(1.0, palette.rim()))
                 .corner_radius(CornerRadius::same(theme::RADIUS))
-                .inner_margin(egui::Margin::symmetric(10, 6))
+                .inner_margin(egui::Margin::symmetric(8, 8))
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 4],
                     blur: 16,
@@ -1125,7 +1078,7 @@ pub fn drag_ghost(ctx: &egui::Context, palette: &Palette) {
                     ui.horizontal(|ui| {
                         ui.set_max_width(280.0);
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        cover(ui, palette, image.as_deref(), 24.0, 4.0, Icon::Music);
+                        cover(ui, palette, image.as_deref(), 32.0, 8.0, Icon::Music);
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&title)
@@ -1153,201 +1106,38 @@ pub fn explicit_badge(ui: &mut Ui, palette: &Palette) {
     );
 }
 
-/// The header row above a track table.
-/// The column headings above a track table. Answers with the heading that
-/// was clicked, so the table can sort by it.
-#[expect(clippy::fn_params_excessive_bools)]
-pub fn table_header(
+/// The one control a track list needs above it: what it is sorted by. It
+/// answers with a choice; choosing the current one again turns it round.
+pub fn sort_menu(
     ui: &mut Ui,
     palette: &Palette,
-    show_album: bool,
-    show_added: bool,
-    show_added_by: bool,
-    show_cover: bool,
+    choices: &[(crate::model::SortColumn, &str)],
     sort: Option<crate::model::TableSort>,
 ) -> Option<crate::model::SortColumn> {
-    use crate::model::SortColumn;
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-    let font = theme::medium(12.0);
-    let color = palette.dim;
-    let mut clicked = None;
-    let mut heading = |ui: &mut Ui, x: f32, text: &str, column: SortColumn| {
-        let active = sort.filter(|sort| sort.column == column);
-        let galley =
-            ui.painter()
-                .layout_no_wrap(text.to_string(), font.clone(), egui::Color32::PLACEHOLDER);
-        let size = galley.size();
-        let arrow_room = if active.is_some() { 13.0 } else { 0.0 };
-        let top_left = pos2(x, rect.center().y - size.y / 2.0);
-        let head =
-            Rect::from_min_size(top_left, size + vec2(arrow_room, 0.0)).expand2(vec2(4.0, 8.0));
-        let response = ui.interact(head, ui.id().with(("table-header", text)), Sense::click());
-        let color = if active.is_some() {
-            palette.accent
-        } else if response.hovered() {
-            palette.text
-        } else {
-            color
-        };
-        ui.painter().galley(top_left, galley, color);
-        if let Some(sort) = active {
-            // Drawn, not typed: an arrow glyph relies on the loaded fonts
-            // and rendered as a hollow box on some machines.
-            let center = pos2(top_left.x + size.x + 8.0, rect.center().y);
-            let (wing, tip) = if sort.ascending {
-                (2.8, -3.2)
-            } else {
-                (-2.8, 3.2)
-            };
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    center + vec2(-4.0, wing),
-                    center + vec2(4.0, wing),
-                    center + vec2(0.0, tip),
-                ],
-                color,
-                egui::Stroke::NONE,
-            ));
-        }
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            clicked = Some(column);
-        }
-    };
-    let mut number_clicked = false;
-    let mut x = rect.left() + 8.0;
-    {
-        let number = Rect::from_center_size(pos2(x + 22.0, rect.center().y), vec2(30.0, 22.0));
-        // With no sort chosen the list already plays its own order, and
-        // the # says so: lit, arrow pointing down the list.
-        let natural = sort.is_none();
-        let active = sort.filter(|sort| sort.column == SortColumn::Index);
-        let response = ui.interact(number, ui.id().with("table-header-number"), Sense::click());
-        let number_color = if natural || active.is_some() {
-            palette.accent
-        } else if response.hovered() {
-            palette.text
-        } else {
-            color
-        };
-        ui.painter().text(
-            number.center(),
-            egui::Align2::CENTER_CENTER,
-            "#",
-            font.clone(),
-            number_color,
-        );
-        if let Some(ascending) = active
-            .map(|sort| sort.ascending)
-            .or(natural.then_some(true))
-        {
-            let center = pos2(number.center().x + 12.0, rect.center().y);
-            let (wing, tip) = if ascending { (2.8, -3.2) } else { (-2.8, 3.2) };
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    center + vec2(-4.0, wing),
-                    center + vec2(4.0, wing),
-                    center + vec2(0.0, tip),
-                ],
-                number_color,
-                egui::Stroke::NONE,
-            ));
-        }
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("The list's own order, reversed")
-            .clicked()
-        {
-            number_clicked = true;
-        }
-    }
-    x += 44.0;
-    if show_cover {
-        x += 52.0;
-    }
-    heading(ui, x, "Title", SortColumn::Title);
-    let medium = width > 560.0;
-    let wide = width > 760.0;
-    let album_width = if show_album && medium {
-        (width * 0.28).clamp(140.0, 360.0)
+    let current = sort.map_or(crate::model::SortColumn::Index, |sort| sort.column);
+    let label = choices
+        .iter()
+        .find(|(column, _)| *column == current)
+        .map_or("Sort", |(_, label)| label);
+    let turned = sort.is_some_and(|sort| !sort.ascending);
+    let arrow = if turned {
+        Icon::ChevronUp
     } else {
-        0.0
+        Icon::ChevronDown
     };
-    let added_width = if show_added && wide { 120.0 } else { 0.0 };
-    let extra_wide = width > 920.0;
-    let added_by_width = if show_added_by && extra_wide {
-        130.0
-    } else {
-        0.0
-    };
-    let right_fixed = 36.0 + 56.0 + 36.0 + 8.0;
-    let mut cx = rect.right() - right_fixed - added_width - added_by_width - album_width;
-    if album_width > 0.0 {
-        heading(ui, cx, "Album", SortColumn::Album);
-        cx += album_width;
-    }
-    if added_by_width > 0.0 {
-        heading(ui, cx, "Added by", SortColumn::AddedBy);
-        cx += added_by_width;
-    }
-    if added_width > 0.0 {
-        heading(ui, cx, "Date added", SortColumn::Added);
-    }
-    if number_clicked {
-        clicked = Some(SortColumn::Index);
-    }
-    let clock = Rect::from_center_size(
-        pos2(rect.right() - 36.0 - 56.0 / 2.0 - 6.0, rect.center().y),
-        Vec2::splat(15.0),
-    );
-    let duration_active = sort.is_some_and(|sort| sort.column == SortColumn::Duration);
-    let response = ui.interact(
-        clock.expand(8.0),
-        ui.id().with("table-header-duration"),
-        Sense::click(),
-    );
-    let clock_color = if duration_active {
-        palette.accent
-    } else if response.hovered() {
-        palette.text
-    } else {
-        color
-    };
-    Icon::Clock.image(clock_color, 15.0).paint_at(ui, clock);
-    if let Some(sort) = sort.filter(|sort| sort.column == SortColumn::Duration) {
-        let center = pos2(clock.right() + 9.0, rect.center().y);
-        let (wing, tip) = if sort.ascending {
-            (2.8, -3.2)
-        } else {
-            (-2.8, 3.2)
-        };
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                center + vec2(-4.0, wing),
-                center + vec2(4.0, wing),
-                center + vec2(0.0, tip),
-            ],
-            clock_color,
-            egui::Stroke::NONE,
-        ));
-    }
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Sort by duration")
-        .clicked()
-    {
-        clicked = Some(SortColumn::Duration);
-    }
-    ui.painter().hline(
-        rect.x_range().shrink(8.0),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, palette.hairline()),
-    );
-    ui.add_space(6.0);
-    clicked
+    let button = theme::soft_button(ui, palette, Some(arrow), label, false);
+    let mut chosen = None;
+    egui::Popup::menu(&button)
+        .frame(menu_frame(palette))
+        .show(|ui| {
+            ui.set_width(180.0);
+            for (column, label) in choices {
+                if menu_item(ui, palette, (*column == current).then_some(arrow), label) {
+                    chosen = Some(*column);
+                }
+            }
+        });
+    chosen
 }
 
 /// Lays out text limited to `max_rows` lines, ending with an ellipsis.
@@ -1370,115 +1160,153 @@ pub fn ellipsized(
     )
 }
 
+#[derive(Default)]
 pub struct CardResponse {
     pub clicked: bool,
     pub play: bool,
 }
 
-/// Search's top artist result: a wide card on a blur of the artist's own
-/// portrait, with the portrait, the name, and a play button of its own.
+/// Search's top artist result: one wide sleeve.
 pub(crate) fn artist_search_result(
     ui: &mut Ui,
     app: &mut App,
     portrait_image: Option<&str>,
-    banner_image: Option<&str>,
     title: &str,
 ) -> CardResponse {
-    let palette = app.palette;
-    const RADIUS: u8 = 24;
-    let width = ui.available_width();
-    let (rect, allocated) = ui.allocate_exact_size(vec2(width, 232.0), Sense::hover());
-    let play_rect = Rect::from_center_size(
-        pos2(rect.right() - 48.0, rect.bottom() - 48.0),
-        Vec2::splat(48.0),
-    );
-    let open_rect = Rect::from_min_max(rect.min, pos2(play_rect.left() - 8.0, rect.bottom()));
-    let response = ui.interact(open_rect, allocated.id.with("open"), Sense::click());
-    let play_response = ui.interact(play_rect, allocated.id.with("play"), Sense::click());
-    let play = play_response.clicked();
-    let focused = response.has_focus() || play_response.has_focus();
-    if ui.is_rect_visible(rect) {
-        let corner = CornerRadius::same(RADIUS);
-        art_panel(ui, rect, banner_image.or(portrait_image), RADIUS);
-        if ui.rect_contains_pointer(rect) {
-            ui.painter()
-                .rect_filled(rect, corner, Color32::from_white_alpha(10));
-        }
-        let portrait = Rect::from_min_size(rect.min + vec2(24.0, 24.0), Vec2::splat(104.0));
-        paint_shadow(ui, &palette, portrait, 52.0);
-        paint_cover(ui, &palette, portrait_image, portrait, 52.0, Icon::User);
-        let text_left = rect.left() + 24.0;
-        let text_right = open_rect.right() - 4.0;
-        let text_width = (text_right - text_left).max(1.0);
-        let name = theme::title_galley(
-            ui.painter(),
-            title,
-            if width < 300.0 { 24.0 } else { 30.0 },
-            ON_ART,
-            text_width,
-            1,
-        );
-        let kind = ellipsized(
-            ui,
-            "Artist",
-            theme::medium(13.5),
-            ON_ART_QUIET,
-            text_width,
-            1,
-        );
-        let top = portrait.bottom() + 18.0;
-        for (galley, y, color) in [
-            (name.clone(), top, ON_ART),
-            (kind, top + name.size().y + 4.0, ON_ART_QUIET),
-        ] {
-            let x = match galley.job.halign {
-                Align::RIGHT => text_right,
-                Align::Center => (text_left + text_right) / 2.0,
-                _ => text_left,
-            };
-            ui.painter().galley(pos2(x, y), galley, color);
-        }
-        // the play button is ink on the artwork, and swells under the pointer.
-        let swell = ui.ctx().animate_bool_with_time(
-            play_response.id.with("swell"),
-            play_response.hovered() || play_response.has_focus(),
-            0.12,
-        );
-        let radius = if play_response.is_pointer_button_down_on() {
-            22.5
-        } else {
-            24.0 + 1.5 * swell
-        };
-        ui.painter()
-            .circle_filled(play_rect.center(), radius, ON_ART);
-        let icon_size = 20.0;
-        let icon_rect = Rect::from_center_size(
-            play_rect.center() + theme::play_glyph_offset(Icon::PlayFilled, icon_size),
-            Vec2::splat(icon_size),
-        );
-        Icon::PlayFilled
-            .image(Color32::from_rgb(0x0b, 0x0b, 0x0f), icon_size)
-            .paint_at(ui, icon_rect);
-        if focused {
-            ui.painter().rect_stroke(
-                rect,
-                corner,
-                Stroke::new(2.0, palette.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-    }
-    let clicked = response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked();
-    play_response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("Play {title}"));
-    CardResponse { clicked, play }
+    let size = vec2(ui.available_width(), 248.0);
+    feature(ui, app, portrait_image, title, "Artist", size)
 }
 
-/// A cover-and-title card for grids and shelves. The cover rests on a soft
-/// shadow, and lifts under the pointer as a play button fades in on it.
+pub const PLAY_PILL: Vec2 = Vec2::new(68.0, 44.0);
+
+/// A wide sleeve: the artwork stands full height at the left and melts
+/// into its own colour, where the title is set large over a play pill.
+pub fn feature(
+    ui: &mut Ui,
+    app: &mut App,
+    image: Option<&str>,
+    title: &str,
+    subtitle: &str,
+    size: Vec2,
+) -> CardResponse {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if !ui.is_rect_visible(rect) {
+        return CardResponse::default();
+    }
+    let hue = hue_of(app, image, title);
+    let hue = theme::ease_color(ui.ctx(), response.id.with("hue"), hue);
+    let palette = app.palette.toned(hue, theme::Depth::Raised);
+    let hovered = ui.rect_contains_pointer(rect) || response.has_focus();
+    let lift = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("lift"), hovered, 0.24);
+    let corner = CornerRadius::same(theme::RADIUS_PANE);
+    ui.painter().rect_filled(rect, corner, palette.window);
+    // a narrow sleeve gives the type half of itself.
+    let art = Rect::from_min_size(
+        rect.min,
+        vec2(rect.height().min(rect.width() * 0.62), rect.height()),
+    );
+    let left = CornerRadius {
+        ne: 0,
+        se: 0,
+        ..corner
+    };
+    if paint_art(ui, image, art, left, 1.0 + 0.04 * lift) {
+        let mut edge = art;
+        edge.min.x += art.width() * 0.34;
+        // half a point over, so no sliver of artwork survives the join.
+        edge.max.x += 0.5;
+        paint_melt(ui.painter(), edge, palette.window, Melt::Right);
+    } else {
+        theme::paint_print(
+            ui.painter(),
+            rect.shrink(1.0),
+            title,
+            palette.print_ink(),
+            9.0,
+            |x, _| 1.0 - x * 1.5,
+        );
+    }
+    let text_left = rect.left() + art.width() * 0.80;
+    let text_width = (rect.right() - 22.0 - text_left).max(1.0);
+    // the longest word decides the size, so a title never breaks inside one.
+    let mut title_size: f32 = 32.0;
+    let longest = title
+        .split_whitespace()
+        .max_by_key(|word| word.chars().count())
+        .unwrap_or("");
+    while title_size > 18.0
+        && theme::title_galley(
+            ui.painter(),
+            longest,
+            title_size,
+            palette.text,
+            f32::INFINITY,
+            1,
+        )
+        .size()
+        .x > text_width
+    {
+        title_size -= 2.0;
+    }
+    let name = theme::title_galley(ui.painter(), title, title_size, palette.text, text_width, 3);
+    let below = ellipsized(
+        ui,
+        subtitle,
+        theme::medium(14.0),
+        palette.secondary,
+        text_width,
+        1,
+    );
+    let play_rect = Rect::from_min_size(
+        pos2(text_left, rect.bottom() - 22.0 - PLAY_PILL.y),
+        PLAY_PILL,
+    );
+    let mut y = rect.top() + 24.0;
+    for (galley, ink) in [(name, palette.text), (below, palette.secondary)] {
+        let line = Rect::from_min_size(pos2(text_left, y), vec2(text_width, galley.size().y));
+        y = line.bottom() + 6.0;
+        ui.painter()
+            .galley(crate::bidi::galley_pos(line, &galley), galley, ink);
+    }
+    let play = theme::play_pill(
+        ui,
+        &palette,
+        play_rect,
+        response.id.with("play"),
+        Icon::PlayFilled,
+        &format!("Play {title}"),
+    )
+    .clicked();
+    if response.has_focus() {
+        focus_ring(ui, rect, corner, &palette);
+    }
+    CardResponse {
+        clicked: response.clicked() && !play,
+        play,
+    }
+}
+
+pub fn focus_ring(ui: &Ui, rect: Rect, corner: CornerRadius, palette: &Palette) {
+    ui.painter().rect_stroke(
+        rect,
+        corner,
+        Stroke::new(2.0, palette.accent),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// The size of a sleeve on a page `width` wide, for laying out a shelf.
+pub fn card_size(width: f32) -> Vec2 {
+    let side = card_width(width);
+    vec2(side, side + SLEEVE_FOOT)
+}
+
+/// A sleeve: artwork that melts into its own colour, with its name set on
+/// the colour. Artists are people rather than records, so theirs is a round
+/// portrait with the name beneath.
 pub fn card(
     ui: &mut Ui,
     app: &mut App,
@@ -1488,123 +1316,102 @@ pub fn card(
     round: bool,
     playable: bool,
 ) -> CardResponse {
-    let palette = app.palette;
-    /// The headroom a cover rises into, so a shelf does not clip its lift.
-    const HEADROOM: f32 = 6.0;
-    const TITLE_GAP: f32 = 12.0;
-    const SUBTITLE_GAP: f32 = 2.0;
-    const BOTTOM_PAD: f32 = 4.0;
-    let image_size = CARD_WIDTH;
-    let title_font = theme::semibold(13.5);
-    let subtitle_font = theme::regular(12.5);
-    // Every card reserves the title row and two subtitle rows, whatever its
-    // own subtitle needs: a shelf that mixes one- and two-line subtitles
-    // then keeps its covers on one line instead of centring cards of
-    // different heights.
-    let (title_row, subtitle_row) = ui.fonts_mut(|fonts| {
-        (
-            fonts.row_height(&title_font),
-            fonts.row_height(&subtitle_font),
-        )
-    });
-    let height = HEADROOM
-        + image_size
-        + TITLE_GAP
-        + title_row
-        + SUBTITLE_GAP
-        + 2.0 * subtitle_row
-        + BOTTOM_PAD;
-    let (rect, response) = ui.allocate_exact_size(vec2(CARD_WIDTH, height), Sense::click());
-    let mut play = false;
-    if ui.is_rect_visible(rect) {
-        let hovered = ui.rect_contains_pointer(rect);
-        let lift = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("lift"), hovered, 0.16);
-        let image_rect = Rect::from_min_size(
-            rect.min + vec2(0.0, HEADROOM - 4.0 * lift),
-            Vec2::splat(image_size),
-        );
-        let radius = if round { image_size / 2.0 } else { 12.0 };
-        let (rest, deep) = if palette.dark {
-            (56.0, 64.0)
-        } else {
-            (22.0, 30.0)
-        };
-        ui.painter().add(
-            egui::epaint::Shadow {
-                offset: [0, 8],
-                blur: 22,
-                spread: 0,
-                color: Color32::from_black_alpha((rest + deep * lift) as u8),
-            }
-            .as_shape(image_rect, CornerRadius::same(radius.min(127.0) as u8)),
-        );
-        paint_cover(
-            ui,
-            &palette,
-            image,
-            image_rect,
-            radius,
-            if round { Icon::User } else { Icon::Music },
-        );
-        let text_width = image_size;
-        let title_galley = ellipsized(ui, title, title_font, palette.text, text_width, 1);
-        let title_rect = Rect::from_min_size(
-            pos2(rect.left(), rect.top() + HEADROOM + image_size + TITLE_GAP),
-            vec2(text_width, title_row),
-        );
-        // a round card is a person: the name sits centred under the portrait.
-        let place = |galley: &egui::Galley, line: Rect| match galley.job.halign {
-            Align::RIGHT => pos2(line.right(), line.top()),
-            Align::Center => pos2(line.center().x, line.top()),
-            _ if round => pos2(line.center().x - galley.size().x / 2.0, line.top()),
-            _ => line.min,
-        };
-        ui.painter()
-            .galley(place(&title_galley, title_rect), title_galley, palette.text);
-        let subtitle_galley = ellipsized(
-            ui,
-            subtitle,
-            subtitle_font,
-            palette.secondary,
-            text_width,
-            2,
-        );
-        let subtitle_rect = Rect::from_min_size(
-            pos2(rect.left(), title_rect.bottom() + SUBTITLE_GAP),
-            vec2(text_width, 2.0 * subtitle_row),
-        );
-        ui.painter().galley(
-            place(&subtitle_galley, subtitle_rect),
-            subtitle_galley,
-            palette.secondary,
-        );
-
-        if playable && lift > 0.0 {
-            let button_rect = Rect::from_center_size(
-                pos2(image_rect.right() - 32.0, image_rect.bottom() - 32.0),
-                Vec2::splat(44.0),
-            );
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(button_rect)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            child.set_opacity(lift);
-            play = theme::circle_button(
-                &mut child,
-                Icon::PlayFilled,
-                44.0,
-                ON_ART,
-                Color32::WHITE,
-                Color32::from_rgb(0x0b, 0x0b, 0x0f),
-                "Play",
-            )
-            .clicked();
-        }
-    }
+    let size = card_size(ui.max_rect().width().min(ui.clip_rect().width()));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if !ui.is_rect_visible(rect) {
+        return CardResponse::default();
+    }
+    let hue = hue_of(app, image, title);
+    let hue = theme::ease_color(ui.ctx(), response.id.with("hue"), hue);
+    let palette = app.palette.toned(hue, theme::Depth::Raised);
+    let hovered = ui.rect_contains_pointer(rect) || response.has_focus();
+    let lift = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("lift"), hovered, 0.24);
+    let zoom = 1.0 + 0.05 * lift;
+    let art = Rect::from_min_size(rect.min, Vec2::splat(size.x));
+    let corner = CornerRadius::same(theme::RADIUS_PANE - 2);
+    let (inks, inset, play_at) = if round {
+        let portrait = art.shrink(6.0);
+        let radius = CornerRadius::same((portrait.width() / 2.0).min(255.0) as u8);
+        ui.painter()
+            .circle_filled(portrait.center(), portrait.width() / 2.0, palette.window);
+        if !paint_art(ui, image, portrait, radius, zoom) {
+            theme::paint_icon(
+                ui,
+                Icon::User,
+                portrait,
+                portrait.width() * 0.3,
+                palette.secondary,
+            );
+        }
+        let play_at = portrait.center_bottom() - vec2(0.0, 34.0);
+        (app.palette, 4.0, play_at)
+    } else {
+        ui.painter().rect_filled(rect, corner, palette.window);
+        let top = CornerRadius {
+            sw: 0,
+            se: 0,
+            ..corner
+        };
+        if paint_art(ui, image, art, top, zoom) {
+            let mut edge = art;
+            edge.min.y += art.height() * 0.52;
+            edge.max.y += 0.5;
+            paint_melt(ui.painter(), edge, palette.window, Melt::Down);
+        } else {
+            theme::paint_print(
+                ui.painter(),
+                rect.shrink(1.0),
+                title,
+                palette.print_ink(),
+                8.0,
+                |_, y| 1.25 - y * 1.5,
+            );
+        }
+        let play_at = art.right_bottom() - PLAY_PILL * 0.5 - vec2(12.0, 6.0);
+        (palette, 16.0, play_at)
+    };
+    // the name hangs just inside the melt; people are centred under theirs.
+    let mut y = rect.bottom() - 54.0;
+    for (text, font, ink) in [
+        (title, theme::semibold(15.5), inks.text),
+        (subtitle, theme::regular(13.0), inks.secondary),
+    ] {
+        let galley = ellipsized(ui, text, font, ink, size.x - inset * 2.0, 1);
+        let line = Rect::from_min_size(
+            pos2(rect.left() + inset, y),
+            vec2(size.x - inset * 2.0, galley.size().y),
+        );
+        y = line.bottom() + 2.0;
+        let at = if round && galley.job.halign == Align::LEFT {
+            pos2(line.center().x - galley.size().x / 2.0, line.top())
+        } else {
+            crate::bidi::galley_pos(line, &galley)
+        };
+        ui.painter().galley(at, galley, ink);
+    }
+    let mut play = false;
+    if playable && lift > 0.0 {
+        // it rises the last few points into place.
+        let at = Rect::from_center_size(play_at + vec2(0.0, 6.0 * (1.0 - lift)), PLAY_PILL);
+        // in a ui of its own, so its arrival never moves the next sleeve.
+        let mut over = ui.new_child(UiBuilder::new().max_rect(at));
+        over.set_opacity(lift);
+        play = theme::play_pill(
+            &mut over,
+            &palette,
+            at,
+            response.id.with("play"),
+            Icon::PlayFilled,
+            &format!("Play {title}"),
+        )
+        .clicked();
+    }
+    if response.has_focus() {
+        focus_ring(ui, rect, corner, &app.palette);
+    }
     CardResponse {
         clicked: response.clicked() && !play,
         play,
@@ -1614,25 +1421,53 @@ pub fn card(
 /// A section's heading, with an optional quiet action at its far end.
 /// Answers whether the action was clicked.
 pub fn section_header(ui: &mut Ui, palette: &Palette, title: &str, action: Option<&str>) -> bool {
+    // a section that leads somewhere carries a chevron after its name, and
+    // the two together are the link.
     let mut clicked = false;
     ui.horizontal(|ui| {
-        theme::section_title(ui, palette, title);
-        if let Some(action) = action {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                theme::icon(ui, Icon::ChevronRight, 12.0, palette.secondary);
-                clicked =
-                    theme::link(ui, action, theme::semibold(13.0), palette.secondary).clicked();
-            });
-        }
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let Some(action) = action else {
+            theme::title(ui, title, SECTION_SIZE, palette.text);
+            return;
+        };
+        let galley = theme::title_galley(
+            ui.painter(),
+            title,
+            SECTION_SIZE,
+            palette.text,
+            ui.available_width() - 24.0,
+            1,
+        );
+        let size = galley.size() + vec2(22.0, 0.0);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let lit =
+            ui.ctx()
+                .animate_bool_with_time(response.id.with("lit"), response.hovered(), 0.12);
+        ui.painter().galley(
+            pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+            galley,
+            palette.text,
+        );
+        theme::paint_icon(
+            ui,
+            Icon::ChevronRight,
+            Rect::from_center_size(
+                pos2(rect.right() - 8.0 + 2.0 * lit, rect.center().y + 1.0),
+                Vec2::splat(16.0),
+            ),
+            15.0,
+            palette.secondary.lerp_to_gamma(palette.text, lit),
+        );
+        clicked = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(action)
+            .clicked();
     });
-    ui.add_space(10.0);
+    ui.add_space(12.0);
     clicked
 }
 
-/// A horizontal shelf of cards with a title. It carries no scroll bar:
-/// glass paddles appear at its ends under the pointer and send it gliding
-/// most of a page along.
+/// keep the paging controls beside the heading so they never mask artwork.
 pub fn shelf(
     ui: &mut Ui,
     palette: &Palette,
@@ -1640,10 +1475,37 @@ pub fn shelf(
     title: &str,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    const GLIDE_SECONDS: f64 = 0.34;
-    ui.add_space(20.0);
-    section_header(ui, palette, title, None);
-    let glide_id = egui::Id::new(("shelf-glide", id));
+    const GLIDE_SECONDS: f64 = 0.24;
+    ui.add_space(34.0);
+    let bounds_id = ui.id().with(("shelf-range", id));
+    let (offset, reach) = ui
+        .data(|data| data.get_temp::<(f32, f32)>(bounds_id))
+        .unwrap_or_default();
+    let mut direction = 0.0;
+    ui.horizontal(|ui| {
+        theme::title(ui, title, SECTION_SIZE, palette.text);
+        if reach > 1.0 {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (step, icon, enabled, tip) in [
+                    (1.0, Icon::ChevronRight, offset < reach - 1.0, "Next"),
+                    (-1.0, Icon::ChevronLeft, offset > 1.0, "Previous"),
+                ] {
+                    if ui
+                        .add_enabled_ui(enabled, |ui| {
+                            theme::icon_button(ui, icon, 17.0, palette.secondary, palette.text, tip)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        direction = step;
+                    }
+                }
+            });
+        }
+    });
+    ui.add_space(12.0);
+    let glide_id = bounds_id.with("glide");
     let time = ui.input(|input| input.time);
     let mut area = egui::ScrollArea::horizontal()
         .id_salt(id)
@@ -1666,43 +1528,20 @@ pub fn shelf(
     let view = output.inner_rect;
     let offset = output.state.offset.x;
     let reach = (output.content_size.x - view.width()).max(0.0);
-    if reach > 1.0 && ui.rect_contains_pointer(view) {
-        for (forward, icon) in [(false, Icon::ChevronLeft), (true, Icon::ChevronRight)] {
-            let at_end = if forward {
-                offset >= reach - 1.0
-            } else {
-                offset <= 1.0
-            };
-            if at_end {
-                continue;
-            }
-            let x = if forward {
-                view.right() - 28.0
-            } else {
-                view.left() + 28.0
-            };
-            // level with the middle of the covers.
-            let center = pos2(x, view.top() + 6.0 + CARD_WIDTH / 2.0);
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .id_salt(("shelf-paddle", id, forward))
-                    .max_rect(Rect::from_center_size(center, Vec2::splat(40.0)))
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            if theme::glass_button(&mut child, palette, icon, 40.0, true, "").clicked() {
-                let step = view.width() * 0.8;
-                let to = (offset + if forward { step } else { -step }).clamp(0.0, reach);
-                ui.data_mut(|data| data.insert_temp(glide_id, (offset, to, time)));
-            }
-        }
+    ui.data_mut(|data| data.insert_temp(bounds_id, (offset, reach)));
+    if direction != 0.0 {
+        let step = card_width(view.width()) + CARD_GAP;
+        let page = (view.width() / step).round().max(1.0) * step;
+        let to = (offset + direction * page).clamp(0.0, reach);
+        ui.data_mut(|data| data.insert_temp(glide_id, (offset, to, time)));
+        ui.ctx().request_repaint();
     }
-    ui.add_space(20.0);
 }
 
 /// A wrapping grid of cards.
 pub fn grid(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(CARD_GAP, 22.0);
+        ui.spacing_mut().item_spacing = Vec2::splat(CARD_GAP);
         add_contents(ui);
     });
 }
@@ -1732,14 +1571,11 @@ pub fn error_row(ui: &mut Ui, app: &mut App, message: &str, retry: Option<Page>)
 pub fn empty_state(ui: &mut Ui, palette: &Palette, icon: Icon, title: &str, body: &str) {
     ui.add_space(56.0);
     ui.vertical_centered(|ui| {
-        let (disc, _) = ui.allocate_exact_size(Vec2::splat(72.0), Sense::hover());
-        ui.painter()
-            .circle_filled(disc.center(), 36.0, palette.surface);
-        theme::paint_icon(ui, icon, disc, 28.0, palette.secondary);
+        theme::icon(ui, icon, 34.0, palette.accent);
         ui.add_space(14.0);
-        theme::text(ui, title, theme::semibold(17.0), palette.text);
+        theme::title(ui, title, 22.0, palette.text);
         ui.add_space(2.0);
-        theme::text(ui, body, theme::regular(13.5), palette.secondary);
+        theme::text(ui, body, theme::regular(14.0), palette.secondary);
     });
 }
 
@@ -1785,18 +1621,27 @@ pub fn wheel_notches(ui: &Ui, response: &egui::Response) -> i32 {
     notches as i32
 }
 
-/// A thin horizontal slider whose handle appears on hover, for seeking and
-/// volume. `value` is 0..=1.
-pub fn thin_slider(
+pub enum SliderKind {
+    /// a line that is drawn as the song goes by: a wave while it plays,
+    /// lying flat while it rests.
+    Seek {
+        live: bool,
+    },
+    Volume,
+}
+
+pub const SLIDER_HEIGHT: f32 = 20.0;
+
+pub fn slider(
     ui: &mut Ui,
     palette: &Palette,
     id: egui::Id,
     value: f32,
     width: f32,
-    accent: Color32,
-    wheel_step: Option<f32>,
+    kind: SliderKind,
 ) -> SliderEvent {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 16.0), Sense::click_and_drag());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, SLIDER_HEIGHT), Sense::click_and_drag());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let dragging_value = ui.data(|data| data.get_temp::<f32>(id));
     let pointer_value = response
@@ -1821,10 +1666,10 @@ pub fn thin_slider(
         ui.data_mut(|data| data.remove::<f32>(id));
         event = SliderEvent::Committed(v);
     }
-    if let Some(step) = wheel_step {
+    if matches!(kind, SliderKind::Volume) {
         let notches = wheel_notches(ui, &response);
         if notches != 0 {
-            event = SliderEvent::Committed((value + step * notches as f32).clamp(0.0, 1.0));
+            event = SliderEvent::Committed((value + 0.05 * notches as f32).clamp(0.0, 1.0));
         }
     }
     let shown = match &event {
@@ -1833,35 +1678,65 @@ pub fn thin_slider(
         SliderEvent::None => dragging_value.unwrap_or(value),
     };
     if ui.is_rect_visible(rect) {
-        // no knob: the line itself swells under the pointer and takes the
-        // accent, and settles back when let go.
         let active = response.hovered() || response.dragged() || dragging_value.is_some();
         let swell = ui
             .ctx()
             .animate_bool_with_time(id.with("swell"), active, 0.12);
-        let thickness = 4.0 + 3.0 * swell;
-        let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), thickness));
-        let track_color = if palette.dark {
-            Color32::from_white_alpha(44)
-        } else {
-            Color32::from_black_alpha(34)
-        };
-        ui.painter().rect_filled(bar, thickness / 2.0, track_color);
-        let filled = Rect::from_min_max(
-            bar.min,
-            pos2(bar.left() + bar.width() * shown.clamp(0.0, 1.0), bar.max.y),
-        );
-        let fill = palette
-            .text
-            .gamma_multiply(0.8)
-            .lerp_to_gamma(accent, swell);
-        ui.painter().rect_filled(filled, thickness / 2.0, fill);
+        let progress = shown.clamp(0.0, 1.0);
+        let painter = ui.painter();
+        match kind {
+            SliderKind::Seek { live } => {
+                let waving = ui
+                    .ctx()
+                    .animate_bool_with_time(id.with("waving"), live, 0.5);
+                let height = 3.4 * waving + 0.8 * swell;
+                let thickness = 3.0;
+                let head = rect.left() + width * progress;
+                let y = rect.center().y;
+                let ahead = Rect::from_min_max(
+                    pos2((head + 7.0).min(rect.right()), y - thickness / 2.0),
+                    pos2(rect.right(), y + thickness / 2.0),
+                );
+                painter.rect_filled(ahead, thickness / 2.0, palette.accent.gamma_multiply(0.24));
+                let played = head - 7.0 - rect.left();
+                if played > 1.0 {
+                    let steps = (played / 2.0).ceil() as usize;
+                    let points = (0..=steps)
+                        .map(|step| {
+                            let along = played * step as f32 / steps as f32;
+                            // it settles onto the line at either end.
+                            let ease = (along.min(played - along) / 12.0).min(1.0);
+                            let turn = along / 17.0 * std::f32::consts::TAU;
+                            pos2(rect.left() + along, y + turn.sin() * height * ease)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(
+                        points,
+                        Stroke::new(thickness, palette.accent),
+                    ));
+                }
+                let cursor = Rect::from_center_size(pos2(head, y), vec2(4.0, 15.0 + 3.0 * swell));
+                painter.rect_filled(cursor, 2, palette.text);
+            }
+            SliderKind::Volume => {
+                let thickness = 4.0 + 2.0 * swell;
+                let mut bar = Rect::from_center_size(rect.center(), vec2(width, thickness));
+                painter.rect_filled(bar, thickness / 2.0, palette.accent.gamma_multiply(0.24));
+                bar.set_width(width * progress);
+                painter.rect_filled(
+                    bar,
+                    thickness / 2.0,
+                    palette.text.gamma_multiply(0.8 + 0.2 * swell),
+                );
+            }
+        }
     }
     event
 }
 
-/// A tab-like chip row: returns the newly selected index, if any.
-pub fn chips<T: PartialEq + Copy>(
+/// A row of choices in the shape of the navigation pill: the chosen one is
+/// a raised chip. It wraps when a side sheet narrows the page.
+pub fn tabs<T: PartialEq + Copy>(
     ui: &mut Ui,
     palette: &Palette,
     options: &[(T, &str)],
@@ -1869,9 +1744,20 @@ pub fn chips<T: PartialEq + Copy>(
 ) -> Option<T> {
     let mut selected = None;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for (value, label) in options {
-            if theme::soft_button(ui, palette, None, label, *value == current).clicked() {
+            let active = *value == current;
+            let font = theme::semibold(14.0);
+            let text = ui
+                .painter()
+                .layout_no_wrap((*label).into(), font, Color32::PLACEHOLDER);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(text.size().x + 30.0, 38.0), Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let ink = theme::chip(ui, palette, rect, &response, active);
+            ui.painter()
+                .galley(rect.center() - text.size() / 2.0, text, ink);
+            if response.clicked() {
                 selected = Some(*value);
             }
         }
@@ -1888,49 +1774,17 @@ pub fn search_field(
     hint: &str,
     width: f32,
 ) -> egui::Response {
-    field(ui, palette, id, text, hint, width, false)
-}
-
-/// The search field cut from glass, for where it floats over the page.
-pub fn floating_search_field(
-    ui: &mut Ui,
-    palette: &Palette,
-    id: egui::Id,
-    text: &mut String,
-    hint: &str,
-    width: f32,
-) -> egui::Response {
-    field(ui, palette, id, text, hint, width, true)
-}
-
-fn field(
-    ui: &mut Ui,
-    palette: &Palette,
-    id: egui::Id,
-    text: &mut String,
-    hint: &str,
-    width: f32,
-    floating: bool,
-) -> egui::Response {
-    let height = 40.0;
-    let radius = 20;
+    let height = 38.0;
+    let radius = 19;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let has_focus = ui.memory(|memory| memory.has_focus(id));
     let corner = CornerRadius::same(radius);
-    if floating {
-        theme::paint_glass(ui, palette, rect, radius);
-        if has_focus {
-            ui.painter()
-                .rect_filled(rect, corner, palette.surface_hover);
-        }
+    let fill = if has_focus {
+        palette.surface_hover
     } else {
-        let fill = if has_focus {
-            palette.surface_hover
-        } else {
-            palette.surface
-        };
-        ui.painter().rect_filled(rect, corner, fill);
-    }
+        palette.surface
+    };
+    ui.painter().rect_filled(rect, corner, fill);
     if has_focus {
         ui.painter().rect_stroke(
             rect,
@@ -2030,6 +1884,31 @@ pub fn switch(ui: &mut Ui, palette: &Palette, on: &mut bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A titled group of settings on one soft sheet.
+pub fn section(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    ui.add_space(26.0);
+    theme::title(ui, title, SECTION_SIZE, palette.text);
+    ui.add_space(12.0);
+    egui::Frame::new()
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
+        .inner_margin(egui::Margin {
+            left: 24,
+            right: 24,
+            top: 22,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
 /// A labelled row in a settings section.
 pub fn setting_row(
     ui: &mut Ui,
@@ -2039,12 +1918,12 @@ pub fn setting_row(
     control: impl FnOnce(&mut Ui),
 ) {
     if ui.available_width() < 560.0 {
-        theme::text(ui, label, theme::medium(14.0), palette.text);
+        theme::text(ui, label, theme::semibold(14.5), palette.text);
         if !description.is_empty() {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(description)
-                        .font(theme::regular(12.5))
+                        .font(theme::regular(13.5))
                         .color(palette.secondary),
                 )
                 .wrap(),
@@ -2060,12 +1939,12 @@ pub fn setting_row(
             // A frame can arrive before the window has its size (a fullscreen
             // request on Wayland answers a frame late), so never go negative.
             ui.set_width((ui.available_width() - 260.0).max(0.0));
-            theme::text(ui, label, theme::medium(14.0), palette.text);
+            theme::text(ui, label, theme::semibold(14.5), palette.text);
             if !description.is_empty() {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(description)
-                            .font(theme::regular(12.5))
+                            .font(theme::regular(13.5))
                             .color(palette.secondary),
                     )
                     .wrap(),
@@ -2074,5 +1953,5 @@ pub fn setting_row(
         });
         ui.with_layout(Layout::right_to_left(Align::Center), control);
     });
-    ui.add_space(10.0);
+    ui.add_space(14.0);
 }

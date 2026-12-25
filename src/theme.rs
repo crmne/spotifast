@@ -1,10 +1,10 @@
 //! Woofer's visual language: palette, typography, icons, base widgets.
 //!
-//! Inter carries the interface with real weights (egui's `strong()` only
+//! Figtree carries the interface with real weights (egui's `strong()` only
 //! brightens), display sizes set tight, and one Phosphor icon vocabulary —
 //! bold outlines, filled when active — replaces Unicode lookalikes.
 //! Everything colour-related goes through a [`Palette`] so light and dark
-//! stay coherent, and every floating pane is cut from one glass material.
+//! stay coherent.
 
 use egui::{Color32, CornerRadius, Response, Sense, Stroke, Vec2};
 
@@ -12,7 +12,6 @@ use egui::{Color32, CornerRadius, Response, Sense, Stroke, Vec2};
 pub struct Palette {
     pub dark: bool,
     pub window: Color32,
-    pub panel: Color32,
     pub surface: Color32,
     pub surface_hover: Color32,
     pub surface_active: Color32,
@@ -30,37 +29,31 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Liquid after dark: a near-black room the playing record's artwork
-    /// glows through. Inks and surfaces are veils of white rather than
-    /// greys, so the room's colour carries into every row and card.
     pub fn dark() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x0a, 0x0a, 0x0d),
-            panel: Color32::from_rgb(0x18, 0x18, 0x1d),
+            window: Color32::from_rgb(0x14, 0x15, 0x16),
             surface: Color32::from_white_alpha(16),
             surface_hover: Color32::from_white_alpha(27),
             surface_active: Color32::from_white_alpha(40),
             outline: Color32::from_white_alpha(24),
             text: Color32::from_rgb(0xf5, 0xf5, 0xf7),
-            secondary: Color32::from_white_alpha(170),
-            dim: Color32::from_white_alpha(124),
+            secondary: Color32::from_white_alpha(182),
+            dim: Color32::from_white_alpha(140),
             accent: SIGNATURE,
             accent_hover: SIGNATURE_HOVER,
-            on_accent: Color32::from_rgb(0x10, 0x10, 0x1c),
+            on_accent: Color32::from_rgb(0x07, 0x1c, 0x13),
             danger: Color32::from_rgb(0xff, 0x6b, 0x81),
             warning: Color32::from_rgb(0xf2, 0xc2, 0x6b),
-            overlay: Color32::from_rgb(0x26, 0x26, 0x2d),
+            overlay: Color32::from_rgb(0x24, 0x26, 0x28),
             shadow: Color32::from_black_alpha(150),
         }
     }
 
-    /// Liquid by day: porcelain, with veils of ink for inks and surfaces.
     pub fn light() -> Self {
         Self {
             dark: false,
-            window: Color32::from_rgb(0xf2, 0xf2, 0xf5),
-            panel: Color32::from_rgb(0xfb, 0xfb, 0xfd),
+            window: Color32::from_rgb(0xfa, 0xfb, 0xfa),
             surface: Color32::from_black_alpha(12),
             surface_hover: Color32::from_black_alpha(20),
             surface_active: Color32::from_black_alpha(30),
@@ -78,36 +71,16 @@ impl Palette {
         }
     }
 
-    /// The fill of a floating pane: smoky glass after dark, milk glass by
-    /// day. It is translucent, so the room's artwork shows through it.
-    pub fn glass(&self) -> Color32 {
-        if self.dark {
-            Color32::from_rgba_unmultiplied(20, 20, 26, 124)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 152)
-        }
-    }
-
-    /// The lit one-pixel rim that gives a pane of glass its edge.
     pub fn rim(&self) -> Color32 {
-        if self.dark {
-            Color32::from_white_alpha(26)
-        } else {
-            Color32::from_white_alpha(215)
-        }
-    }
-
-    /// The veil laid over the room's artwork so type stays legible on it.
-    pub fn veil(&self) -> Color32 {
-        let [r, g, b, _] = self.window.to_array();
-        Color32::from_rgba_unmultiplied(r, g, b, if self.dark { 166 } else { 176 })
+        self.outline
     }
 
     /// The ink that reads on a control filled with `text`: the primary
     /// buttons are ink-filled, so they sit well on any record's colour.
     pub fn on_text(&self) -> Color32 {
         if self.dark {
-            Color32::from_rgb(0x0b, 0x0b, 0x0f)
+            // the page's own darkest shade, not black.
+            self.on_accent
         } else {
             Color32::WHITE
         }
@@ -115,115 +88,244 @@ impl Palette {
 
     /// `text`, a step quieter, for the hover of an ink-filled control.
     pub fn text_hover(&self) -> Color32 {
-        if self.dark {
-            Color32::from_rgb(0xd9, 0xd9, 0xde)
-        } else {
-            Color32::from_rgb(0x34, 0x34, 0x3e)
-        }
+        self.text.lerp_to_gamma(self.accent, 0.45)
     }
 
     /// The quietest line: between rows of a list, under a table's header.
     pub fn hairline(&self) -> Color32 {
-        if self.dark {
-            Color32::from_white_alpha(15)
-        } else {
-            Color32::from_black_alpha(16)
-        }
+        self.outline.gamma_multiply(0.7)
     }
 
-    /// Lets the playing record light the room: the artwork colour becomes
-    /// the accent, saturated enough to read as a colour and pushed until
-    /// the accent ink has contrast on it. `None` keeps the signature.
-    pub fn lit_by(mut self, art: Option<Color32>) -> Self {
-        if let Some(art) = art {
-            (self.accent, self.accent_hover) = accent_from_art(art, self.dark);
-        }
-        self
-    }
-
-    /// A colour derived from album art, softened so it can sit behind text.
-    pub fn tint_from_art(&self, rgb: [u8; 3]) -> Color32 {
-        let [r, g, b] = rgb.map(|c| c as f32 / 255.0);
-        let max = r.max(g).max(b);
-        let min = r.min(g).min(b);
-        let lightness = (max + min) / 2.0;
-        let target = if self.dark { 0.30 } else { 0.72 };
-        let (r, g, b) = if lightness < 0.01 {
-            (target, target, target)
+    /// This palette set in one hue. The hue is all that is kept of the
+    /// artwork: lightness comes from `depth`, so ink reads the same on
+    /// every record, and a muted cover gives a muted page.
+    pub fn toned(&self, hue: Color32, depth: Depth) -> Self {
+        let [_, source, h] = to_oklch(hue);
+        let vivid = (source / 0.07).min(1.0);
+        let tone = |l: f32, c: f32| {
+            let hue = if l < 0.6 { deepened(h) } else { h };
+            oklch(l, c * vivid, hue)
+        };
+        let veil = |alpha: f32| {
+            let ink = if self.dark {
+                tone(0.88, 0.09)
+            } else {
+                tone(0.32, 0.10)
+            };
+            ink.gamma_multiply(alpha)
+        };
+        let (l, c) = match (self.dark, depth) {
+            (true, Depth::Quiet) => (0.185, 0.018),
+            (true, Depth::Room) => (0.305, 0.095),
+            (true, Depth::Raised) => (0.385, 0.105),
+            (false, Depth::Quiet) => (0.985, 0.006),
+            (false, Depth::Room) => (0.915, 0.055),
+            (false, Depth::Raised) => (0.945, 0.045),
+        };
+        // the quiet pages keep nearly neutral ink; rooms tint theirs.
+        let ink = if matches!(depth, Depth::Quiet) {
+            0.3
         } else {
-            let scale = target / lightness;
+            1.0
+        };
+        let (text, secondary, dim, accent, hover, on_accent, overlay) = if self.dark {
             (
-                (r * scale).min(1.0),
-                (g * scale).min(1.0),
-                (b * scale).min(1.0),
+                tone(0.975, 0.014),
+                tone(0.835, 0.055 * ink),
+                tone(0.785, 0.055 * ink),
+                tone(0.86, 0.105),
+                tone(0.92, 0.07),
+                tone(0.25, 0.07),
+                tone(l + 0.075, c * 1.02),
+            )
+        } else {
+            (
+                tone(0.24, 0.05),
+                tone(0.42, 0.06 * ink),
+                tone(0.485, 0.055 * ink),
+                tone(0.45, 0.12),
+                tone(0.38, 0.11),
+                tone(0.985, 0.01),
+                tone(0.99, 0.008),
             )
         };
-        Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+        Self {
+            window: tone(l, c),
+            surface: veil(if self.dark { 0.075 } else { 0.06 }),
+            surface_hover: veil(if self.dark { 0.13 } else { 0.10 }),
+            surface_active: veil(if self.dark { 0.20 } else { 0.16 }),
+            outline: veil(0.14),
+            text,
+            secondary,
+            dim,
+            accent,
+            accent_hover: hover,
+            on_accent,
+            overlay,
+            shadow: Color32::from_black_alpha(if self.dark { 110 } else { 36 }),
+            ..*self
+        }
+    }
+
+    /// The ink a print is drawn in: one step off its ground.
+    pub fn print_ink(&self) -> Color32 {
+        self.accent
+            .gamma_multiply(if self.dark { 0.20 } else { 0.26 })
     }
 }
 
-/// Woofer's signature, a cool periwinkle, the accent while nothing plays.
-pub const SIGNATURE: Color32 = Color32::from_rgb(0xa9, 0xb2, 0xff);
-const SIGNATURE_HOVER: Color32 = Color32::from_rgb(0xc3, 0xc9, 0xff);
-const SIGNATURE_LIGHT: Color32 = Color32::from_rgb(0x4b, 0x4f, 0xd8);
-const SIGNATURE_LIGHT_HOVER: Color32 = Color32::from_rgb(0x3d, 0x40, 0xb8);
+/// How far forward a coloured surface stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    /// a page with no colour of its own: a trace of what is playing.
+    Quiet,
+    /// a playlist, album, artist or podcast page.
+    Room,
+    /// what floats over either: the player, a card, a side sheet.
+    Raised,
+}
 
-/// Concentric radii: a pane of glass holds cards, cards hold rows.
-pub const RADIUS_PANE: u8 = 20;
-pub const RADIUS: u8 = 12;
-pub const RADIUS_SMALL: u8 = 8;
-/// The gap a floating pane keeps from the window's edge and its neighbours.
-pub const PANE_GAP: f32 = 8.0;
-
-/// WCAG relative luminance, for keeping accent ink legible.
-fn luminance(color: Color32) -> f32 {
-    let channel = |c: u8| {
-        let c = c as f32 / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
+/// A colour from OKLCH, giving up chroma until it fits the screen.
+pub fn oklch(l: f32, mut c: f32, h: f32) -> Color32 {
+    loop {
+        let (a, b) = (c * h.cos(), c * h.sin());
+        let long = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+        let medium = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+        let short = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+        let rgb = [
+            4.076_741_7 * long - 3.307_711_6 * medium + 0.230_969_94 * short,
+            -1.268_438 * long + 2.609_757_4 * medium - 0.341_319_4 * short,
+            -0.004_196_086_3 * long - 0.703_418_6 * medium + 1.707_614_7 * short,
+        ];
+        if c < 0.004 || rgb.iter().all(|v| (-0.001..=1.001).contains(v)) {
+            return Color32::from(egui::Rgba::from_rgb(
+                rgb[0].clamp(0.0, 1.0),
+                rgb[1].clamp(0.0, 1.0),
+                rgb[2].clamp(0.0, 1.0),
+            ));
         }
+        c *= 0.94;
+    }
+}
+
+/// The hue a colour keeps as it darkens. Deep yellow reads as olive, so
+/// yellows lean to amber, the way pigment does.
+fn deepened(hue: f32) -> f32 {
+    let degrees = hue.to_degrees();
+    let leaned = match degrees {
+        60.0..110.0 => 60.0 + (degrees - 60.0) * 0.3,
+        110.0..135.0 => 75.0 + (degrees - 110.0) * 2.4,
+        _ => degrees,
     };
-    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    leaned.to_radians()
 }
 
-/// An accent and its hover from a cover colour. Dark mode lifts toward
-/// white until dark ink reads on it (≥ 0.35 luminance); light mode presses
-/// toward black until white ink does (≤ 0.18). A cover with no real hue
-/// keeps the signature rather than inventing one.
-pub fn accent_from_art(art: Color32, dark: bool) -> (Color32, Color32) {
-    let mut hsva = egui::ecolor::Hsva::from(art);
-    if hsva.s < 0.12 {
-        return if dark {
-            (SIGNATURE, SIGNATURE_HOVER)
-        } else {
-            (SIGNATURE_LIGHT, SIGNATURE_LIGHT_HOVER)
-        };
-    }
-    hsva.s = hsva.s.clamp(0.45, 0.85);
-    hsva.v = if dark { 0.95 } else { 0.62 };
-    let mut accent = Color32::from(hsva);
-    let toward = if dark { Color32::WHITE } else { Color32::BLACK };
-    for _ in 0..12 {
-        let lum = luminance(accent);
-        if (dark && lum >= 0.35) || (!dark && lum <= 0.18) {
-            break;
-        }
-        accent = accent.lerp_to_gamma(toward, 0.12);
-    }
-    (accent, accent.lerp_to_gamma(toward, 0.18))
+/// Lightness, chroma, and hue (in radians) of a colour.
+fn to_oklch(color: Color32) -> [f32; 3] {
+    let rgb = egui::Rgba::from(color);
+    let (r, g, b) = (rgb.r(), rgb.g(), rgb.b());
+    let long = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let medium = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let short = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let l = 0.210_454_26 * long + 0.793_617_8 * medium - 0.004_072_047 * short;
+    let a = 1.977_998_5 * long - 2.428_592_2 * medium + 0.450_593_7 * short;
+    let b = 0.025_904_037 * long + 0.782_771_77 * medium - 0.808_675_77 * short;
+    [l, a.hypot(b), b.atan2(a)]
 }
-pub const ROW_HEIGHT: f32 = 56.0;
-pub const COMPACT_ROW_HEIGHT: f32 = 48.0;
+
+/// Eases a colour that arrives late, so artwork's hue washes in.
+pub fn ease_color(ctx: &egui::Context, id: egui::Id, target: Color32) -> Color32 {
+    let [r, g, b, _] = target.to_array();
+    let ease = |channel: usize, value: u8| {
+        ctx.animate_value_with_time(id.with(channel), f32::from(value), 0.4) as u8
+    };
+    Color32::from_rgb(ease(0, r), ease(1, g), ease(2, b))
+}
+
+pub const SIGNATURE: Color32 = Color32::from_rgb(0x54, 0xe5, 0x96);
+const SIGNATURE_HOVER: Color32 = Color32::from_rgb(0x7e, 0xf4, 0xb0);
+const SIGNATURE_LIGHT: Color32 = Color32::from_rgb(0x00, 0x77, 0x45);
+const SIGNATURE_LIGHT_HOVER: Color32 = Color32::from_rgb(0x00, 0x60, 0x34);
+
+/// The colours a collection is set in before, or without, its artwork's
+/// own: chosen by name, so a playlist keeps its colour between visits.
+const FIELDS: [Color32; 8] = [
+    Color32::from_rgb(0x1f, 0x5f, 0xbf),
+    Color32::from_rgb(0x7a, 0x2f, 0xa8),
+    Color32::from_rgb(0xb8, 0x44, 0x1f),
+    Color32::from_rgb(0x1f, 0x8a, 0x5c),
+    Color32::from_rgb(0x1d, 0x80, 0x9a),
+    Color32::from_rgb(0xb0, 0x7c, 0x1a),
+    Color32::from_rgb(0xa8, 0x2f, 0x55),
+    Color32::from_rgb(0x4a, 0x5a, 0x98),
+];
+
+pub fn field_for(seed: &str) -> Color32 {
+    FIELDS[hash(seed) as usize % FIELDS.len()]
+}
+
+fn hash(seed: &str) -> u32 {
+    seed.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// A family of fine sine lines, the sign-in poster's own drawing. The seed
+/// sets its frequencies, so everything without artwork has a print that is
+/// its alone. `fade` answers how strongly a line shows at a point, both
+/// given as shares of `rect`.
+pub fn paint_print(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    seed: &str,
+    ink: Color32,
+    spacing: f32,
+    fade: impl Fn(f32, f32) -> f32 + Clone + Send + Sync + 'static,
+) {
+    let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    let bits = hash(seed);
+    let pick = |shift: u32, from: f32, to: f32| {
+        egui::lerp(from..=to, ((bits >> shift) & 0xff) as f32 / 255.0)
+    };
+    let (long, sweep) = (pick(0, 3.6, 6.8), pick(8, 2.4, 4.2));
+    let (short, turn) = (pick(16, 1.8, 4.4), pick(24, 2.6, 4.6));
+    let rows = (rect.height() * 1.7 / spacing).ceil() as usize;
+    let steps = (rect.width() / 9.0).clamp(24.0, 72.0) as usize;
+    for row in 0..rows {
+        let t = row as f32 / rows as f32;
+        let points = (0..=steps)
+            .map(|step| {
+                let x = step as f32 / steps as f32;
+                let wave =
+                    (x * long + t * sweep).sin() * 0.20 + (x * short - t * turn).cos() * 0.12;
+                rect.min + Vec2::new(x * rect.width(), (t * 1.7 - 0.35 + wave) * rect.height())
+            })
+            .collect();
+        let fade = fade.clone();
+        painter.add(egui::epaint::PathShape {
+            points,
+            closed: false,
+            fill: Color32::TRANSPARENT,
+            stroke: egui::epaint::PathStroke::new_uv((spacing * 0.2).max(1.1), move |_, at| {
+                let share = (at - rect.min) / rect.size();
+                ink.gamma_multiply(fade(share.x, share.y).clamp(0.0, 1.0))
+            }),
+        });
+    }
+}
+
+/// Sheets and cards; what sits inside one is rounder by less, so corners
+/// stay concentric.
+pub const RADIUS_PANE: u8 = 22;
+pub const RADIUS: u8 = 14;
+pub const RADIUS_SMALL: u8 = 8;
+
+pub const ROW_HEIGHT: f32 = 60.0;
+pub const COMPACT_ROW_HEIGHT: f32 = 56.0;
 /// The compact track list: one line, no cover.
-pub const THIN_ROW_HEIGHT: f32 = 36.0;
-/// The floating player at the foot of the page.
-pub const DOCK_HEIGHT: f32 = 72.0;
-/// The gap the dock keeps from the foot and sides of the page.
-pub const DOCK_GAP: f32 = 12.0;
-/// The strip along the top that the floating navigation rides on.
-pub const TOP_BAR_HEIGHT: f32 = 60.0;
+pub const THIN_ROW_HEIGHT: f32 = 38.0;
+pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
+pub const TOP_BAR_HEIGHT: f32 = 72.0;
 
 /// macOS hides the titlebar and draws app content to the top edge. Reserve
 /// room for the traffic lights there; other platforms and fullscreen have no
@@ -237,24 +339,24 @@ pub fn titlebar_inset(ctx: &egui::Context) -> f32 {
     }
 }
 
-const INTER_MEDIUM: &str = "inter-medium";
-const INTER_SEMIBOLD: &str = "inter-semibold";
-const INTER_BOLD: &str = "inter-bold";
+const FACE_MEDIUM: &str = "figtree-medium";
+const FACE_SEMIBOLD: &str = "figtree-semibold";
+const FACE_BOLD: &str = "figtree-bold";
 
 pub fn regular(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Proportional)
 }
 
 pub fn medium(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(INTER_MEDIUM.into()))
+    egui::FontId::new(size, egui::FontFamily::Name(FACE_MEDIUM.into()))
 }
 
 pub fn semibold(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(INTER_SEMIBOLD.into()))
+    egui::FontId::new(size, egui::FontFamily::Name(FACE_SEMIBOLD.into()))
 }
 
 pub fn bold(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(INTER_BOLD.into()))
+    egui::FontId::new(size, egui::FontFamily::Name(FACE_BOLD.into()))
 }
 
 /// Install fonts, icons, and the base style once.
@@ -275,7 +377,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
         egui::Visuals::light()
     };
     visuals.dark_mode = palette.dark;
-    visuals.panel_fill = palette.panel;
+    visuals.panel_fill = palette.window;
     visuals.window_fill = palette.overlay;
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.surface;
@@ -287,7 +389,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.selection.stroke = Stroke::new(1.0, palette.accent);
     visuals.window_stroke = Stroke::new(1.0, palette.rim());
     visuals.window_corner_radius = CornerRadius::same(RADIUS_PANE);
-    visuals.menu_corner_radius = CornerRadius::same(RADIUS + 2);
+    visuals.menu_corner_radius = CornerRadius::same(18);
     visuals.window_shadow = egui::epaint::Shadow {
         offset: [0, 16],
         blur: 48,
@@ -313,7 +415,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
         widget.expansion = 0.0;
     }
     visuals.widgets.noninteractive.corner_radius = corner;
-    visuals.widgets.noninteractive.bg_fill = palette.panel;
+    visuals.widgets.noninteractive.bg_fill = palette.window;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.outline);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text);
     visuals.widgets.inactive.bg_fill = palette.surface;
@@ -346,7 +448,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     style.spacing.window_margin = egui::Margin::same(20);
     style.spacing.scroll = egui::style::ScrollStyle {
         bar_width: 8.0,
-        floating_width: 6.0,
+        floating_width: 5.0,
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
@@ -354,9 +456,14 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
-        active_handle_opacity: 0.55,
-        interact_handle_opacity: 0.85,
+        active_handle_opacity: 0.22,
+        interact_handle_opacity: 0.5,
         foreground_color: true,
+        // pages melt at their own edges.
+        fade: egui::style::ScrollFadeStyle {
+            strength: 0.0,
+            ..Default::default()
+        },
         ..egui::style::ScrollStyle::floating()
     };
     style.interaction.selectable_labels = false;
@@ -372,22 +479,29 @@ fn install_fonts(ctx: &egui::Context) {
     use std::sync::Arc;
 
     let mut fonts = FontDefinitions::default();
+    let figtree = include_bytes!("../assets/fonts/FigtreeVariable.ttf");
     let inter = include_bytes!("../assets/fonts/InterVariable.ttf");
-    let weighted = |weight: f32| {
-        let mut data = FontData::from_static(inter);
+    let weighted = |face: &'static [u8], weight: f32| {
+        let mut data = FontData::from_static(face);
         data.tweak.coords = VariationCoords::new([(b"wght", weight)]);
         Arc::new(data)
     };
-    fonts.font_data.insert("inter".to_owned(), weighted(400.0));
     fonts
         .font_data
-        .insert(INTER_MEDIUM.to_owned(), weighted(500.0));
+        .insert("figtree".to_owned(), weighted(figtree, 430.0));
+    // inter stands behind it for the greek and cyrillic figtree lacks.
     fonts
         .font_data
-        .insert(INTER_SEMIBOLD.to_owned(), weighted(600.0));
+        .insert("inter".to_owned(), weighted(inter, 450.0));
     fonts
         .font_data
-        .insert(INTER_BOLD.to_owned(), weighted(700.0));
+        .insert(FACE_MEDIUM.to_owned(), weighted(figtree, 500.0));
+    fonts
+        .font_data
+        .insert(FACE_SEMIBOLD.to_owned(), weighted(figtree, 600.0));
+    fonts
+        .font_data
+        .insert(FACE_BOLD.to_owned(), weighted(figtree, 700.0));
 
     let noto_emoji = include_bytes!("../assets/fonts/NotoEmoji.ttf");
     fonts.font_data.insert(
@@ -399,12 +513,7 @@ fn install_fonts(ctx: &egui::Context) {
         .families
         .entry(FontFamily::Proportional)
         .or_default()
-        .insert(0, "inter".to_owned());
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(1, "noto_emoji".to_owned());
+        .splice(0..0, ["figtree", "inter", "noto_emoji"].map(String::from));
     fonts
         .families
         .entry(FontFamily::Monospace)
@@ -415,18 +524,18 @@ fn install_fonts(ctx: &egui::Context) {
         .skip(1)
         .cloned()
         .collect();
-    for name in [INTER_MEDIUM, INTER_SEMIBOLD, INTER_BOLD] {
+    for name in [FACE_MEDIUM, FACE_SEMIBOLD, FACE_BOLD] {
         let mut family = vec![name.to_owned()];
         family.extend(fallbacks.iter().cloned());
         fonts.families.insert(FontFamily::Name(name.into()), family);
     }
 
-    // Inter draws Latin, Greek, and Cyrillic and nothing else, and the faces
+    // Figtree and Inter draw Latin, Greek, and Cyrillic and nothing else, and the faces
     // egui bundles add no more, so a title in any other script arrives as a
     // row of tofu boxes. Shipping the fonts that would cover them is not an
     // option -- Noto CJK alone is ten times this binary -- but a desktop that
     // displays a script already carries a face for it. Borrow those and append
-    // them to each family, after Inter so Latin text keeps its shape and after
+    // them to each family, after them so Latin text keeps its shape and after
     // the emoji faces so emoji keep their colour.
     for font in crate::system_fonts::fallbacks() {
         // Lending epaint the cached bytes rather than handing it owned ones
@@ -458,10 +567,7 @@ macro_rules! icons {
 pub enum Icon {
     ArrowLeft,
     ArrowRight,
-    AudioLines,
-    BadgeCheck,
     Bookmark,
-    BookmarkFilled,
     Car,
     Cast,
     Check,
@@ -471,41 +577,30 @@ pub enum Icon {
     ChevronUp,
     CircleAlert,
     CircleCheck,
-    CirclePlay,
     CirclePlus,
     CircleX,
     Clock,
-    Compass,
     Copy,
     Disc,
     Ellipsis,
-    Expand,
     ExternalLink,
     Gamepad,
     Globe,
-    GripVertical,
-    Headphones,
     Heart,
     HeartFilled,
     House,
-    HouseFilled,
     Info,
     Laptop,
     Library,
-    LibraryFilled,
     ListEnd,
     ListMusic,
-    ListPlus,
     ListVideo,
-    Loader,
     Lock,
     LogOut,
     Mic,
     Minus,
     Monitor,
-    Moon,
     Music,
-    Pause,
     PauseFilled,
     PanelLeft,
     Pin,
@@ -515,27 +610,18 @@ pub enum Icon {
     PlayFilled,
     Plus,
     Puzzle,
-    PuzzleFilled,
-    Radio,
     Refresh,
     Repeat,
     Repeat1,
     Search,
-    SearchFilled,
     Settings,
-    SettingsFilled,
-    Shrink,
     Shuffle,
-    SkipBack,
     SkipBackFilled,
-    SkipForward,
     SkipForwardFilled,
     Smartphone,
     Sparkles,
     Speaker,
     Square,
-    SquarePen,
-    Sun,
     Tablet,
     Trash,
     TrendingUp,
@@ -548,16 +634,12 @@ pub enum Icon {
     VolumeX,
     Watch,
     X,
-    Zap,
 }
 
 const ICONS: &[(Icon, &str, &[u8])] = icons! {
     ArrowLeft => "arrow-left",
     ArrowRight => "arrow-right",
-    AudioLines => "audio-lines",
-    BadgeCheck => "badge-check",
     Bookmark => "bookmark",
-    BookmarkFilled => "bookmark-filled",
     Car => "car",
     Cast => "cast",
     Check => "check",
@@ -567,41 +649,30 @@ const ICONS: &[(Icon, &str, &[u8])] = icons! {
     ChevronUp => "chevron-up",
     CircleAlert => "circle-alert",
     CircleCheck => "circle-check",
-    CirclePlay => "circle-play",
     CirclePlus => "circle-plus",
     CircleX => "circle-x",
     Clock => "clock",
-    Compass => "compass",
     Copy => "copy",
     Disc => "disc-3",
     Ellipsis => "ellipsis",
-    Expand => "expand",
     ExternalLink => "external-link",
     Gamepad => "gamepad-2",
     Globe => "globe",
-    GripVertical => "grip-vertical",
-    Headphones => "headphones",
     Heart => "heart",
     HeartFilled => "heart-filled",
     House => "house",
-    HouseFilled => "house-filled",
     Info => "info",
     Laptop => "laptop",
     Library => "library",
-    LibraryFilled => "library-filled",
     ListEnd => "list-end",
     ListMusic => "list-music",
-    ListPlus => "list-plus",
     ListVideo => "list-video",
-    Loader => "loader-circle",
     Lock => "lock",
     LogOut => "log-out",
     Mic => "mic",
     Minus => "minus",
     Monitor => "monitor",
-    Moon => "moon",
     Music => "music",
-    Pause => "pause",
     PauseFilled => "pause-filled",
     PanelLeft => "panel-left",
     Pin => "pin",
@@ -611,27 +682,18 @@ const ICONS: &[(Icon, &str, &[u8])] = icons! {
     PlayFilled => "play-filled",
     Plus => "plus",
     Puzzle => "puzzle",
-    PuzzleFilled => "puzzle-filled",
-    Radio => "radio",
     Refresh => "refresh-cw",
     Repeat => "repeat",
     Repeat1 => "repeat-1",
     Search => "search",
-    SearchFilled => "search-filled",
     Settings => "settings",
-    SettingsFilled => "settings-filled",
-    Shrink => "shrink",
     Shuffle => "shuffle",
-    SkipBack => "skip-back",
     SkipBackFilled => "skip-back-filled",
-    SkipForward => "skip-forward",
     SkipForwardFilled => "skip-forward-filled",
     Smartphone => "smartphone",
     Sparkles => "sparkles",
     Speaker => "speaker",
     Square => "square",
-    SquarePen => "square-pen",
-    Sun => "sun",
     Tablet => "tablet",
     Trash => "trash-2",
     TrendingUp => "trending-up",
@@ -644,7 +706,6 @@ const ICONS: &[(Icon, &str, &[u8])] = icons! {
     VolumeX => "volume-x",
     Watch => "watch",
     X => "x",
-    Zap => "zap",
 };
 
 impl Icon {
@@ -653,20 +714,6 @@ impl Icon {
             .iter()
             .find(|(icon, _, _)| *icon == self)
             .map_or("", |(_, uri, _)| *uri)
-    }
-
-    /// The solid companion an active navigation item wears, if it has one.
-    pub fn filled(self) -> Self {
-        match self {
-            Icon::House => Icon::HouseFilled,
-            Icon::Search => Icon::SearchFilled,
-            Icon::Library => Icon::LibraryFilled,
-            Icon::Puzzle => Icon::PuzzleFilled,
-            Icon::Settings => Icon::SettingsFilled,
-            Icon::Heart => Icon::HeartFilled,
-            Icon::Bookmark => Icon::BookmarkFilled,
-            other => other,
-        }
     }
 
     pub fn image(self, color: Color32, size: f32) -> egui::Image<'static> {
@@ -696,34 +743,6 @@ pub fn paint_icon(ui: &egui::Ui, icon: Icon, rect: egui::Rect, size: f32, color:
     icon.image(color, size).paint_at(ui, icon_rect);
 }
 
-/// The floating material every pane, dock, and round control is cut from:
-/// a soft shadow, a translucent sheet, and a lit rim. Nothing is blurred
-/// here; the room behind it already is.
-pub fn glass_shape(palette: &Palette, rect: egui::Rect, radius: u8) -> egui::Shape {
-    let corner = CornerRadius::same(radius);
-    let shadow = egui::epaint::Shadow {
-        offset: [0, 10],
-        blur: 34,
-        spread: 0,
-        color: Color32::from_black_alpha(if palette.dark { 86 } else { 26 }),
-    };
-    egui::Shape::Vec(vec![
-        shadow.as_shape(rect, corner).into(),
-        egui::epaint::RectShape::new(
-            rect,
-            corner,
-            palette.glass(),
-            Stroke::new(1.0, palette.rim()),
-            egui::StrokeKind::Inside,
-        )
-        .into(),
-    ])
-}
-
-pub fn paint_glass(ui: &egui::Ui, palette: &Palette, rect: egui::Rect, radius: u8) {
-    ui.painter().add(glass_shape(palette, rect, radius));
-}
-
 /// A frameless icon control: the glyph lifts to `hover` over a faint disc,
 /// and dips a little while it is held.
 pub fn icon_button(
@@ -747,7 +766,7 @@ pub fn icon_button(
                 .circle_filled(rect.center(), edge / 2.0, hover.gamma_multiply(0.11 * lit));
         }
         let scale = if response.is_pointer_button_down_on() {
-            0.9
+            0.96
         } else {
             1.0
         };
@@ -783,18 +802,16 @@ pub fn play_glyph_offset(icon: Icon, icon_size: f32) -> Vec2 {
     }
 }
 
-/// The app's mark, the accent disc with the play triangle, drawn the same
-/// wherever it appears.
-pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, glyph: Color32) {
-    ui.painter().circle_filled(center, diameter / 2.0, disc);
-    let icon_size = diameter * 0.45;
-    let icon_rect = egui::Rect::from_center_size(
-        center + play_glyph_offset(Icon::PlayFilled, icon_size),
-        Vec2::splat(icon_size),
-    );
-    Icon::PlayFilled
-        .image(glyph, icon_size)
-        .paint_at(ui, icon_rect);
+/// five slanted strokes give the wordmark its waveform.
+pub fn logo(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32) {
+    for (index, length) in [0.28, 0.64, 0.9, 0.54, 0.32].into_iter().enumerate() {
+        let middle = center + Vec2::new((index as f32 - 2.0) * 0.195 * size, 0.0);
+        let half = Vec2::new(-0.095, 0.5) * length * size;
+        ui.painter().line_segment(
+            [middle - half, middle + half],
+            Stroke::new(size * 0.13, color),
+        );
+    }
 }
 
 /// A round, filled control such as a card's play button. It swells a
@@ -812,7 +829,7 @@ pub fn circle_button(
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || response.has_focus();
         let grow = if response.is_pointer_button_down_on() {
-            0.94
+            0.96
         } else {
             1.0 + 0.05
                 * ui.ctx()
@@ -847,6 +864,85 @@ pub fn circle_button(
     }
 }
 
+/// The player's signature control: a wide pill in the page's lightest ink,
+/// laid out by the caller at `rect`. It gives a little under a press.
+pub fn play_pill(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rect: egui::Rect,
+    id: egui::Id,
+    icon: Icon,
+    tooltip: &str,
+) -> Response {
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let lit = ui.ctx().animate_bool_with_time(
+        response.id.with("lit"),
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    let held = ui.ctx().animate_bool_with_time(
+        response.id.with("held"),
+        response.is_pointer_button_down_on(),
+        0.08,
+    );
+    let face = rect.shrink2(Vec2::new(3.0, 2.0) * held);
+    ui.painter().rect_filled(
+        face,
+        face.height() / 2.0,
+        palette.text.lerp_to_gamma(palette.accent, 0.45 * lit),
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            face.expand(3.0),
+            face.height() / 2.0 + 3.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    paint_icon(
+        ui,
+        icon,
+        face,
+        (rect.height() * 0.42).round(),
+        palette.on_text(),
+    );
+    if tooltip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
+}
+
+/// The ground of one choice in a row of them, and the ink to set on it.
+pub fn chip(
+    ui: &egui::Ui,
+    palette: &Palette,
+    rect: egui::Rect,
+    response: &Response,
+    chosen: bool,
+) -> Color32 {
+    let on = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("on"), chosen, 0.16);
+    let lit = ui.ctx().animate_bool_with_time(
+        response.id.with("lit"),
+        response.hovered() || response.has_focus(),
+        0.12,
+    );
+    let ground = palette
+        .surface
+        .gamma_multiply(lit)
+        .lerp_to_gamma(palette.surface_active, on);
+    ui.painter()
+        .rect_filled(pressed(rect, response), rect.height() / 2.0, ground);
+    palette
+        .secondary
+        .lerp_to_gamma(palette.text, lit)
+        .lerp_to_gamma(palette.accent, on)
+}
+
 /// A disc the size of a [`circle_button`] whose icon is replaced by a
 /// spinner: the pressed play button itself shows that Spotify is reacting.
 pub fn circle_spinner(
@@ -872,9 +968,7 @@ pub fn circle_spinner(
     }
 }
 
-/// A round button cut from glass: the navigation arrows, a shelf's
-/// paddles, the stage's chevron. Disabled, it keeps its place and dims.
-pub fn glass_button(
+pub fn overlay_button(
     ui: &mut egui::Ui,
     palette: &Palette,
     icon: Icon,
@@ -896,7 +990,7 @@ pub fn glass_button(
         } else {
             rect
         };
-        paint_glass(ui, palette, face, radius);
+        ui.painter().rect_filled(face, radius, palette.overlay);
         if hovered {
             ui.painter()
                 .circle_filled(face.center(), face.width() / 2.0, palette.surface_hover);
@@ -942,7 +1036,7 @@ fn pressed(rect: egui::Rect, response: &Response) -> egui::Rect {
 pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: bool) -> Response {
     let font = semibold(13.0);
     let color = if primary {
-        palette.on_text()
+        palette.on_accent
     } else {
         palette.text
     };
@@ -954,8 +1048,8 @@ pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: b
         let hovered = response.hovered() || response.has_focus();
         let face = pressed(rect, &response);
         let fill = match (primary, hovered) {
-            (true, false) => palette.text,
-            (true, true) => palette.text_hover(),
+            (true, false) => palette.accent,
+            (true, true) => palette.accent_hover,
             (false, false) => palette.surface_hover,
             (false, true) => palette.surface_active,
         };
@@ -977,14 +1071,30 @@ pub fn icon_pill(
     primary: bool,
     lit: bool,
 ) -> Response {
-    let font = semibold(14.5);
-    let ink = if primary {
-        palette.on_text()
-    } else if lit {
-        palette.accent
+    let fills = if primary {
+        (palette.accent, palette.accent_hover, palette.on_accent)
     } else {
-        palette.text
+        let ink = if lit { palette.accent } else { palette.text };
+        (palette.surface_hover, palette.surface_active, ink)
     };
+    filled_pill(ui, icon, label, primary, fills)
+}
+
+/// The primary action on a page set in its own colour: filled with the
+/// page's ink rather than the accent, so it sits on any room.
+pub fn ink_pill(ui: &mut egui::Ui, palette: &Palette, icon: Icon, label: &str) -> Response {
+    let fills = (palette.text, palette.text_hover(), palette.on_text());
+    filled_pill(ui, icon, label, true, fills)
+}
+
+fn filled_pill(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    primary: bool,
+    (rest, hover, ink): (Color32, Color32, Color32),
+) -> Response {
+    let font = semibold(14.5);
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, ink);
     let icon_size = 16.0;
     let content = icon_size + 8.0 + galley.size().x;
@@ -994,12 +1104,7 @@ pub fn icon_pill(
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || response.has_focus();
         let face = pressed(rect, &response);
-        let fill = match (primary, hovered) {
-            (true, false) => palette.text,
-            (true, true) => palette.text_hover(),
-            (false, false) => palette.surface_hover,
-            (false, true) => palette.surface_active,
-        };
+        let fill = if hovered { hover } else { rest };
         ui.painter().rect_filled(face, face.height() / 2.0, fill);
         let left = rect.center().x - content / 2.0;
         let icon_rect = egui::Rect::from_center_size(
@@ -1030,18 +1135,18 @@ pub fn round_icon(
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || response.has_focus();
         let face = pressed(rect, &response);
-        let fill = if hovered {
+        let veil = if hovered {
             palette.surface_active
         } else {
-            palette.surface_hover
+            palette.surface
         };
         ui.painter()
-            .circle_filled(face.center(), face.width() / 2.0, fill);
+            .circle_filled(face.center(), face.width() / 2.0, veil);
         paint_icon(
             ui,
             icon,
             face,
-            18.0,
+            19.0,
             if hovered { palette.text } else { color },
         );
     }
@@ -1143,7 +1248,7 @@ pub fn spinner(ui: &mut egui::Ui, size: f32, color: Color32) -> Response {
 }
 
 /// The arc of a spinner around `center`, asking for the repaints that turn it.
-fn paint_spinner(ui: &mut egui::Ui, center: egui::Pos2, size: f32, color: Color32) {
+pub fn paint_spinner(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32) {
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
     let radius = size / 2.0 - 2.0;
@@ -1195,18 +1300,38 @@ pub fn tracking(size: f32) -> f32 {
     if size >= 18.0 { -size * 0.022 } else { 0.0 }
 }
 
-/// A truncated single-line title: bold, and set tight.
+/// A truncated single-line title: semibold and set tight, so large type
+/// reads calm rather than heavy.
 pub fn title(ui: &mut egui::Ui, label: impl Into<String>, size: f32, color: Color32) -> Response {
-    let label = label.into();
+    styled_title(ui, label.into(), semibold(size), tracking(size), color)
+}
+
+/// The sign-in screen's heavier title, kept as it was drawn.
+pub fn title_bold(
+    ui: &mut egui::Ui,
+    label: impl Into<String>,
+    size: f32,
+    color: Color32,
+) -> Response {
+    styled_title(ui, label.into(), bold(size), -size * 0.022, color)
+}
+
+fn styled_title(
+    ui: &mut egui::Ui,
+    label: String,
+    font: egui::FontId,
+    spacing: f32,
+    color: Color32,
+) -> Response {
     // joined scripts keep their natural spacing.
     if crate::bidi::is_rtl(&label) {
-        return text(ui, label, bold(size), color);
+        return text(ui, label, font, color);
     }
     ui.add(
         egui::Label::new(
             egui::RichText::new(label)
-                .font(bold(size))
-                .extra_letter_spacing(tracking(size))
+                .font(font)
+                .extra_letter_spacing(spacing)
                 .color(color),
         )
         .truncate()
@@ -1238,8 +1363,31 @@ pub fn title_galley(
     let mut job = egui::text::LayoutJob::single_section(
         label.to_string(),
         egui::TextFormat {
-            font_id: bold(size),
+            font_id: semibold(size),
             extra_letter_spacing: tracking(size),
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = width;
+    job.wrap.max_rows = rows;
+    painter.layout_job(job)
+}
+
+/// [`title_galley`] in the sign-in screen's heavier cut.
+pub fn title_galley_bold(
+    painter: &egui::Painter,
+    label: &str,
+    size: f32,
+    color: Color32,
+    width: f32,
+    rows: usize,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        label.to_string(),
+        egui::TextFormat {
+            font_id: bold(size),
+            extra_letter_spacing: -size * 0.022,
             color,
             ..Default::default()
         },
@@ -1290,13 +1438,58 @@ pub fn link(
 
 /// The large title that opens a page.
 pub fn page_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    title(ui, label, 38.0, palette.text)
-}
-
-pub fn section_title(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
-    title(ui, label, 22.0, palette.text)
+    title(ui, label, 40.0, palette.text)
 }
 
 pub fn subtle(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
     text(ui, label, regular(13.0), palette.secondary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG relative luminance, for keeping accent ink legible.
+    fn luminance(color: Color32) -> f32 {
+        let channel = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    /// whatever the cover, words read on the page it colours.
+    #[test]
+    fn every_hue_keeps_its_ink_legible() {
+        let hues = (0..36)
+            .map(|step| oklch(0.6, 0.2, step as f32 / 36.0 * std::f32::consts::TAU))
+            .chain([Color32::from_gray(90), Color32::BLACK, Color32::WHITE]);
+        for hue in hues {
+            for base in [Palette::dark(), Palette::light()] {
+                for depth in [Depth::Quiet, Depth::Room, Depth::Raised] {
+                    let page = base.toned(hue, depth);
+                    for (name, ink, needed) in [
+                        ("text", page.text, 7.0),
+                        ("secondary", page.secondary, 4.5),
+                        ("dim", page.dim, 4.5),
+                        ("accent", page.accent, 4.5),
+                    ] {
+                        let got = contrast(ink, page.window);
+                        assert!(got >= needed, "{name} on {hue:?} {depth:?}: {got}");
+                    }
+                    assert!(contrast(page.on_accent, page.accent) >= 4.5);
+                    assert!(contrast(page.on_text(), page.text) >= 7.0);
+                }
+            }
+        }
+    }
 }

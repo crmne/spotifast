@@ -5,7 +5,7 @@
 //! module its own crate builds, calls `plan`, feeds canned answers to
 //! `fulfil`, and never touches the network.
 
-use std::{fmt, path::PathBuf, process::Command};
+use std::{fmt, process::Command};
 
 use serde_json::json;
 use wasmi::{Engine, Linker, Memory, Module, Store, TypedFunc};
@@ -117,7 +117,7 @@ impl Plugin {
 
     /// Loads the module built by the crate `name` (e.g.
     /// `"woofer-plugin-translate"`) — the release wasm of the crate whose
-    /// test suite is calling, built on the spot when it is not there yet.
+    /// test suite is calling, checked for changes by cargo.
     pub fn from_local_artifact(name: &str) -> Result<Self, HarnessError> {
         Self::from_bytes(&local_artifact(name)?)
     }
@@ -216,30 +216,50 @@ impl Plugin {
     }
 }
 
-/// The bytes of the release module the crate `name` builds: the
-/// `PLUGIN_WASM` file when the environment names one, else
-/// `target/wasm32-unknown-unknown/release/<name>.wasm`, built through cargo
-/// when it is not there yet.
+// ask cargo for the actual output path, including custom target directories.
+// cargo checks freshness even when a previous test left a module behind.
 fn local_artifact(name: &str) -> Result<Vec<u8>, HarnessError> {
-    if let Ok(path) = std::env::var("PLUGIN_WASM") {
+    if let Some(path) = std::env::var_os("PLUGIN_WASM") {
         return std::fs::read(path).map_err(HarnessError::from);
     }
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-        .map_err(|_| HarnessError("CARGO_MANIFEST_DIR is unset: run through cargo".into()))?;
-    let module = PathBuf::from(&manifest_dir)
-        .join("target/wasm32-unknown-unknown/release")
-        .join(format!("{}.wasm", name.replace('-', "_")));
-    if !module.exists() {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let built = Command::new(cargo)
-            .args(["build", "--release", "--target", "wasm32-unknown-unknown"])
-            .current_dir(&manifest_dir)
-            .status()?;
-        if !built.success() {
-            return Err(HarnessError(
-                "building the module for the harness failed".into(),
-            ));
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .ok_or_else(|| HarnessError("CARGO_MANIFEST_DIR is unset: run through cargo".into()))?;
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "build",
+            "--lib",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--message-format=json-render-diagnostics",
+        ])
+        .current_dir(manifest_dir)
+        .output()?;
+    if !output.status.success() {
+        return Err(HarnessError(format!(
+            "could not build {name} for wasm32-unknown-unknown:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    let target = name.replace('-', "_");
+    for line in output.stdout.split(|byte| *byte == b'\n') {
+        let Ok(event) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        if event["reason"] == "compiler-artifact"
+            && event["target"]["name"] == target
+            && let Some(path) = event["filenames"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|file| file.as_str())
+                .find(|path| path.ends_with(".wasm"))
+        {
+            return Ok(std::fs::read(path)?);
         }
     }
-    std::fs::read(&module).map_err(HarnessError::from)
+    Err(HarnessError(format!(
+        "cargo produced no {target}.wasm; check the library name and cdylib crate type"
+    )))
 }

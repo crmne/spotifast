@@ -56,6 +56,9 @@ pub struct ProviderChains {
     pub lyrics: Vec<String>,
     pub translate: Vec<String>,
     pub romanize: Vec<String>,
+    // bind settings to reviewed bytes so a replacement cannot inherit secrets.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub options: std::collections::BTreeMap<String, crate::plugins::Options>,
 }
 
 impl ProviderChains {
@@ -106,11 +109,16 @@ pub struct Settings {
     pub audio_cache: bool,
     pub audio_cache_mb: u64,
     pub theme: ThemeChoice,
-    /// Tint the interface with the colour of the playing album's art.
+    /// Tint the window and its controls with the playing cover's colour.
+    /// Saved under a new name: the old switch, off by default, asked about
+    /// a different design.
+    #[serde(rename = "colour_from_art")]
     pub accent_from_art: bool,
     /// Last local volume, 0..=65535.
     pub volume: u16,
-    /// Whether the library sidebar is visible.
+    /// Whether the library stands open beside the page. It has a page of its
+    /// own now, so it starts closed, whatever the old sidebar was set to.
+    #[serde(rename = "library_open")]
     pub sidebar_visible: bool,
     /// Use compact single-line rows without cover art in the sidebar.
     pub sidebar_compact: bool,
@@ -120,7 +128,6 @@ pub struct Settings {
     /// Use compact single-line rows without cover art in track lists.
     pub tracklist_compact: bool,
     pub search_history: Vec<String>,
-    pub show_shortcut_hints: bool,
     /// An optional personal Spotify Web API application id. The shared
     /// application remains active for coverage when this is present.
     pub web_client_id: Option<String>,
@@ -198,16 +205,15 @@ impl Default for Settings {
             audio_cache: true,
             audio_cache_mb: 1024,
             theme: ThemeChoice::Dark,
-            accent_from_art: false,
+            accent_from_art: true,
             volume: (u16::MAX as u32 * 70 / 100) as u16,
-            sidebar_visible: true,
+            sidebar_visible: false,
             sidebar_compact: false,
-            sidebar_width: 250.0,
+            sidebar_width: 296.0,
             lyrics_width: 360.0,
             queue_width: 360.0,
             tracklist_compact: false,
             search_history: Vec::new(),
-            show_shortcut_hints: true,
             web_client_id: None,
             playback_authorized: false,
             keep_playing_in_background: true,
@@ -368,21 +374,17 @@ mod tests {
     #[test]
     fn settings_saved_with_a_byte_order_mark_keep_their_preferences() {
         let path = std::env::temp_dir().join(format!("woofer-bom-{}.json", std::process::id()));
-        std::fs::write(
-            &path,
-            "\u{feff}{\"volume\":12345,\"sidebar_visible\":false}",
-        )
-        .unwrap();
+        std::fs::write(&path, "\u{feff}{\"volume\":12345,\"library_open\":true}").unwrap();
         let settings = Settings::load(&path);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(settings.volume, 12345);
-        assert!(!settings.sidebar_visible);
+        assert!(settings.sidebar_visible);
     }
 
     #[test]
-    fn older_settings_keep_the_sidebar_visible() {
-        let settings: Settings = serde_json::from_str("{}").unwrap();
-        assert!(settings.sidebar_visible);
+    fn older_settings_start_with_the_library_closed() {
+        let settings: Settings = serde_json::from_str(r#"{"sidebar_visible": true}"#).unwrap();
+        assert!(!settings.sidebar_visible);
     }
 
     #[test]
@@ -428,14 +430,14 @@ mod tests {
     }
 
     #[test]
-    fn hidden_sidebar_round_trips() {
+    fn an_open_library_round_trips() {
         let settings = Settings {
-            sidebar_visible: false,
+            sidebar_visible: true,
             ..Settings::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
         let restored: Settings = serde_json::from_str(&json).unwrap();
-        assert!(!restored.sidebar_visible);
+        assert!(restored.sidebar_visible);
     }
 
     #[test]
@@ -462,6 +464,7 @@ mod tests {
                 lyrics: vec!["acme-lyrics".into()],
                 translate: vec!["deepl".into(), "translate".into()],
                 romanize: Vec::new(),
+                ..Default::default()
             },
             ..Settings::default()
         };

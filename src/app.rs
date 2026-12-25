@@ -9,7 +9,7 @@ use egui::Color32;
 
 use crate::api::PlayRequest;
 use crate::api::models::{
-    ArtistRef, Device, PlayableItem, PlaybackState, Playlist, Queue, Track, User, pick_image,
+    ArtistRef, Device, PlayableItem, PlaybackState, Playlist, Queue, Track, User,
 };
 use crate::backend::{
     ApiRequest, ApiResponse, AuthStatus, Backend, Command, Event, LocalPlayback, LyricsRequest,
@@ -76,15 +76,19 @@ pub struct RemoteSnapshot {
 /// before any state says so.
 struct AssumedContext {
     uri: String,
-    /// `Some` when the play asked for shuffle too.
-    shuffle: Option<bool>,
     at: Instant,
 }
 
-/// Where a `woofer://install` link stands. The catalog lookup and, once
-/// the offer is confirmed, the wasm download both run on worker threads;
-/// their answers land on channels polled every frame in tick().
+struct ManualPlugin {
+    manifest: crate::plugins::PluginManifest,
+    bytes: Vec<u8>,
+    digest: String,
+}
+
 enum PendingPluginInstall {
+    Inspecting {
+        receiver: std::sync::mpsc::Receiver<Result<ManualPlugin, String>>,
+    },
     /// The slug is being looked up in the catalog.
     Resolving {
         receiver: std::sync::mpsc::Receiver<Result<crate::plugins::catalog::CatalogEntry, String>>,
@@ -93,18 +97,12 @@ enum PendingPluginInstall {
     /// with its buttons swapped for a spinner until the answer lands.
     Downloading {
         offer: Dialog,
-        /// The catalog metadata the user confirmed, when this is a deep
-        /// link install. Direct URL/drop installs have no catalog offer.
-        expected: Option<crate::plugins::catalog::CatalogEntry>,
+        // pin the exact catalog entry confirmed before the worker started.
+        expected: Option<Box<crate::plugins::catalog::CatalogEntry>>,
         receiver: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
     },
-    /// The catalog hash was verified and the bytes are being validated and
-    /// published by the worker. Keeping the offer here leaves the dialog
-    /// busy until the pair is safely on disk.
+    // keep the permission dialog visible until the worker publishes both files.
     Installing {
-        offer: Dialog,
-        /// The catalog metadata to compare with the module before publish.
-        expected: Option<crate::plugins::catalog::CatalogEntry>,
         receiver: std::sync::mpsc::Receiver<Result<crate::plugins::manager::Plugin, String>>,
     },
 }
@@ -264,6 +262,7 @@ pub struct App {
     pub show_lyrics_panel: bool,
     /// The full-window now-playing view is up.
     pub stage_open: bool,
+    provider_revision: u64,
     /// The track the lyrics below are for.
     pub lyrics_uri: Option<String>,
     /// How many of `LYRICS_RETRIES` this song has used.
@@ -298,16 +297,10 @@ pub struct App {
     /// The plain list most recently handed to local playback. Librespot can
     /// autoplay from a context URI, but a bare list has no context to follow.
     local_list: Option<Vec<String>>,
-    /// A plugin download from a URL, in flight on a thread; its receiver
-    /// is polled every frame in tick(). Installation itself also runs on the
-    /// worker, so validation and disk writes never hold the UI frame.
-    pending_install: Vec<(
-        String,
-        std::sync::mpsc::Receiver<Result<crate::plugins::manager::Plugin, String>>,
-    )>,
-    /// A `woofer://install` link in flight, or a confirmed offer
-    /// downloading. Polled every frame in tick() beside `pending_install`.
-    pending_deep_link: Option<PendingPluginInstall>,
+    // manual installs keep the exact inspected bytes until the user decides.
+    manual_offer: Option<ManualPlugin>,
+    dropped_plugins: std::collections::VecDeque<std::path::PathBuf>,
+    pending_plugin_install: Option<PendingPluginInstall>,
     /// Metadata shown by the current catalog confirmation dialog. Kept out
     /// of [`Dialog`] so ordinary/demo dialogs need no catalog-only fields.
     pending_catalog_offer: Option<crate::plugins::catalog::CatalogEntry>,
@@ -323,9 +316,6 @@ pub struct App {
     session_window_pos: Option<[f32; 2]>,
     /// Last observed window geometry, updated each frame for saving.
     last_window_size: Option<[f32; 2]>,
-    /// Rectangle occupied by the open dialog, useful for keeping constrained
-    /// dialog content inside the current viewport.
-    pub dialog_rect: Option<egui::Rect>,
     last_window_pos: Option<[f32; 2]>,
     last_eviction: Instant,
     pub sign_in_url: Option<String>,
@@ -517,6 +507,7 @@ impl App {
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             stage_open: false,
+            provider_revision: 0,
             lyrics_uri: None,
             lyrics_retries: 0,
             lyrics_retry_at: None,
@@ -534,8 +525,9 @@ impl App {
             pending_play_at: None,
             queued_play: None,
             local_list: None,
-            pending_install: Vec::new(),
-            pending_deep_link: None,
+            manual_offer: None,
+            dropped_plugins: Default::default(),
+            pending_plugin_install: None,
             pending_catalog_offer: None,
             pending_transfer_to: None,
             remote_recheck_at: None,
@@ -544,7 +536,6 @@ impl App {
             session_window_size: session.window_size,
             session_window_pos: session.window_pos,
             last_window_size: None,
-            dialog_rect: None,
             last_window_pos: None,
             last_eviction: Instant::now(),
             sign_in_url: None,
@@ -959,18 +950,25 @@ impl App {
         self.pending_play_at = None;
     }
 
-    /// The colour to tint the interface with, from the playing art.
-    pub fn now_playing_tint(&self) -> Option<Color32> {
-        if !self.settings.accent_from_art {
-            return None;
-        }
-        let now = self.now_playing()?;
-        let url = now.art_small.or(now.art_url)?;
-        self.accents.get(&url).copied()
+    /// The colour of a cover, asked for once and kept. Until it lands the
+    /// answer is a grey, which every tone reads as no colour at all.
+    pub fn art_hue(&mut self, url: &str) -> Color32 {
+        self.tint_for(url).unwrap_or(Color32::from_gray(90))
     }
 
-    pub fn tint_for(&mut self, url: Option<&str>) -> Option<Color32> {
-        let url = url?;
+    /// The colour of what is playing: the player wears it everywhere, and
+    /// pages without a colour of their own take a trace of it.
+    pub fn playing_hue(&mut self) -> Color32 {
+        let Some(now) = self.now_playing() else {
+            return theme::SIGNATURE;
+        };
+        match now.art_url.or(now.art_small) {
+            Some(url) => self.art_hue(&url),
+            None => theme::field_for(&now.uri),
+        }
+    }
+
+    fn tint_for(&mut self, url: &str) -> Option<Color32> {
         if let Some(color) = self.accents.get(url) {
             return Some(*color);
         }
@@ -986,7 +984,8 @@ impl App {
 
     fn handle_events(&mut self) {
         for event in self.backend.poll() {
-            if self.offline {
+            // sample data keeps its own state, but its covers' colours are real.
+            if self.offline && !matches!(event, Event::Accent { .. }) {
                 continue;
             }
             match event {
@@ -1010,8 +1009,8 @@ impl App {
                 Event::Api(response) => self.handle_api(*response),
                 Event::Accent { url, color } => {
                     self.accent_pending.remove(&url);
-                    let tint = self.palette.tint_from_art(color);
-                    self.accents.insert(url, tint);
+                    let [r, g, b] = color;
+                    self.accents.insert(url, Color32::from_rgb(r, g, b));
                 }
                 Event::Error(message) => self.toast_error(message),
                 Event::ArtistOverview { id, result } => {
@@ -1039,8 +1038,14 @@ impl App {
                         }
                     }
                 }
-                Event::Lyrics { uri, result } => {
-                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                Event::Lyrics {
+                    provider_revision,
+                    uri,
+                    result,
+                } => {
+                    if provider_revision == self.provider_revision
+                        && self.lyrics_uri.as_deref() == Some(uri.as_str())
+                    {
                         self.lyrics = match result {
                             Ok(found) => Loadable::Loaded(found),
                             Err(error) => self.lyrics_failed(error, Instant::now()),
@@ -1051,11 +1056,13 @@ impl App {
                     }
                 }
                 Event::Translate {
+                    provider_revision,
                     uri,
                     target,
                     result,
                 } => {
-                    if self.translation_uri.as_deref() == Some(uri.as_str())
+                    if provider_revision == self.provider_revision
+                        && self.translation_uri.as_deref() == Some(uri.as_str())
                         && self.translation_target.as_deref() == Some(target.as_str())
                     {
                         self.translation = match result {
@@ -1321,9 +1328,6 @@ impl App {
             self.backend.api(ApiRequest::Track { id: id.clone() });
         }
         self.request_contains(vec![now.uri.clone()]);
-        if let Some(url) = now.art_small.or(now.art_url) {
-            self.tint_for(Some(&url));
-        }
         if matches!(self.page(), Page::Queue)
             || self.show_queue_panel
             || (self.settings.winamp_window && self.settings.playlist_open)
@@ -1394,6 +1398,7 @@ impl App {
         self.lyrics = Loadable::Loading;
         self.translation = Loadable::NotLoaded;
         self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
+            provider_revision: self.provider_revision,
             uri: now.uri,
             query: crate::lyrics::Query {
                 artist: now
@@ -1456,6 +1461,7 @@ impl App {
         self.translation = Loadable::Loading;
         self.backend
             .send(Command::Translate(Box::new(TranslateRequest {
+                provider_revision: self.provider_revision,
                 uri,
                 lines: lyrics.lines.iter().map(|line| line.text.clone()).collect(),
                 target,
@@ -1581,7 +1587,15 @@ impl App {
             self.save_session();
         }
         self.poll_plugin_install(ctx);
-        self.poll_deep_link(ctx);
+        if self.pending_plugin_install.is_none()
+            && self.dialog.is_none()
+            && let Some(path) = self.dropped_plugins.pop_front()
+        {
+            self.inspect_plugin(move || {
+                let file = std::fs::File::open(path).map_err(|err| err.to_string())?;
+                read_plugin_bytes(file)
+            });
+        }
     }
 
     /// Keeps the Winamp window wearing the skin the settings name: starts
@@ -1663,29 +1677,28 @@ impl App {
     fn apply_theme(&mut self, ctx: &egui::Context) {
         let dark = ctx.theme() == egui::Theme::Dark;
         if self.applied_dark != Some(dark) {
-            self.palette = if dark {
-                Palette::dark()
-            } else {
-                Palette::light()
-            };
-            theme::apply(ctx, &self.palette);
             self.applied_dark = Some(dark);
-            self.accents.clear();
-            self.accent_pending.clear();
+            theme::apply(ctx, &self.palette);
         }
-        // the playing record lights the room: its cover picks the accent.
-        let art = self
-            .now_playing()
-            .and_then(|now| now.art_small.or(now.art_url));
-        let art = art.and_then(|url| self.tint_for(Some(&url)));
         let base = if dark {
             Palette::dark()
         } else {
             Palette::light()
         };
-        let lit = base.lit_by(art);
-        if lit.accent != self.palette.accent {
-            self.palette = lit;
+        // the sign-in screen keeps the plain palette its poster was drawn for.
+        let palette = if self.user.is_none() {
+            base
+        } else {
+            let hue = if self.settings.accent_from_art {
+                self.playing_hue()
+            } else {
+                theme::SIGNATURE
+            };
+            let hue = theme::ease_color(ctx, egui::Id::new("window-hue"), hue);
+            base.toned(hue, theme::Depth::Quiet)
+        };
+        if palette != self.palette {
+            self.palette = palette;
             theme::apply(ctx, &self.palette);
         }
     }
@@ -1842,7 +1855,6 @@ impl App {
                 volume: f64::from(now.volume_percent) / 100.0,
                 shuffle: now.shuffle,
                 repeat: now.repeat,
-                can_control: now.can_control,
             },
             None => MediaState::default(),
         };
@@ -1950,7 +1962,6 @@ impl App {
             return;
         }
         self.library.playlists = Loadable::Loading;
-        self.library.playlists_next = None;
         self.backend.api(ApiRequest::MyPlaylists { offset: 0 });
     }
 
@@ -1961,7 +1972,8 @@ impl App {
         match page {
             Page::Home => self.load_home(false),
             Page::TopSongs => self.load_top_songs(false),
-            Page::Search => {}
+            // the playlists come with the account.
+            Page::Search | Page::Library => {}
             Page::LikedSongs => {
                 if !self.library.liked.loaded_once {
                     self.load_more(Page::LikedSongs);
@@ -2081,8 +2093,7 @@ impl App {
     }
 
     fn load_home(&mut self, force: bool) {
-        if self.home.requested
-            && !force
+        if !force
             && self
                 .home
                 .loaded_at
@@ -2090,7 +2101,6 @@ impl App {
         {
             return;
         }
-        self.home.requested = true;
         self.home.loaded_at = Some(Instant::now());
         self.home.generation += 1;
         let generation = self.home.generation;
@@ -2210,11 +2220,6 @@ impl App {
                         list.loading = true;
                         self.backend.api(ApiRequest::ShowEpisodes { id, offset });
                     }
-                }
-            }
-            Page::Home => {
-                if let Some(offset) = self.library.playlists_next.take() {
-                    self.backend.api(ApiRequest::MyPlaylists { offset });
                 }
             }
             _ => {}
@@ -2668,9 +2673,8 @@ impl App {
                         Loadable::Loaded(existing) if offset > 0 => existing.extend(page.items),
                         slot => *slot = Loadable::Loaded(page.items),
                     }
-                    self.library.playlists_next = next_offset;
-                    if next_offset.is_some() {
-                        self.load_more(Page::Home);
+                    if let Some(offset) = next_offset {
+                        self.backend.api(ApiRequest::MyPlaylists { offset });
                     }
                     if let Some(playlists) = self.library.playlists.get() {
                         for playlist in playlists {
@@ -2697,11 +2701,6 @@ impl App {
                     .is_none_or(|page| page.generation != generation)
                 {
                     return;
-                }
-                if let Ok(playlist) = &result
-                    && let Some(image) = pick_image(&playlist.images, 300)
-                {
-                    self.tint_for(Some(image));
                 }
                 if let Some(page) = self.playlist_pages.get_mut(&id) {
                     page.playlist.refresh(result);
@@ -2877,11 +2876,6 @@ impl App {
                         }
                         if matches!(self.page(), Page::Playlist(current) if *current == id) {
                             self.ensure_loaded(Page::Playlist(id.clone()));
-                        }
-                        if let Some(playlists) = self.library.playlists.get_mut() {
-                            for playlist in playlists.iter_mut().filter(|p| p.id == id) {
-                                playlist.snapshot_id = None;
-                            }
                         }
                         self.load_playlists();
                     }
@@ -3076,11 +3070,6 @@ impl App {
                 self.search.results.refresh(result);
             }
             ApiResponse::Artist { id, result } => {
-                if let Ok(artist) = &result
-                    && let Some(image) = pick_image(&artist.images, 300)
-                {
-                    self.tint_for(Some(image));
-                }
                 if let Some(page) = self.artist_pages.get_mut(&id) {
                     page.artist = Loadable::from_result(result);
                 }
@@ -3115,11 +3104,6 @@ impl App {
             }
             ApiResponse::Album { id, result } => {
                 let mut uris = Vec::new();
-                if let Ok(album) = &result
-                    && let Some(image) = pick_image(&album.images, 300)
-                {
-                    self.tint_for(Some(image));
-                }
                 if let Some(page) = self.album_pages.get_mut(&id) {
                     match result {
                         Ok(mut album) => {
@@ -3156,11 +3140,6 @@ impl App {
                 }
             }
             ApiResponse::Show { id, result } => {
-                if let Ok(show) = &result
-                    && let Some(image) = pick_image(&show.images, 300)
-                {
-                    self.tint_for(Some(image));
-                }
                 if let Some(page) = self.show_pages.get_mut(&id) {
                     match result {
                         Ok(mut show) => {
@@ -3278,20 +3257,6 @@ impl App {
         self.plugins = crate::plugins::manager::list_metadata_cached(&self.dirs);
     }
 
-    /// Writes a plugin's wasm to disk. The caller toasts the outcome.
-    /// This synchronous entry point remains useful to tests and callers that
-    /// already run away from the UI. User-facing downloads and dropped files
-    /// use the background install paths so validation and disk writes do not
-    /// hold an egui frame.
-    /// Installing never displaces: the new provider takes the back of
-    /// every chain it can answer for.
-    pub fn install_plugin_bytes(&mut self, wasm: &[u8]) -> Result<String, String> {
-        let installed = crate::plugins::manager::install_blocking(&self.dirs, wasm)?;
-        let name = installed.name.clone();
-        self.adopt_installed_plugin(installed);
-        Ok(name)
-    }
-
     /// Adds an installed provider to the back of every kind it serves and
     /// refreshes the visible list. This is the one UI-thread step after a
     /// worker has finished its potentially blocking install.
@@ -3304,22 +3269,49 @@ impl App {
             sha256: installed.sha256.clone(),
         });
         self.disabled_plugins.remove(&installed.id);
-        for kind in installed.provider_kinds() {
-            let chain = self.settings.provider_chains.for_kind_mut(kind);
-            if !chain.iter().any(|held| held == &installed.id) {
+        if let Some(old) = self
+            .plugins
+            .iter()
+            .find(|p| p.id == installed.id && p.sha256 != installed.sha256)
+        {
+            self.settings.provider_chains.options.remove(&old.sha256);
+        }
+        let kinds = installed.provider_kinds();
+        let chains = &mut self.settings.provider_chains;
+        for kind in ["lyrics", "translate", "romanize"] {
+            let chain = chains.for_kind_mut(kind);
+            if !kinds.contains(&kind) {
+                chain.retain(|id| id != &installed.id);
+            } else if !chain.contains(&installed.id) {
                 chain.push(installed.id.clone());
             }
         }
-        self.settings_dirty = true;
         self.refresh_plugins();
+        self.providers_changed();
     }
 
     pub fn remove_plugin(&mut self, id: &str) {
         crate::plugins::manager::remove(&self.dirs, id);
+        if let Some(old) = self.plugins.iter().find(|p| p.id == id) {
+            self.settings.provider_chains.options.remove(&old.sha256);
+        }
         self.settings.provider_chains.drop_id(id);
         self.disabled_plugins.remove(id);
-        self.settings_dirty = true;
         self.refresh_plugins();
+        self.providers_changed();
+    }
+
+    // a late answer from the previous chain must not overwrite the new one.
+    pub fn providers_changed(&mut self) {
+        self.mark_settings_dirty();
+        self.provider_revision += 1;
+        self.lyrics_uri = None;
+        self.translation_uri = None;
+        self.lyrics = Loadable::NotLoaded;
+        self.translation = Loadable::NotLoaded;
+        if self.show_lyrics_panel || self.stage_open {
+            self.request_lyrics();
+        }
     }
 
     /// Validates and publishes a wasm on a worker. The receiver is kept
@@ -3343,47 +3335,35 @@ impl App {
         receiver
     }
 
-    /// Starts a plugin download from a URL on a thread. The interface
-    /// never waits on the network or disk; the verified install lands in
-    /// `pending_install` and tick() toasts the outcome when it arrives.
-    fn begin_plugin_install(&mut self, url: String) {
-        self.toast("Downloading plugin…");
-        let label = url.clone();
-        let dirs = self.dirs.clone();
+    fn inspect_plugin(&mut self, read: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static) {
+        if self.pending_plugin_install.is_some() || self.dialog.is_some() {
+            self.toast("Finish the current dialog before installing another plugin");
+            return;
+        }
+        self.toast("Checking plugin…");
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = fetch_plugin_wasm(&url)
-                .and_then(|bytes| crate::plugins::manager::install_blocking(&dirs, &bytes));
+            let result = read().and_then(|bytes| {
+                let manifest = crate::plugins::host::validate(&bytes)?;
+                let digest = crate::plugins::manager::sha256(&bytes);
+                Ok(ManualPlugin {
+                    manifest,
+                    bytes,
+                    digest,
+                })
+            });
             let _ = sender.send(result);
         });
-        self.pending_install.push((label, receiver));
+        self.pending_plugin_install = Some(PendingPluginInstall::Inspecting { receiver });
     }
 
-    /// The download started by [`App::begin_plugin_install`], if any. A
-    /// missing answer just asks for another frame; a finished one is
-    /// installed here, where toasting the result costs nothing.
-    fn poll_plugin_install(&mut self, ctx: &egui::Context) {
-        let pending = std::mem::take(&mut self.pending_install);
-        for (label, receiver) in pending {
-            match receiver.try_recv() {
-                Ok(Ok(installed)) => {
-                    let name = installed.name.clone();
-                    self.adopt_installed_plugin(installed);
-                    self.toast(format!("Installed {name}"));
-                }
-                Ok(Err(error)) => {
-                    self.toast_error(format!("Couldn't install {label}: {error}"));
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.pending_install.push((label, receiver));
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.toast_error(format!("Couldn't install {label}: worker stopped"));
-                }
-            }
-        }
-        if !self.pending_install.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(120));
+    pub fn plugin_offer_details(&self) -> Option<(&str, &[String], bool)> {
+        if let Some(manual) = &self.manual_offer {
+            Some((&manual.manifest.id, &manual.manifest.capabilities, false))
+        } else {
+            self.pending_catalog_offer
+                .as_ref()
+                .map(|entry| (entry.id.as_str(), entry.capabilities.as_slice(), true))
         }
     }
 
@@ -3391,7 +3371,7 @@ impl App {
     /// download. The dialog reads this to trade its buttons for a spinner.
     pub fn plugin_offer_downloading(&self) -> bool {
         matches!(
-            self.pending_deep_link,
+            self.pending_plugin_install,
             Some(
                 PendingPluginInstall::Downloading { .. } | PendingPluginInstall::Installing { .. }
             )
@@ -3408,7 +3388,9 @@ impl App {
         // would orphan its worker and let it publish without a visible
         // install to follow. A second launch can try again after this one
         // resolves, downloads, or installs.
-        if self.pending_deep_link.is_some() {
+        if self.pending_plugin_install.is_some()
+            || matches!(self.dialog, Some(Dialog::ConfirmInstall { .. }))
+        {
             self.toast("A plugin install is already in progress");
             return;
         }
@@ -3424,7 +3406,7 @@ impl App {
             });
             let _ = sender.send(result);
         });
-        self.pending_deep_link = Some(PendingPluginInstall::Resolving { receiver });
+        self.pending_plugin_install = Some(PendingPluginInstall::Resolving { receiver });
     }
 
     /// The offer on the table is agreed to: the wasm downloads on a
@@ -3432,7 +3414,7 @@ impl App {
     fn confirm_plugin_install(&mut self) {
         // A second click while the download runs changes nothing.
         if matches!(
-            self.pending_deep_link,
+            self.pending_plugin_install,
             Some(
                 PendingPluginInstall::Downloading { .. } | PendingPluginInstall::Installing { .. }
             )
@@ -3445,6 +3427,14 @@ impl App {
         let Dialog::ConfirmInstall { name, wasm_url, .. } = &offer else {
             return;
         };
+        if let Some(manual) = &mut self.manual_offer {
+            let bytes = std::mem::take(&mut manual.bytes);
+            self.finish_plugin_offer(offer, None, bytes);
+            return;
+        }
+        if self.pending_catalog_offer.is_none() {
+            return;
+        }
         self.toast(format!("Downloading {name}…"));
         let wasm_url = wasm_url.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -3452,9 +3442,9 @@ impl App {
             let result = fetch_plugin_wasm(&wasm_url);
             let _ = sender.send(result);
         });
-        self.pending_deep_link = Some(PendingPluginInstall::Downloading {
+        self.pending_plugin_install = Some(PendingPluginInstall::Downloading {
             offer,
-            expected: self.pending_catalog_offer.clone(),
+            expected: self.pending_catalog_offer.clone().map(Box::new),
             receiver,
         });
     }
@@ -3463,11 +3453,34 @@ impl App {
     /// answer just asks for another frame; a finished lookup puts the
     /// offer on the table, and a finished download is verified against
     /// the catalog's hash before anything is written.
-    fn poll_deep_link(&mut self, ctx: &egui::Context) {
-        let Some(state) = self.pending_deep_link.take() else {
+    fn poll_plugin_install(&mut self, ctx: &egui::Context) {
+        let Some(state) = self.pending_plugin_install.take() else {
             return;
         };
         match state {
+            PendingPluginInstall::Inspecting { receiver } => match receiver.try_recv() {
+                Ok(Ok(manual)) => {
+                    let manifest = &manual.manifest;
+                    self.dialog = Some(Dialog::ConfirmInstall {
+                        name: manifest.name.clone(),
+                        publisher: manifest.publisher.clone(),
+                        version: manifest.version.clone(),
+                        domains: manifest.domains.clone(),
+                        wasm_url: String::new(),
+                        sha256: manual.digest.clone(),
+                    });
+                    self.manual_offer = Some(manual);
+                }
+                Ok(Err(error)) => self.toast_error(format!("Couldn't open plugin: {error}")),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.pending_plugin_install =
+                        Some(PendingPluginInstall::Inspecting { receiver });
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.toast_error("Plugin validation stopped")
+                }
+            },
             PendingPluginInstall::Resolving { receiver } => match receiver.try_recv() {
                 Ok(Ok(entry)) => {
                     // The offer replaces whatever dialog was open: a link
@@ -3487,7 +3500,8 @@ impl App {
                     self.toast_error(format!("Couldn't resolve the plugin: {error}"));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.pending_deep_link = Some(PendingPluginInstall::Resolving { receiver });
+                    self.pending_plugin_install =
+                        Some(PendingPluginInstall::Resolving { receiver });
                     ctx.request_repaint_after(Duration::from_millis(120));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -3500,14 +3514,16 @@ impl App {
                 expected,
                 receiver,
             } => match receiver.try_recv() {
-                Ok(Ok(bytes)) => self.finish_plugin_offer(offer, expected, bytes),
+                Ok(Ok(bytes)) => {
+                    self.finish_plugin_offer(offer, expected.map(|entry| *entry), bytes)
+                }
                 Ok(Err(error)) => {
                     self.pending_catalog_offer = None;
                     self.toast_error(format!("Couldn't download the plugin: {error}"));
                     self.dialog = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.pending_deep_link = Some(PendingPluginInstall::Downloading {
+                    self.pending_plugin_install = Some(PendingPluginInstall::Downloading {
                         offer,
                         expected,
                         receiver,
@@ -3520,36 +3536,30 @@ impl App {
                     self.dialog = None;
                 }
             },
-            PendingPluginInstall::Installing {
-                offer,
-                expected,
-                receiver,
-            } => match receiver.try_recv() {
-                Ok(Ok(installed)) => {
-                    let name = installed.name.clone();
-                    self.adopt_installed_plugin(installed);
-                    self.dialog = None;
-                    self.toast(format!("Installed {name}"));
+            PendingPluginInstall::Installing { receiver } => {
+                match receiver.try_recv() {
+                    Ok(Ok(installed)) => {
+                        let name = installed.name.clone();
+                        self.adopt_installed_plugin(installed);
+                        self.toast(format!("Installed {name}"));
+                    }
+                    Ok(Err(error)) => {
+                        self.toast_error(format!("Couldn't install the plugin: {error}"))
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        self.pending_plugin_install =
+                            Some(PendingPluginInstall::Installing { receiver });
+                        ctx.request_repaint_after(Duration::from_millis(120));
+                        return;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.toast_error("The plugin install worker stopped before answering");
+                    }
                 }
-                Ok(Err(error)) => {
-                    self.pending_catalog_offer = None;
-                    self.dialog = None;
-                    self.toast_error(format!("Couldn't install the plugin: {error}"));
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.pending_deep_link = Some(PendingPluginInstall::Installing {
-                        offer,
-                        expected,
-                        receiver,
-                    });
-                    ctx.request_repaint_after(Duration::from_millis(120));
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.pending_catalog_offer = None;
-                    self.dialog = None;
-                    self.toast_error("The plugin install worker stopped before answering");
-                }
-            },
+                self.pending_catalog_offer = None;
+                self.manual_offer = None;
+                self.dialog = None;
+            }
         }
     }
 
@@ -3568,49 +3578,40 @@ impl App {
         };
         if !crate::plugins::catalog::matches_sha256(&bytes, sha256) {
             self.pending_catalog_offer = None;
+            self.manual_offer = None;
             self.toast_error(format!(
                 "“{name}” does not match the hash the catalog published; not installing it"
             ));
             self.dialog = None;
             return;
         }
-        let name = name.clone();
-        self.pending_catalog_offer = None;
-        let receiver = Self::spawn_plugin_install(self.dirs.clone(), bytes, expected.clone());
-        self.pending_deep_link = Some(PendingPluginInstall::Installing {
-            offer,
-            expected,
-            receiver,
-        });
+        let receiver = Self::spawn_plugin_install(self.dirs.clone(), bytes, expected);
+        self.pending_plugin_install = Some(PendingPluginInstall::Installing { receiver });
         self.toast(format!("Installing {name}…"));
     }
 
-    /// A .wasm file dropped onto the window installs itself; anything
-    /// else dropped here is none of the plugins page's business.
+    // review dropped modules one at a time so an offer cannot displace another.
     fn accept_dropped_plugins(&mut self, ctx: &egui::Context) {
-        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
-        for file in files {
-            let path = file.path().to_path_buf();
-            if path.extension().is_none_or(|extension| extension != "wasm") {
-                continue;
-            }
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "plugin".into());
-            let dirs = self.dirs.clone();
-            let label = name.clone();
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let result = std::fs::read(&path)
-                    .map_err(|error| format!("couldn't read {label}: {error}"))
-                    .and_then(|bytes| crate::plugins::manager::install_blocking(&dirs, &bytes));
-                let _ = sender.send(result);
+        ctx.input_mut(|input| {
+            // leave skins in the event for the player window.
+            input.raw.dropped_files.retain(|file| {
+                let path = file.path();
+                if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
+                {
+                    self.dropped_plugins.push_back(path.to_path_buf());
+                    false
+                } else {
+                    true
+                }
             });
-            self.pending_install.push((name, receiver));
-        }
-        if !self.pending_install.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(120));
+        });
+        if self.pending_plugin_install.is_none()
+            && self.dialog.is_none()
+            && !self.dropped_plugins.is_empty()
+        {
+            ctx.request_repaint();
         }
     }
 
@@ -3760,6 +3761,23 @@ impl App {
         (None, None)
     }
 
+    // spotify receives a plain list, so remember which page it came from.
+    fn play_view(&mut self, uri: String, uris: Vec<String>, index: u32, shuffle: bool) {
+        if uris.is_empty() {
+            return;
+        }
+        let (uris, mut index) = cap_uris(uris, index);
+        if shuffle {
+            index = rand::random_range(0..uris.len() as u32);
+        }
+        self.play_request(PlayRequest::tracks(uris).starting_at_index(index), shuffle);
+        self.note_recent_context(&uri);
+        self.assumed_context = Some(AssumedContext {
+            uri,
+            at: Instant::now(),
+        });
+    }
+
     /// With `shuffle_first`, shuffle is turned on before playback starts,
     /// in one ordered exchange: two independent requests race, and shuffle
     /// sometimes lost.
@@ -3818,7 +3836,6 @@ impl App {
         // two to say the same thing.
         self.assumed_context = Some(AssumedContext {
             uri: request.context_uri.clone().unwrap_or_default(),
-            shuffle: shuffle.then_some(true),
             at: Instant::now(),
         });
         match self.target() {
@@ -4078,9 +4095,6 @@ impl App {
         self.shuffle_wanted = shuffle;
         self.shuffle_set_at = Some(Instant::now());
         self.session_dirty = true;
-        if let Some(assumed) = &mut self.assumed_context {
-            assumed.shuffle = Some(shuffle);
-        }
         match self.target() {
             Target::Local => {
                 self.local.shuffle = shuffle;
@@ -4122,7 +4136,7 @@ impl App {
             | Action::PlayContext { .. }
             | Action::PlayUris { .. }
             | Action::PlayFromRow { .. }
-            | Action::ShufflePlay(_) => true,
+            | Action::ShufflePlay { .. } => true,
             Action::Previous => {
                 let position = self.now_playing().map_or(0, |now| now.position_ms);
                 position <= RESTART_BEFORE_PREVIOUS
@@ -4258,11 +4272,6 @@ impl App {
         }
         match action {
             Action::Open(page) => self.open(page),
-            Action::OpenUri(uri) => {
-                if let Some(page) = Page::from_uri(&uri) {
-                    self.open(page);
-                }
-            }
             Action::Back => {
                 if self.can_go_back() {
                     self.history_index -= 1;
@@ -4312,22 +4321,13 @@ impl App {
                     self.play_request(request, false);
                 }
                 RowContext::View { uris, context_uri } => {
-                    let (uris, index) = cap_uris(uris, index);
-                    let request = PlayRequest::tracks(uris).starting_at_index(index);
-                    self.play_request(request, false);
-                    self.note_recent_context(&context_uri);
-                    self.assumed_context = Some(AssumedContext {
-                        uri: context_uri,
-                        shuffle: None,
-                        at: Instant::now(),
-                    });
+                    self.play_view(context_uri, uris, index, false)
                 }
             },
-            Action::ShufflePlay(uri) => {
-                // The random starting row is picked in `play_request`, so
-                // every shuffled entry point uses the same behavior.
-                self.play_request(PlayRequest::context(uri), true);
-            }
+            Action::ShufflePlay { uri, view } => match view {
+                Some(uris) => self.play_view(uri, uris, 0, true),
+                None => self.play_request(PlayRequest::context(uri), true),
+            },
             Action::TogglePlay => self.toggle_play(),
             Action::Next => match self.target() {
                 Target::Local => self.backend.player(PlayerCommand::Next),
@@ -4454,7 +4454,7 @@ impl App {
                 // receiver until it reports. Dropping it here would let the
                 // worker finish a write the UI no longer tracks.
                 if matches!(
-                    self.pending_deep_link,
+                    self.pending_plugin_install,
                     Some(PendingPluginInstall::Installing { .. })
                 ) {
                     return;
@@ -4463,15 +4463,13 @@ impl App {
                 // Closing the offer cancels it. A lookup still running on
                 // its own keeps going and toasts its answer.
                 if matches!(
-                    self.pending_deep_link,
-                    Some(
-                        PendingPluginInstall::Downloading { .. }
-                            | PendingPluginInstall::Installing { .. }
-                    )
+                    self.pending_plugin_install,
+                    Some(PendingPluginInstall::Downloading { .. })
                 ) {
-                    self.pending_deep_link = None;
+                    self.pending_plugin_install = None;
                 }
                 self.pending_catalog_offer = None;
+                self.manual_offer = None;
             }
             Action::CreatePlaylist {
                 name,
@@ -4619,6 +4617,8 @@ impl App {
             }
             Action::ToggleStage => {
                 self.stage_open = !self.stage_open;
+                // the words find their place again on whichever shows them.
+                self.lyrics_line_shown = None;
                 if self.stage_open {
                     self.lyrics_following = true;
                     self.request_lyrics();
@@ -4700,12 +4700,12 @@ impl App {
                     }
                 });
             }
-            Action::InstallPluginUrl(url) => self.begin_plugin_install(url),
+            Action::InstallPluginUrl(url) => self.inspect_plugin(move || fetch_plugin_wasm(&url)),
             Action::ResolvePluginLink(url) => self.begin_deep_link_install(url),
             Action::ConfirmPluginInstall => self.confirm_plugin_install(),
             Action::CancelPluginInstall => {
                 if matches!(
-                    self.pending_deep_link,
+                    self.pending_plugin_install,
                     Some(PendingPluginInstall::Installing { .. })
                 ) {
                     return;
@@ -4713,8 +4713,9 @@ impl App {
                 // The offer comes down with the dialog; a download already
                 // running is abandoned with it.
                 self.dialog = None;
-                self.pending_deep_link = None;
+                self.pending_plugin_install = None;
                 self.pending_catalog_offer = None;
+                self.manual_offer = None;
             }
             Action::ClearArtCache => match self.backend.art().clear_disk_cache() {
                 Ok(bytes) => {
@@ -5271,11 +5272,18 @@ fn autoplay_seed(
 /// interface never waits on the network. The app keeps no blocking
 /// client of its own; an install is rare enough to build one for.
 fn fetch_plugin_wasm(url: &str) -> Result<Vec<u8>, String> {
-    const MAX_PLUGIN_DOWNLOAD: usize = 64 * 1024 * 1024;
+    use crate::plugins::host::MAX_WASM;
     let parsed =
         reqwest::Url::parse(url).map_err(|error| format!("invalid plugin URL: {error}"))?;
     if parsed.scheme() != "https" || parsed.username() != "" || parsed.password().is_some() {
         return Err("plugin downloads must use an HTTPS URL without credentials".to_string());
+    }
+    // use the canonical catalog host directly. arbitrary redirects stay disabled.
+    let mut parsed = parsed;
+    if parsed.host_str() == Some("usewoofer.com") && parsed.port().is_none() {
+        parsed
+            .set_host(Some("www.usewoofer.com"))
+            .map_err(|error| error.to_string())?;
     }
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -5284,33 +5292,34 @@ fn fetch_plugin_wasm(url: &str) -> Result<Vec<u8>, String> {
         .build()
         .map_err(|error| error.to_string())?;
     let response = client
-        .get(url)
+        .get(parsed)
         .send()
         .and_then(|response| response.error_for_status())
         .map_err(|error| error.to_string())?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_PLUGIN_DOWNLOAD as u64)
-    {
+    if !response.status().is_success() {
         return Err(format!(
-            "plugin download exceeds the {MAX_PLUGIN_DOWNLOAD}-byte limit"
+            "expected a direct module URL, got HTTP {}",
+            response.status()
         ));
     }
-    let mut bytes = Vec::with_capacity(
-        response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or(64 * 1024)
-            .min(MAX_PLUGIN_DOWNLOAD),
-    );
-    response
-        .take((MAX_PLUGIN_DOWNLOAD + 1) as u64)
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_WASM as u64)
+    {
+        return Err(format!("plugin download exceeds the {MAX_WASM}-byte limit"));
+    }
+    read_plugin_bytes(response)
+}
+
+fn read_plugin_bytes(reader: impl Read) -> Result<Vec<u8>, String> {
+    use crate::plugins::host::MAX_WASM;
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_WASM + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_PLUGIN_DOWNLOAD {
-        return Err(format!(
-            "plugin download exceeds the {MAX_PLUGIN_DOWNLOAD}-byte limit"
-        ));
+    if bytes.len() > MAX_WASM {
+        return Err(format!("plugin download exceeds the {MAX_WASM}-byte limit"));
     }
     Ok(bytes)
 }
@@ -5361,14 +5370,12 @@ mod tests {
         let mut app = headless_app();
         app.assumed_context = Some(AssumedContext {
             uri: "spotify:playlist:sidebar".into(),
-            shuffle: None,
             at: Instant::now(),
         });
         app.remote = Some(RemoteSnapshot {
             state: PlaybackState {
                 context: Some(crate::api::models::Context {
                     uri: "spotify:playlist:sidebar".into(),
-                    ..Default::default()
                 }),
                 is_playing: true,
                 ..Default::default()
@@ -5453,6 +5460,47 @@ mod tests {
                 100.0, 150.0
             )))
         );
+    }
+
+    #[test]
+    fn cancelling_a_manual_review_discards_the_bytes_without_installing() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let manifest = crate::plugins::PluginManifest {
+            id: "review".into(),
+            capabilities: vec!["provider:lyrics".into()],
+            ..Default::default()
+        };
+        sender
+            .send(Ok(ManualPlugin {
+                manifest,
+                bytes: vec![1],
+                digest: "a".repeat(64),
+            }))
+            .unwrap();
+        app.pending_plugin_install = Some(PendingPluginInstall::Inspecting { receiver });
+        app.poll_plugin_install(&ctx);
+        let (id, _, catalog) = app.plugin_offer_details().unwrap();
+        assert_eq!(id, "review");
+        assert!(!catalog);
+        app.apply(Action::CancelPluginInstall, &ctx);
+        assert!(app.dialog.is_none() && app.manual_offer.is_none());
+        app.confirm_plugin_install();
+        assert!(app.pending_plugin_install.is_none());
+    }
+
+    #[test]
+    #[ignore = "downloads the public catalog modules without installing them"]
+    fn catalog_downloads_match_the_offered_manifests() {
+        use crate::plugins::{catalog, host};
+        for slug in ["translate", "romanize"] {
+            let entry = catalog::resolve(slug, catalog::DEFAULT_CATALOG_URL).unwrap();
+            let bytes = fetch_plugin_wasm(&entry.wasm).unwrap();
+            assert!(catalog::matches_sha256(&bytes, &entry.sha256));
+            let manifest = host::validate(&bytes).unwrap();
+            catalog::manifest_matches(&entry, &manifest).unwrap();
+        }
     }
 
     fn headless_app() -> App {
@@ -5866,7 +5914,10 @@ mod tests {
                 offset_uri: None,
                 offset_index: None,
             },
-            Action::ShufflePlay("spotify:playlist:pl1".into()),
+            Action::ShufflePlay {
+                uri: "spotify:playlist:pl1".into(),
+                view: None,
+            },
         ];
         for action in changes {
             let label = format!("{action:?}");
@@ -6148,20 +6199,18 @@ mod tests {
             version: "1.0.0".into(),
             capabilities: vec!["provider:translate".into()],
             domains: vec!["clients5.google.com".into()],
-            homepage: "https://github.com/kreatzzz/woofer-plugin-translate".into(),
             wasm: "https://usewoofer.com/plugins/translate.wasm".into(),
-            size: 54_321,
             sha256: "a".repeat(64),
         };
         let (sender, receiver) = std::sync::mpsc::channel();
         let _ = sender.send(Ok(entry));
-        app.pending_deep_link = Some(PendingPluginInstall::Resolving { receiver });
+        app.pending_plugin_install = Some(PendingPluginInstall::Resolving { receiver });
 
         // #when
-        app.poll_deep_link(&egui::Context::default());
+        app.poll_plugin_install(&egui::Context::default());
 
         // #then
-        assert!(app.pending_deep_link.is_none());
+        assert!(app.pending_plugin_install.is_none());
         let Some(Dialog::ConfirmInstall {
             name,
             publisher,
@@ -6185,7 +6234,7 @@ mod tests {
     fn a_second_deep_link_does_not_displace_an_install_in_progress() {
         let mut app = headless_app();
         let (_sender, receiver) = std::sync::mpsc::channel();
-        app.pending_deep_link = Some(PendingPluginInstall::Downloading {
+        app.pending_plugin_install = Some(PendingPluginInstall::Downloading {
             offer: Dialog::ConfirmInstall {
                 name: "Translate".into(),
                 publisher: "kreatzzz".into(),
@@ -6201,7 +6250,7 @@ mod tests {
         app.begin_deep_link_install("woofer://install?plugin=romanize".into());
 
         assert!(matches!(
-            app.pending_deep_link,
+            app.pending_plugin_install,
             Some(PendingPluginInstall::Downloading { .. })
         ));
         assert!(
@@ -6219,7 +6268,7 @@ mod tests {
         let mut app = headless_app();
         let (sender, receiver) = std::sync::mpsc::channel();
         let _ = sender.send(Ok(b"not the plugin".to_vec()));
-        app.pending_deep_link = Some(PendingPluginInstall::Downloading {
+        app.pending_plugin_install = Some(PendingPluginInstall::Downloading {
             offer: Dialog::ConfirmInstall {
                 name: "Translate".into(),
                 publisher: "kreatzzz".into(),
@@ -6233,10 +6282,10 @@ mod tests {
         });
 
         // #when
-        app.poll_deep_link(&egui::Context::default());
+        app.poll_plugin_install(&egui::Context::default());
 
         // #then
-        assert!(app.pending_deep_link.is_none());
+        assert!(app.pending_plugin_install.is_none());
         assert!(
             app.dialog.is_none(),
             "the offer comes down with the refusal"
@@ -6263,7 +6312,7 @@ mod tests {
         let mut app = headless_app();
         let (sender, receiver) = std::sync::mpsc::channel();
         let _ = sender.send(Ok(wasm.to_vec()));
-        app.pending_deep_link = Some(PendingPluginInstall::Downloading {
+        app.pending_plugin_install = Some(PendingPluginInstall::Downloading {
             offer: Dialog::ConfirmInstall {
                 name: "Translate".into(),
                 publisher: "kreatzzz".into(),
@@ -6277,13 +6326,13 @@ mod tests {
         });
 
         // #when
-        app.poll_deep_link(&egui::Context::default());
+        app.poll_plugin_install(&egui::Context::default());
         for _ in 0..100 {
-            if app.pending_deep_link.is_none() {
+            if app.pending_plugin_install.is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
-            app.poll_deep_link(&egui::Context::default());
+            app.poll_plugin_install(&egui::Context::default());
         }
 
         // #then
@@ -6316,15 +6365,13 @@ mod tests {
             version: declared.version.clone(),
             capabilities: declared.capabilities.clone(),
             domains: declared.domains.clone(),
-            homepage: declared.homepage.clone(),
             wasm: "https://usewoofer.com/plugins/translate/plugin.wasm".into(),
-            size: wasm.len() as u64,
             sha256: digest,
         };
         let mut app = headless_app();
         let (sender, receiver) = std::sync::mpsc::channel();
         let _ = sender.send(Ok(wasm));
-        app.pending_deep_link = Some(PendingPluginInstall::Downloading {
+        app.pending_plugin_install = Some(PendingPluginInstall::Downloading {
             offer: Dialog::ConfirmInstall {
                 name: declared.name,
                 publisher: expected.publisher.clone(),
@@ -6333,16 +6380,16 @@ mod tests {
                 wasm_url: expected.wasm.clone(),
                 sha256: expected.sha256.clone(),
             },
-            expected: Some(expected),
+            expected: Some(Box::new(expected)),
             receiver,
         });
-        app.poll_deep_link(&egui::Context::default());
+        app.poll_plugin_install(&egui::Context::default());
         for _ in 0..100 {
-            if app.pending_deep_link.is_none() {
+            if app.pending_plugin_install.is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
-            app.poll_deep_link(&egui::Context::default());
+            app.poll_plugin_install(&egui::Context::default());
         }
         assert!(app.dialog.is_none());
         assert!(

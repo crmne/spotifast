@@ -82,7 +82,6 @@ pub enum RemoteAction {
 
 #[derive(Clone, Debug)]
 pub enum ApiRequest {
-    Me,
     Devices,
     PlaybackState {
         seq: u64,
@@ -444,17 +443,13 @@ pub enum Command {
     },
     /// Internal: the playback browser flow ended without a credential.
     PlaybackAuthEnded,
-    /// Internal: the Web API said which plan the account is on (`None` when
-    /// it could not tell).
-    AccountChecked {
-        premium: Option<bool>,
-    },
     /// Internal: the playback grant produced a streaming access token.
     PlaybackAuthorized {
         access_token: String,
     },
     /// Internal: an engine connection attempt finished.
     EngineConnected {
+        attempt: u64,
         engine: Box<Option<Engine>>,
         error: Option<String>,
     },
@@ -504,6 +499,7 @@ pub enum Command {
 }
 
 pub struct LyricsRequest {
+    pub provider_revision: u64,
     /// The track the answer is for, so a stale one is ignored.
     pub uri: String,
     pub query: crate::lyrics::Query,
@@ -514,6 +510,7 @@ pub struct LyricsRequest {
 }
 
 pub struct TranslateRequest {
+    pub provider_revision: u64,
     /// The track the answer is for, so a stale one is ignored.
     pub uri: String,
     /// The lyric lines, in order.
@@ -549,6 +546,7 @@ pub enum Event {
     },
     /// The words of a track, or `None` when nobody has transcribed it.
     Lyrics {
+        provider_revision: u64,
         uri: String,
         result: Result<Option<crate::lyrics::Lyrics>, String>,
     },
@@ -571,6 +569,7 @@ pub enum Event {
     /// The words of a track in another script and tongue, or `None` when
     /// there is nothing to add.
     Translate {
+        provider_revision: u64,
         uri: String,
         target: String,
         result: Result<Option<crate::translate::Translation>, String>,
@@ -764,6 +763,11 @@ struct Worker {
     /// True while a playback grant or engine connection is in flight, so a
     /// second attempt does not pile up.
     engine_busy: bool,
+    /// the connection in flight, so signing out can drop it.
+    engine_task: Option<tokio::task::AbortHandle>,
+    /// bumped on sign-out: an engine from an earlier attempt belongs to the
+    /// account that left.
+    engine_attempt: u64,
     signed_in: bool,
     /// The plan, once the Web API has answered.
     premium: Option<bool>,
@@ -813,6 +817,8 @@ impl Worker {
             engine: None,
             heard: None,
             engine_busy: false,
+            engine_task: None,
+            engine_attempt: 0,
             signed_in: false,
             premium: None,
             cancel_signin: None,
@@ -883,8 +889,16 @@ impl Worker {
                 Command::PlaybackAuthorized { access_token } => {
                     self.on_playback_authorized(access_token);
                 }
-                Command::EngineConnected { engine, error } => {
-                    self.on_engine_connected(*engine, error)
+                Command::EngineConnected {
+                    attempt,
+                    engine,
+                    error,
+                } => {
+                    if attempt == self.engine_attempt {
+                        self.on_engine_connected(*engine, error);
+                    } else if let Some(engine) = *engine {
+                        engine.shutdown();
+                    }
                 }
                 Command::SignInEnded { source } => {
                     if self.authorizing_source == Some(source) {
@@ -904,7 +918,6 @@ impl Worker {
                         self.sign_in_source(pending);
                     }
                 }
-                Command::AccountChecked { premium } => self.on_account_checked(premium),
                 Command::Reconnect => self.reconnect_engine(),
                 Command::RetryEngine { generation } => self.retry_engine(generation),
                 Command::DiscoverReceivers => self.discover_receivers(),
@@ -1200,6 +1213,13 @@ impl Worker {
 
     fn sign_out(&mut self) {
         self.signed_in = false;
+        self.engine_attempt += 1;
+        self.engine_busy = false;
+        self.engine_retry_quiet = false;
+        self.resume = None;
+        if let Some(task) = self.engine_task.take() {
+            task.abort();
+        }
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
@@ -1439,50 +1459,53 @@ impl Worker {
         }
         let config = self.engine_config.clone();
         let notify = self.engine_notify();
-        let events = self.events.clone();
         let commands = self.commands.clone();
-        let waker = self.waker.clone();
-        tokio::spawn(async move {
+        let attempt = self.engine_attempt;
+        let task = tokio::spawn(async move {
             let cache = match config.open_cache() {
                 Ok(cache) => cache,
                 Err(error) => {
                     let _ = commands.send(Command::EngineConnected {
+                        attempt,
                         engine: Box::new(None),
                         error: Some(error.to_string()),
                     });
                     return;
                 }
             };
-            let attempt = tokio::time::timeout(
+            let connected = tokio::time::timeout(
                 Duration::from_secs(45),
                 Engine::connect(&config, credentials, cache, notify),
             )
             .await;
-            let outcome = match attempt {
+            let outcome = match connected {
                 Ok(Ok(engine)) => Command::EngineConnected {
+                    attempt,
                     engine: Box::new(Some(engine)),
                     error: None,
                 },
                 Ok(Err(error)) => {
                     log::error!("engine connect failed: {error:#}");
                     Command::EngineConnected {
+                        attempt,
                         engine: Box::new(None),
                         error: Some(friendly_connect_error(&error)),
                     }
                 }
                 Err(_) => Command::EngineConnected {
+                    attempt,
                     engine: Box::new(None),
                     error: Some("Connecting to Spotify timed out".into()),
                 },
             };
             let _ = commands.send(outcome);
-            let _ = events;
-            waker.wake();
         });
+        self.engine_task = Some(task.abort_handle());
     }
 
     fn on_engine_connected(&mut self, engine: Option<Engine>, error: Option<String>) {
         self.engine_busy = false;
+        self.engine_task = None;
         let quiet = std::mem::take(&mut self.engine_retry_quiet);
         match engine {
             Some(engine) => {
@@ -1632,20 +1655,24 @@ impl Worker {
             let result = match spotify_lyrics(engine, &request.uri, &cache_dir).await {
                 Some(found) => Ok(Some(found)),
                 None => match crate::lyrics::fetch(&http, &cache_dir, &request.query).await {
-                    // Nobody here has transcribed the track — the lyrics
-                    // chain gets its turn before the honest empty state.
-                    Ok(None) => Ok(plugin_lyrics(
+                    Ok(Some(found)) => Ok(Some(found)),
+                    // a network error must not prevent a local provider from answering.
+                    fallback => match plugin_lyrics(
                         &dirs,
                         &request.chains,
                         &request.query,
                         &plugin_health,
                         &events,
                     )
-                    .await),
-                    found => found.map_err(|error| format!("{error:#}")),
+                    .await
+                    {
+                        Some(found) => Ok(Some(found)),
+                        None => fallback.map_err(|error| format!("{error:#}")),
+                    },
                 },
             };
             let _ = events.send(Event::Lyrics {
+                provider_revision: request.provider_revision,
                 uri: request.uri,
                 result,
             });
@@ -1706,6 +1733,7 @@ impl Worker {
             )
             .await;
             let _ = events.send(Event::Translate {
+                provider_revision: request.provider_revision,
                 uri: request.uri,
                 target: request.target,
                 result,
@@ -1784,7 +1812,6 @@ impl Worker {
         let background = request.background();
         let events = self.events.clone();
         let waker = self.waker.clone();
-        let commands = self.commands.clone();
         tokio::spawn(async move {
             let _background_permit = if background {
                 background_api.acquire_owned().await.ok()
@@ -1801,14 +1828,6 @@ impl Worker {
                         "Your Spotify sign-in expired. Please sign in again.".into(),
                     )));
                 }
-            }
-            if let ApiResponse::Me(result) = &response {
-                let premium = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|user| user.product.as_deref())
-                    .map(|product| product == "premium");
-                let _ = commands.send(Command::AccountChecked { premium });
             }
             let _ = events.send(Event::Api(Box::new(response)));
             waker.wake();
@@ -1870,7 +1889,6 @@ fn friendly_connect_error(error: &anyhow::Error) -> String {
 
 fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
     match request {
-        ApiRequest::Me => Operation::CanonicalAccount,
         ApiRequest::Devices
         | ApiRequest::PlaybackState { .. }
         | ApiRequest::Queue
@@ -2000,7 +2018,6 @@ async fn handle(api: &ApiGateway, request: ApiRequest) -> (ApiResponse, Option<A
     }
 
     let response = match request {
-        ApiRequest::Me => ApiResponse::Me(routed!(me())),
         ApiRequest::Devices => ApiResponse::Devices(routed!(devices())),
         ApiRequest::PlaybackState { seq } => ApiResponse::PlaybackState {
             seq,
@@ -2344,6 +2361,7 @@ async fn translate_lines(
                     cache_dir,
                     &plugin,
                     "translate",
+                    &request.chains,
                     &request.target,
                     lines,
                 )
@@ -2371,7 +2389,16 @@ async fn translate_lines(
         |plugin| {
             let plugin = plugin.clone();
             async move {
-                plugin_half(dirs, cache_dir, &plugin, "romanize", &request.target, lines).await
+                plugin_half(
+                    dirs,
+                    cache_dir,
+                    &plugin,
+                    "romanize",
+                    &request.chains,
+                    &request.target,
+                    lines,
+                )
+                .await
             }
         },
     )
@@ -2416,8 +2443,7 @@ where
     N: FnMut(&crate::plugins::manager::Plugin, crate::plugins::manager::PluginHealthChange),
 {
     use crate::plugins::manager;
-    let chain = chains.for_kind(kind).clone();
-    for plugin in manager::chain_plugins(plugins, &chain, kind) {
+    for plugin in manager::chain_plugins(plugins, chains.for_kind(kind), kind) {
         if !plugin_health.enabled(plugin) {
             log::debug!(
                 "the plugin {} is disabled after repeated failures; the chain moves on",
@@ -2474,16 +2500,31 @@ fn report_plugin_health(
     }
 }
 
-/// One plugin's half of the answer, cached under the plugin's own id. A
-/// miss is cached too — it answers the same input the same way, like any
-/// data — so a song heard again asks no link it already walked. Errors are
-/// left uncached: a moment of bad network should not cost a plugin a
-/// month of trust.
+// options affect the answer, but their values never belong in a file name.
+fn configured_provider(
+    plugin: &crate::plugins::manager::Plugin,
+    chains: &crate::settings::ProviderChains,
+) -> (crate::plugins::Options, String) {
+    let options = plugin
+        .manifest()
+        .options(chains.options.get(&plugin.sha256));
+    let key = if options.is_empty() {
+        plugin.sha256.clone()
+    } else {
+        crate::plugins::manager::sha256(
+            &serde_json::to_vec(&(&plugin.sha256, &options)).expect("string options serialize"),
+        )
+    };
+    (options, key)
+}
+
+// cache hits and misses. transient failures should be retried.
 async fn plugin_half(
     dirs: &AppDirs,
     cache_dir: &std::path::Path,
     plugin: &crate::plugins::manager::Plugin,
     kind: &str,
+    chains: &crate::settings::ProviderChains,
     target: &str,
     lines: &[&str],
 ) -> Result<Option<Vec<Option<String>>>, String> {
@@ -2492,30 +2533,23 @@ async fn plugin_half(
     // manifest version are part of the key, and this also catches a file
     // replaced after the plugin list was loaded.
     let wasm = manager::wasm_bytes(dirs, plugin)?;
-    if let Some(cached) = manager::read_cached_for(
-        cache_dir,
+    // one module may answer both kinds for exactly the same lines and target.
+    let (options, key) = configured_provider(plugin, chains);
+    let path = manager::cache_path_for(
+        &cache_dir.join(kind),
         &plugin.id,
         &plugin.version,
-        &plugin.sha256,
+        &key,
         target,
         lines,
-    ) {
+    );
+    if let Some(cached) = crate::translate::read_cached(&path) {
         return Ok(cached.map(|found| half_of(&found, kind)));
     }
-    let found = async {
-        let manifest = plugin.manifest();
-        host::run_translation(&wasm, &manifest, kind, target, lines).await
-    }
-    .await?;
-    manager::store_cached_for(
-        cache_dir,
-        &plugin.id,
-        &plugin.version,
-        &plugin.sha256,
-        target,
-        lines,
-        &found,
-    );
+    let found =
+        host::run_translation_with_options(&wasm, &plugin.manifest(), kind, target, lines, options)
+            .await?;
+    crate::translate::store_cached(&path, &found);
     Ok(found.map(|found| half_of(&found, kind)))
 }
 
@@ -2544,21 +2578,19 @@ async fn plugin_lyrics(
             let lyrics_cache_dir = lyrics_cache_dir.clone();
             async move {
                 let wasm = manager::wasm_bytes(dirs, &plugin)?;
+                let (options, key) = configured_provider(&plugin, chains);
                 let cache_path = manager::lyrics_cache_path_for(
                     &lyrics_cache_dir,
                     &plugin.id,
                     &plugin.version,
-                    &plugin.sha256,
+                    &key,
                     query,
                 );
                 if let Some(cached) = crate::lyrics::cached(&cache_path) {
                     return Ok(cached);
                 }
-                let found = async {
-                    let manifest = plugin.manifest();
-                    host::run_lyrics(&wasm, &manifest, query).await
-                }
-                .await;
+                let found =
+                    host::run_lyrics_with_options(&wasm, &plugin.manifest(), query, options).await;
                 // A hit or an honest miss is worth remembering; a failure is
                 // not the cache's business.
                 if let Ok(stored) = &found {
@@ -2668,6 +2700,31 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// signing out drops the connection in flight, so the account that left
+    /// cannot come back as a playing engine for the next one.
+    #[test]
+    fn signing_out_drops_an_engine_that_is_still_connecting() {
+        let (runtime, mut worker, _events, root) = test_worker("sign-out-connecting");
+        let _entered = runtime.enter();
+        worker.signed_in = true;
+        let hanging = runtime.spawn(std::future::pending::<()>());
+        worker.engine_task = Some(hanging.abort_handle());
+        worker.engine_busy = true;
+        worker.resume = Some(LoadSpec::default());
+        let attempt = worker.engine_attempt;
+
+        worker.sign_out();
+
+        assert!(runtime.block_on(hanging).unwrap_err().is_cancelled());
+        assert!(!worker.engine_busy, "the next account can connect");
+        assert_ne!(
+            worker.engine_attempt, attempt,
+            "a late answer is recognised"
+        );
+        assert!(worker.resume.is_none());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// a busy web callback port is a persistent failure, and no browser opens.
@@ -2821,6 +2878,81 @@ mod tests {
         assert_eq!(seconds, [5, 15, 60, 120, 300, 600, 600, 600]);
         assert!(is_terminal_connect_error(PREMIUM_NEEDED));
         assert!(!is_terminal_connect_error("Couldn't reach Spotify: reset"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the built starter module"]
+    async fn starter_installs_and_caches_each_kind_separately() {
+        use crate::plugins::manager;
+        let root = std::env::temp_dir().join(format!("woofer-starter-{}", std::process::id()));
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let wasm = std::fs::read(
+            "plugins/starter/target/wasm32-unknown-unknown/release/woofer_plugin_starter.wasm",
+        )
+        .unwrap();
+        let plugin = manager::install_blocking(&dirs, &wasm).unwrap();
+        assert_eq!(
+            manager::list_metadata_cached(&dirs),
+            std::slice::from_ref(&plugin)
+        );
+        let cache = dirs.translations_cache_dir();
+        for kind in ["translate", "romanize", "translate", "romanize"] {
+            let expected = if kind == "translate" {
+                "Good morning"
+            } else {
+                "Ohayō"
+            };
+            let answer = plugin_half(
+                &dirs,
+                &cache,
+                &plugin,
+                kind,
+                &Default::default(),
+                "en",
+                &["おはよう"],
+            )
+            .await
+            .unwrap();
+            assert_eq!(answer, Some(vec![Some(expected.into())]));
+            assert!(
+                plugin_half(
+                    &dirs,
+                    &cache,
+                    &plugin,
+                    kind,
+                    &Default::default(),
+                    "en",
+                    &["other"]
+                )
+                .await
+                .unwrap()
+                .is_none()
+            );
+        }
+        let mut chains = crate::settings::ProviderChains::default();
+        chains.options.insert(
+            plugin.sha256.clone(),
+            [("greeting".into(), "Morning!".into())].into(),
+        );
+        let configured = plugin_half(
+            &dirs,
+            &cache,
+            &plugin,
+            "translate",
+            &chains,
+            "en",
+            &["おはよう"],
+        )
+        .await
+        .unwrap();
+        assert_eq!(configured, Some(vec![Some("Morning!".into())]));
+        manager::remove(&dirs, &plugin.id);
+        assert!(manager::list_metadata_cached(&dirs).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A listed plugin without a folder behind it, for the pure walks.

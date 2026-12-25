@@ -162,8 +162,12 @@ pub fn discover(timeout: Duration) -> Result<Vec<Receiver>> {
                     .filter(|path| !path.is_empty())
                     .unwrap_or("/")
                     .to_string();
-                let name =
-                    unescape_instance(service.get_fullname().split('.').next().unwrap_or_default());
+                let name = service
+                    .get_fullname()
+                    .split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
                 found.insert(
                     service.get_fullname().to_string(),
                     Receiver {
@@ -334,28 +338,6 @@ fn login_blob(
     Ok((BASE64.encode(signed), BASE64.encode(keys.public_key())))
 }
 
-/// mDNS escapes bytes in an instance name as `\\ddd`, so "House Spotify"
-/// arrives as "House\\032Spotify".
-fn unescape_instance(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut characters = name.chars();
-    while let Some(character) = characters.next() {
-        if character != '\\' {
-            out.push(character);
-            continue;
-        }
-        let digits: String = characters.clone().take(3).collect();
-        match digits.parse::<u8>() {
-            Ok(byte) if digits.len() == 3 => {
-                out.push(byte as char);
-                characters.nth(2);
-            }
-            _ => out.push(character),
-        }
-    }
-    out
-}
-
 /// Spotify's variable-length integer.
 fn write_int(out: &mut Vec<u8>, value: u32) {
     if value < 0x80 {
@@ -415,13 +397,6 @@ mod tests {
         assert!(decoded.len() > 16 + 20);
         assert!(!client_key.is_empty());
         assert!(BASE64.decode(client_key).is_ok());
-    }
-
-    #[test]
-    fn instance_names_are_unescaped() {
-        assert_eq!(unescape_instance("House\\032Spotify"), "House Spotify");
-        assert_eq!(unescape_instance("Kitchen"), "Kitchen");
-        assert_eq!(unescape_instance("odd\\x"), "odd\\x");
     }
 
     #[test]

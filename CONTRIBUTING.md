@@ -76,7 +76,7 @@ cargo test --locked --all-targets
 cargo test --locked --all-targets --all-features
 cargo test --locked --all-features --doc
 RUSTDOCFLAGS='-D warnings' cargo doc --locked --all-features --no-deps
-(cd docs && bundle exec jekyll build)
+(cd docs && npm ci && npm run build)
 ```
 
 Linux needs the development packages listed in the README; `nix develop`
@@ -86,3 +86,9 @@ for correctness, product fit, maintainability, or security.
 
 By contributing, you agree that your contribution is licensed under the
 project's MIT License.
+
+## Website builds
+
+Run `npm ci` and `npm run build` in `docs/`. The result is published on GitHub
+Pages under `/woofer/`. usewoofer.com is plain HTML in
+[`kreatzzz/woofer-plugins`](https://github.com/kreatzzz/woofer-plugins).

@@ -34,8 +34,11 @@ fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
     );
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if response.hovered() && !authorizing {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(6), palette.surface_hover);
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(theme::RADIUS),
+            palette.surface_hover,
+        );
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
@@ -58,7 +61,7 @@ fn enable_playback_row(app: &mut App, ui: &mut egui::Ui) {
         } else {
             "Play here, set up once"
         },
-        theme::regular(12.0),
+        theme::regular(13.0),
         palette.accent,
     );
     if authorizing {
@@ -95,8 +98,11 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
     let activating = app.activating_receiver.as_deref() == Some(receiver.name.as_str());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     if response.hovered() && !activating {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(6), palette.surface_hover);
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(theme::RADIUS),
+            palette.surface_hover,
+        );
     }
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(22.0));
@@ -121,7 +127,7 @@ fn receiver_row(app: &mut App, ui: &mut egui::Ui, receiver: &crate::zeroconf::Re
         } else {
             "On your network, tap to connect"
         },
-        theme::regular(12.0),
+        theme::regular(13.0),
         palette.secondary,
     );
     if activating {
@@ -155,7 +161,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
     let width = 320.0;
     let position = pos2(
         (button.right() - width).max(8.0),
-        (button.top() - 12.0).max(8.0),
+        (button.top() - 26.0).max(8.0),
     );
     let area = egui::Area::new(egui::Id::new("devices-popup"))
         .order(egui::Order::Foreground)
@@ -201,7 +207,6 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                             is_active: app.local.is_active(),
                             is_restricted: false,
                             volume_percent: Some(crate::app::volume_to_percent(app.local.volume)),
-                            supports_volume: Some(true),
                             kind: "computer".into(),
                         },
                     );
@@ -249,7 +254,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                     if response.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
+                            CornerRadius::same(theme::RADIUS),
                             palette.surface_hover,
                         );
                     }
@@ -284,7 +289,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context) {
                         pos2(rect.left() + 48.0, rect.center().y + 10.0),
                         egui::Align2::LEFT_CENTER,
                         status,
-                        theme::regular(12.0),
+                        theme::regular(13.0),
                         if active {
                             palette.accent
                         } else {

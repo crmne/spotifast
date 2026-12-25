@@ -613,10 +613,6 @@ fn pledit_sheet() -> Canvas {
     for y in [42, 57] {
         // The left end's strip starts a little in; the tile's runs across;
         // the right end's stops short of the buttons.
-        c.rect(75, y + 2, 22, 10, WINDOW);
-        c.rect(75, y + 2, 22, 1, OUTLINE);
-        c.rect(75, y + 11, 22, 1, OUTLINE);
-        c.rect(75, y + 2, 1, 10, OUTLINE);
         c.rect(72, y + 2, 25, 10, WINDOW);
         c.rect(72, y + 2, 25, 1, OUTLINE);
         c.rect(72, y + 11, 25, 1, OUTLINE);

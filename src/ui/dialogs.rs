@@ -14,7 +14,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let frame = Frame::new()
         .fill(palette.overlay)
         .stroke(Stroke::new(1.0, palette.rim()))
-        .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
+        .corner_radius(CornerRadius::same(theme::RADIUS_PANE + 4))
         .inner_margin(Margin::same(24))
         .shadow(egui::epaint::Shadow {
             offset: [0, 10],
@@ -129,60 +129,37 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ..
                 } => {
                     let busy = app.plugin_offer_downloading();
-                    theme::text(ui, "Install plugin?", theme::bold(20.0), palette.text);
-                    ui.add_space(12.0);
-                    // The facts as quiet rows, sized to their content: the
-                    // shortcuts dialog's grid taught the lesson that
-                    // truncation makes these unusable.
-                    let cell = |ui: &mut egui::Ui, text: &str, font: egui::FontId, color| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(text).font(font).color(color))
-                                .extend()
-                                .selectable(false),
-                        );
-                    };
-                    egui::Grid::new("confirm-install")
-                        .num_columns(2)
-                        .spacing([24.0, 8.0])
-                        .show(ui, |ui| {
-                            cell(ui, "Name", theme::semibold(13.0), palette.text);
-                            cell(ui, &name, theme::regular(13.5), palette.secondary);
-                            ui.end_row();
-                            cell(ui, "Publisher", theme::semibold(13.0), palette.text);
-                            cell(ui, &publisher, theme::regular(13.5), palette.secondary);
-                            ui.end_row();
-                            cell(ui, "Version", theme::semibold(13.0), palette.text);
-                            cell(ui, &version, theme::regular(13.5), palette.secondary);
-                            ui.end_row();
-                            cell(ui, "Domains", theme::semibold(13.0), palette.text);
-                            cell(
-                                ui,
-                                &domains.join(", "),
-                                theme::regular(13.5),
-                                palette.secondary,
-                            );
-                            ui.end_row();
-                        });
+                    let (id, capabilities, catalog) = app.plugin_offer_details().unwrap_or(("", &[], true));
+                    let replacing = app.plugins.iter().any(|plugin| plugin.id == id);
+                    theme::title(ui, if replacing { "Replace plugin?" } else { "Install plugin?" }, 24.0, palette.text);
                     ui.add_space(8.0);
-                    // The trust contract, stated rather than implied: the
-                    // sandbox lets the plugin reach the domains listed
-                    // above and nothing else.
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(
-                                "This plugin will be able to reach only the domains listed above.",
-                            )
-                            .font(theme::regular(13.0))
-                            .color(palette.secondary),
-                        )
-                        .wrap(),
-                    );
+                    let access = if domains.is_empty() { "No network access".into() } else { domains.join(", ") };
+                    let kinds = capabilities.iter().filter_map(|cap| crate::plugins::provider_kind(cap)).collect::<Vec<_>>().join(", ");
+                    egui::ScrollArea::vertical().max_height(210.0).show(ui, |ui| {
+                        for (label, value) in [
+                            ("Name", name.as_str()), ("ID", id), ("Publisher", publisher.as_str()),
+                            ("Version", version.as_str()), ("Provides", kinds.as_str()), ("Network", access.as_str()),
+                        ] {
+                            if value.is_empty() { continue; }
+                            ui.horizontal_top(|ui| {
+                                ui.add_sized([95.0, 18.0], egui::Label::new(egui::RichText::new(label).font(theme::medium(13.0)).color(palette.secondary)).halign(Align::Min));
+                                ui.add(egui::Label::new(egui::RichText::new(value).font(theme::regular(13.5)).color(palette.text)).wrap());
+                            });
+                        }
+                    });
+                    ui.add_space(10.0);
+                    let notice = if catalog {
+                        "Woofer checks the download against the reviewed catalog before installing."
+                    } else {
+                        "Manual install. The publisher is self-reported. Only install code you trust."
+                    };
+                    ui.add(egui::Label::new(egui::RichText::new(notice).font(theme::regular(13.0)).color(if catalog { palette.secondary } else { palette.warning })).wrap());
                     ui.add_space(20.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if busy {
                             theme::spinner(ui, 18.0, palette.accent);
                         } else {
-                            if theme::pill_button(ui, &palette, "Install", true).clicked() {
+                            if theme::pill_button(ui, &palette, if replacing { "Replace" } else { "Install" }, true).clicked() {
                                 app.actions.push(Action::ConfirmPluginInstall);
                             }
                             if theme::pill_button(ui, &palette, "Cancel", false).clicked() {
@@ -193,7 +170,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
-    app.dialog_rect = Some(response.response.rect);
     if response.should_close() {
         app.actions.push(Action::CloseDialog);
     }
@@ -209,8 +185,8 @@ fn text_field(
 ) -> egui::Response {
     let response = Frame::new()
         .fill(palette.surface)
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(12, 8))
+        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .inner_margin(Margin::symmetric(14, 11))
         .show(ui, |ui| {
             ui.add(
                 egui::TextEdit::singleline(text)
@@ -305,8 +281,8 @@ fn edit_playlist(app: &mut App, ui: &mut egui::Ui) {
     theme::text(ui, "Description", theme::medium(13.0), palette.secondary);
     Frame::new()
         .fill(palette.surface)
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(12, 8))
+        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .inner_margin(Margin::symmetric(14, 11))
         .show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(description)

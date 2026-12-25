@@ -1,211 +1,116 @@
 # Design
 
-## Native app theme: Liquid (Nov 16, 2026)
+## Desktop player, December 2026
 
-Woofer is not a Spotify look-alike. Its idea is a room the record lights,
-with glass floating in it. The page is the room, the controls are panes of
-glass held over it, and the playing record is the light.
+Woofer is a shelf of record sleeves. Every surface takes one real colour
+from the artwork it belongs to, the artwork melts into that colour, and the
+type is set straight on it. HearHere and Apple Music are the references; the
+sign-in poster's sine-wave print is the part that is ours, and it returns
+wherever there is no artwork.
 
-Three ideas carry the whole app:
+### Colour
 
-1. **The record is the room.** The window's background is the playing
-   cover itself, blurred (256 × 128) and laid over a square "wall" that
-   overhangs the window, under a veil of the window colour (`veil`). A new
-   record crossfades in over 0.9 s. With no artwork, a quiet 3 × 3 glow of
-   the accent pools in the top corners instead. There are no flat boxes and
-   no full-bleed bars (`src/ui/backdrop.rs`).
-2. **Glass floats; the page scrolls beneath it.** The sidebar, the queue
-   and lyrics panes, the top navigation, and the player dock are separate
-   panes of glass: a soft shadow, a translucent fill (`glass`), and a lit
-   one-pixel `rim`. egui cannot blur live content, so legibility comes from
-   the room already being a blur and from the page **dissolving** back into
-   the room wherever glass floats over it (under the navigation once the
-   page scrolls, and always under the dock).
-3. **Ink, not colour, for action.** Primary buttons are filled with the
-   text colour and carry `on_text` ink, so they sit well on any record. The
-   accent is kept for state: on, current, playing, focused.
+- `Palette::toned(hue, depth)` is the only source of coloured surfaces. The
+  hue comes from artwork; lightness comes from the depth, through OKLCH, so
+  ink reads the same on every record. A test holds every hue to 4.5:1.
+- `Depth::Quiet` is for pages without a colour of their own (Home, Library,
+  Search, Settings, Plugins): nearly neutral, with a trace of what is
+  playing. `Depth::Room` is for playlists, albums, artists, podcasts, Top
+  songs, the queue page, the side sheets and the full player.
+  `Depth::Raised` is for what floats: the player and the sleeves.
+- **The player always wears the playing record's colour. The page wears
+  what you are looking at.**
+- Dark yellows lean to amber, because deep yellow reads as olive.
+- Colour is voted for by hue, so a little sky outweighs a lot of fog. A
+  cover with no colour gives a grey page.
+- Green is for Liked Songs, the sign-in poster, and nothing playing.
+- Colours that arrive late ease in over 400 ms.
 
-The playing cover also sets the accent, normalized for contrast. Light
-theme (porcelain, milk glass) mirrors every token with equal legibility.
-The stage is always dark, whatever the theme.
+### Artwork
 
-## Native app color palette
+- Artwork melts (`widgets::paint_melt`); it is not boxed. Sleeves melt
+  downward, features and tiles to the right, rooms both ways.
+- Whatever has no artwork gets a print (`theme::paint_print`): fine sine
+  lines whose frequencies come from its name, so no two match.
+- Small covers in rows are square with soft corners. People are round.
 
-| Token | Dark | Light | Use |
-| --- | --- | --- | --- |
-| `window` | `#0a0a0d` | `#f2f2f5` | the room's base; the veil's colour |
-| `veil` | `window` at 65% | `window` at 69% | over the room's artwork, scaled by how much of it shows |
-| `glass` | `rgba(20,20,26,.49)` | white 60% | every floating pane |
-| `rim` | white 10% | white 84% | the lit edge of glass, menus, dialogs |
-| `panel` | `#18181d` | `#fbfbfd` | opaque fill where glass cannot work |
-| `overlay` | `#26262d` | `#ffffff` | menus, dialogs, toasts |
-| `hairline` | white 6% | black 6% | between rows; section cards' edge |
-| `surface` | white 6% | black 5% | inset fields, chips, tonal buttons |
-| `surface_hover` | white 11% | black 8% | hover on rows and controls |
-| `surface_active` | white 16% | black 12% | selected rows, pressed, segment thumb |
-| `text` | `#f5f5f7` | `#16161d` | primary ink; the fill of primary buttons |
-| `on_text` | `#0b0b0f` | white | ink on a `text`-filled control |
-| `secondary` | white 67% | black 66% | secondary ink |
-| `dim` | white 49% | black 54% | quietest ink, never below 4.5:1 |
-| `accent` | `#a9b2ff` periwinkle | `#4b4fd8` | state only; replaced by the artwork accent while playing |
+### Layout
 
-Inks are veils of white (or black) rather than fixed greys, so they take on
-the record's colour through the glass. On artwork (spotlight, top result,
-artist banner) type is `ON_ART` (`#f7f7f9`) and `ON_ART_QUIET` over a
-black veil, whatever the theme.
+- There is no permanent sidebar. The library is a page, and also a sheet
+  that opens beside the page (Ctrl+B). Carrying a song to the window's left
+  edge brings the sheet out to take it.
+- Navigation is three floating pills, 46 tall: history on the left; Home,
+  Library and search in the centre; the account on the right. Content runs
+  beneath and dissolves under them. A narrow window drops Library, then
+  Home, from the centre pill; the account menu always holds both.
+- The player is one pill, 68 tall, up to 860 wide, 14 above the foot of the
+  window. It reads as a sentence: what you can do, what is on, what goes
+  with it. Side sheets never move it. Lists dissolve beneath it and keep
+  108 points clear.
+- A room of 860 × 560 or more splits. The artwork bleeds off the window's
+  corner and the title stands at its foot, while the list scrolls beside
+  it. Smaller rooms stack the two and scroll them together.
+- Page margins are 40, or 20 below 560 points. Settings and Plugins keep to
+  a 760-point column.
 
-The artwork accent is the cover's dominant colour, saturated to at least
-45%. In dark mode it is lifted toward white until it reaches 0.35 relative
-luminance; in light mode it is pressed toward black until it is at most
-0.18. Neutrals lean slightly cool. There is no orange and no brand green.
+### Type
 
-## Native app iconography
+- Figtree everywhere, with Inter behind it for Greek and Cyrillic. Display
+  type is set 2.2% tight from 18 points up.
+- Room titles are bold, up to 60, in the page's own tint, on at most two
+  lines. A title steps down before it breaks inside a word.
+- Page titles are 40, sections 22, rows 14 to 15, metadata 13 to 14.
+- Sentence case throughout. Never small, widely tracked capitals.
 
-- One set: Phosphor, MIT, vendored as SVGs in `assets/icons`. Outlines use
-  the **bold** weight; playback controls, hearts, and the active navigation
-  item use the **fill** weight (`Icon::filled()`).
-- Icons are 16–18 in rows and toolbars, 20 for skip, 28 for play and pause.
+### Components
 
-## Native app typography
+- **Seek line.** A sine wave as far as the song has played, a flat rail
+  after it. It lies flat when the song pauses. The player and the full
+  player share it.
+- **Play pill.** Wide rather than round, in the page's lightest ink: 68 × 44
+  on sleeves and in the player, 116 × 72 in the full player. It is the one
+  filled control on a surface.
+- **Sleeve** (`widgets::card`). Artwork over its own colour, name inside.
+  The play pill fades in on hover without moving its neighbours.
+- **Feature** (`widgets::feature`). A sleeve on its side and two places
+  wide: the last thing played, and the top search result.
+- **Track row.** Cover first, and a click on it plays. Numbers show only
+  where covers do not. Sorting is one menu over the list, not a header row.
+- **Chips** (`theme::chip`). One treatment for the navigation, tabs and
+  history: a tonal ground fades in, and the chosen one keeps it.
+- Corners are concentric: 26 on sheets, 22 on sleeves and tiles, 14 on
+  rows and fields, and full rounds on pills.
 
-- One family (the embedded Inter). Weights and tracking carry hierarchy.
-- Display type is bold and set tight: `theme::tracking(size)` takes letter
-  spacing negative as the size grows (`title`, `title_galley`).
-- Scale: 84 artist names, 56 collection titles (fitted down to 24), 38 page
-  titles, 22 section titles, 20 pane titles, 14 body, 13 secondary, 12
-  captions and column labels.
-- Durations, counts, and positions use tabular figures.
+### Side sheets
 
-## Native app components
+- The library, the queue and the lyrics share one head: the name at 22, then
+  its controls from the right. Lists dissolve under the head as they scroll,
+  and the scroll bar has a 9-point lane so it never crosses a row.
+- **Library.** Four kinds sit side by side; the chosen one opens to show its
+  name and the rest are icons. Rows are 58 tall with a 44 cover and two
+  lines. Liked Songs wears its own green print.
+- **Queue.** The playing song crowns the sheet: its artwork runs to the
+  edges and melts into the list's ground. Clicking it opens the full player.
 
-- **Radii are concentric**: panes 20 (`RADIUS_PANE`), dock 24, spotlight
-  28, controls 12 (`RADIUS`), small 8. Section cards in Settings and Plugins
-  take the pane radius with a hairline.
-- **Buttons**: `icon_pill` (44 tall, primary at least 124 wide) is
-  ink-filled for the primary action and tonal otherwise; `round_icon` is a
-  44 tonal circle; `glass_button` is a round pane of glass for the
-  navigation; `icon_button` grows a hover disc and presses to 90%.
-- **Cards**: no tile behind them. The cover rests on a shadow, rises 4
-  points on hover, and fades in a white play button. Round cards centre
-  their text.
-- **Shelves** have no scrollbar. Glass paddles appear under the pointer
-  and glide 80% of a view over 340 ms.
-- **Rows**: hover fills `surface_hover`. Rows without covers are divided by
-  hairlines; numbers are dim medium; covers 40.
-- **Sliders** have no knob: the bar swells from 4 to 7 under the pointer
-  and warms to the accent.
-- **Switches**: 44 × 26 with a shadowed knob, accent when on.
-- **Menus**: 30-point rows, `overlay` with a rim and a deep shadow,
-  hairline separators.
-- **Focus**: 2px accent outline on every interactive element.
+### The full player
 
-## Native app layout
-
-- The room → the page, scrolling the full height of the window → floating
-  glass: the sidebar (left), the navigation (top: back and forward glass
-  buttons, a centred glass search field, the avatar), the queue and lyrics
-  panes (right), and the dock (bottom). Panes stand 8 points apart
-  (`PANE_GAP`).
-- **The dock** floats 12 points off the foot of the page, 72 tall, at most
-  1040 wide and centred. It holds the cover (which opens the stage), title,
-  artist, and heart; the transport at its centre with the times either
-  side; then the stage, lyrics, queue, devices, and volume. Progress runs
-  along its floor. Narrow windows drop the extras in tiers.
-- Page content has 36-point side margins (16 when narrow), starts below the
-  navigation, and ends clear of the dock.
-- **Home**: the date and a 38 greeting; a spotlight card (the playing or
-  last played record on a blur of its own art, a live equaliser eyebrow, a
-  large white title, ink pills); shortcut tiles (Liked Songs and five recent
-  playlists); a chart of top songs with large numerals; then the shelves.
-- **Collections** (album, playlist, Liked Songs, show): a blur of the art
-  washes the head of the page, the cover stands at 232 on a deep shadow,
-  and the kind, fitted title, description, and byline rise from its foot.
-  Liked Songs, having no cover, washes with `#5038c8`.
-- **Artists** with a banner get it full-bleed from the top of the window,
-  320–480 tall, under the navigation; the name stands up to 84 on a shade,
-  and the banner's foot dissolves into the room under the actions.
-- **Search** before typing: a 38 title, recent searches as chips, and a
-  poster grid of your artists that rise on hover. The top result is a card
-  on a blur of its art with a white play button.
-
-### The stage (full-screen player)
-
-- Opens from the dock's cover, the expand button, or F; Esc, F, or the
-  chevron put it away. It rises into place over 340 ms.
-- The lights go down whatever the theme: the cover's blur fills the room
-  under a dark veil. The cover stands large (radius 20) with the controls
-  beneath it, and swells while the song plays and settles back on pause.
-  The words follow the song beside it (up to 760 wide); with no lyrics the
-  words column glides away and the cover takes the centre.
+- Opens from the player's cover or F; Esc, F or the chevron put it away. It
+  rises into place over 340 ms and is dark in either theme.
+- The artwork bleeds off the top left corner into one deep field. The song
+  and its controls stand at the foot of it and the words run beside them.
+  Without words, the song glides to the middle.
 
 ### Lyrics
 
 - Every line is bold, so nothing reflows as the song moves on. The line in
-  hand is full ink; the others recede by distance from it (46%, 36%, 28%),
-  the same before and after they are sung. Unsynced lyrics read evenly.
-- Lines are 21 in the side pane with tracking; translations echo beneath
-  in medium 13.5. A line lights up over 280 ms.
+  hand is full ink; the others recede by distance (46%, 36%, 28%).
+- Lines are 24 in the side sheet, and 28 to 46 in the full player.
+- Scrolling by hand pauses tracking. Follow recentres the current line.
 
 ### Motion
 
-- Pages fade up and rise 16 points over 260 ms when they change.
-- Glass buttons and icon buttons press to 90%; hover discs fade in.
-- Cards lift 4 points on hover; shelves glide over 340 ms.
-- The room crossfades records over 0.9 s; the stage rises over 340 ms.
-
-### Superseded: Ambient (Nov 14, 2026)
-
-The record's colour washed the top of a flat canvas; the sidebar, side
-panels, and a bottom capsule bar were opaque panes; artwork cards were a
-flat mix of the cover's colour. Replaced two days later: it still read as a
-grid of boxes, with no depth and nothing that felt made rather than laid
-out.
-
-### Superseded: the listening room (Nov 14, 2026)
-
-Islands on a warm canvas with an apricot signature and a floating bottom
-player. Rejected the same day: it still read as Spotify, and the orange and
-thin outline icons looked cheap.
-
-### Superseded: minimal listening layout (Oct 5, 2026)
-
-Kept for history; the listening room above replaces its palette and green accent.
-
-
-- Near-neutral monochrome surfaces. Green marks playing, selected, focused,
-  and primary actions; artwork supplies the remaining colour.
-- Sidebar: Woofer wordmark, Home, Search, Plugins, then the library. One
-  library selector replaces the wrapped row of category chips.
-- Header: history, a search field, and an account menu. Settings, shortcuts,
-  and updates share that menu. Search contracts when side panels open.
-- Home: at most four shortcuts with inset covers and no resting tile fill,
-  then Recently played before discovery. Hover controls reserve their space.
-- Content has 32-point horizontal margins. Shelves keep visible scrollbars
-  when needed; covers carry a fine outline instead of a large shadow.
-- Album-art tint is optional and subdued to 18% in page headers. Turning it
-  off removes all page tint, including Liked Songs.
-- No new Winamp skin or MilkDrop surfaces. BoringNotch uses macOS Now Playing
-  rather than another overlay inside Woofer.
-
-### Search top artist result (Oct 6, 2026)
-
-- Only the top artist result in Search's All view has a blurred background.
-  It fills its column at 232 points high; regular artist shelves and grids
-  retain their round portraits and compact cover-and-title layout.
-- A sharp 96-point round portrait sits above the name. The background uses
-  the artist header when available, falling back to the portrait because
-  Spotify's Web API and current librespot models expose no separate header.
-  Theme-aware overlays keep the name and Artist caption legible.
-- Play appears on hover or keyboard focus, with a separate hit area from
-  opening the artist page. Focus uses the app's green outline.
-- Blurred images are prepared off the frame loop, share cached source
-  downloads, and follow the artwork cache's eviction rules.
-
-## Native app motion
-
-- Energy: quiet but alive. 140–280 ms ease-out for hover, press, and state
-  fills; the room's crossfade and the stage's rise are the showpieces.
-- No entrance staggering, no parallax, no bounce.
+- Presses give at once, hovers fade over 120 ms, sleeves swell over 240 ms.
+- A new page fades in over 240 ms and is legible from its first frame.
 
 ## Marketing-site direction
 
@@ -242,9 +147,8 @@ or a repeated card matrix.
 The landing page uses a rounded display face for short, memorable phrases and
 an accessible humanist sans for prose. Headings use `clamp()` with a 6rem
 ceiling, `text-wrap: balance`, and letter-spacing no tighter than `-0.04em`.
-Guide prose remains at 65–75ch with `text-wrap: pretty`. The hero is a
-deliberately tilted screenshot and the content rhythm alternates between
-full-width image bands and simple signal rows rather than nested cards.
+Guide prose remains at 65–75ch with `text-wrap: pretty`. The hero shows the current Home screen at desktop size. Alternate the placement of screenshots and copy in the sections
+below it. Label sample content and development builds in the captions.
 
 The docs keep the familiar VitePress navigation pattern: local search, a
 collapsible sidebar, breadcrumbs on mobile, and a dark/light appearance

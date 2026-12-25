@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::AppDirs;
 use crate::plugins::PluginManifest;
-use crate::translate::Translation;
 use sha2::{Digest, Sha256};
 
 /// The on-disk sidecar carries the module's identity plus a content digest.
@@ -68,13 +67,6 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub const PLUGIN_FAILURE_LIMIT: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PluginStatus {
-    Healthy,
-    Failing(u8),
-    Disabled,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PluginHealthChange {
     None,
     Failure(u8),
@@ -101,34 +93,20 @@ impl PluginHealth {
         (plugin.id.clone(), plugin.sha256.clone())
     }
 
-    pub fn status(&self, plugin: &Plugin) -> PluginStatus {
-        let state = self
-            .states
+    pub fn enabled(&self, plugin: &Plugin) -> bool {
+        self.states
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&Self::key(plugin))
-            .copied();
-        match state {
-            Some(FailureState::Failing(count)) => PluginStatus::Failing(count),
-            Some(FailureState::Disabled) => PluginStatus::Disabled,
-            None => PluginStatus::Healthy,
-        }
-    }
-
-    pub fn enabled(&self, plugin: &Plugin) -> bool {
-        !matches!(self.status(plugin), PluginStatus::Disabled)
+            != Some(&FailureState::Disabled)
     }
 
     /// Forget the runtime failure state for a freshly installed module.
     /// Installing the same digest again is an explicit user action to trust
     /// it once more, so a previous session-local disable must not survive the
     /// successful publish.
-    pub fn reset(&self, plugin: &Plugin) {
-        self.reset_identity(&plugin.id, &plugin.sha256);
-    }
-
-    /// Reset one installed identity without requiring a plugin object on the
-    /// backend command path. The digest keeps a replacement's state distinct
+    ///
+    /// The digest keeps a replacement's state distinct
     /// from an older module with the same id.
     pub fn reset_identity(&self, id: &str, sha256: &str) {
         self.states
@@ -234,7 +212,6 @@ fn write_pair_atomic(dir: &Path, id: &str, wasm: &[u8], manifest: &[u8]) -> Resu
     let had_wasm = wasm_path.exists();
     let had_manifest = manifest_path.exists();
     let mut wasm_published = false;
-    let mut manifest_published = false;
     let result = (|| {
         if had_wasm {
             fs::rename(&wasm_path, &old_wasm)
@@ -251,7 +228,6 @@ fn write_pair_atomic(dir: &Path, id: &str, wasm: &[u8], manifest: &[u8]) -> Resu
         wasm_published = true;
         fs::rename(&tmp_manifest, &manifest_path)
             .map_err(|error| format!("cannot publish the manifest: {error}"))?;
-        manifest_published = true;
         // Directory fsync is supported on Unix and harmlessly unavailable
         // on some Windows filesystems; the rename is still atomic there.
         if let Ok(directory) = File::open(dir) {
@@ -261,9 +237,6 @@ fn write_pair_atomic(dir: &Path, id: &str, wasm: &[u8], manifest: &[u8]) -> Resu
     })();
 
     if let Err(error) = result {
-        if manifest_published {
-            let _ = fs::remove_file(&manifest_path);
-        }
         if wasm_published {
             let _ = fs::remove_file(&wasm_path);
         }
@@ -321,7 +294,7 @@ impl Plugin {
     pub fn provider_kinds(&self) -> Vec<&str> {
         self.capabilities
             .iter()
-            .filter_map(|capability| capability.strip_prefix(crate::plugins::PROVIDER_CAPABILITY))
+            .filter_map(|capability| crate::plugins::provider_kind(capability))
             .collect()
     }
 
@@ -345,29 +318,11 @@ impl Plugin {
 
 /// Every plugin installed on disk, sorted by id. A plugin whose manifest
 /// is missing or unreadable is skipped with a note, never a failure — one
-/// bad file must not cost the rest their page.
-pub fn list(dirs: &AppDirs) -> Vec<Plugin> {
-    let _guard = INSTALL_LOCK
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    list_impl(dirs, true)
-}
-
-/// The metadata needed to draw provider rows, without instantiating every
-/// wasm module. Runtime callers use this path first and let the host runner
-/// validate the selected module only when it is actually asked to answer.
-/// Integrity-pinned sidecars supply the digest without rereading their wasm;
-/// legacy sidecars still need one read to derive a cache identity.
-pub fn list_metadata(dirs: &AppDirs) -> Vec<Plugin> {
-    let _guard = INSTALL_LOCK
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    list_impl(dirs, false)
-}
-
-fn list_impl(dirs: &AppDirs, verify_modules: bool) -> Vec<Plugin> {
+/// bad file must not cost the rest their page. No module is instantiated
+/// here: `wasm_bytes` checks the one that is about to run. Integrity-pinned
+/// sidecars supply the digest without rereading their wasm; legacy sidecars
+/// still need one read to derive a cache identity.
+fn list_impl(dirs: &AppDirs) -> Vec<Plugin> {
     let dir = dirs.plugins_dir();
     let mut plugins = Vec::new();
     let mut ids: Vec<String> = fs::read_dir(&dir)
@@ -417,36 +372,7 @@ fn list_impl(dirs: &AppDirs, verify_modules: bool) -> Vec<Plugin> {
             );
             continue;
         }
-        let digest = if verify_modules {
-            let Ok(wasm) = fs::read(&wasm_path) else {
-                log::warn!("the plugin {id} has no readable wasm; leaving it out");
-                continue;
-            };
-            let digest = sha256(&wasm);
-            if let Some(expected) = stored.sha256.as_deref() {
-                if !valid_sha256(expected) || !digest.eq_ignore_ascii_case(expected) {
-                    log::warn!("the plugin {id} failed its wasm integrity check; leaving it out");
-                    continue;
-                }
-                // An integrity-pinned sidecar is checked against the module's
-                // own manifest as well. This prevents a tampered domain or
-                // capability list from changing what the host will execute.
-                match crate::plugins::host::validate(&wasm) {
-                    Ok(declared) if declared == stored.manifest => {}
-                    Ok(_) => {
-                        log::warn!(
-                            "the plugin {id} sidecar disagrees with its wasm; leaving it out"
-                        );
-                        continue;
-                    }
-                    Err(error) => {
-                        log::warn!("the plugin {id} is not a valid ABI module: {error}");
-                        continue;
-                    }
-                }
-            }
-            digest
-        } else if let Some(expected) = stored.sha256.as_deref() {
+        let digest = if let Some(expected) = stored.sha256.as_deref() {
             // The sidecar was written by our atomic installer. The actual
             // bytes are checked by `wasm_bytes` immediately before a run.
             expected.to_ascii_lowercase()
@@ -488,7 +414,7 @@ pub fn list_metadata_cached(dirs: &AppDirs) -> Vec<Plugin> {
     {
         return found;
     }
-    let found = list_impl(dirs, false);
+    let found = list_impl(dirs);
     METADATA_CACHE
         .get_or_init(Mutex::default)
         .lock()
@@ -527,10 +453,7 @@ pub fn chain_plugins<'a>(all: &'a [Plugin], chain: &[String], kind: &str) -> Vec
 /// Validates a plugin and installs it: the wasm must load, speak ABI 1,
 /// and claim a provider capability before anything is written, and it
 /// lands as `plugins/<id>.wasm` with its manifest beside it.
-///
-/// This is the synchronous form, for tests and callers with no runtime.
-/// The interface goes through [`install`], which runs it off-thread so a
-/// slow module never holds the frame.
+/// It blocks, so the interface runs it off-thread.
 pub fn install_blocking(dirs: &AppDirs, wasm: &[u8]) -> Result<Plugin, String> {
     let manifest = crate::plugins::host::validate(wasm)?;
     PluginManifest::validate_id(&manifest.id)?;
@@ -545,15 +468,6 @@ pub fn install_blocking(dirs: &AppDirs, wasm: &[u8]) -> Result<Plugin, String> {
     write_pair_atomic(&dir, &manifest.id, wasm, text.as_bytes())?;
     invalidate_metadata_cache(dirs);
     Ok(Plugin::from_manifest(manifest, digest))
-}
-
-/// Installs a plugin, off the runtime's blocking threads: the interface
-/// hands this the bytes of a `.wasm` file and gets a listed plugin back.
-pub async fn install(dirs: &AppDirs, wasm: Vec<u8>) -> Result<Plugin, String> {
-    let dirs = dirs.clone();
-    tokio::task::spawn_blocking(move || install_blocking(&dirs, &wasm))
-        .await
-        .map_err(|error| format!("the install task died: {error}"))?
 }
 
 /// Removes an installed plugin's two files. Chains are the settings', so
@@ -611,22 +525,9 @@ pub fn wasm_bytes(dirs: &AppDirs, plugin: &Plugin) -> Result<Vec<u8>, String> {
     Ok(wasm)
 }
 
-/// The cache file of a plugin's answer: keyed by the plugin first, the
-/// tongue and the words after, so one plugin's answer can never be served
-/// for another's, and kept beside the built-in translator's own files.
-pub fn cache_path(cache_dir: &Path, id: &str, target: &str, lines: &[&str]) -> PathBuf {
-    cache_dir.join(format!("{}.json", cache_key(id, target, lines)))
-}
-
-/// The digest naming a plugin's cache file.
-pub fn cache_key(id: &str, target: &str, lines: &[&str]) -> String {
-    cache_key_for(id, "", "", target, lines)
-}
-
-/// The content-aware cache key for a provider result. The old helpers stay
-/// available for callers that only have an id; runtime provider paths use
-/// this form so a version bump or a same-length wasm replacement cannot
-/// reuse an answer from the old module.
+/// The cache key for a provider result, by plugin first, so one plugin's
+/// answer can never be served for another's. A version bump or a same-length
+/// wasm replacement cannot reuse an answer from the old module either.
 pub fn cache_key_for(
     id: &str,
     version: &str,
@@ -666,80 +567,9 @@ pub fn cache_path_for(
     ))
 }
 
-/// Reads a plugin's cached answer, while it is fresh.
-pub fn read_cached(
-    cache_dir: &Path,
-    id: &str,
-    target: &str,
-    lines: &[&str],
-) -> Option<Option<Translation>> {
-    crate::translate::read_cached(&cache_path(cache_dir, id, target, lines))
-}
-
-pub fn read_cached_for(
-    cache_dir: &Path,
-    id: &str,
-    version: &str,
-    wasm_sha256: &str,
-    target: &str,
-    lines: &[&str],
-) -> Option<Option<Translation>> {
-    crate::translate::read_cached(&cache_path_for(
-        cache_dir,
-        id,
-        version,
-        wasm_sha256,
-        target,
-        lines,
-    ))
-}
-
-/// Remembers a plugin's answer on disk, `None` included.
-pub fn store_cached(
-    cache_dir: &Path,
-    id: &str,
-    target: &str,
-    lines: &[&str],
-    found: &Option<Translation>,
-) {
-    crate::translate::store_cached(&cache_path(cache_dir, id, target, lines), found);
-}
-
-pub fn store_cached_for(
-    cache_dir: &Path,
-    id: &str,
-    version: &str,
-    wasm_sha256: &str,
-    target: &str,
-    lines: &[&str],
-    found: &Option<Translation>,
-) {
-    crate::translate::store_cached(
-        &cache_path_for(cache_dir, id, version, wasm_sha256, target, lines),
-        found,
-    );
-}
-
-/// The cache file of a lyrics plugin's answer: a new directory beside the
-/// built-in lyrics cache, keyed by the plugin first and the track after,
-/// so one provider's answer can never be served for another's.
-pub fn lyrics_cache_path(
-    lyrics_cache_dir: &Path,
-    id: &str,
-    query: &crate::lyrics::Query,
-) -> PathBuf {
-    lyrics_cache_dir.join("lyrics_plugins").join(format!(
-        "{}.json",
-        crate::translate::cache_digest(&format!(
-            "{id}\n{}|{}|{}|{}",
-            query.artist, query.title, query.album, query.duration_ms
-        ))
-    ))
-}
-
-/// The content-aware cache path for a lyrics provider. Version and wasm
-/// digest are part of the identity for the same reason as translation
-/// answers above.
+/// The cache path for a lyrics provider, in a directory beside the built-in
+/// lyrics cache. Version and wasm digest are part of the identity for the
+/// same reason as translation answers above.
 pub fn lyrics_cache_path_for(
     lyrics_cache_dir: &Path,
     id: &str,
@@ -802,7 +632,7 @@ mod tests {
     #[test]
     fn an_empty_folder_lists_nothing() {
         let dirs = dirs("empty");
-        assert!(list(&dirs).is_empty());
+        assert!(list_impl(&dirs).is_empty());
         let _ = std::fs::remove_dir_all(dirs.state.parent().unwrap());
     }
 
@@ -811,7 +641,7 @@ mod tests {
         let dirs = dirs("order");
         install_manually(&dirs, "deepl", "provider:translate");
         install_manually(&dirs, "acme", "provider:romanize");
-        let plugins = list(&dirs);
+        let plugins = list_impl(&dirs);
         let ids: Vec<&str> = plugins.iter().map(|plugin| plugin.id.as_str()).collect();
         assert_eq!(ids, vec!["acme", "deepl"]);
         let _ = std::fs::remove_dir_all(dirs.state.parent().unwrap());
@@ -832,8 +662,8 @@ mod tests {
 
         // The page can read a pinned identity without compiling arbitrary
         // bytes; execution still goes through the strict path.
-        assert_eq!(list_metadata(&dirs).len(), 1);
-        assert!(list(&dirs).is_empty());
+        let plugins = list_impl(&dirs);
+        assert_eq!(plugins.len(), 1);
         let _ = std::fs::remove_dir_all(dirs.state.parent().unwrap());
     }
 
@@ -875,6 +705,7 @@ mod tests {
         );
         // A capability outside the provider taxonomy is not a kind.
         assert!(plugin("odd", "panel:sidebar").provider_kinds().is_empty());
+        assert!(plugin("odd", "provider:typo").provider_kinds().is_empty());
     }
 
     #[test]
@@ -884,7 +715,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("lonely.wasm"), b"placeholder").unwrap();
         std::fs::write(dir.join("bad.json"), "not json").unwrap();
-        let plugins = list(&dirs);
+        let plugins = list_impl(&dirs);
         assert!(plugins.is_empty());
         let _ = std::fs::remove_dir_all(dirs.state.parent().unwrap());
     }
@@ -909,34 +740,15 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_cache_key_is_prefixed_by_its_id() {
-        let lines = ["こんにちは", "世界"];
-        assert_ne!(
-            cache_key("translate", "en", &lines),
-            cache_key("romanize", "en", &lines)
-        );
-        // Neither collides with the built-in translator's own key, whole
-        // or split in halves.
-        assert_ne!(
-            cache_key("translate", "en", &lines),
-            crate::translate::cache_key(None, "en", &lines)
-        );
-        assert_ne!(
-            cache_key("translate", "en", &lines),
-            crate::translate::cache_key(Some("translation"), "en", &lines)
-        );
-        assert_eq!(
-            cache_key("deepl", "en", &lines),
-            cache_key("deepl", "en", &lines)
-        );
-    }
-
-    #[test]
     fn a_provider_cache_key_changes_with_version_and_content() {
         let lines = ["こんにちは", "世界"];
         let digest_a = "a".repeat(64);
         let digest_b = "b".repeat(64);
         let first = cache_key_for("translate", "1.0.0", &digest_a, "en", &lines);
+        assert_ne!(
+            first,
+            cache_key_for("romanize", "1.0.0", &digest_a, "en", &lines)
+        );
         assert_ne!(
             first,
             cache_key_for("translate", "1.1.0", &digest_a, "en", &lines)
@@ -965,12 +777,11 @@ mod tests {
     fn a_plugin_disables_after_three_failures() {
         let plugin = plugin("translate", "provider:translate");
         let health = PluginHealth::default();
-        assert_eq!(health.status(&plugin), PluginStatus::Healthy);
+        assert!(health.enabled(&plugin));
         assert_eq!(health.failure(&plugin), PluginHealthChange::Failure(1));
         assert_eq!(health.failure(&plugin), PluginHealthChange::Failure(2));
         assert_eq!(health.failure(&plugin), PluginHealthChange::Disabled(3));
         assert!(!health.enabled(&plugin));
-        assert_eq!(health.status(&plugin), PluginStatus::Disabled);
         assert_eq!(health.failure(&plugin), PluginHealthChange::AlreadyDisabled);
     }
 
@@ -981,11 +792,11 @@ mod tests {
         for _ in 0..PLUGIN_FAILURE_LIMIT {
             let _ = health.failure(&plugin);
         }
-        assert_eq!(health.status(&plugin), PluginStatus::Disabled);
+        assert!(!health.enabled(&plugin));
 
-        health.reset(&plugin);
+        health.reset_identity(&plugin.id, &plugin.sha256);
 
-        assert_eq!(health.status(&plugin), PluginStatus::Healthy);
+        assert!(health.enabled(&plugin));
         assert_eq!(health.failure(&plugin), PluginHealthChange::Failure(1));
     }
 
@@ -995,7 +806,7 @@ mod tests {
         let health = PluginHealth::default();
         assert_eq!(health.failure(&plugin), PluginHealthChange::Failure(1));
         assert_eq!(health.success(&plugin), PluginHealthChange::Recovered);
-        assert_eq!(health.status(&plugin), PluginStatus::Healthy);
+        assert!(health.enabled(&plugin));
         assert_eq!(health.failure(&plugin), PluginHealthChange::Failure(1));
 
         let replacement = Plugin::from_manifest(
@@ -1003,7 +814,7 @@ mod tests {
             "different-content".into(),
         );
         // A new module identity gets its own streak.
-        assert_eq!(health.status(&replacement), PluginStatus::Healthy);
+        assert!(health.enabled(&replacement));
         assert_eq!(health.failure(&replacement), PluginHealthChange::Failure(1));
     }
 
@@ -1014,14 +825,14 @@ mod tests {
         for _ in 0..PLUGIN_FAILURE_LIMIT {
             let _ = health.failure(&plugin);
         }
-        assert_eq!(health.status(&plugin), PluginStatus::Disabled);
+        assert!(!health.enabled(&plugin));
         let replacement = Plugin::from_manifest(
             PluginManifest::parse(&manifest_text("translate", "provider:translate")).unwrap(),
             "different-content".into(),
         );
         assert!(health.enabled(&replacement));
         assert_eq!(health.success(&replacement), PluginHealthChange::Recovered);
-        assert_eq!(health.status(&plugin), PluginStatus::Healthy);
+        assert!(health.enabled(&plugin));
     }
 
     #[test]
@@ -1035,13 +846,27 @@ mod tests {
         };
         let dirs = dirs("integrity");
         install_blocking(&dirs, &wasm).expect("the built plugin installs");
-        assert_eq!(list(&dirs).len(), 1);
+        assert_eq!(list_impl(&dirs).len(), 1);
         let manifest_path = dirs.plugins_dir().join("translate.json");
         let text = std::fs::read_to_string(&manifest_path).unwrap();
         let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
         value["domains"] = serde_json::json!(["evil.example"]);
         std::fs::write(&manifest_path, value.to_string()).unwrap();
-        assert!(list(&dirs).is_empty());
+        // the page still lists it, but the module's own claims decide a run.
+        let plugin = list_impl(&dirs).remove(0);
+        let manifest = plugin.manifest();
+        let error = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(crate::plugins::host::run_translation_with_options(
+                &wasm,
+                &manifest,
+                "translate",
+                "en",
+                &["hello"],
+                manifest.options(None),
+            ))
+            .unwrap_err();
+        assert!(error.contains("differs"), "{error}");
         let _ = std::fs::remove_dir_all(dirs.state.parent().unwrap());
     }
 
@@ -1055,13 +880,15 @@ mod tests {
         };
         let cache_dir =
             std::env::temp_dir().join(format!("woofer-lyrics-cache-{}", std::process::id()));
-        let path = lyrics_cache_path(&cache_dir, "acme", &query);
+        let path = lyrics_cache_path_for(&cache_dir, "acme", "1.0.0", "digest", &query);
         assert!(path.starts_with(cache_dir.join("lyrics_plugins")));
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("json"));
         // One plugin's key is another's stranger, and the track is in it.
-        let other = lyrics_cache_path(
+        let other = lyrics_cache_path_for(
             &cache_dir,
             "other",
+            "1.0.0",
+            "digest",
             &crate::lyrics::Query {
                 artist: "Artist".into(),
                 ..query.clone()
@@ -1070,9 +897,11 @@ mod tests {
         assert_ne!(path, other);
         assert_ne!(
             path,
-            lyrics_cache_path(
+            lyrics_cache_path_for(
                 &cache_dir,
                 "acme",
+                "1.0.0",
+                "digest",
                 &crate::lyrics::Query {
                     title: "Other song".into(),
                     ..query

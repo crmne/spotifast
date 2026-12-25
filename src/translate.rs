@@ -61,33 +61,10 @@ pub struct Translation {
     pub translated: Vec<Option<String>>,
 }
 
-/// The translation and romanization of `lines` into `target` (a Google
-/// language code like "en" or "zh-CN"), or `None` when there is nothing to
-/// add: the song is already in the target language, or the lines are empty.
-/// Answers are kept on disk, so a song heard again costs no request.
-pub async fn fetch(
-    http: &reqwest::Client,
-    cache_dir: &Path,
-    lines: &[&str],
-    target: &str,
-) -> Result<Option<Translation>> {
-    // Nothing to say: an empty song asks for nothing.
-    if lines.iter().all(|line| line.trim().is_empty()) {
-        return Ok(None);
-    }
-    let cache_path = cache_dir.join(format!("{}.json", cache_key(None, target, lines)));
-    if let Some(cached) = read_cache(&cache_path) {
-        return Ok(cached);
-    }
-    let found = ask(http, lines, target).await?;
-    write_cache(&cache_path, &found);
-    Ok(found)
-}
-
-/// The translation of `lines` into `target`, with no romanization: the
-/// narrower half of [`fetch`], for when a plugin owns the spelling and the
-/// host needs only the words. Same batching, same caching, under its own
-/// cache scope.
+/// The translation of `lines` into `target` (a Google language code like
+/// "en" or "zh-CN"), or `None` when there is nothing to add: the song is
+/// already in the target language, or the lines are empty. Answers are kept
+/// on disk, so a song heard again costs no request.
 pub async fn fetch_translation_only(
     http: &reqwest::Client,
     cache_dir: &Path,
@@ -105,19 +82,16 @@ pub async fn fetch_translation_only(
     if let Some(cached) = read_cache(&cache_path) {
         return Ok(cached);
     }
-    let found = batched(http, lines, target)
-        .await?
-        .map(|(text, _)| Translation {
-            romanized: Vec::new(),
-            translated: aligned(&text, lines.len()),
-        });
+    let found = batched(http, lines, target).await?.map(|text| Translation {
+        romanized: Vec::new(),
+        translated: aligned(&text, lines.len()),
+    });
     write_cache(&cache_path, &found);
     Ok(found)
 }
 
-/// The romanization of `lines`, with no translation: the other half of
-/// [`fetch`], for the same reason. Same per-line asking, same caching,
-/// under its own cache scope.
+/// The romanization of `lines`, asked for line by line and cached under its
+/// own scope.
 pub async fn fetch_romanization_only(
     http: &reqwest::Client,
     cache_dir: &Path,
@@ -153,38 +127,15 @@ pub async fn fetch_romanization_only(
     Ok(found)
 }
 
-/// What Google has for `lines`, fresh from the endpoint.
-async fn ask(http: &reqwest::Client, lines: &[&str], target: &str) -> Result<Option<Translation>> {
-    let Some((text, fell_back)) = batched(http, lines, target).await? else {
-        return Ok(None);
-    };
-    Ok(Some(Translation {
-        // The fallback speaks translation only: a song it answered has no
-        // spelling to ask for, and Google has already said no.
-        romanized: if fell_back {
-            Vec::new()
-        } else {
-            romanize(http, lines, target).await
-        },
-        translated: aligned(&text, lines.len()),
-    }))
-}
-
 /// The translation of `lines`, batch by batch, Google first with the
 /// keyless fallback waiting behind it. Returns the stitched text — or
 /// `None` when the first answer says the song is already in the reader's
-/// language — and whether the fallback had to speak.
-async fn batched(
-    http: &reqwest::Client,
-    lines: &[&str],
-    target: &str,
-) -> Result<Option<(String, bool)>> {
+/// language.
+async fn batched(http: &reqwest::Client, lines: &[&str], target: &str) -> Result<Option<String>> {
     let chunks = chunk_lines(lines);
     let mut text = String::new();
-    let mut fell_back = false;
     for (index, chunk) in chunks.iter().enumerate() {
-        let (piece, source, used_fallback) = ask_chunk(http, target, chunk).await?;
-        fell_back |= used_fallback;
+        let (piece, source) = ask_chunk(http, target, chunk).await?;
         // The first answer tells the tongue the song was heard in; when that
         // is the reader's own, there is nothing to add, and no spelling to
         // ask for either.
@@ -199,26 +150,19 @@ async fn batched(
         }
         text.push_str(&piece);
     }
-    Ok(Some((text, fell_back)))
+    Ok(Some(text))
 }
 
 /// One batch's translation: Google first, and when Google refuses the whole
 /// batch, the keyless fallback behind it. The tongue comes back empty when
 /// the fallback answered, for it reports none.
-async fn ask_chunk(
-    http: &reqwest::Client,
-    target: &str,
-    chunk: &str,
-) -> Result<(String, String, bool)> {
+async fn ask_chunk(http: &reqwest::Client, target: &str, chunk: &str) -> Result<(String, String)> {
     match request(http, target, chunk).await {
-        Ok(answer) => {
-            let (text, source) = translated(&answer)?;
-            Ok((text, source, false))
-        }
+        Ok(answer) => translated(&answer),
         Err(error) => {
             log::debug!("Google Translate refused a batch; trying the keyless fallback: {error:#}");
             match fallback_translated(http, target, chunk).await {
-                Ok((text, source)) => Ok((text, source, true)),
+                Ok(answer) => Ok(answer),
                 Err(fallback) => {
                     log::debug!("the keyless fallback failed too: {fallback:#}");
                     Err(error)

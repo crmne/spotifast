@@ -21,10 +21,6 @@ impl Area {
             height,
         }
     }
-
-    pub fn contains(&self, x: u32, y: u32) -> bool {
-        x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
-    }
 }
 
 pub const WINDOW_WIDTH: u32 = 275;
@@ -185,13 +181,5 @@ mod tests {
         assert_eq!(PLAY.x + PLAY.width, PAUSE.x);
         assert_eq!(PAUSE.x + PAUSE.width, STOP.x);
         assert_eq!(STOP.x + STOP.width, NEXT.x);
-    }
-
-    #[test]
-    fn hit_testing_uses_half_open_edges() {
-        assert!(PLAY.contains(39, 88));
-        assert!(PLAY.contains(61, 105));
-        assert!(!PLAY.contains(62, 88));
-        assert!(!PLAY.contains(39, 106));
     }
 }

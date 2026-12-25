@@ -20,8 +20,6 @@ urlencoding = "2"
 
 [dev-dependencies]
 woofer-plugin-sdk = { path = "../sdk", features = ["harness"] }
-# The tests read the query back out of the planned URLs.
-urlencoding = "2"
 
 [profile.release]
 lto = "thin"

@@ -12,6 +12,8 @@ pub enum Page {
     TopSongs,
     Search,
     LikedSongs,
+    /// Every playlist, the first shelf of the library.
+    Library,
     Albums,
     Artists,
     Podcasts,
@@ -32,6 +34,7 @@ impl Page {
             Page::TopSongs => "top-songs".into(),
             Page::Search => "search".into(),
             Page::LikedSongs => "liked".into(),
+            Page::Library => "library".into(),
             Page::Albums => "albums".into(),
             Page::Artists => "artists".into(),
             Page::Podcasts => "podcasts".into(),
@@ -52,6 +55,7 @@ impl Page {
             "top-songs" => Page::TopSongs,
             "search" => Page::Search,
             "liked" => Page::LikedSongs,
+            "library" => Page::Library,
             "albums" => Page::Albums,
             "artists" => Page::Artists,
             "podcasts" => Page::Podcasts,
@@ -69,21 +73,6 @@ impl Page {
                     _ => return None,
                 }
             }
-        })
-    }
-
-    /// Opens whatever a Spotify URI points at.
-    pub fn from_uri(uri: &str) -> Option<Self> {
-        let mut parts = uri.split(':');
-        let _ = parts.next()?;
-        let kind = parts.next()?;
-        let id = parts.next()?.to_string();
-        Some(match kind {
-            "playlist" => Page::Playlist(id),
-            "album" => Page::Album(id),
-            "artist" => Page::Artist(id),
-            "show" => Page::Show(id),
-            _ => return None,
         })
     }
 }
@@ -164,8 +153,10 @@ impl<T> PagedList<T> {
         *self = Self::default();
     }
 
+    /// a failed page waits for retry, or a list near its end would ask for it
+    /// again on every frame.
     pub fn can_load_more(&self) -> bool {
-        !self.loading && self.next_offset.is_some()
+        !self.loading && self.error.is_none() && self.next_offset.is_some()
     }
 
     pub fn is_complete(&self) -> bool {
@@ -227,14 +218,13 @@ impl<T> CursorList<T> {
     }
 
     pub fn can_load_more(&self) -> bool {
-        !self.loading && !self.complete
+        !self.loading && self.error.is_none() && !self.complete
     }
 }
 
 #[derive(Default)]
 pub struct Library {
     pub playlists: Loadable<Vec<Playlist>>,
-    pub playlists_next: Option<u32>,
     pub liked: PagedList<SavedTrack>,
     pub albums: PagedList<SavedAlbum>,
     pub artists: CursorList<Artist>,
@@ -258,7 +248,6 @@ pub struct HomeData {
     pub discover_pending: HashMap<String, Loadable<Vec<Playlist>>>,
     pub generation: u64,
     pub top_songs_generation: u64,
-    pub requested: bool,
     pub loaded_at: Option<Instant>,
 }
 
@@ -412,7 +401,7 @@ pub enum RowContext {
     Context {
         uri: String,
         /// The playlist id when the user owns it, enabling removal.
-        editable_playlist: Option<(String, Option<String>)>,
+        editable_playlist: Option<String>,
     },
     /// A loose list of tracks, played as a queue of URIs.
     Uris(Vec<String>),
@@ -498,7 +487,6 @@ pub struct Toast {
 #[derive(Clone, Debug)]
 pub enum Action {
     Open(Page),
-    OpenUri(String),
     Back,
     Forward,
     PlayContext {
@@ -515,7 +503,10 @@ pub enum Action {
         uri: String,
         index: u32,
     },
-    ShufflePlay(String),
+    ShufflePlay {
+        uri: String,
+        view: Option<Vec<String>>,
+    },
     TogglePlay,
     Next,
     Previous,
@@ -650,4 +641,27 @@ pub enum Action {
     /// Roll the main window up to its title bar, or down again.
     ToggleWinampShade,
     Quit,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_page_waits_for_retry() {
+        let mut list = PagedList::<u8> {
+            next_offset: Some(50),
+            ..Default::default()
+        };
+        assert!(list.can_load_more());
+        list.fail("no connection".into());
+        assert!(!list.can_load_more());
+        list.reset();
+        assert!(list.can_load_more());
+
+        let mut cursor = CursorList::<u8>::default();
+        assert!(cursor.can_load_more());
+        cursor.error = Some("no connection".into());
+        assert!(!cursor.can_load_more());
+    }
 }

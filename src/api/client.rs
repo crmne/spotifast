@@ -340,11 +340,7 @@ impl ApiClient {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<String> {
-        let url = if path.starts_with("http") {
-            path.to_string()
-        } else {
-            format!("{BASE_URL}{path}")
-        };
+        let url = format!("{BASE_URL}{path}");
         let provider = self.provider()?;
         let started = Instant::now();
 

@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat >&2 <<'EOF'
-usage: appimage.sh --binary PATH --target TARGET --version VERSION --output PATH
+usage: appimage.sh --binary PATH --target TARGET --output PATH
        --appimage-tool PATH [--linuxdeploy-tool PATH]
 EOF
     exit 2
@@ -12,19 +12,17 @@ EOF
 
 binary=''
 target=''
-version=''
 output=''
 appimage_tool=''
 linuxdeploy_tool=''
 
 while (($# > 0)); do
     case "$1" in
-        --binary|--target|--version|--output|--appimage-tool|--linuxdeploy-tool)
+        --binary|--target|--output|--appimage-tool|--linuxdeploy-tool)
             [[ $# -ge 2 ]] || usage
             case "$1" in
                 --binary) binary=$2 ;;
                 --target) target=$2 ;;
-                --version) version=$2 ;;
                 --output) output=$2 ;;
                 --appimage-tool) appimage_tool=$2 ;;
                 --linuxdeploy-tool) linuxdeploy_tool=$2 ;;
@@ -37,7 +35,7 @@ while (($# > 0)); do
     esac
 done
 
-[[ -n "$binary" && -n "$target" && -n "$version" && -n "$output" && -n "$appimage_tool" ]] || usage
+[[ -n "$binary" && -n "$target" && -n "$output" && -n "$appimage_tool" ]] || usage
 [[ -f "$binary" && -x "$appimage_tool" ]] || {
     echo 'AppImage input binary and appimagetool must exist' >&2
     exit 1

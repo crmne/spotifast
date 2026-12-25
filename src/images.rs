@@ -17,25 +17,6 @@ use sha1::{Digest, Sha1};
 
 const STALE_AFTER: Duration = Duration::from_secs(150);
 const MAX_ART_BYTES: usize = 8 * 1024 * 1024;
-const BLURRED_ART_PREFIX: &str = "woofer-blur:";
-
-pub fn blurred_art_uri(url: &str) -> String {
-    format!("{BLURRED_ART_PREFIX}{url}")
-}
-
-// a small derived image keeps blur work off the frame loop and texture costs low.
-fn blurred_banner(bytes: &[u8]) -> Result<Arc<[u8]>, String> {
-    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
-    let banner = image
-        .resize_to_fill(256, 128, image::imageops::FilterType::Triangle)
-        .blur(12.0);
-    let mut encoded = std::io::Cursor::new(Vec::new());
-    banner
-        .write_to(&mut encoded, image::ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    Ok(Arc::from(encoded.into_inner()))
-}
-
 enum Entry {
     Pending,
     Ready {
@@ -185,18 +166,7 @@ impl Inner {
         let loader = Arc::clone(self);
         let ctx = ctx.clone();
         self.runtime.spawn(async move {
-            let result = if let Some(original) = url.strip_prefix(BLURRED_ART_PREFIX) {
-                match loader.fetch(original).await {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || blurred_banner(&bytes))
-                        .await
-                        .map_err(|error| error.to_string())
-                        .and_then(|result| result),
-                    Err(error) => Err(error),
-                }
-            } else {
-                loader.fetch(&url).await
-            };
-            let entry = match result {
+            let entry = match loader.fetch(&url).await {
                 Ok(bytes) => Entry::Ready {
                     bytes,
                     last_used: Instant::now(),
@@ -219,13 +189,8 @@ impl BytesLoader for ArtLoader {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        let original = uri.strip_prefix(BLURRED_ART_PREFIX).unwrap_or(uri);
-        if !(original.starts_with("https://") || original.starts_with("http://")) {
+        if !(uri.starts_with("https://") || uri.starts_with("http://")) {
             return Err(LoadError::NotSupported);
-        }
-        // share the portrait download before preparing a derived backdrop.
-        if original != uri && matches!(self.load(ctx, original)?, BytesPoll::Pending { .. }) {
-            return Ok(BytesPoll::Pending { size: None });
         }
         let mut entries = self.inner.entries.lock().unwrap_or_else(|p| p.into_inner());
         match entries.get_mut(uri) {
@@ -282,56 +247,59 @@ impl BytesLoader for ArtLoader {
 /// light surface: the most common saturated hue, with its lightness pulled
 /// into a range that still reads as a background.
 pub fn accent_color(bytes: &[u8]) -> Option<[u8; 3]> {
+    const HUES: usize = 24;
     let decoded = image::load_from_memory(bytes).ok()?;
     let small = decoded.thumbnail(48, 48).to_rgb8();
-    let mut buckets: HashMap<(u8, u8, u8), (u64, [u64; 3])> = HashMap::new();
+    // colour votes by hue, so a little sky outweighs a lot of fog: what is
+    // left of a mostly grey cover is still its own colour.
+    let mut hues = [[0.0_f32; 4]; HUES];
+    let mut plain = [0.0_f32; 4];
     for pixel in small.pixels() {
-        let [r, g, b] = pixel.0;
-        let (max, min) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
-        let saturation = if max == 0.0 { 0.0 } else { (max - min) / max };
+        let [r, g, b] = pixel.0.map(f32::from);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let chroma = (max - min) / 255.0;
         let lightness = (max + min) / 510.0;
-        // Weight toward vivid mid-tones so black borders and white text lose.
-        let weight = (1.0 + saturation * 6.0) * (1.0 - (lightness - 0.5).abs() * 1.4).max(0.05);
-        let weight = (weight * 100.0) as u64;
-        let key = (r >> 4, g >> 4, b >> 4);
-        let bucket = buckets.entry(key).or_insert((0, [0, 0, 0]));
-        bucket.0 += weight;
-        bucket.1[0] += r as u64 * weight;
-        bucket.1[1] += g as u64 * weight;
-        bucket.1[2] += b as u64 * weight;
+        let middling = (1.0 - (lightness - 0.5).abs() * 1.4).max(0.05);
+        let add = |bin: &mut [f32; 4], weight: f32| {
+            for (sum, value) in bin.iter_mut().zip([r, g, b, 1.0]) {
+                *sum += value * weight;
+            }
+        };
+        add(&mut plain, middling);
+        if chroma < 0.04 {
+            continue;
+        }
+        let sixth = if max == r {
+            ((g - b) / (max - min)).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / (max - min) + 2.0
+        } else {
+            (r - g) / (max - min) + 4.0
+        };
+        let bin = (sixth / 6.0 * HUES as f32) as usize % HUES;
+        add(&mut hues[bin], chroma * chroma * middling);
     }
-    let (_, (weight, sum)) = buckets.into_iter().max_by_key(|(_, (weight, _))| *weight)?;
-    if weight == 0 {
-        return None;
-    }
-    Some([
-        (sum[0] / weight) as u8,
-        (sum[1] / weight) as u8,
-        (sum[2] / weight) as u8,
-    ])
+    // neighbouring hues vote together.
+    let around = |bin: usize| {
+        let mut sum = hues[bin];
+        for near in [bin + HUES - 1, bin + 1] {
+            for (sum, value) in sum.iter_mut().zip(hues[near % HUES]) {
+                *sum += value;
+            }
+        }
+        sum
+    };
+    let coloured = (0..HUES)
+        .map(around)
+        .max_by(|a, b| a[3].total_cmp(&b[3]))
+        .filter(|sum| sum[3] > plain[3] * 0.0004);
+    let [r, g, b, weight] = coloured.unwrap_or(plain);
+    (weight > 0.0).then(|| [r, g, b].map(|sum| (sum / weight) as u8))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn artist_banners_soften_edges_without_changing_the_original() {
-        let original = image::RgbImage::from_fn(256, 128, |x, _| {
-            image::Rgb(if x < 128 { [0, 0, 0] } else { [255, 255, 255] })
-        });
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        original
-            .write_to(&mut encoded, image::ImageFormat::Png)
-            .unwrap();
-        let bytes = encoded.into_inner();
-        let blurred = blurred_banner(&bytes).unwrap();
-        let decoded = image::load_from_memory(&blurred).unwrap().to_rgb8();
-        assert_eq!(decoded.dimensions(), (256, 128));
-        assert!(decoded.get_pixel(127, 64)[0] > 50);
-        assert!(decoded.get_pixel(128, 64)[0] < 205);
-        assert!(blurred_banner(b"broken artwork").is_err());
-    }
 
     /// Native media controls receive a path only once artwork has really
     /// landed. An empty or half-written cache entry is not enough.

@@ -52,6 +52,11 @@ struct Cli {
     #[arg(long, value_name = "MS", default_value_t = 6000)]
     demo_shot_delay: u64,
 
+    /// Open the demo window at this size instead, such as `760x520`.
+    #[cfg(feature = "demo")]
+    #[arg(long, value_name = "WxH", value_parser = window_size)]
+    demo_size: Option<[f32; 2]>,
+
     /// A `woofer://install?plugin=…` link the OS opened with Woofer.
     /// Forwarded to the running instance, or honoured by this launch.
     #[arg(value_name = "URL")]
@@ -477,6 +482,12 @@ fn main() -> eframe::Result<()> {
         #[cfg(feature = "demo")]
         let options = {
             let mut options = native_options(shot.is_some() && mini.is_none(), mini);
+            if let Some(size) = cli.demo_size {
+                options.viewport = options
+                    .viewport
+                    .with_inner_size(size)
+                    .with_fullscreen(false);
+            }
             if demo {
                 options.persist_window = false;
                 options.persistence_path = Some(demo_storage.clone());
@@ -645,6 +656,13 @@ impl MiniWindow {
 
 const fn main_window_decorated(on_windows: bool) -> bool {
     !on_windows
+}
+
+#[cfg(feature = "demo")]
+fn window_size(text: &str) -> Result<[f32; 2], String> {
+    let (width, height) = text.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+    let side = |side: &str| side.parse::<f32>().map_err(|error| error.to_string());
+    Ok([side(width)?, side(height)?])
 }
 
 fn native_options(fullscreen: bool, mini: Option<MiniWindow>) -> eframe::NativeOptions {

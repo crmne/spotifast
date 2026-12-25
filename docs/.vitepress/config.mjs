@@ -107,7 +107,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide', link: '/guide' },
       { text: 'Download', link: '/download' },
-      { text: 'Plugins', link: '/plugins' },
+      { text: 'Plugins', link: 'https://www.usewoofer.com/catalog' },
       { text: 'Reference', link: '/settings-and-files' },
     ],
     sidebar: {

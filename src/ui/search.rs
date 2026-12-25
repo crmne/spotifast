@@ -1,13 +1,13 @@
 //! The Search page.
 
-use egui::{Align, CornerRadius, Layout, Rect, Sense, Vec2, pos2, vec2};
+use egui::vec2;
 
 use crate::api::models::{Artist, PlayableItem, SearchResults, pick_image};
 use crate::app::App;
 use crate::model::{Action, Loadable, Page, RowContext, SearchFilter};
 use crate::theme::{self, Icon};
 
-use super::widgets::{self, ON_ART, ON_ART_QUIET, TrackRow};
+use super::widgets::{self, TrackRow};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
@@ -15,10 +15,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         recent(app, ui);
         return;
     }
-    ui.add_space(6.0);
     let options: Vec<(SearchFilter, &str)> =
         SearchFilter::ALL.iter().map(|f| (*f, f.label())).collect();
-    if let Some(filter) = widgets::chips(ui, &palette, &options, app.search.filter) {
+    if let Some(filter) = widgets::tabs(ui, &palette, &options, app.search.filter) {
         app.actions.push(Action::SetSearchFilter(filter));
     }
     ui.add_space(20.0);
@@ -55,20 +54,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Before anything is typed: a title, recent searches, and a wall of your
-/// artists as posters, each portrait filling its tile with the name set on
-/// a shade along its foot.
+/// Before anything is typed: recent searches, and your artists.
 fn recent(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(4.0);
     theme::page_title(ui, &palette, "Search");
-    theme::text(
-        ui,
-        "Songs, artists, albums, playlists, and podcasts.",
-        theme::regular(14.0),
-        palette.secondary,
-    );
-    ui.add_space(24.0);
+    ui.add_space(26.0);
     let history = app.settings.search_history.clone();
     if !history.is_empty() {
         widgets::section_header(ui, &palette, "Recent", None);
@@ -89,73 +79,11 @@ fn recent(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     widgets::section_header(ui, &palette, "Your artists", None);
-    const RADIUS: u8 = 20;
-    let width = ui.available_width();
-    let gap = 16.0;
-    let columns = (((width + gap) / (190.0 + gap)).floor() as usize).clamp(2, 6);
-    let tile_width = (width - gap * (columns as f32 - 1.0)) / columns as f32;
-    let tile_height = (tile_width * 1.2).min(300.0);
-    let shown = artists.len().min(columns * 2);
-    let rows = shown.div_ceil(columns);
-    let (grid, _) = ui.allocate_exact_size(
-        vec2(width, rows as f32 * (tile_height + gap) - gap),
-        Sense::hover(),
-    );
-    for (index, artist) in artists.iter().take(shown).enumerate() {
-        let (row, column) = (index / columns, index % columns);
-        let tile = Rect::from_min_size(
-            pos2(
-                grid.left() + column as f32 * (tile_width + gap),
-                grid.top() + row as f32 * (tile_height + gap),
-            ),
-            vec2(tile_width, tile_height),
-        );
-        if !ui.is_rect_visible(tile) {
-            continue;
+    widgets::grid(ui, |ui| {
+        for artist in &artists {
+            artist_card(app, ui, artist);
         }
-        let response = ui
-            .interact(tile, ui.id().with(("artist-tile", index)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let lit = ui.ctx().animate_bool_with_time(
-            response.id.with("lit"),
-            response.hovered() || response.has_focus(),
-            0.14,
-        );
-        // the poster rises a little under the pointer.
-        let poster = tile.translate(vec2(0.0, -3.0 * lit));
-        ui.painter().add(
-            egui::epaint::Shadow {
-                offset: [0, 10],
-                blur: 26,
-                spread: 0,
-                color: egui::Color32::from_black_alpha((40.0 + 60.0 * lit) as u8),
-            }
-            .as_shape(poster, CornerRadius::same(RADIUS)),
-        );
-        widgets::paint_cover(
-            ui,
-            &palette,
-            pick_image(&artist.images, 640),
-            poster,
-            f32::from(RADIUS),
-            Icon::User,
-        );
-        widgets::paint_foot_shade(ui, poster, RADIUS, 0.45, 190);
-        let painter = ui.painter().with_clip_rect(poster);
-        crate::bidi::paint_line(
-            &painter,
-            poster.left() + 16.0,
-            poster.right() - 16.0,
-            poster.bottom() - 26.0,
-            &artist.name,
-            theme::bold(17.0),
-            ON_ART,
-        );
-        if response.clicked() {
-            app.actions
-                .push(Action::Open(Page::Artist(artist.id.clone())));
-        }
-    }
+    });
 }
 
 fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
@@ -173,7 +101,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 24.0;
         let top_width = if wide {
-            (ui.available_width() * 0.36).clamp(240.0, 380.0)
+            (ui.available_width() * 0.46).clamp(300.0, 560.0)
         } else {
             ui.available_width()
         };
@@ -184,8 +112,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 let card = widgets::artist_search_result(
                     ui,
                     app,
-                    pick_image(&artist.images, 300),
-                    None,
+                    pick_image(&artist.images, 640),
                     &artist.name,
                 );
                 if card.play {
@@ -209,11 +136,10 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 top_result(
                     app,
                     ui,
-                    track.image(300),
+                    track.image(640),
                     &track.name,
-                    &format!("Song • {}", track.artist_names()),
-                    false,
-                    Some(track.uri.clone()),
+                    &format!("Song, {}", track.artist_names()),
+                    &track.uri,
                     page,
                 );
             } else if let Some(album) = results.albums.as_ref().and_then(|page| page.items.first())
@@ -221,16 +147,15 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 top_result(
                     app,
                     ui,
-                    pick_image(&album.images, 300),
+                    pick_image(&album.images, 640),
                     &album.name,
                     &format!(
-                        "Album • {}",
+                        "Album, {}",
                         crate::api::models::join_names(
                             album.artists.iter().map(|a| a.name.as_str())
                         )
                     ),
-                    false,
-                    Some(album.uri.clone()),
+                    &album.uri,
                     Page::Album(album.id.clone()),
                 );
             } else if let Some(playlist) = results
@@ -241,22 +166,20 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                 top_result(
                     app,
                     ui,
-                    pick_image(&playlist.images, 300),
+                    pick_image(&playlist.images, 640),
                     &playlist.name,
-                    &format!("Playlist • {}", playlist.owner_name()),
-                    false,
-                    Some(playlist.uri.clone()),
+                    &format!("Playlist, {}", playlist.owner_name()),
+                    &playlist.uri,
                     Page::Playlist(playlist.id.clone()),
                 );
             } else if let Some(show) = results.shows.as_ref().and_then(|page| page.items.first()) {
                 top_result(
                     app,
                     ui,
-                    pick_image(&show.images, 300),
+                    pick_image(&show.images, 640),
                     &show.name,
-                    &format!("Podcast • {}", show.publisher),
-                    false,
-                    Some(show.uri.clone()),
+                    &format!("Podcast, {}", show.publisher),
+                    &show.uri,
                     Page::Show(show.id.clone()),
                 );
             }
@@ -288,107 +211,33 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
     }
 }
 
-/// The best match as a wide card on a blur of its own artwork, with a
-/// play button of its own. The type on it is white in either theme.
-#[allow(clippy::too_many_arguments)]
+/// The best match as a wide sleeve, with a play button of its own.
 fn top_result(
     app: &mut App,
     ui: &mut egui::Ui,
     image: Option<&str>,
     title: &str,
     subtitle: &str,
-    round: bool,
-    play_uri: Option<String>,
+    uri: &str,
     page: Page,
 ) {
-    let palette = app.palette;
-    const RADIUS: u8 = 24;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 232.0), Sense::click());
-    if ui.is_rect_visible(rect) {
-        widgets::art_panel(ui, rect, image, RADIUS);
-        if response.hovered() {
-            ui.painter().rect_filled(
-                rect,
-                CornerRadius::same(RADIUS),
-                egui::Color32::from_white_alpha(10),
-            );
-        }
-        let radius = if round { 52.0 } else { 14.0 };
-        let image_rect = Rect::from_min_size(rect.min + vec2(24.0, 24.0), Vec2::splat(104.0));
-        widgets::paint_shadow(ui, &palette, image_rect, radius);
-        widgets::paint_cover(
-            ui,
-            &palette,
-            image,
-            image_rect,
-            radius,
-            if round { Icon::User } else { Icon::Music },
-        );
-        let left = rect.left() + 24.0;
-        let right = rect.right() - 24.0 - if play_uri.is_some() { 60.0 } else { 0.0 };
-        let name = theme::title_galley(ui.painter(), title, 30.0, ON_ART, right - left, 1);
-        let top = image_rect.bottom() + 18.0;
-        let name_height = name.size().y;
-        let x = match name.job.halign {
-            Align::RIGHT => right,
-            Align::Center => (left + right) / 2.0,
-            _ => left,
-        };
-        ui.painter().galley(pos2(x, top), name, ON_ART);
-        let painter = ui.painter().with_clip_rect(rect);
-        crate::bidi::paint_line(
-            &painter,
-            left,
-            right,
-            top + name_height + 12.0,
-            subtitle,
-            theme::medium(13.5),
-            ON_ART_QUIET,
-        );
-        if let Some(uri) = &play_uri {
-            let button = Rect::from_center_size(
-                pos2(rect.right() - 48.0, rect.bottom() - 48.0),
-                Vec2::splat(48.0),
-            );
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("top-result-play")
-                    .max_rect(button)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            if theme::circle_button(
-                &mut child,
-                Icon::PlayFilled,
-                48.0,
-                ON_ART,
-                egui::Color32::WHITE,
-                egui::Color32::from_rgb(0x0b, 0x0b, 0x0f),
-                "Play",
-            )
-            .clicked()
-            {
-                if uri.starts_with("spotify:track:") {
-                    app.actions.push(Action::PlayUris {
-                        uris: vec![uri.clone()],
-                        index: 0,
-                    });
-                } else {
-                    app.actions.push(Action::PlayContext {
-                        uri: uri.clone(),
-                        offset_uri: None,
-                        offset_index: None,
-                    });
-                }
-                return;
+    let size = vec2(ui.available_width(), 248.0);
+    let card = widgets::feature(ui, app, image, title, subtitle, size);
+    if card.play {
+        app.actions.push(if uri.starts_with("spotify:track:") {
+            Action::PlayUris {
+                uris: vec![uri.to_string()],
+                index: 0,
             }
-        }
+        } else {
+            Action::PlayContext {
+                uri: uri.to_string(),
+                offset_uri: None,
+                offset_index: None,
+            }
+        });
     }
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-        && page != Page::Search
-    {
+    if card.clicked && page != Page::Search {
         app.actions.push(Action::Open(page));
     }
 }
@@ -479,7 +328,7 @@ fn artists_grid(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
 
 fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Album) {
     let subtitle = format!(
-        "{} • {}",
+        "{} · {}",
         album.year().unwrap_or(""),
         crate::api::models::join_names(album.artists.iter().map(|a| a.name.as_str()))
     );
@@ -488,7 +337,7 @@ fn album_card(app: &mut App, ui: &mut egui::Ui, album: &crate::api::models::Albu
         app,
         pick_image(&album.images, 300),
         &album.name,
-        subtitle.trim_start_matches(" • "),
+        subtitle.trim_start_matches(" · "),
         false,
         true,
     );
@@ -620,9 +469,4 @@ fn episodes(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: us
     for episode in page.items.iter().take(limit) {
         super::show::episode_row(app, ui, episode, None);
     }
-}
-
-#[allow(dead_code)]
-fn align_right(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    ui.with_layout(Layout::right_to_left(Align::Center), add);
 }

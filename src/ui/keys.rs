@@ -17,6 +17,19 @@ pub(super) const WINAMP_SHORTCUT: &str = platform_shortcut("Ctrl+M", "Cmd+Shift+
 pub fn handle(app: &mut App, ctx: &egui::Context) {
     let typing = ctx.memory(|memory| memory.focused().is_some());
     let mut actions = Vec::new();
+    // a plain chord also matches with shift held, so the shifted ones on the
+    // same letters are taken first. q is not among them on macos, where
+    // cmd+shift+q is log out.
+    let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
+    let (open_artist, open_album) = ctx.input_mut(|input| {
+        if !cfg!(target_os = "macos") && input.consume_key(shifted, Key::Q) {
+            actions.push(Action::ToggleQueuePanel);
+        }
+        (
+            input.consume_key(shifted, Key::A),
+            input.consume_key(shifted, Key::B),
+        )
+    });
     ctx.input_mut(|input| {
         let mut key = |modifiers: Modifiers, key: Key, action: Action| {
             if input.consume_key(modifiers, key) {
@@ -62,34 +75,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         key(Modifiers::COMMAND, Key::ArrowRight, Action::Next);
         key(Modifiers::COMMAND, Key::ArrowUp, Action::VolumeBy(5));
         key(Modifiers::COMMAND, Key::ArrowDown, Action::VolumeBy(-5));
-        key(
-            Modifiers::COMMAND | Modifiers::SHIFT,
-            Key::A,
-            Action::OpenUri("artist".into()),
-        );
-        key(
-            Modifiers::COMMAND | Modifiers::SHIFT,
-            Key::B,
-            Action::OpenUri("album".into()),
-        );
-        // Cmd+Shift+Q is Log Out, taken by the window server.
         if cfg!(target_os = "macos") {
             key(Modifiers::COMMAND, Key::U, Action::ToggleQueuePanel);
-        } else {
-            key(
-                Modifiers::COMMAND | Modifiers::SHIFT,
-                Key::Q,
-                Action::ToggleQueuePanel,
-            );
         }
         if !typing {
             key(
                 Modifiers::NONE,
-                Key::Questionmark,
-                Action::ShowDialog(Dialog::Shortcuts),
-            );
-            key(
-                Modifiers::SHIFT,
                 Key::Questionmark,
                 Action::ShowDialog(Dialog::Shortcuts),
             );
@@ -111,29 +102,19 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     {
         actions.push(Action::ToggleSaved(now.uri));
     }
-    // Resolve the "open current artist/album" placeholders.
-    for action in actions {
-        match action {
-            Action::OpenUri(kind) if kind == "artist" => {
-                if let Some(id) = app
-                    .now_playing()
-                    .and_then(|now| now.artists.first().and_then(|artist| artist.id.clone()))
-                {
-                    app.actions.push(Action::Open(Page::Artist(id)));
-                }
+    if let Some(now) = app.now_playing().filter(|_| open_artist || open_album) {
+        if open_artist && let Some(id) = now.artists.first().and_then(|artist| artist.id.clone()) {
+            actions.push(Action::Open(Page::Artist(id)));
+        }
+        if open_album {
+            if let Some(id) = now.album_id {
+                actions.push(Action::Open(Page::Album(id)));
+            } else if let Some(id) = now.show_id {
+                actions.push(Action::Open(Page::Show(id)));
             }
-            Action::OpenUri(kind) if kind == "album" => {
-                if let Some(now) = app.now_playing() {
-                    if let Some(id) = now.album_id {
-                        app.actions.push(Action::Open(Page::Album(id)));
-                    } else if let Some(id) = now.show_id {
-                        app.actions.push(Action::Open(Page::Show(id)));
-                    }
-                }
-            }
-            other => app.actions.push(other),
         }
     }
+    app.actions.extend(actions);
     // Let browser-style mouse buttons traverse the same app history as the
     // keyboard shortcuts and navigation arrows.
     let (back, forward) = ctx.input(|input| {
@@ -322,6 +303,58 @@ mod tests {
         output.textures_delta.clear();
 
         assert!(matches!(app.actions.as_slice(), [Action::CloseWindow]));
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// ctrl+q matches ctrl+shift+q too, so the order the chords are read in
+    /// decides whether the queue opens or the app quits.
+    #[test]
+    fn shifted_chords_win_over_the_plain_ones() {
+        let root =
+            std::env::temp_dir().join(format!("woofer-shifted-chord-test-{}", std::process::id()));
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            dirs,
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                tray: false,
+            },
+        );
+        crate::demo::populate(&mut app);
+        let ctx = egui::Context::default();
+        let mut press = |key| {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+                }],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |_ui| handle(&mut app, &ctx));
+            output.textures_delta.clear();
+            std::mem::take(&mut app.actions)
+        };
+
+        if !cfg!(target_os = "macos") {
+            assert!(matches!(
+                press(Key::Q).as_slice(),
+                [Action::ToggleQueuePanel]
+            ));
+        }
+        assert!(matches!(
+            press(Key::B).as_slice(),
+            [Action::Open(Page::Album(_))]
+        ));
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(root);
     }

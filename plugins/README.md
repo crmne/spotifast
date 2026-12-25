@@ -7,6 +7,7 @@ complete ABI and sandbox contract lives in `docs/dev/plugin-architecture.md`.
 This is the handbook for writing one.
 
     plugins/
+      starter/     offline example with a configurable greeting
       sdk/         woofer-plugin-sdk — the ABI, once, and the test harness
       translate/   provider:translate
       romanize/    provider:romanize
@@ -16,6 +17,37 @@ This is the handbook for writing one.
 Every crate is standalone (an empty `[workspace]` table of its own), builds
 its own module, and tests it on the same interpreter the host runs
 (wasmi 0.31).
+
+## Run the starter
+
+Run these commands in the Woofer repository with Rust and the
+[desktop build dependencies](https://github.com/kreatzzz/woofer/blob/main/CONTRIBUTING.md)
+installed. The starter handles one Japanese phrase locally.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --locked --manifest-path plugins/starter/Cargo.toml
+module=plugins/starter/target/wasm32-unknown-unknown/release/woofer_plugin_starter.wasm
+cargo run -- plugin check "$module"
+cargo run -- plugin run "$module" --kind translate --target en おはよう
+cargo run -- plugin run "$module" --kind romanize おはよう
+cargo run -- plugin run "$module" --kind translate --target en --set 'greeting=Morning!' おはよう
+```
+
+Expect “Good morning”, “Ohayō”, then “Morning!”. Other phrases return
+`{"miss":true}` so another provider can answer. With a custom Cargo target
+directory, replace `plugins/starter/target` in the path above.
+
+`plugin check` lists the names and allowed values for the module’s settings.
+`plugin run` rejects unknown keys and invalid choices. Use `--set` once per
+override. Keep private keys out of shell history.
+
+To try it in the app, open **Plugins** from sign-in or the sidebar, drop
+the compiled file onto the window and review its permissions. Open
+**Phrase book → Settings** to change the greeting. Each feature has its
+own switch and provider order. To start a new provider, copy the starter’s
+`Cargo.toml` and `src` to a sibling folder, rename the crate and manifest
+ID, and adapt the tests alongside the handlers.
 
 ## The ABI, in one breath
 
@@ -83,10 +115,10 @@ Take the SDK with its `harness` feature as a dev-dependency:
 woofer-plugin-sdk = { path = "../sdk", features = ["harness"] }
 ```
 
-The harness finds the release module under `target/wasm32-unknown-unknown/`
-(cargo-builds it when it is missing, or takes `PLUGIN_WASM` from the
-environment), loads it with wasmi, checks `abi_version`, and drives it
-exactly like the host — offline, with canned answers:
+The harness asks Cargo for the current Wasm release artifact, so editing
+a handler and rerunning the test exercises the new code. Set `PLUGIN_WASM`
+to test a specific prebuilt module. The harness loads it with wasmi,
+checks `abi_version`, and runs offline with canned answers.
 
 ```rust
 let mut plugin = Plugin::from_local_artifact("woofer-plugin-my-plugin").unwrap();

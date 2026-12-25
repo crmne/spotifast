@@ -1,0 +1,17 @@
+[package]
+name = "woofer-plugin-starter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+woofer-plugin-sdk = { path = "../sdk" }
+serde_json = "1"
+
+[dev-dependencies]
+woofer-plugin-sdk = { path = "../sdk", features = ["harness"] }
+
+[workspace]

@@ -7,7 +7,7 @@ description: The complete Woofer plugin ABI, capability, sandbox, provider-chain
 
 Status: v1 shipped — the wasmi host, the SDK, Translate, and Romanize are
 published in the catalog repository and listed at
-[usewoofer.com](https://usewoofer.com). Offline Romanizer and Lyrics.ovh are
+[usewoofer.com](https://www.usewoofer.com/catalog). Offline Romanizer and Lyrics.ovh are
 implemented and awaiting the next catalog publish. The app bundles nothing:
 the built-in engines answer until a plugin is installed. Runtime: wasmi
 (wasm32-unknown-unknown), pure compute, no imports.
@@ -123,6 +123,15 @@ alike:
   { "kind": "lyrics", "target": "", "lines": ["Artist", "Song", "Album", "201000"] }
   ```
 
+Every call also includes `settings`, an object of string values keyed by
+the manifest's setting names. A provider can declare up to 12 settings of
+type `text`, `secret`, `choice`, or `toggle`. Toggle values are `"true"`
+or `"false"`. The app stores overrides locally under the module digest.
+A replacement with different bytes starts with its own defaults. Secret
+fields are masked in the UI and stored as plain text in the settings file.
+Avoid passing private keys on the command line or including them in results.
+
+`plan` can decline immediately with `{"miss":true}`. Otherwise,
 `plan` answers `{"requests":[{"url":…}, …]}`. `fulfil` receives the same
 input with the host's answers attached as
 `"responses":[{"status":200,"body":"…"}]`, in plan order.
@@ -176,30 +185,23 @@ claims one or more of them:
 - **`provider:translate`** — (lines, target) → per-line words.
 - **`provider:romanize`** — (lines, target) → per-line Latin spellings.
 
-The two built-in engines — the Google `clients5` translator in the app
-and the built-in LRCLIB client — are not plugins and cannot be displaced:
-they stand permanently behind the last link of their kinds' chains.
+## 6. Provider chains
 
-Commands, schema-driven settings, and quota-capped storage are planned
-additive capabilities; the current host accepts only the three `provider:`
-kinds above.
+Woofer tries enabled providers in the order shown in Plugins. The first
+answer with usable data wins. For lyrics, Spotify and LRCLIB run before
+any plugins. For translation and romanization, the built-in engine fills
+in when the selected providers cannot answer.
 
-## 6. Chains — the arity of a provider
-
-Every provider kind is an **ordered fallback chain**. The host walks a
-kind's chain in order; the first provider that answers with data wins. A
-miss or a failure advances to the next; when the chain runs out, the
-kind's built-in engine answers — always the last resort, never asked
-inside the chain.
-
-Rules the chains obey:
+A cache entry depends on the provider kind, module, effective settings and
+request. Changing the chain or saving settings also invalidates in-flight
+answers for the current song.
 
 - **Installing appends.** A new provider takes the back of every chain it
   can answer for. Installing never displaces a provider the user has
   already seated.
 - **An empty chain is the built-ins' own.** A kind with no ordered chain
   runs on the built-in engines alone — complete on their own for every
-  kind today. The built-ins wait behind the chain regardless.
+  kind today.
 - **Membership replaces enable/disable.** A provider answers only the
   kinds whose chains name it; removing it from a chain is the off switch.
 - **Stale ids are skipped.** An id in a chain that no plugin claims — an
@@ -222,7 +224,7 @@ breaks a tie — at API-design time.
 
 | Arity | Meaning | Ties are broken by |
 | --- | --- | --- |
-| **chain** | The kind asks each of its providers in the user's order, then the built-in | The user, via the ordering controls |
+| **chain** | The kind asks providers in order, with built-ins first for lyrics | The user, via the ordering controls |
 | **multi-active** | Many plugins coexist, each in a namespaced slot | The user, for order and visibility only |
 | **merged** | Many contribute; the host merges by fixed policy | The host, deterministically (reserved; none in v1) |
 
@@ -233,8 +235,8 @@ breaks a tie — at API-design time.
 | Surface | Arity |
 | --- | --- |
 | Lyrics providers | chain, behind the built-in lyrics flow |
-| Translation providers | chain, behind the built-in translator |
-| Romanization providers | chain, behind the built-in romanizer |
+| Translation providers | chain, before the built-in translator |
+| Romanization providers | chain, before the built-in romanizer |
 
 **v1.5 — control, state, UI surfaces, and events (roadmap)**
 
@@ -380,7 +382,7 @@ Layers, outermost first:
   validates the schema, the digests, and the api version, and
   regenerates `registry.json`.
 - **Website**: the static catalog at
-  [usewoofer.com](https://usewoofer.com), generated from the reviewed catalog
+  [usewoofer.com](https://www.usewoofer.com/catalog), generated from the reviewed catalog
   repository. Catalog and per-plugin pages carry description, publisher, version,
   declared domains, install, and source. The current parser accepts only the
   reviewed `woofer://install?plugin=<slug>` shape; version/signature query

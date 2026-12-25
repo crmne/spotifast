@@ -1,7 +1,6 @@
 ---
 title: How It Connects
 description: Woofer's independent Spotify grants, what is stored, and how API traffic is routed.
-nav_order: 1
 ---
 
 # How it connects

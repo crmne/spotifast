@@ -66,29 +66,12 @@ impl Bitmap {
         let at = 4 * (y * self.width + x) as usize;
         self.rgba[at..at + 4].try_into().ok()
     }
-
-    /// A copy of the part of this bitmap a sprite covers, clipped to it.
-    pub fn crop(&self, sprite: Sprite) -> Option<Bitmap> {
-        let sprite = sprite.clipped_to(self.width, self.height)?;
-        let mut rgba = Vec::with_capacity(4 * (sprite.width * sprite.height) as usize);
-        for y in sprite.y..sprite.y + sprite.height {
-            let start = 4 * (y * self.width + sprite.x) as usize;
-            rgba.extend_from_slice(&self.rgba[start..start + 4 * sprite.width as usize]);
-        }
-        Some(Bitmap {
-            width: sprite.width,
-            height: sprite.height,
-            rgba,
-        })
-    }
 }
 
 /// The files a skin is read from, keyed by lower-case file name.
 type Files = HashMap<String, Vec<u8>>;
 
 pub struct Skin {
-    /// The file or folder name, for showing which skin is on.
-    pub name: String,
     sheets: HashMap<Sheet, Bitmap>,
     pub playlist: PlaylistStyle,
     pub vis_colors: VisColors,
@@ -190,7 +173,6 @@ impl Skin {
             .map(|text| config::parse_regions(&text))
             .unwrap_or_default();
         Ok(Self {
-            name,
             sheets,
             playlist,
             vis_colors,
@@ -313,22 +295,24 @@ mod tests {
             );
         }
         assert!(skin.has_extended_digits());
-        assert_eq!(skin.name, "Woofer");
     }
 
     #[test]
     fn the_built_in_skin_is_not_blank() {
         let skin = Skin::builtin();
         let (bitmap, sprite) = skin.sprite(sprites::PLAY).unwrap();
-        let glyph = bitmap.crop(sprite).unwrap();
-        let distinct: std::collections::HashSet<[u8; 4]> = (0..glyph.height)
-            .flat_map(|y| (0..glyph.width).map(move |x| (x, y)))
-            .filter_map(|(x, y)| glyph.pixel(x, y))
-            .collect();
+        let pixels = |bitmap: &Bitmap, sprite: Sprite| -> Vec<_> {
+            (0..sprite.height)
+                .flat_map(|y| (0..sprite.width).map(move |x| (sprite.x + x, sprite.y + y)))
+                .map(|(x, y)| bitmap.pixel(x, y))
+                .collect()
+        };
+        let distinct: std::collections::HashSet<_> =
+            pixels(bitmap, sprite).into_iter().flatten().collect();
         assert!(distinct.len() >= 3, "the play button is a flat colour");
         let text = skin.sheet(Sheet::Text);
-        let a = text.crop(font::glyph('A')).unwrap();
-        let blank = text.crop(font::glyph(' ')).unwrap();
+        let a = pixels(text, font::glyph('A'));
+        let blank = pixels(text, font::glyph(' '));
         assert_ne!(a, blank);
     }
 
@@ -436,7 +420,6 @@ mod tests {
         std::fs::write(dir.join("readme.txt"), b"a folder skin").unwrap();
         let skin = Skin::load(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(skin.name, dir.file_name().unwrap().to_string_lossy());
         assert_eq!(skin.sheet(Sheet::Main).pixel(1, 1), Some([7, 7, 7, 255]));
     }
 

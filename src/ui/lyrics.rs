@@ -1,4 +1,4 @@
-//! The words of the playing track, in a pane of glass that follows the song.
+//! lyrics and translations beside the library and in the full-screen player.
 
 use egui::{Align, Layout, Margin, Sense};
 
@@ -8,11 +8,11 @@ use crate::theme::{self, Icon};
 
 use super::widgets;
 
-const LINE_SIZE: f32 = 21.0;
+const LINE_SIZE: f32 = 24.0;
 /// The space under a line, and the size of its translation, as shares of
-/// the line size: 15 and 13.5 at the side pane's 21.
-const LINE_GAP: f32 = 15.0 / LINE_SIZE;
-const ECHO_SIZE: f32 = 13.5 / LINE_SIZE;
+/// the line size: 17 and 15 at the side sheet's 24.
+const LINE_GAP: f32 = 17.0 / LINE_SIZE;
+const ECHO_SIZE: f32 = 15.0 / LINE_SIZE;
 /// How long a line takes to light up or fade.
 const LIGHT_UP_SECONDS: f32 = 0.28;
 
@@ -32,44 +32,75 @@ fn blend(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
 }
 
 pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
+    let house = app.palette;
+    app.palette = super::sheet_palette(app, ui.ctx());
     let palette = app.palette;
-    let glass = super::pane_slot(ui);
+    let mut frame = super::sheet(
+        ui.ctx(),
+        &palette,
+        Margin {
+            left: 12,
+            right: 3,
+            top: 10,
+            bottom: 12,
+        },
+    );
+    frame.outer_margin.left = 0;
     let panel = egui::Panel::right("lyrics-panel")
         .resizable(true)
         .default_size(app.settings.lyrics_width)
-        .size_range(280.0..=640.0)
+        .size_range(340.0..=(ui.available_width() - 420.0).clamp(340.0, 640.0))
         .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .outer_margin(super::pane_margin(false))
-                .inner_margin(Margin::symmetric(18, 14)),
-        );
+        .frame(frame);
     let response = panel.show(ui, |ui| {
         if !app.show_queue_panel {
             // the outermost right pane keeps clear of the caption buttons.
             ui.add_space((super::caption_height(ui.ctx()) - 14.0).max(0.0));
         }
-        ui.horizontal(|ui| {
-            theme::title(ui, "Lyrics", 20.0, palette.text);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(ui, Icon::X, 16.0, palette.secondary, palette.text, "Close")
-                    .clicked()
-                {
-                    app.actions.push(Action::ToggleLyricsPanel);
-                }
+        let wrap = !app.lyrics_following && ui.available_width() < 410.0;
+        super::sheet_head(ui, &palette, "Lyrics", |ui| {
+            let (rest, hover) = (palette.secondary, palette.text);
+            if theme::icon_button(ui, Icon::X, 17.0, rest, hover, "Close").clicked() {
+                app.actions.push(Action::ToggleLyricsPanel);
+            }
+            if !wrap {
+                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                toggles(app, ui);
+            }
+        });
+        if wrap {
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
                 toggles(app, ui);
             });
-        });
+        }
         ui.add_space(10.0);
-        contents(app, ui, LINE_SIZE);
+        let rect = ui.available_rect_before_wrap();
+        if !app.stage_open {
+            ui.horizontal_top(|ui| {
+                ui.add_space(2.0);
+                ui.vertical(|ui| contents(app, ui, LINE_SIZE));
+            });
+        }
+        let head = rect.with_max_y(rect.top() + 30.0);
+        widgets::paint_melt(ui.painter(), head, palette.window, widgets::Melt::Up);
+        // the words dissolve before they reach the player.
+        let mut foot = rect;
+        foot.min.y = rect.bottom() - super::collection::PLAYER_CLEARANCE - 30.0;
+        foot.max.y = rect.bottom() - 40.0;
+        widgets::paint_melt(ui.painter(), foot, palette.window, widgets::Melt::Down);
+        foot.min.y = foot.max.y;
+        foot.max.y = rect.bottom();
+        ui.painter().rect_filled(foot, 0, palette.window);
     });
     let rect = response.response.rect;
-    super::paint_pane(ui, glass, super::pane_rect(rect, false), &palette);
     let current_width = rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0 {
         app.settings.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
     }
+    app.palette = house;
 }
 
 /// Translate, Romanize, and Follow, read left to right in that order in
@@ -224,10 +255,14 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, line_size: f32) {
         * 2
         > worded;
     let align = if rtl { Align::Max } else { Align::Min };
+    // the scroll area consumes the wheel delta before returning.
+    let scrolling = ui.input(|input| input.smooth_scroll_delta.y != 0.0);
     let scroll = egui::ScrollArea::vertical()
         .id_salt(("lyrics-scroll", line_size as u32))
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // the scroll bar keeps a lane of its own.
+            ui.set_max_width(ui.available_width() - 18.0);
             ui.with_layout(Layout::top_down(align), |ui| {
                 // Before the first line there is nothing to highlight, so the
                 // panel sits at the top rather than wherever it was left.
@@ -312,12 +347,16 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, line_size: f32) {
                         // The echo line is decoration: it takes no clicks, and
                         // the scroll still follows the main line above it.
                         ui.add_space(2.0);
-                        theme::text(
-                            ui,
+                        let echo = crate::bidi::layout(
+                            ui.painter(),
                             translated,
                             theme::medium((line_size * ECHO_SIZE).round()),
                             quiet_translation,
+                            ui.available_width(),
+                            usize::MAX,
+                            None,
                         );
+                        ui.add(egui::Label::new(echo).wrap());
                         ui.add_space(2.0);
                     }
                     ui.add_space(line_size * LINE_GAP);
@@ -337,13 +376,12 @@ pub(super) fn contents(app: &mut App, ui: &mut egui::Ui, line_size: f32) {
                         Some(Align::Center),
                     );
                 }
-                ui.add_space(60.0);
+                ui.add_space(super::collection::PLAYER_CLEARANCE + 40.0);
             });
         });
-    // Scrolling by hand means the reader wants to look elsewhere; the
-    // Follow button in the header picks the song back up.
-    if ui.rect_contains_pointer(scroll.inner_rect)
-        && ui.input(|input| input.smooth_scroll_delta.y != 0.0)
+    if scrolling
+        && scroll.content_size.y > scroll.inner_rect.height()
+        && ui.rect_contains_pointer(scroll.inner_rect)
     {
         app.lyrics_following = false;
     }

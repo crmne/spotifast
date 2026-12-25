@@ -25,8 +25,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - name: GUI build dependencies
         run: |
           sudo apt-get update
@@ -71,6 +69,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The demo feature carries the headless render test that lays out every
       # page, panel, and dialog without a display.
+      - name: Build and exercise the starter through the desktop host
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo test --locked --manifest-path plugins/starter/Cargo.toml
+          cargo test --locked --lib starter_installs_and_caches_each_kind_separately -- --ignored
       - name: Tests (default features)
         run: cargo test --locked --all-targets
       - name: Tests (all features)
@@ -112,8 +116,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
       - name: Add wasm target
         if: matrix.wasm == true
         run: rustup target add wasm32-unknown-unknown

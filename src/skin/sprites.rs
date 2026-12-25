@@ -154,7 +154,6 @@ sprites! {
     CLOSE_BUTTON = (TitleBar, 18, 0, 9, 9);
     CLOSE_BUTTON_PRESSED = (TitleBar, 18, 9, 9, 9);
     CLUTTER_BAR = (TitleBar, 304, 0, 8, 43);
-    CLUTTER_BAR_DISABLED = (TitleBar, 312, 0, 8, 43);
     CLUTTER_O_LIT = (TitleBar, 304, 47, 8, 8);
     CLUTTER_A_LIT = (TitleBar, 312, 55, 8, 7);
     CLUTTER_I_LIT = (TitleBar, 320, 62, 8, 7);
@@ -166,7 +165,6 @@ sprites! {
     UNSHADE_BUTTON_PRESSED = (TitleBar, 9, 27, 9, 9);
     SHADE_POSITION_TRACK = (TitleBar, 0, 36, 17, 7);
     SHADE_POSITION_THUMB = (TitleBar, 20, 36, 3, 7);
-    SHADE_POSITION_THUMB_LEFT = (TitleBar, 17, 36, 3, 7);
     SHADE_POSITION_THUMB_RIGHT = (TitleBar, 23, 36, 3, 7);
 
     SHUFFLE_OFF = (ShufRep, 28, 0, 47, 15);
@@ -224,10 +222,8 @@ sprites! {
     PLAYLIST_TOP_RIGHT = (PlEdit, 153, 21, 25, 20);
     PLAYLIST_LEFT_TILE = (PlEdit, 0, 42, 12, 29);
     PLAYLIST_RIGHT_TILE = (PlEdit, 31, 42, 20, 29);
-    PLAYLIST_BOTTOM_TILE = (PlEdit, 179, 0, 25, 38);
     PLAYLIST_BOTTOM_LEFT = (PlEdit, 0, 72, 125, 38);
     PLAYLIST_BOTTOM_RIGHT = (PlEdit, 126, 72, 150, 38);
-    PLAYLIST_VISUALIZER_BACKGROUND = (PlEdit, 205, 0, 75, 38);
     PLAYLIST_SCROLL_HANDLE = (PlEdit, 52, 53, 8, 18);
     PLAYLIST_SCROLL_HANDLE_PRESSED = (PlEdit, 61, 53, 8, 18);
     PLAYLIST_CLOSE_PRESSED = (PlEdit, 52, 42, 9, 9);
@@ -248,9 +244,6 @@ sprites! {
     EQ_ON_ON = (EqMain, 69, 119, 26, 12);
     EQ_ON_ON_PRESSED = (EqMain, 187, 119, 26, 12);
     EQ_AUTO_OFF = (EqMain, 36, 119, 32, 12);
-    EQ_AUTO_OFF_PRESSED = (EqMain, 154, 119, 32, 12);
-    EQ_AUTO_ON = (EqMain, 95, 119, 32, 12);
-    EQ_AUTO_ON_PRESSED = (EqMain, 213, 119, 32, 12);
     EQ_PRESETS = (EqMain, 224, 164, 44, 12);
     EQ_PRESETS_PRESSED = (EqMain, 224, 176, 44, 12);
     EQ_GRAPH = (EqMain, 0, 294, 113, 19);

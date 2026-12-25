@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wasmi::{Config, Engine, Module};
 
-use crate::plugins::{ABI_VERSION, PROVIDER_CAPABILITY, PluginManifest};
+use crate::plugins::{ABI_VERSION, PluginManifest, provider_kind};
 use crate::translate::Translation;
 
 /// The compute a plugin run may burn, in wasmi fuel: enough for a normal
@@ -30,6 +30,11 @@ const PLUGIN_FUEL: u64 = 200_000_000;
 /// allocation fails the run, never the app.
 const PLUGIN_MEMORY: usize = 64 * 1024 * 1024;
 
+/// The function tables a plugin may declare. They live outside linear memory
+/// and are allocated on instantiation, before the user has agreed to anything.
+const PLUGIN_TABLES: usize = 4;
+const PLUGIN_TABLE_ELEMENTS: u32 = 10_000;
+
 /// The wall clock a whole run may take, fuel and fetches included. The
 /// blocking worker also receives this deadline so a timed-out future cannot
 /// leave a request retrying for minutes in the background.
@@ -39,7 +44,7 @@ const RUN_DEADLINE: Duration = Duration::from_secs(10);
 /// bigger than this is an answer nobody asked for.
 const MAX_RESPONSE: usize = 5 * 1024 * 1024;
 /// Keep compilation itself bounded before wasmi has to inspect a module.
-const MAX_WASM: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_WASM: usize = 64 * 1024 * 1024;
 
 /// A provider cannot make an unbounded request fan-out or smuggle a huge
 /// URL through the host before the response cap gets a chance to apply.
@@ -140,6 +145,8 @@ fn machine(module: &Module) -> Result<Machine, String> {
         Limits {
             limits: wasmi::StoreLimitsBuilder::new()
                 .memory_size(PLUGIN_MEMORY)
+                .tables(PLUGIN_TABLES)
+                .table_elements(PLUGIN_TABLE_ELEMENTS)
                 .build(),
         },
     );
@@ -160,12 +167,13 @@ fn machine(module: &Module) -> Result<Machine, String> {
 /// is the miss the ABI defines — the plugin has nothing for this input —
 /// and the host's error is everything else: a trap, an empty fuel tank, a
 /// missed deadline, or a URL the manifest does not allow.
-pub async fn run_translation(
+pub(crate) async fn run_translation_with_options(
     wasm: &[u8],
     manifest: &PluginManifest,
     kind: &str,
     target: &str,
     lines: &[&str],
+    options: crate::plugins::Options,
 ) -> Result<Option<Translation>, String> {
     let wasm = wasm.to_vec();
     let manifest = manifest.clone();
@@ -173,7 +181,7 @@ pub async fn run_translation(
     let target = target.to_string();
     let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
     off_thread(move |cancelled, deadline| {
-        let input = serde_json::json!({ "kind": kind, "target": target, "lines": lines });
+        let input = serde_json::json!({ "kind": kind, "target": target, "lines": lines, "settings": options });
         let output = run_logged(&wasm, &manifest, &kind, &input, cancelled, deadline)?;
         into_translation(output, input["lines"].as_array().map_or(0, Vec::len))
     })
@@ -182,14 +190,16 @@ pub async fn run_translation(
 
 /// The track a lyrics provider is asked about: artist, title, album, and
 /// the length in milliseconds, `0` when nobody knows it.
-pub async fn run_lyrics(
+pub(crate) async fn run_lyrics_with_options(
     wasm: &[u8],
     manifest: &PluginManifest,
     query: &crate::lyrics::Query,
+    options: crate::plugins::Options,
 ) -> Result<Option<crate::lyrics::Lyrics>, String> {
     let wasm = wasm.to_vec();
     let manifest = manifest.clone();
-    let input = lyrics_input(query);
+    let mut input = lyrics_input(query);
+    input["settings"] = serde_json::json!(options);
     off_thread(move |cancelled, deadline| {
         let output = run_logged(&wasm, &manifest, "lyrics", &input, cancelled, deadline)?;
         into_lyrics(output)
@@ -252,6 +262,14 @@ fn run_logged(
 ) -> Result<serde_json::Value, String> {
     let mut trace = Vec::new();
     let output = run_provider(wasm, manifest, kind, input, cancelled, deadline, &mut trace);
+    // request urls and plugin logs may include values from private settings.
+    if manifest
+        .settings
+        .iter()
+        .any(|setting| setting.kind == crate::plugins::SettingKind::Secret)
+    {
+        return output.map_err(|_| "provider with private settings failed".to_owned());
+    }
     for line in &trace {
         log::debug!("plugin {}: {line}", manifest.id);
     }
@@ -300,6 +318,9 @@ fn run_provider(
             "the plugin failed to plan: {}",
             error.as_str().unwrap_or("unknown error")
         ));
+    }
+    if is_miss(&answer) {
+        return Ok(answer);
     }
     let mut planned: Plan = serde_json::from_value(answer)
         .map_err(|error| format!("the plugin's plan is not the JSON the ABI wants: {error}"))?;
@@ -415,13 +436,37 @@ pub fn run_traced(
     ));
     let cancelled = AtomicBool::new(false);
     let deadline = Instant::now() + RUN_DEADLINE;
+    let mut input = input.clone();
+    let options = match input.get("settings") {
+        Some(supplied) => serde_json::from_value(supplied.clone())
+            .map_err(|_| "settings must be a map of strings".to_owned())
+            .and_then(|values| manifest.checked_options(&values)),
+        None => Ok(manifest.options(None)),
+    };
+    let options = match options {
+        Ok(options) => options,
+        Err(error) => return (Err(error), trace),
+    };
+    input["settings"] = serde_json::json!(options);
     let output = run_provider(
-        wasm, &manifest, kind, input, &cancelled, deadline, &mut trace,
+        wasm, &manifest, kind, &input, &cancelled, deadline, &mut trace,
     );
+    if manifest
+        .settings
+        .iter()
+        .any(|setting| setting.kind == crate::plugins::SettingKind::Secret)
+    {
+        trace.truncate(1);
+        trace.push("request details hidden for private settings".into());
+        return (
+            output.map_err(|_| "provider with private settings failed".to_owned()),
+            trace,
+        );
+    }
     (output, trace)
 }
 
-// Loads a plugin far enough to hear what it is: the ABI version and the
+/// Loads a plugin far enough to hear what it is: the ABI version and the
 /// manifest it declares, validated against this host. Used when a plugin
 /// is installed, so nothing lands on disk before it has answered for
 /// itself.
@@ -437,12 +482,10 @@ pub fn validate(wasm: &[u8]) -> Result<PluginManifest, String> {
     let mut machine = machine(&module)?;
     required_exports(&machine)?;
     let declared = declared_manifest(&mut machine)?;
-    if !declared.capabilities.iter().any(|claimed| {
-        claimed
-            .strip_prefix(PROVIDER_CAPABILITY)
-            .is_some_and(|kind| !kind.is_empty())
-    }) {
-        return Err("the plugin claims no provider capability".to_string());
+    for capability in &declared.capabilities {
+        if provider_kind(capability).is_none() {
+            return Err(format!("unsupported plugin capability: {capability}"));
+        }
     }
     Ok(declared)
 }
@@ -715,14 +758,13 @@ fn ensure_allowed(url: &str, manifest: &PluginManifest) -> Result<(), String> {
 }
 
 /// The client the host fetches a plugin's planned requests with: the app's
-/// own identity, one timeout per request. The retries are the host's, and
+/// own identity. The retries are the host's, and
 /// the domains are the manifest's.
 fn http() -> &'static reqwest::blocking::Client {
     static HTTP: OnceLock<reqwest::blocking::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
         reqwest::blocking::Client::builder()
             .user_agent(concat!("woofer/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(30))
             // A provider is allowed to fetch only the host it declared. A
             // redirect could otherwise move the request to an unallowlisted
             // host after this check, so redirects stay explicit failures.
@@ -1112,6 +1154,20 @@ mod tests {
         }
     }
 
+    /// a module of a few bytes may not ask the host for gigabytes of table.
+    #[test]
+    fn a_module_with_a_huge_table_does_not_instantiate() {
+        let with_table = |minimum: &[u8]| {
+            let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+            wasm.extend([4, 3 + minimum.len() as u8, 1, 0x70, 0]);
+            wasm.extend(minimum);
+            module(&wasm, "table-test").and_then(|module| machine(&module))
+        };
+        assert!(with_table(&[16]).is_ok());
+        let ten_million = [0x80, 0xad, 0xe2, 0x04];
+        assert!(with_table(&ten_million).is_err());
+    }
+
     #[test]
     fn a_url_on_an_allowed_domain_passes() {
         let manifest = manifest(&["clients5.google.com"]);
@@ -1369,9 +1425,16 @@ mod tests {
         .unwrap();
         // Placeholder bytes are not wasm; whatever they ever are, the run
         // must end in an error the host can fall back on.
-        let error = run_translation(b"placeholder", &manifest, "translate", "en", &["hello"])
-            .await
-            .unwrap_err();
+        let error = run_translation_with_options(
+            b"placeholder",
+            &manifest,
+            "translate",
+            "en",
+            &["hello"],
+            manifest.options(None),
+        )
+        .await
+        .unwrap_err();
         assert!(!error.is_empty());
     }
 }

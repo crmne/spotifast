@@ -1,7 +1,6 @@
 ---
 title: Everyday Use
 description: Playing music, managing your library and playlists, devices, the queue, the tray, and every keyboard shortcut.
-nav_order: 3
 ---
 
 # Everyday use
@@ -13,6 +12,10 @@ when you hover, and each row has its own. Double-click a row to start playback
 from that song within its playlist or album. The shuffle button next to a
 page's play button starts the page in shuffled order.
 
+In a playlist or Liked Songs, use **Filter** to match titles, artists, or
+albums. Starting playback from those results queues the matching songs.
+Clear the filter to browse the full collection again.
+
 The player bar shows what is playing locally or on another device. Click the
 title to open its album, the artist name to open the artist, or the heart to
 save the track.
@@ -23,14 +26,27 @@ settings, and playback moves there within a couple of seconds.
 
 ## Home
 
-Home previews your most-played songs. Select **Your top songs** or **Show
-more top songs** to open the complete ranked list.
+Use the arrows beside **Recently played** to page through tracks. Select
+a cover to open the album or its play button to hear the track.
+**Jump back in** opens Liked Songs, playlists, a top artist or a recent
+album. Select **See all** beside **Top songs** for the full chart.
 
-Track tables sort by their column headings: click **Title**, **Album**,
-**Date added**, or the clock to sort by it, again to reverse, and a third
-time to return to the list's own order.
+Select the cover in the bottom bar to expand the player.
+Select the track title to open its album or the artist name to visit their page.
+
+When a side panel needs room, Woofer temporarily folds the library. Close
+the panel to restore it. The player stays where it is.
+
+The menu above a track list sorts it: choose **Title**, **Album**, **Date
+added** or **Length**, choose it again to reverse, and a third time to return
+to the list's own order.
 
 ## Your Library
+
+**Library** in the navigation shows everything you have saved, as covers.
+`Ctrl+B`, or the button at the far left, opens the same library as a sidebar
+beside the page. Drag a song to the left edge of the window and the sidebar
+opens to take it. The rest of this section is about the sidebar.
 
 Pinned entries sit in a block right under Liked Songs: pin one from its
 context menu, drag a row into the block to pin it where you drop it,
@@ -47,9 +63,10 @@ go back; dragging a row switches to your own order again.
 The Albums, Artists, and Podcasts shelves pin the same way: drag into
 the block, within it, or below it.
 
-Use the chips to filter the sidebar by Playlists, Albums, Artists, or Podcasts,
-or use the magnifier to search it. Liked Songs stays at the top. The current
-page is highlighted, and the playing playlist has a small speaker icon.
+Select the category name above Liked Songs to switch between **Playlists**,
+**Albums**, **Artists** and **Podcasts**. Use the magnifier to search the
+current category. The sidebar highlights the open page and shows a small
+equalizer beside the playing playlist.
 
 **Playlists you own** are fully editable: create one with the **+** button,
 add songs from any row's menu or by dragging them onto a playlist in the
@@ -63,14 +80,14 @@ you follow can be followed and unfollowed.
 
 Ctrl+F (or `/`) focuses search from anywhere. Results are grouped into top
 result, songs, artists, albums, playlists, podcasts, and episodes. Use the
-chips to show one type. The empty search page lists recent searches.
+tabs to show one type. The empty search page lists recent searches.
 
 ## Devices and the queue
 
 The speaker icon in the player bar lists every Spotify Connect device on
 your account. Click one and the music moves there mid-song; the same
-controls keep working. "Playing on …" in the top bar reminds you when sound
-is coming out of something across the room.
+controls keep working. The icon lights up while
+sound is coming out of something else, and its tooltip names the device.
 
 The queue lives behind the list icon, as a side panel or a full page. Add
 anything to it from a row's context menu.
@@ -99,15 +116,19 @@ highlighted and the panel scrolls automatically; click a line to seek to it.
 Manual scrolling pauses automatic following, and **Follow** resumes it.
 Woofer requests lyrics from Spotify when local playback is authorized.
 Otherwise, or when Spotify has no lyrics for a track, it uses
-[LRCLIB](https://lrclib.net), an open database that needs no account. Podcasts
-and tracks without a transcription show an unavailable message.
+[LRCLIB](https://lrclib.net), an open database that needs no account.
+Enabled lyrics providers can fill remaining gaps.
+
+Select **Translate** to read a translation under each line or **Romanize**
+to read the original in Latin letters. Open [Plugins](/plugins) to choose a
+provider for either feature.
 
 ![The lyrics panel beside a playlist, following the song](/assets/images/lyrics.png)
 
 ## The Winamp mini player
 
 Ctrl+M (Cmd+Shift+M on macOS), the shrink button beside the settings gear,
-or **Switch to it** in Settings turns Woofer into a small player that
+or **Switch to it** under **Settings → Appearance → Legacy mini player** turns Woofer into a small player that
 wears classic Winamp skins: the `.wsz` files of the Winamp 2 era, of which
 the [Winamp Skin Museum](https://skins.webamp.org) keeps tens of thousands.
 There is one window at a time; the logo in the skin's corner, Eject, or
@@ -200,8 +221,12 @@ On macOS, `Cmd` replaces `Ctrl`.
 
 ## Settings
 
-Settings (Ctrl+,) includes the Connect device name, audio quality up to
-320 kbps, volume normalisation, autoplay, gapless playback, the audio backend
-on Linux, the audio cache size, the equalizer, themes, album-art tinting,
-the mini player's skin and size, and close-to-tray behaviour. Applying playback settings restarts the local player. Other
-settings take effect immediately.
+Open Settings with `Ctrl+,`. Choose **General** for your account,
+background playback and update notifications. **Playback** controls the
+Connect device name, quality, volume normalisation, autoplay, gapless
+playback, audio cache and Linux audio backend. Applying playback changes
+restarts the local player.
+
+**Appearance** controls themes, artwork colours, layout and mini player
+skins. **Equalizer** and **Lyrics** have their own tabs. Choose **System**
+for updates, keyboard shortcuts, storage locations and artwork cache cleanup.

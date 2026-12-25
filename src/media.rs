@@ -48,7 +48,6 @@ pub struct MediaState {
     pub volume: f64,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    pub can_control: bool,
 }
 
 impl Default for MediaState {
@@ -60,7 +59,6 @@ impl Default for MediaState {
             volume: 1.0,
             shuffle: false,
             repeat: RepeatMode::Off,
-            can_control: true,
         }
     }
 }

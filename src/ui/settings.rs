@@ -1,6 +1,6 @@
 //! The Settings page.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, Vec2};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, Vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -8,41 +8,49 @@ use crate::model::{Action, Dialog};
 use crate::settings::ThemeChoice;
 use crate::theme::{self, Icon, Palette};
 
-use super::widgets;
+use super::widgets::{self, section};
 
-const PLAYBACK_DIRTY_ID: &str = "playback-settings-dirty";
-
-fn section(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    title: &str,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
-    ui.add_space(22.0);
-    theme::title(ui, title, 20.0, palette.text);
-    ui.add_space(10.0);
-    Frame::new()
-        .fill(palette.surface)
-        .stroke(Stroke::new(1.0, palette.hairline()))
-        .corner_radius(CornerRadius::same(theme::RADIUS_PANE))
-        .inner_margin(Margin::symmetric(20, 16))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            add_contents(ui);
-        });
-    ui.add_space(12.0);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tab {
+    General,
+    Playback,
+    Appearance,
+    Equalizer,
+    Lyrics,
+    System,
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    ui.add_space(4.0);
-    theme::title(ui, "Settings", 38.0, palette.text);
-    let dirty_id = egui::Id::new(PLAYBACK_DIRTY_ID);
-    let mut playback_dirty = ui
-        .data(|data| data.get_temp::<bool>(dirty_id))
-        .unwrap_or(false);
-    let mut changed = false;
+    theme::page_title(ui, &palette, "Settings");
+    ui.add_space(10.0);
+    let id = egui::Id::new("settings-tab");
+    let mut tab = ui.data(|d| d.get_temp::<Tab>(id)).unwrap_or(Tab::General);
+    let tabs = [
+        (Tab::General, "General"),
+        (Tab::Playback, "Playback"),
+        (Tab::Appearance, "Appearance"),
+        (Tab::Equalizer, "Equalizer"),
+        (Tab::Lyrics, "Lyrics"),
+        (Tab::System, "System"),
+    ];
+    if let Some(next) = widgets::tabs(ui, &palette, &tabs, tab) {
+        tab = next;
+        ui.data_mut(|d| d.insert_temp(id, tab));
+    }
+    ui.push_id(tab, |ui| match tab {
+        Tab::General => general(app, ui),
+        Tab::Playback => playback(app, ui),
+        Tab::Appearance => appearance(app, ui),
+        Tab::Equalizer => equalizer(app, ui),
+        Tab::Lyrics => lyrics(app, ui),
+        Tab::System => system(app, ui),
+    });
+}
 
+fn general(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let mut changed = false;
     section(ui, &palette, "Account", |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
@@ -86,31 +94,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
         });
-        ui.add_space(10.0);
-        let mut client_id = app.settings.web_client_id.clone().unwrap_or_default();
+    });
+    section(ui, &palette, "Application", |ui| {
         widgets::setting_row(
             ui,
             &palette,
-            "Make it even faster",
-            "Add your own Spotify Development Mode app as optional acceleration. Woofer keeps the shared app for catalog coverage and external playlists.",
+            "Keep music playing when the window closes",
+            super::keys::platform_shortcut(
+                "Woofer hides to the system tray. Quit from the tray menu or with Ctrl+Q.",
+                "Woofer hides to the system tray. Quit from the tray menu or with Cmd+Q.",
+            ),
             |ui| {
-                let response = Frame::new()
-                    .fill(palette.surface)
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut client_id)
-                                .hint_text(egui::RichText::new("Client ID").color(palette.dim))
-                                .font(theme::regular(13.0))
-                                .frame(egui::Frame::NONE)
-                                .desired_width(200.0),
-                        )
-                    })
-                    .inner;
-                if response.changed() {
-                    let trimmed = client_id.trim().to_string();
-                    app.settings.web_client_id = (!trimmed.is_empty()).then_some(trimmed);
+                if widgets::switch(ui, &palette, &mut app.settings.keep_playing_in_background)
+                    .changed()
+                {
                     changed = true;
                 }
             },
@@ -118,66 +115,121 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         widgets::setting_row(
             ui,
             &palette,
-            "Don't have one?",
-            "It's free and takes five minutes in Spotify's developer dashboard.",
+            "Notify me about updates",
+            "Check GitHub once a day for new releases.",
             |ui| {
-                if theme::pill_button(ui, &palette, "Show me how", false).clicked() {
-                    app.actions.push(Action::OpenUrl(
-                        "https://github.com/kreatzzz/woofer/make-it-even-faster/".into(),
-                    ));
+                if widgets::switch(ui, &palette, &mut app.settings.check_for_updates).changed() {
+                    changed = true;
                 }
             },
         );
-        let wanted = app
-            .settings
-            .web_client_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string);
-        let in_use = wanted
-            .as_deref()
-            .is_some_and(|wanted| app.web_app.as_deref() == Some(wanted));
-        if in_use {
-            widgets::setting_row(
-                ui,
-                &palette,
-                "Personal acceleration is ready",
-                "Supported requests use your app. Shared catalog coverage stays available.",
-                |ui| {
-                    if theme::pill_button(ui, &palette, "Remove", false).clicked() {
-                        app.settings.web_client_id = None;
-                        app.actions.push(Action::ConfigurePersonalWebApp);
-                    }
-                },
-            );
-        } else if wanted.is_some() {
-            widgets::setting_row(
-                ui,
-                &palette,
-                "Authorize your personal app",
-                "Spotify opens once to verify that both sessions belong to this account.",
-                |ui| {
-                    if theme::pill_button(ui, &palette, "Authorize", true).clicked() {
-                        app.actions.push(Action::ConfigurePersonalWebApp);
-                    }
-                },
-            );
-        } else if app.web_app.is_some() {
-            widgets::setting_row(
-                ui,
-                &palette,
-                "Remove personal app",
-                "Shared access remains signed in.",
-                |ui| {
-                    if theme::pill_button(ui, &palette, "Remove", false).clicked() {
-                        app.actions.push(Action::ConfigurePersonalWebApp);
-                    }
-                },
-            );
-        }
     });
+    egui::CollapsingHeader::new("Personal Spotify app")
+        .default_open(app.settings.web_client_id.is_some() || app.web_app.is_some())
+        .show(ui, |ui| {
+            let mut client_id = app.settings.web_client_id.clone().unwrap_or_default();
+            widgets::setting_row(
+                ui,
+                &palette,
+                "Spotify client ID",
+                "Use your own app for supported requests. Woofer still handles catalog access.",
+                |ui| {
+                    let response = Frame::new()
+                        .fill(palette.surface)
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut client_id)
+                                    .hint_text(egui::RichText::new("Client ID").color(palette.dim))
+                                    .font(theme::regular(13.0))
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(200.0),
+                            )
+                        })
+                        .inner;
+                    if response.changed() {
+                        let trimmed = client_id.trim().to_string();
+                        app.settings.web_client_id = (!trimmed.is_empty()).then_some(trimmed);
+                        changed = true;
+                    }
+                },
+            );
+            widgets::setting_row(
+                ui,
+                &palette,
+                "Set up an app",
+                "Create a client ID in the Spotify developer dashboard.",
+                |ui| {
+                    if theme::pill_button(ui, &palette, "Show me how", false).clicked() {
+                        app.actions.push(Action::OpenUrl(
+                            "https://kreatzzz.github.io/woofer/make-it-even-faster".into(),
+                        ));
+                    }
+                },
+            );
+            let wanted = app
+                .settings
+                .web_client_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            let in_use = wanted
+                .as_deref()
+                .is_some_and(|wanted| app.web_app.as_deref() == Some(wanted));
+            if in_use {
+                widgets::setting_row(
+                    ui,
+                    &palette,
+                    "Personal acceleration is ready",
+                    "Supported requests use your app. Shared catalog coverage stays available.",
+                    |ui| {
+                        if theme::pill_button(ui, &palette, "Remove", false).clicked() {
+                            app.settings.web_client_id = None;
+                            app.actions.push(Action::ConfigurePersonalWebApp);
+                        }
+                    },
+                );
+            } else if wanted.is_some() {
+                widgets::setting_row(
+                    ui,
+                    &palette,
+                    "Authorize your personal app",
+                    "Spotify opens once to verify that both sessions belong to this account.",
+                    |ui| {
+                        if theme::pill_button(ui, &palette, "Authorize", true).clicked() {
+                            app.actions.push(Action::ConfigurePersonalWebApp);
+                        }
+                    },
+                );
+            } else if app.web_app.is_some() {
+                widgets::setting_row(
+                    ui,
+                    &palette,
+                    "Remove personal app",
+                    "Shared access remains signed in.",
+                    |ui| {
+                        if theme::pill_button(ui, &palette, "Remove", false).clicked() {
+                            app.actions.push(Action::ConfigurePersonalWebApp);
+                        }
+                    },
+                );
+            }
+        });
 
+    if changed {
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+fn playback(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let dirty_id = egui::Id::new("playback-settings-dirty");
+    let mut playback_dirty = ui
+        .data(|data| data.get_temp::<bool>(dirty_id))
+        .unwrap_or(false);
+    let mut changed = false;
     section(ui, &palette, "Playback on this computer", |ui| {
         let (status, detail, action) = match &app.local_playback {
             crate::backend::LocalPlayback::Ready { .. } => (
@@ -223,7 +275,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             |ui| {
                 let response = Frame::new()
                     .fill(palette.surface)
-                    .corner_radius(CornerRadius::same(10))
+                    .corner_radius(CornerRadius::same(14))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.add(
@@ -304,33 +356,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if widgets::switch(ui, &palette, &mut app.settings.gapless).changed() {
                     changed = true;
                     playback_dirty = true;
-                }
-            },
-        );
-        widgets::setting_row(
-            ui,
-            &palette,
-            "Keep music playing when the window closes",
-            super::keys::platform_shortcut(
-                "Woofer hides to the system tray. Quit from the tray menu or with Ctrl+Q.",
-                "Woofer hides to the system tray. Quit from the tray menu or with Cmd+Q.",
-            ),
-            |ui| {
-                if widgets::switch(ui, &palette, &mut app.settings.keep_playing_in_background)
-                    .changed()
-                {
-                    changed = true;
-                }
-            },
-        );
-        widgets::setting_row(
-            ui,
-            &palette,
-            "Tell me when a new version is out",
-            "Asks GitHub once a day. Nothing about you is sent.",
-            |ui| {
-                if widgets::switch(ui, &palette, &mut app.settings.check_for_updates).changed() {
-                    changed = true;
                 }
             },
         );
@@ -442,6 +467,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     });
 
+    ui.data_mut(|data| data.insert_temp(dirty_id, playback_dirty));
+    if changed {
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+fn appearance(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let mut changed = false;
     section(ui, &palette, "Appearance", |ui| {
         widgets::setting_row(ui, &palette, "Theme", "", |ui| {
             ui.horizontal(|ui| {
@@ -466,8 +500,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         widgets::setting_row(
             ui,
             &palette,
-            "Colour from album art",
-            "Tint pages and the player with the playing cover.",
+            "Colour from artwork",
+            "Let what is playing tint Home, Search, and Settings.",
             |ui| {
                 if widgets::switch(ui, &palette, &mut app.settings.accent_from_art).changed() {
                     changed = true;
@@ -519,34 +553,46 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 "Cmd+Plus and Cmd+Minus work anywhere; Cmd+0 resets.",
             ),
             |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let mut zoom = app.settings.zoom;
-                    if theme::soft_button(ui, &palette, None, "-", false).clicked() {
-                        zoom = (zoom - 0.1).max(0.5);
-                    }
-                    theme::text(
-                        ui,
-                        format!("{:.0}%", zoom * 100.0),
-                        theme::medium(13.5),
-                        palette.text,
-                    );
-                    if theme::soft_button(ui, &palette, None, "+", false).clicked() {
-                        zoom = (zoom + 0.1).min(2.5);
-                    }
-                    if (zoom - app.settings.zoom).abs() > 0.001 {
-                        app.settings.zoom = zoom;
-                        ui.ctx().set_zoom_factor(zoom);
-                        app.mark_settings_dirty();
-                    }
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(130.0, 32.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let mut zoom = app.settings.zoom;
+                        if theme::soft_button(ui, &palette, None, "-", false).clicked() {
+                            zoom = (zoom - 0.1).max(0.5);
+                        }
+                        theme::text(
+                            ui,
+                            format!("{:.0}%", zoom * 100.0),
+                            theme::medium(13.5),
+                            palette.text,
+                        );
+                        if theme::soft_button(ui, &palette, None, "+", false).clicked() {
+                            zoom = (zoom + 0.1).min(2.5);
+                        }
+                        if (zoom - app.settings.zoom).abs() > 0.001 {
+                            app.settings.zoom = zoom;
+                            ui.ctx().set_zoom_factor(zoom);
+                            app.mark_settings_dirty();
+                        }
+                    },
+                );
             },
         );
     });
 
     egui::CollapsingHeader::new("Legacy mini player")
         .default_open(false)
-        .show(ui, |ui| {
+        .show(ui, |ui| mini_player(app, ui));
+
+    if changed {
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+fn mini_player(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
     section(ui, &palette, "Winamp skins", |ui| {
         widgets::setting_row(
             ui,
@@ -601,20 +647,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             choices
                 .iter()
                 .enumerate()
-                .map(|(index, choice)| (index + 1, choice.label())),
+                .map(|(index, choice)| (index + 1, crate::winamp::label(choice))),
         );
         let current = app
             .settings
             .skin
             .as_deref()
-            .and_then(|name| choices.iter().position(|choice| choice.name == name))
+            .and_then(|name| choices.iter().position(|choice| choice == name))
             .map_or(0, |index| index + 1);
-        if let Some(picked) = widgets::chips(ui, &palette, &options, current)
+        if let Some(picked) = widgets::tabs(ui, &palette, &options, current)
             && picked != current
         {
-            let name = picked
-                .checked_sub(1)
-                .map(|index| choices[index].name.clone());
+            let name = picked.checked_sub(1).map(|index| choices[index].clone());
             app.actions.push(Action::SetSkin(name));
         }
         ui.add_space(4.0);
@@ -653,15 +697,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             },
         );
     });
+}
 
-    });
-
-    section(ui, &palette, "Equalizer", |ui| {
+fn equalizer(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    section(ui, &palette, "Sound profile", |ui| {
         widgets::setting_row(
             ui,
             &palette,
-            "Equalizer",
-            "Ten bands over the music played on this computer. Speakers and phones across the room play what Spotify sends them.",
+            "Enable equalizer",
+            "Adjust sound on this computer. Other devices use their own settings.",
             |ui| {
                 let mut on = app.settings.eq_on;
                 if widgets::switch(ui, &palette, &mut on).changed() {
@@ -669,44 +714,58 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             },
         );
-        let names: Vec<(usize, &str)> = crate::eq::PRESETS
-            .iter()
-            .enumerate()
-            .map(|(index, preset)| (index, preset.name))
-            .collect();
-        let current = crate::eq::PRESETS
-            .iter()
-            .position(|preset| preset.bands_db == app.settings.eq_bands_db)
-            .unwrap_or(usize::MAX);
-        if let Some(picked) = widgets::chips(ui, &palette, &names, current) {
-            app.actions.push(Action::ApplyEqPreset(picked));
-        }
-        ui.add_space(10.0);
+        widgets::setting_row(
+            ui,
+            &palette,
+            "Preset",
+            "Double-click a slider to reset that band.",
+            |ui| {
+                let current = crate::eq::PRESETS
+                    .iter()
+                    .find(|preset| preset.bands_db == app.settings.eq_bands_db);
+                egui::ComboBox::from_id_salt("eq-preset")
+                    .selected_text(current.map_or("Custom", |preset| preset.name))
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for (index, preset) in crate::eq::PRESETS.iter().enumerate() {
+                            if ui
+                                .selectable_label(
+                                    preset.bands_db == app.settings.eq_bands_db,
+                                    preset.name,
+                                )
+                                .clicked()
+                            {
+                                app.actions.push(Action::ApplyEqPreset(index));
+                            }
+                        }
+                    });
+            },
+        );
+        ui.add_space(6.0);
         eq_curve(ui, &palette, &crate::app::eq_settings(&app.settings));
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            let on = app.settings.eq_on;
-            let mut preamp = app.settings.eq_preamp_db;
-            if eq_slider(ui, &palette, "Pre", &mut preamp, crate::eq::RANGE_DB, on) {
-                app.actions.push(Action::SetEqPreamp(preamp));
-            }
-            for (band, hz) in crate::eq::BANDS.iter().enumerate() {
-                let mut gain = app.settings.eq_bands_db[band];
-                if eq_slider(
-                    ui,
-                    &palette,
-                    &hertz(*hz),
-                    &mut gain,
-                    crate::eq::RANGE_DB,
-                    on,
-                ) {
-                    app.actions.push(Action::SetEqBand(band, gain));
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.columns(1 + crate::eq::BANDS.len(), |cols| {
+                let on = app.settings.eq_on;
+                let mut preamp = app.settings.eq_preamp_db;
+                if eq_slider(&mut cols[0], &palette, "Pre", &mut preamp, on) {
+                    app.actions.push(Action::SetEqPreamp(preamp));
                 }
-            }
+                for (band, hz) in crate::eq::BANDS.iter().enumerate() {
+                    let mut gain = app.settings.eq_bands_db[band];
+                    if eq_slider(&mut cols[band + 1], &palette, &hertz(*hz), &mut gain, on) {
+                        app.actions.push(Action::SetEqBand(band, gain));
+                    }
+                }
+            });
         });
     });
+}
 
+fn lyrics(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let mut changed = false;
     section(ui, &palette, "Lyrics", |ui| {
         widgets::setting_row(
             ui,
@@ -760,6 +819,59 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
     });
 
+    if changed {
+        app.actions.push(Action::SettingsChanged);
+    }
+}
+
+fn system(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    section(ui, &palette, "About", |ui| {
+        ui.horizontal(|ui| {
+            let (logo, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
+            theme::logo(ui, logo.center(), 40.0, palette.accent);
+            ui.vertical(|ui| {
+                theme::text(
+                    ui,
+                    format!("Woofer {}", env!("CARGO_PKG_VERSION")),
+                    theme::semibold(15.0),
+                    palette.text,
+                );
+                theme::text(
+                    ui,
+                    "Built with Rust, egui, and librespot. Not affiliated with Spotify.",
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let check_label = if app.update_checking {
+                "Checking…"
+            } else {
+                "Check for updates"
+            };
+            if theme::soft_button(ui, &palette, Some(Icon::Refresh), check_label, false).clicked()
+                && !app.update_checking
+            {
+                app.actions.push(Action::CheckForUpdates);
+            }
+            if theme::soft_button(ui, &palette, Some(Icon::Info), "Keyboard shortcuts", false)
+                .clicked()
+            {
+                app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
+            }
+            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "Source code", false)
+                .clicked()
+            {
+                app.actions
+                    .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").into()));
+            }
+        });
+    });
+
     section(ui, &palette, "Storage", |ui| {
         widgets::setting_row(
             ui,
@@ -792,57 +904,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             |_| {},
         );
     });
-
-    section(ui, &palette, "About", |ui| {
-        ui.horizontal(|ui| {
-            let (logo, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-            theme::logo(ui, logo.center(), 40.0, palette.accent, palette.on_accent);
-            ui.vertical(|ui| {
-                theme::text(
-                    ui,
-                    format!("Woofer {}", env!("CARGO_PKG_VERSION")),
-                    theme::semibold(15.0),
-                    palette.text,
-                );
-                theme::text(
-                    ui,
-                    "Built with Rust, egui, and librespot. Not affiliated with Spotify.",
-                    theme::regular(13.0),
-                    palette.secondary,
-                );
-            });
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let check_label = if app.update_checking {
-                "Checking…"
-            } else {
-                "Check for updates"
-            };
-            if theme::soft_button(ui, &palette, Some(Icon::Refresh), check_label, false).clicked()
-                && !app.update_checking
-            {
-                app.actions.push(Action::CheckForUpdates);
-            }
-            if theme::soft_button(ui, &palette, Some(Icon::Info), "Keyboard shortcuts", false)
-                .clicked()
-            {
-                app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-            }
-            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), "Source code", false)
-                .clicked()
-            {
-                app.actions
-                    .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").into()));
-            }
-        });
-    });
-
-    ui.data_mut(|data| data.insert_temp(dirty_id, playback_dirty));
-    if changed {
-        app.actions.push(Action::SettingsChanged);
-    }
 }
 
 /// A band's frequency the short way: 60, 170, 1K, 16K.
@@ -856,19 +917,14 @@ fn hertz(hz: f32) -> String {
 
 /// One vertical slider in the app's own style: the handle in the middle when
 /// flat, a double-click to put it back there. Returns whether it moved.
-fn eq_slider(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    label: &str,
-    value: &mut f32,
-    ceiling: f32,
-    on: bool,
-) -> bool {
+fn eq_slider(ui: &mut egui::Ui, palette: &Palette, label: &str, value: &mut f32, on: bool) -> bool {
     use egui::{Rect, Stroke, pos2, vec2};
     let range = crate::eq::RANGE_DB;
-    ui.vertical(|ui| {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(30.0, 118.0), egui::Sense::click_and_drag());
+    ui.vertical_centered(|ui| {
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(ui.available_width().min(42.0), 118.0),
+            egui::Sense::click_and_drag(),
+        );
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         let track = Rect::from_center_size(rect.center(), vec2(4.0, rect.height() - 20.0));
         let y_of = |db: f32| track.bottom() - (db + range) / (2.0 * range) * track.height();
@@ -880,7 +936,7 @@ fn eq_slider(
             && let Some(pos) = response.interact_pointer_pos()
         {
             let db = (track.bottom() - pos.y) / track.height() * 2.0 * range - range;
-            let db = (db.clamp(-range, ceiling) * 10.0).round() / 10.0;
+            let db = (db.clamp(-range, range) * 10.0).round() / 10.0;
             if db != *value {
                 *value = db;
                 changed = true;
@@ -923,7 +979,7 @@ fn eq_slider(
 /// it: the shape says what a row of numbers cannot.
 fn eq_curve(ui: &mut egui::Ui, palette: &Palette, settings: &crate::eq::EqSettings) {
     use egui::{Shape, Stroke, pos2, vec2};
-    let width = ui.available_width().min(720.0);
+    let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 120.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, theme::RADIUS as f32, palette.surface);

@@ -102,7 +102,6 @@ fn same_except_position(left: &MediaState, right: &MediaState) -> bool {
         && (left.volume - right.volume).abs() < 0.005
         && left.shuffle == right.shuffle
         && left.repeat == right.repeat
-        && left.can_control == right.can_control
 }
 
 async fn run(

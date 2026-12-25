@@ -24,6 +24,13 @@ pub const ABI_VERSION: i32 = 1;
 /// kind it answers: `lyrics`, `translate`, or `romanize`.
 pub const PROVIDER_CAPABILITY: &str = "provider:";
 
+pub fn provider_kind(capability: &str) -> Option<&str> {
+    match capability.strip_prefix(PROVIDER_CAPABILITY)? {
+        kind @ ("lyrics" | "translate" | "romanize") => Some(kind),
+        _ => None,
+    }
+}
+
 /// Who a plugin is, as its manifest says it. The host-side copy is the
 /// source of truth: the allowlisted domains are the ones the user saw when
 /// the plugin arrived, whatever a run of the module itself claims.
@@ -44,6 +51,8 @@ pub struct PluginManifest {
 
 /// The most settings one plugin may ask the user about.
 pub const MAX_SETTINGS: usize = 12;
+
+pub type Options = std::collections::BTreeMap<String, String>;
 
 /// One option a plugin offers: a key the run sees, a label the user sees,
 /// and what kind of control draws it. Values always travel as strings —
@@ -107,6 +116,14 @@ impl PluginSetting {
         }
     }
 
+    fn accepts(&self, value: &str) -> bool {
+        match self.kind {
+            SettingKind::Choice => self.options.iter().any(|option| option == value),
+            SettingKind::Toggle => matches!(value, "true" | "false"),
+            SettingKind::Text | SettingKind::Secret => true,
+        }
+    }
+
     /// The value a run sees when the user has set nothing.
     pub fn default_value(&self) -> String {
         match self.kind {
@@ -120,6 +137,38 @@ impl PluginSetting {
 }
 
 impl PluginManifest {
+    // fail fast on spelling mistakes in the authoring cli. the app can recover
+    // from an invalid saved value by taking that setting's default instead.
+    pub fn checked_options(&self, supplied: &Options) -> Result<Options, String> {
+        for (key, value) in supplied {
+            let Some(setting) = self.settings.iter().find(|setting| setting.key == *key) else {
+                return Err(format!("unknown setting {key} for {}", self.id));
+            };
+            if !setting.accepts(value) {
+                let allowed = match setting.kind {
+                    SettingKind::Toggle => "true or false".to_owned(),
+                    _ => setting.options.join(", "),
+                };
+                return Err(format!("invalid setting {key}, expected one of {allowed}"));
+            }
+        }
+        Ok(self.options(Some(supplied)))
+    }
+
+    pub fn options(&self, saved: Option<&Options>) -> Options {
+        self.settings
+            .iter()
+            .map(|setting| {
+                let value = saved
+                    .and_then(|values| values.get(&setting.key))
+                    .filter(|value| setting.accepts(value))
+                    .cloned()
+                    .unwrap_or_else(|| setting.default_value());
+                (setting.key.clone(), value)
+            })
+            .collect()
+    }
+
     /// Reads a manifest, refusing what this host cannot load: unreadable
     /// JSON, no id, no capabilities, or an API it does not speak.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -241,8 +290,14 @@ mod tests {
                     .to_string(),
                 None => panic!("the {id} plugin claims no capability"),
             };
-            let found =
-                runtime.block_on(host::run_translation(&wasm, &manifest, &kind, "en", &input));
+            let found = runtime.block_on(host::run_translation_with_options(
+                &wasm,
+                &manifest,
+                &kind,
+                "en",
+                &input,
+                manifest.options(None),
+            ));
             let translation = found.expect("the plugin answers").expect("not a miss");
             let own = match kind.as_str() {
                 "translate" => &translation.translated,
@@ -279,6 +334,17 @@ mod tests {
         assert_eq!(manifest.settings[0].kind, SettingKind::Secret);
         assert_eq!(manifest.settings[1].default_value(), "formal");
         assert_eq!(manifest.settings[2].default_value(), "false");
+
+        let values = Options::from([("style".into(), "casual".into())]);
+        let resolved = manifest.checked_options(&values).unwrap();
+        assert_eq!(resolved["style"], "casual");
+        assert_eq!(resolved["fast"], "false");
+        for key in ["style", "fast", "typo"] {
+            let invalid = Options::from([(key.into(), "private-value".into())]);
+            let error = manifest.checked_options(&invalid).unwrap_err();
+            assert!(error.contains(key) && !error.contains("private-value"));
+            assert_eq!(manifest.options(Some(&invalid)), manifest.options(None));
+        }
 
         for bad in [
             r#"[{"key":"Bad Key","label":"x"}]"#,

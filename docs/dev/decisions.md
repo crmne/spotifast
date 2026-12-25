@@ -234,3 +234,85 @@ motion. Home top songs became a grid.
   theme; lyrics all bold, receding by distance from the line in hand.
 - Cards drop their tiles, shelves drop their scrollbars for glass paddles,
   and sliders drop their knobs. See DESIGN.md.
+
+## 2026-12-12 · Plugin authoring and installation
+
+Keep the plugin manager usable before sign-in. Authors can inspect a local
+build, check permissions, install it and test settings without a Spotify
+account. The starter exercises two capabilities in one module. Separate
+their caches and bind configuration to the module digest so a replacement
+cannot silently receive a previous module’s keys.
+
+Build the domain from the documentation and a validated sibling catalog.
+Keep the repository-prefixed Pages build independent of the catalog.
+
+## 2026-12-12 · Restore the fixed player and library
+
+Return to the earlier Spotify-style desktop layout. Keep navigation and
+playback stationary while scrolling, with a green accent and a neutral
+background. Artwork colour is opt-in. Remove the full-window artwork
+transition and the duplicate work to fetch colours for inactive pages.
+
+Keep the current track in the player. Open Home with recently played
+covers above Quick access and Top songs. Move shelf controls into the
+heading so paging never obscures a play button. Use the sign-in print’s
+repeated lines on Liked Songs and mark the seek scale in ticks.
+
+Place playlist actions beside the cover when the controls and filter fit
+on one line. Keep the full-screen player available with a side panel open.
+Group Settings into six tabs and keep the personal Spotify app setup
+collapsed until requested or configured.
+
+## 2026-12-13 · Light the rooms, float the player
+
+Take the interface toward HearHere. One centred pill holds navigation and
+search. The player floats as a capsule and does not move when side panels
+open. Playlists, albums, Liked Songs, artists and podcasts each become a
+room in their cover's colour. Wide windows split the room into a field and
+its list.
+
+Light replaces flat fills. The playing artwork glows softly across the
+window and under the player. A room glows from behind its cover. Fetch a
+collection's colour as its page opens. Offline, fall back to a colour
+chosen by name. This deliberately reverses the opt-in artwork colour of
+2026-12-12, because the colour is now the page's identity rather than a
+global accent.
+
+Primary actions use the room's ink, while green marks state. Display type
+is semibold and set tight. Kinds and counts are sentence case, with no
+tracked capitals. The sign-in screen stays exactly as approved.
+
+## 2026-12-25 · Start the interface over as sleeves and prints
+
+Drop the ambient-light interface: the glows, the permanent library column,
+the capsule navigation and the pill shortcuts. Every surface now takes one
+colour from its artwork through `Palette::toned`, and the artwork melts into
+it. Whatever has no artwork gets a wave print drawn from its name.
+
+- The library becomes a page, plus a sheet that is closed by default.
+  Carrying a song to the left edge opens it. The setting is stored under a
+  new key, `library_open`, so existing installs start closed.
+- Page colour is on by default and stored as `colour_from_art`. It now only
+  tints the pages that have no colour of their own.
+- A cover's colour is chosen by hue rather than by the most common shade,
+  which gave most photographs grey or brown pages.
+- Column headings give way to one sort menu with the same three states.
+- Figtree replaces Inter in the interface, including the sign-in screen,
+  whose poster and layout are otherwise unchanged. Inter stays for Greek,
+  Cyrillic and the Winamp skins.
+- `--demo-size 760x520` opens the demo at a given size for screenshots, and
+  `--demo-show library` opens the library sheet.
+- The library sheet's kinds are a row of icons whose chosen one opens to its
+  name, instead of a dropdown. The queue sheet opens with the playing song's
+  artwork, and all three sheets share one head.
+
+## 2026-12-25 · One repository per website
+
+usewoofer.com is now served from `woofer-plugins` alone, so publishing the
+catalog can never replace the home page with an older one. The docs live on
+GitHub Pages, and the domain redirects their old addresses there. The legacy
+Jekyll files are gone. Registry module addresses use the `www` host, because
+v0.4.0 refuses the redirect from the bare domain.
+
+A list whose page failed to load now waits for Retry instead of asking again
+on every frame, and signing out drops an engine that is still connecting.

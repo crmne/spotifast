@@ -1,7 +1,6 @@
 ---
 title: Make It Even Faster
 description: "Use a personal Spotify app for a separate quota while shared coverage stays active."
-nav_order: 4
 ---
 
 # Make it even faster
@@ -11,7 +10,7 @@ nav_order: 4
 Woofer loads library and catalogue data through Spotify's Web API, which
 is rate-limited per *app*. By default, Woofer shares a public app with
 several other open-source players. When that app reaches its limit, requests
-are delayed and the top bar shows a spinner.
+are delayed and a ring turns around your avatar.
 
 An app of your own gives supported requests a separate Development Mode
 quota. Woofer cannot ship one for everyone, but making yours is free and
@@ -47,7 +46,7 @@ app accelerates supported work without replacing shared coverage.
 
 ## Use it in Woofer
 
-1. Open **Settings**, find **Make it even faster**, and paste the
+1. Open **Settings → General**, expand **Personal Spotify app** and paste the
    Client ID.
 2. Click **Authorize**. Your browser opens Spotify's sign-in for your app.
    Woofer verifies that it belongs to the same Spotify account, then shows

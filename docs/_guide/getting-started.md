@@ -1,7 +1,6 @@
 ---
 title: Getting Started
 description: Install Woofer, sign in through your browser, and enable playback on this computer.
-nav_order: 2
 ---
 
 # Getting started

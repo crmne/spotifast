@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::plugins::host;
+use crate::plugins::{SettingKind, host};
 
 /// What a `run` asks the plugin about.
 pub struct RunArgs<'a> {
@@ -42,7 +42,13 @@ pub fn check(path: &Path) -> i32 {
                 }
             );
             for setting in &manifest.settings {
-                println!("  setting       {} ({:?})", setting.key, setting.kind);
+                let hint = match setting.kind {
+                    SettingKind::Choice => format!("choose from {}", setting.options.join(", ")),
+                    SettingKind::Toggle => "true or false".into(),
+                    SettingKind::Text => "text".into(),
+                    SettingKind::Secret => "secret".into(),
+                };
+                println!("  setting       {} ({hint})", setting.key);
             }
             println!("  sha256        {}", crate::plugins::manager::sha256(&wasm));
             println!("ok: this module would install");

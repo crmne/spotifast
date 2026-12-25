@@ -85,7 +85,6 @@ pub enum PlaylistAccess {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
-    CanonicalAccount,
     Playback,
     UserData,
     PlaylistLibrary,
@@ -103,9 +102,7 @@ pub enum Operation {
 fn plan(operation: Operation, personal_ready: bool) -> ApiSource {
     use Operation::*;
     match operation {
-        CanonicalAccount | PlaylistLibrary | PlaylistSearch | UnsupportedDevelopmentMode => {
-            ApiSource::Shared
-        }
+        PlaylistLibrary | PlaylistSearch | UnsupportedDevelopmentMode => ApiSource::Shared,
         PlaylistMetadata(PlaylistAccess::External | PlaylistAccess::Unknown)
         | PlaylistItems(PlaylistAccess::External | PlaylistAccess::Unknown)
         | PlaylistMutation(PlaylistAccess::External | PlaylistAccess::Unknown) => ApiSource::Shared,
@@ -323,7 +320,6 @@ mod tests {
             assert_eq!(plan(operation, personal), ApiSource::Personal);
         }
         for operation in [
-            Operation::CanonicalAccount,
             Operation::PlaylistLibrary,
             Operation::PlaylistSearch,
             Operation::UnsupportedDevelopmentMode,
