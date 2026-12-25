@@ -4471,6 +4471,19 @@ msgstr ""
 "драйвер або увімкніть GPU-прискорення для віртуальної машини. Відкрити "
 "{url}, щоб дізнатися більше?"
 
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Синхронізувати текст"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "Увімкнути або вимкнути тло MilkDrop (V)"
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Показати лише MilkDrop"
+
+
 #~ msgid "Go to anything"
 #~ msgstr "Перейти будь-куди"
 

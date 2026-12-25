@@ -4377,3 +4377,15 @@ msgstr ""
 "Spotifast cần trình điều khiển đồ họa hỗ trợ OpenGL 2.0 trở lên, nhưng máy "
 "tính hoặc máy ảo này không có. Hãy cài đặt trình điều khiển đồ họa hoặc bật "
 "tăng tốc GPU cho máy ảo. Mở {url} để đọc thêm?"
+
+#: src/ui/lyrics.rs:991
+msgid "Sync lyrics"
+msgstr "Đồng bộ lời bài hát"
+
+#: src/ui/lyrics.rs:970
+msgid "Toggle MilkDrop background (V)"
+msgstr "Bật hoặc tắt nền MilkDrop (V)"
+
+#: src/ui/topbar.rs:589
+msgid "Show MilkDrop only"
+msgstr "Chỉ hiện MilkDrop"
