@@ -19,15 +19,17 @@ const SETTINGS_FILTER_ID: &str = "settings-filter";
 use super::skin_cards::{self, Card};
 use crate::skin_previews::BUILT_IN;
 
-/// Whether a settings row matches the filter query (case-insensitive).
+/// Whether a settings row matches the filter query, whatever its case and
+/// accents.
 /// An empty query matches everything, so the page reads exactly as
 /// before when the search field is empty.
 pub(crate) fn row_matches(needle: &str, title: &str, description: &str) -> bool {
-    let needle = needle.trim().to_lowercase();
+    let needle = crate::util::search_key(needle.trim());
     if needle.is_empty() {
         return true;
     }
-    title.to_lowercase().contains(&needle) || description.to_lowercase().contains(&needle)
+    crate::util::search_key(title).contains(&needle)
+        || crate::util::search_key(description).contains(&needle)
 }
 
 /// Text shared by section selection and the rendered row. Conditional rows
@@ -58,7 +60,7 @@ impl<'a> RowText<'a> {
     fn matches(&self, needle: &str, section: &str) -> bool {
         self.available
             && (needle.is_empty()
-                || section.to_lowercase().contains(needle)
+                || crate::util::search_key(section).contains(needle)
                 || row_matches(needle, &self.title, &self.description))
     }
 }
@@ -140,7 +142,7 @@ const RELEASE_NOTES_URL: &str = concat!(
 const FASTFRAME_URL: &str = "https://fastframe.dev";
 
 fn section_matches(needle: &str, title: &str, rows: &[RowText<'_>]) -> bool {
-    let needle = needle.trim().to_lowercase();
+    let needle = crate::util::search_key(needle.trim());
     rows.iter().any(|row| row.matches(&needle, title))
 }
 
@@ -489,7 +491,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         &gettext(locale, "Search settings"),
         ui.available_width().min(400.0),
     );
-    let needle = filter.trim().to_lowercase();
+    let needle = crate::util::search_key(filter.trim());
+    let typed = filter.trim().to_string();
     ui.data_mut(|data| data.insert_temp(egui::Id::unique(SETTINGS_FILTER_ID), filter));
     ui.add_space(4.0);
     let dirty_id = egui::Id::unique(PLAYBACK_DIRTY_ID);
@@ -2600,7 +2603,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             &palette,
             Icon::Search,
             // Translators: {query} is the text typed into the settings search field.
-            &gettext(locale, "No settings for “{query}”").replace("{query}", &needle),
+            &gettext(locale, "No settings for “{query}”").replace("{query}", &typed),
             &gettext(locale, "Try fewer words, or check the spelling."),
         );
     }
@@ -3201,6 +3204,8 @@ mod tests {
             "Normalize volume",
             "Keep loud tracks level"
         ));
+        assert!(row_matches("gorunum", "Görünüm", ""));
+        assert!(row_matches("gorunum", "", "Görünüm"));
     }
 
     #[test]

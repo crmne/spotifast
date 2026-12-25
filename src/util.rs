@@ -53,6 +53,42 @@ pub fn format_episode_ms(locale: Locale, ms: u32) -> String {
     }
 }
 
+/// Text as the filters compare it: lowercase, and without the accents on its
+/// letters, so "istanbul" finds "İstanbul" and "beyonce" finds "Beyoncé". Both
+/// the typed text and the text it is looked for in go through this. It is only
+/// for comparing: never show the result.
+pub fn search_key(text: &str) -> String {
+    use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
+
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let lower = text.to_lowercase();
+    // Decomposed, an accented letter is its plain letter and a combining mark.
+    let plain = DecomposingNormalizerBorrowed::new_nfd()
+        .normalize_iter(lower.chars())
+        .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
+        .flat_map(|c| {
+            // Letters of their own to Unicode, with nothing to take off.
+            let (first, second) = match c {
+                'ı' => ('i', None),
+                'ø' => ('o', None),
+                'ł' => ('l', None),
+                'đ' => ('d', None),
+                'ß' => ('s', Some('s')),
+                'æ' => ('a', Some('e')),
+                'œ' => ('o', Some('e')),
+                _ => (c, None),
+            };
+            std::iter::once(first).chain(second)
+        });
+    // Composed again, so Korean syllables and Japanese voiced kana, which
+    // decompose too, still only match themselves.
+    ComposingNormalizerBorrowed::new_nfc()
+        .normalize_iter(plain)
+        .collect()
+}
+
 pub fn format_count(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -469,6 +505,63 @@ pub(crate) fn temporary_files(dir: &std::path::Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_find_letters_typed_without_their_accents() {
+        for (name, typed) in [
+            ("İstanbul", "istanbul"),
+            ("İstanbul", "İSTANBUL"),
+            ("Işıklar", "ışık"),
+            ("IŞIK", "ışık"),
+            ("Şarkı", "sarki"),
+            ("Gözleri Aşka Gülen", "gozleri aska"),
+            ("Beyoncé", "beyonce"),
+            // The same name with its accent as a character of its own.
+            ("Beyonce\u{301}", "beyoncé"),
+            ("Sigur Rós", "ros"),
+            ("Mø", "mo"),
+            ("Łódź", "lodz"),
+            ("Đen Vâu", "den vau"),
+            ("Straße", "strasse"),
+            ("Cœur de pirate", "coeur"),
+            ("Ænima", "aenima"),
+            ("Звёзды", "звезды"),
+            ("Ξύλινα Σπαθιά", "ξυλινα σπαθια"),
+            // Someone who types the accent finds a name written without it.
+            ("Beyonce", "beyoncé"),
+        ] {
+            assert!(
+                search_key(name).contains(&search_key(typed)),
+                "{typed} should find {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn filters_keep_letters_that_are_not_accented_apart() {
+        for (name, typed) in [
+            ("İstanbul", "ankara"),
+            // A voiced kana and a whole Korean syllable are other letters,
+            // though Unicode decomposes them too.
+            ("がく", "かく"),
+            ("한국", "하"),
+        ] {
+            assert!(
+                !search_key(name).contains(&search_key(typed)),
+                "{typed} should not find {name}"
+            );
+        }
+        assert_eq!(search_key("夜明けの街角"), "夜明けの街角");
+        assert_eq!(search_key(""), "");
+    }
+
+    #[test]
+    fn a_search_key_is_its_own_search_key() {
+        for text in ["İstanbul", "Işıklar", "Beyonce\u{301}", "한국", "がく"] {
+            let key = search_key(text);
+            assert_eq!(search_key(&key), key);
+        }
+    }
 
     fn pixel(rgba: &[u8], size: usize, x: usize, y: usize) -> [u8; 4] {
         let index = (y * size + x) * 4;

@@ -6409,6 +6409,7 @@ dependencies = [
  "hmac 0.12.1",
  "http",
  "hyper-util",
+ "icu_normalizer",
  "image",
  "jiff 1.1.1",
  "keyring-core",
