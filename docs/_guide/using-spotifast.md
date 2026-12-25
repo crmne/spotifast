@@ -50,6 +50,12 @@ song and opens its album. Until Spotify's play history arrives, or when it
 holds fewer than eight, Liked Songs and the first playlists in your Library
 fill the rest.
 
+On Home, a speaker icon marks the playlist you're listening to. Look for it
+at the right edge of the tile or beside the title on a playlist card. Point
+at the tile or card to see **Pause** instead. Move the pointer away to see
+the speaker again. The icon disappears when you pause and follows playback
+when you switch playlists.
+
 **Made for you** shows the personalized playlist cards Spotify returns for
 your account, in Spotify's order, when local playback and a current Web API
 Home grant for that playback account are available. If local playback is

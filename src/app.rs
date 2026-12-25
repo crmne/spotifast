@@ -1073,6 +1073,9 @@ pub struct App {
     play_sent: Option<PlaySent>,
     /// Overlapping replies carry no id, so none may redirect a newer play.
     remote_plays_pending: usize,
+    /// Only an unambiguous new play can roll back the context on failure.
+    /// A resume has no new context, and a device without an id has no PlaySent.
+    remote_context_pending: bool,
     /// A play Spotify answered 404 for, waiting for the device list.
     gone_device_check: Option<GoneDeviceCheck>,
     /// A switch Spotify answered 404 for, tried again while the device is
@@ -1888,6 +1891,7 @@ impl App {
             queued_play: None,
             play_sent: None,
             remote_plays_pending: 0,
+            remote_context_pending: false,
             gone_device_check: None,
             waking_device: None,
             liked_play_wait: None,
@@ -11666,6 +11670,9 @@ impl App {
             ApiResponse::Remote { action, result } => {
                 if action == RemoteAction::Play {
                     self.remote_plays_pending = self.remote_plays_pending.saturating_sub(1);
+                    if result.is_ok() {
+                        self.remote_context_pending = false;
+                    }
                     let sent = self.play_sent.take();
                     if let Err(error) = &result
                         && error.status() == Some(404)
@@ -12279,6 +12286,9 @@ impl App {
 
     /// Undoes what a refused remote action showed and says why.
     fn remote_failed(&mut self, action: RemoteAction, error: &crate::api::ApiError) {
+        if action == RemoteAction::Play && std::mem::take(&mut self.remote_context_pending) {
+            self.assumed_context = None;
+        }
         self.optimistic_playing = None;
         self.pending_remote_position = None;
         if matches!(action, RemoteAction::Volume { .. }) {
@@ -12329,6 +12339,7 @@ impl App {
 
     fn remember_remote_play(&mut self, device: Option<&str>, request: Option<&PlayRequest>) {
         self.remote_plays_pending += 1;
+        self.remote_context_pending = self.remote_plays_pending == 1 && request.is_some();
         self.play_sent = device
             .filter(|_| self.remote_plays_pending == 1)
             .map(|device| PlaySent {
@@ -12341,6 +12352,7 @@ impl App {
     /// so it cannot start after the listener asked for something newer.
     /// Says whether one was waiting.
     fn drop_held_play(&mut self) -> bool {
+        self.remote_context_pending = false;
         let sent = self.play_sent.take().is_some();
         self.gone_device_check.take().is_some() || sent
     }
@@ -48184,6 +48196,59 @@ mod tests {
             }
             app.backend.shutdown();
         }
+    }
+
+    #[test]
+    fn a_failed_remote_switch_restores_the_confirmed_playlist() {
+        for (status, anonymous) in [(403, false), (403, true), (404, false)] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            app.shuffle_wanted = false;
+            let before = app.playing_context_uri().unwrap();
+            let device = app.remote.as_mut().unwrap().state.device.as_mut().unwrap();
+            if anonymous {
+                device.id = None;
+            }
+            let device = device.clone();
+            app.selected_device = device.id.clone();
+            assert_eq!(app.target(), Target::Remote(device.id.clone()));
+            let next = "spotify:playlist:pl4";
+            app.play_request(PlayRequest::context(next), false);
+            assert_eq!(app.playing_context_uri().as_deref(), Some(next));
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Play,
+                result: Err(crate::api::ApiError::Status {
+                    status,
+                    message: "Playback refused".into(),
+                }),
+            });
+            if status == 404 {
+                assert_eq!(app.playing_context_uri().as_deref(), Some(next));
+                app.handle_api(ApiResponse::Devices(Ok(vec![device])));
+            }
+            assert!(app.believed_playing());
+            assert_eq!(app.playing_context_uri(), Some(before));
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn an_older_remote_failure_does_not_clear_a_newer_playlist() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.shuffle_wanted = false;
+        app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
+        let newest = "spotify:playlist:pl4";
+        app.play_request(PlayRequest::context(newest), false);
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Err(crate::api::ApiError::Status {
+                status: 403,
+                message: "Playback refused".into(),
+            }),
+        });
+        assert_eq!(app.playing_context_uri().as_deref(), Some(newest));
+        app.backend.shutdown();
     }
 
     #[test]

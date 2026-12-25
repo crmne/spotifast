@@ -3187,6 +3187,8 @@ pub struct CardCover {
     pub playable: bool,
     /// The card's context is the one playing, so the control pauses.
     pub playing: bool,
+    /// Show a speaker beside the title while playing, until hover reveals Pause.
+    pub show_speaker: bool,
 }
 
 impl CardCover {
@@ -3226,6 +3228,19 @@ pub fn card_row_height(ui: &mut Ui) -> f32 {
     PAD + image_size + TITLE_GAP + title_row + SUBTITLE_GAP + 2.0 * subtitle_row + BOTTOM_PAD
 }
 
+/// Leave room at the end of a title even when the hover control replaces the speaker.
+pub(super) fn playing_title(ui: &Ui, mut rect: Rect, accent: Color32, show: bool) -> Rect {
+    const SIZE: f32 = 16.0;
+    if show {
+        let center = pos2(rect.right() - SIZE / 2.0, rect.center().y);
+        Icon::Volume2
+            .image(accent, SIZE)
+            .paint_at(ui, Rect::from_center_size(center, Vec2::splat(SIZE)));
+    }
+    rect.max.x -= SIZE + 6.0;
+    rect
+}
+
 /// A cover-and-title card for grids and shelves.
 pub fn card(
     ui: &mut Ui,
@@ -3239,6 +3254,7 @@ pub fn card(
         circular,
         playable,
         playing,
+        show_speaker,
     } = cover;
     let palette = app.palette;
     const PAD: f32 = 12.0;
@@ -3298,11 +3314,14 @@ pub fn card(
             Some(app.backend.art()),
         );
         let text_left = rect.left() + PAD;
-        let title_galley = ellipsized(ui, title, title_font, palette.text, text_width, 1);
-        let title_rect = Rect::from_min_size(
+        let mut title_rect = Rect::from_min_size(
             pos2(text_left, image_rect.bottom() + TITLE_GAP),
             vec2(text_width, title_row),
         );
+        if show_speaker && playing {
+            title_rect = playing_title(ui, title_rect, palette.accent, !hovered);
+        }
+        let title_galley = ellipsized(ui, title, title_font, palette.text, title_rect.width(), 1);
         let title_pos = match title_galley.job.halign {
             Align::RIGHT => pos2(title_rect.right(), title_rect.top()),
             Align::Center => pos2(title_rect.center().x, title_rect.top()),
