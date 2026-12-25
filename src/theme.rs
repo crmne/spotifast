@@ -1181,13 +1181,12 @@ fn next_beat(due: f64, now: f64, interval: f64) -> f64 {
     }
 }
 
-/// An animated busy indicator: the look's spinner, which steps ten times a
-/// second (`motion::STEPPED_FPS`, fastframe-ui's default for every
-/// indicator without a value). It holds still in a background window and
-/// under reduced motion, and asks for no frames there. It is `size` points
-/// square, as callers lay out its room (fastframe-ui's own sides come in
-/// only four sizes, 12, 14, 16 and 24 points), in the control size nearest
-/// below it.
+/// An animated busy indicator: the look's spinner, turning smoothly at thirty
+/// frames a second (`fastframe_ui::motion::SMOOTH_FPS`). It holds still in a
+/// background window and under reduced motion, and asks for no frames there.
+/// It is `size` points square, as callers lay out its room (fastframe-ui's
+/// own sides come in only four sizes, 12, 14, 16 and 24 points), in the
+/// control size nearest below it.
 pub fn spinner(ui: &mut egui::Ui, size: f32, color: Color32) -> Response {
     let step = if size < 13.0 {
         fastframe_ui::Size::XSmall
@@ -1202,7 +1201,8 @@ pub fn spinner(ui: &mut egui::Ui, size: f32, color: Color32) -> Response {
         fastframe_ui::Progress::new()
             .color(color)
             .size(step)
-            .width(size),
+            .width(size)
+            .ease(egui::emath::easing::linear),
     )
 }
 
@@ -1794,13 +1794,12 @@ pub(crate) mod tests {
         frames
     }
 
-    /// Both spinners, the bare one and the one in a circle, step ten times
-    /// a second, fastframe-ui's default for an indicator without a value
-    /// now that Spotifast keeps no spinner style of its own, and draw no
-    /// more frames than that; in a background window they hold still and
+    /// Both spinners, the bare one and the one in a circle, turn smoothly at
+    /// thirty frames a second (`fastframe_ui::motion::SMOOTH_FPS`) and draw
+    /// no more frames than that; in a background window they hold still and
     /// ask for none once drawn.
     #[test]
-    fn the_spinners_step_at_ten_frames_a_second() {
+    fn the_spinners_turn_at_thirty_frames_a_second() {
         let spinners: [fn(&mut egui::Ui); 2] = [
             |ui| {
                 spinner(ui, 16.0, Color32::WHITE);
@@ -1811,12 +1810,12 @@ pub(crate) mod tests {
         ];
         for add in spinners {
             let frames = frames_in_two_seconds(true, add);
-            assert!((19..=23).contains(&frames), "{frames} frames in 2 s");
+            assert!((59..=63).contains(&frames), "{frames} frames in 2 s");
             let frames = frames_in_two_seconds(false, add);
             assert!(frames <= 3, "{frames} frames in 2 s in the background");
 
             // Once settled, the indicator is what asks for the next frame,
-            // a tenth of a second on from the last step.
+            // a thirtieth of a second on from the last tick.
             let ctx = egui::Context::default();
             crate::look::apply(&ctx, &Palette::dark());
             let mut frame = fastframe_ui::motion::RequestedFrame::default();
