@@ -358,6 +358,49 @@ fn main() -> eframe::Result<()> {
     }
     #[cfg(feature = "demo")]
     let demo = cli.demo || cli.demo_shot.is_some();
+    // The application (audio engine, Web API, MPRIS, tray) outlives any
+    // window. Closing to the tray destroys the window and this loop creates
+    // a new one when the tray or MPRIS asks for it. Plain window lifecycle,
+    // portable across desktops.
+    let waker = backend::Waker::default();
+
+    // This comes before the log file is opened, which would wipe the one the
+    // running instance is writing.
+    //
+    // A second launch surfaces the instance already running instead of
+    // starting a rival one. Held for the lifetime of the process.
+    #[cfg(feature = "demo")]
+    let guarded = !demo;
+    #[cfg(not(feature = "demo"))]
+    let guarded = true;
+
+    // A deep link landing on a second launch is forwarded to the instance
+    // already running, and this one exits. Nobody answering means this
+    // launch is the one the OS meant: fall through and honour the link.
+    // Linux has no control socket, so there a second launch can only
+    // surface the running instance; the link waits for a cold start.
+    #[cfg(not(target_os = "linux"))]
+    if guarded && let Some(url) = cli.deep_link.as_deref() {
+        let forwarded = single_instance::send(&format!("url {url}"))
+            .is_ok_and(|reply| matches!(reply, single_instance::Reply::Ok));
+        if forwarded {
+            eprintln!("handed {url} to the running instance");
+            return Ok(());
+        }
+    }
+
+    let instance = if guarded {
+        match single_instance::acquire(&waker) {
+            single_instance::Outcome::Only(guard) => Some(guard),
+            single_instance::Outcome::Surfaced => {
+                eprintln!("Woofer is already running; asked it to show its window");
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+
     let default_filter = if cli.verbose {
         "info,librespot=info,woofer=debug"
     } else {
@@ -393,46 +436,6 @@ fn main() -> eframe::Result<()> {
     }
     #[cfg(feature = "demo")]
     let demo_storage = dirs.config.join("egui.ron");
-
-    // The application (audio engine, Web API, MPRIS, tray) outlives any
-    // window. Closing to the tray destroys the window and this loop creates
-    // a new one when the tray or MPRIS asks for it. Plain window lifecycle,
-    // portable across desktops.
-    let waker = backend::Waker::default();
-
-    // A second launch surfaces the instance already running instead of
-    // starting a rival one. Held for the lifetime of the process.
-    #[cfg(feature = "demo")]
-    let guarded = !demo;
-    #[cfg(not(feature = "demo"))]
-    let guarded = true;
-
-    // A deep link landing on a second launch is forwarded to the instance
-    // already running, and this one exits. Nobody answering means this
-    // launch is the one the OS meant: fall through and honour the link.
-    // Linux has no control socket, so there a second launch can only
-    // surface the running instance; the link waits for a cold start.
-    #[cfg(not(target_os = "linux"))]
-    if guarded && let Some(url) = cli.deep_link.as_deref() {
-        let forwarded = single_instance::send(&format!("url {url}"))
-            .is_ok_and(|reply| matches!(reply, single_instance::Reply::Ok));
-        if forwarded {
-            log::info!("handed {url} to the running instance");
-            return Ok(());
-        }
-    }
-
-    let instance = if guarded {
-        match single_instance::acquire(&waker) {
-            single_instance::Outcome::Only(guard) => Some(guard),
-            single_instance::Outcome::Surfaced => {
-                log::info!("Woofer is already running; asked it to show its window");
-                return Ok(());
-            }
-        }
-    } else {
-        None
-    };
 
     // A capture run is a throwaway process next to the real one: no tray
     // icon of its own, and no second MPRIS service to fight over media keys.

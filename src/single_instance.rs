@@ -231,7 +231,7 @@ pub fn acquire(waker: &crate::backend::Waker) -> Outcome {
             if answered {
                 return Outcome::Surfaced;
             }
-            log::warn!("port {INSTANCE_PORT} is busy but not with Woofer; running unguarded");
+            eprintln!("port {INSTANCE_PORT} is busy but not with Woofer; running unguarded");
             return Outcome::Only(unguarded());
         }
     };
@@ -245,7 +245,7 @@ pub fn acquire(waker: &crate::backend::Waker) -> Outcome {
         .name("woofer-instance".to_owned())
         .spawn(move || serve(listener, &commands, &now_playing, &devices, &waker));
     if let Err(error) = spawned {
-        log::warn!("cannot listen for other launches: {error}");
+        eprintln!("cannot listen for other launches: {error}");
     }
     Outcome::Only(guard)
 }
