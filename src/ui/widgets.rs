@@ -46,7 +46,12 @@ pub fn cover(
 pub fn texture(ui: &Ui, uri: &str, size: Vec2) -> Option<egui::load::SizedTexture> {
     let image = egui::Image::new(uri).show_loading_spinner(false);
     match image.load_for_size(ui.ctx(), size) {
-        Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
+        Ok(egui::load::TexturePoll::Ready { texture }) => {
+            // egui keeps the texture and never asks for the file again, so say
+            // that the cover is still on screen, or it would be let go.
+            let _ = ui.ctx().try_load_bytes(uri);
+            Some(texture)
+        }
         _ => None,
     }
 }
