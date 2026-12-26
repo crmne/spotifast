@@ -1332,6 +1332,8 @@ pub struct App {
     /// Whether this copy can install [`App::update`], from the check that
     /// found it, or how it gets it instead.
     pub update_support: Option<crate::updates::Support>,
+    /// The Homebrew update asked for in the update window.
+    pub homebrew_update: crate::homebrew::Progress,
     pub update_restart_arguments: Vec<String>,
     pub update_receipt: Option<fastframe_update::Receipt>,
     held_update: Option<HeldUpdate>,
@@ -2022,6 +2024,7 @@ impl App {
             update_download: crate::updates::DownloadState::Idle,
             update_source: crate::updates::Source::default(),
             update_support: None,
+            homebrew_update: crate::homebrew::Progress::Idle,
             update_restart_arguments: Vec::new(),
             update_receipt: None,
             held_update: None,
@@ -3954,6 +3957,14 @@ impl App {
                     Ok(()) => self.actions.push(Action::Quit),
                     Err(error) => {
                         self.update_download = crate::updates::DownloadState::Failed(error)
+                    }
+                },
+                Event::HomebrewUpdated(result) => match result {
+                    Ok(()) => self.actions.push(Action::Quit),
+                    Err(failure) => {
+                        self.homebrew_update = crate::homebrew::Progress::Failed(failure);
+                        // The window may have been closed meanwhile.
+                        self.show_update = true;
                     }
                 },
                 Event::UpdateChecked { manual, result } => {
@@ -16884,6 +16895,12 @@ impl App {
                         prepared,
                         arguments: self.update_restart_arguments.clone(),
                     });
+                }
+            }
+            Action::UpdateWithHomebrew => {
+                if self.homebrew_update != crate::homebrew::Progress::Running {
+                    self.homebrew_update = crate::homebrew::Progress::Running;
+                    self.backend.send(Command::UpdateWithHomebrew);
                 }
             }
             Action::SetLibraryByYou(by_you) => {
@@ -39958,6 +39975,26 @@ mod tests {
         };
         app.handle_backend_events(vec![Event::UpdateDownloaded(Err("reset".into()))]);
         assert!(matches!(app.update_download, DownloadState::Failed(_)));
+    }
+
+    /// Homebrew runs once however often it is asked for, a failure comes
+    /// back to the window and can be tried again, and the app quits only
+    /// once a newer version is in place.
+    #[test]
+    fn a_homebrew_update_quits_only_when_it_worked() {
+        use crate::homebrew::{Failure, Progress};
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.homebrew_update = Progress::Running;
+        app.handle_backend_events(vec![Event::HomebrewUpdated(Err(Failure::NotYet))]);
+        assert_eq!(app.homebrew_update, Progress::Failed(Failure::NotYet));
+        assert!(app.show_update, "a closed window opens on the failure");
+        assert!(app.actions.is_empty(), "nothing to restart into");
+
+        app.apply(Action::UpdateWithHomebrew, &ctx);
+        assert_eq!(app.homebrew_update, Progress::Running);
+        app.handle_backend_events(vec![Event::HomebrewUpdated(Ok(()))]);
+        assert!(matches!(app.actions.as_slice(), [Action::Quit]));
     }
 
     #[test]

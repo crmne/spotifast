@@ -482,8 +482,8 @@ Package-managed installations update through their package manager,
 including Homebrew, Flatpak, apt, dnf, zypper, pacman, Nix, and Cargo. They still
 show the green update button when a new release is out, once Spotifast has
 checked the release's signature. Its window says how this copy was
-installed and shows the command that updates it, with a **Copy** button;
-Spotifast never runs it for you:
+installed and shows the command that updates it, with a **Copy** button.
+Except with Homebrew, Spotifast never runs it for you:
 
 | Installed from | Command shown |
 | --- | --- |
@@ -494,6 +494,13 @@ Spotifast never runs it for you:
 | The release's Flatpak | `flatpak install --user` with the new bundle, after **Download from GitHub** |
 | Nix profile | `nix profile upgrade` with its element |
 | Cargo | `cargo install` with the crate, or with its repository address |
+
+For the Homebrew cask on a Mac, the window also has an **Update with Homebrew**
+button. It refreshes Homebrew's list of versions (`brew update`), runs the
+command above, which updates Spotifast and nothing else, and restarts
+Spotifast on the new version. Music playing on this computer stops at the
+restart, not before. If Homebrew has no newer version yet, or fails, the
+window says so and Spotifast stays open.
 
 On NixOS or with Home Manager, update it the way you installed it. Other
 installations use the [Download page](/download/). Portable archives

@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke};
 
 use crate::app::App;
+use crate::homebrew::{Failure, Progress};
 use crate::i18n::{Locale, gettext};
 use crate::model::Action;
 use crate::theme::{self, Icon};
@@ -111,17 +112,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         palette.text,
                     );
                     ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(gettext(
-                                locale,
-                                "Music playing on this computer will stop when Spotifast restarts.",
-                            ))
-                            .font(theme::regular(14.0))
-                            .color(palette.secondary),
-                        )
-                        .wrap(),
-                    );
+                    restart_warning(ui, locale, palette.secondary);
                     if app.update_offer() == Some(crate::updates::Offer::Automatic) {
                         ui.add_space(6.0);
                         ui.add(
@@ -161,9 +152,46 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         );
                         ui.add_space(8.0);
                     }
+                    if let Progress::Failed(failure) = &app.homebrew_update {
+                        let failure = match failure {
+                            // Translators: {version} is a version number such as 1.4.0.
+                            Failure::NotYet => gettext(
+                                locale,
+                                "Homebrew doesn't have version {version} yet. Try again later.",
+                            )
+                            .replace("{version}", &release.version),
+                            // Translators: {error} is an error message.
+                            Failure::Error(error) => {
+                                gettext(locale, "Homebrew couldn't update Spotifast: {error}")
+                                    .replace("{error}", error)
+                            }
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(failure)
+                                    .font(theme::regular(14.0))
+                                    .color(palette.danger),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(8.0);
+                    }
                     match &app.update_support {
                         None => {
                             theme::spinner(ui, 16.0, palette.accent);
+                        }
+                        Some(Err(_)) if app.homebrew_update == Progress::Running => {
+                            ui.horizontal(|ui| {
+                                theme::spinner(ui, 16.0, palette.accent);
+                                theme::text(
+                                    ui,
+                                    gettext(locale, "Updating with Homebrew…"),
+                                    theme::medium(14.0),
+                                    palette.text,
+                                );
+                            });
+                            ui.add_space(6.0);
+                            restart_warning(ui, locale, palette.secondary);
                         }
                         Some(Err(notice)) => {
                             let how = notice
@@ -191,6 +219,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                     12.5,
                                     crate::ui::widgets::CopyFit::OneLine,
                                 );
+                            }
+                            if notice.route.as_ref().is_some_and(Route::runs_here) {
+                                ui.add_space(8.0);
+                                restart_warning(ui, locale, palette.secondary);
+                                action = Some((
+                                    gettext(locale, "Update with Homebrew"),
+                                    Action::UpdateWithHomebrew,
+                                ));
                             }
                             // A package manager's copy reads the notes; one
                             // that needs a file, or says only why it can't
@@ -242,6 +278,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+fn restart_warning(ui: &mut egui::Ui, locale: Locale, color: egui::Color32) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(gettext(
+                locale,
+                "Music playing on this computer will stop when Spotifast restarts.",
+            ))
+            .font(theme::regular(14.0))
+            .color(color),
+        )
+        .wrap(),
+    );
+}
+
 /// How a copy that can't update itself was installed, and what to do with
 /// the command below it. `None` for a package manager this window has no
 /// words for: it shows fastframe-update's reason instead.
@@ -277,7 +327,14 @@ fn how(route: &Route, locale: Locale) -> Option<Cow<'static, str>> {
                 Manager::Apt => "apt",
                 Manager::Dnf => "dnf",
                 Manager::Zypper => "zypper",
-                Manager::Homebrew | Manager::HomebrewCask => "Homebrew",
+                Manager::HomebrewCask => {
+                    return Some(gettext(
+                        locale,
+                        // Translators: a button that updates, "Update with Homebrew", and a command to copy follow.
+                        "Installed with Homebrew. Update it here, or with this command:",
+                    ));
+                }
+                Manager::Homebrew => "Homebrew",
                 Manager::Snap => "Snap",
                 Manager::Nix => "Nix",
                 Manager::Cargo => "Cargo",
