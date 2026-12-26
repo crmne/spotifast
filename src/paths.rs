@@ -178,6 +178,11 @@ impl AppDirs {
         self.state.join("spotifast.log")
     }
 
+    /// What Homebrew said when the update window last ran it.
+    pub fn homebrew_log(&self) -> PathBuf {
+        self.state.join("homebrew.log")
+    }
+
     /// Where a panic is recorded before the process dies of it.
     pub fn panic_log(&self) -> PathBuf {
         self.state.join("panic.log")

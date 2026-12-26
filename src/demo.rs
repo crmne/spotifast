@@ -1648,8 +1648,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
             }
             // The update window of a copy that can't update itself, for
             // each way Spotifast is installed.
-            "update-aur" | "update-homebrew" | "update-apt" | "update-copr" | "update-nixos"
-            | "update-deb" | "update-flatpak" | "update-appimage" => {
+            "update-aur"
+            | "update-homebrew"
+            | "update-homebrew-running"
+            | "update-homebrew-failed"
+            | "update-apt"
+            | "update-copr"
+            | "update-nixos"
+            | "update-deb"
+            | "update-flatpak"
+            | "update-appimage" => {
                 use crate::updates::{Manager, Notice, Origin, Route};
                 let version = "0.18.0";
                 let file = |name: &str| {
@@ -1663,10 +1671,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 };
                 let route = match surface {
                     "update-aur" => Some(managed(Manager::Aur, Some("yay -Syu spotifast-bin"))),
-                    "update-homebrew" => Some(managed(
-                        Manager::HomebrewCask,
-                        Some("brew upgrade --cask spotifast"),
-                    )),
+                    "update-homebrew" | "update-homebrew-running" | "update-homebrew-failed" => {
+                        use crate::homebrew::{Failure, Progress};
+                        app.homebrew_update = match surface {
+                            "update-homebrew-running" => Progress::Running,
+                            "update-homebrew-failed" => Progress::Failed(Failure::NotYet),
+                            _ => Progress::Idle,
+                        };
+                        Some(managed(
+                            Manager::HomebrewCask,
+                            Some(&crate::homebrew::command()),
+                        ))
+                    }
                     "update-apt" => Some(managed(
                         Manager::Apt,
                         Some("sudo apt update && sudo apt install --only-upgrade spotifast"),
@@ -4563,6 +4579,37 @@ mod tests {
             vec![accessible_action(restart, AccessibleAction::Click, None)],
         );
         assert!(matches!(app.update_download, DownloadState::Installing));
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_update_window_runs_homebrew_when_asked() {
+        use crate::homebrew::{Failure, Progress};
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("update-homebrew");
+        apply_flags(&mut app, None, Some("update-homebrew"));
+        for before in [Progress::Idle, Progress::Failed(Failure::NotYet)] {
+            app.homebrew_update = before;
+            accessible_frame(&ctx, &mut app, vec![]);
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let update = accessible_node(&tree, "Update with Homebrew", Role::Button);
+            accessible_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(update, AccessibleAction::Click, None)],
+            );
+            assert_eq!(app.homebrew_update, Progress::Running);
+        }
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Update with Homebrew")),
+            "one update at a time"
+        );
         app.backend.shutdown();
     }
 

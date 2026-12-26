@@ -376,6 +376,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     crate::updates::DownloadState::Downloading { .. } => {
                         gettext(locale, "Downloading update…").into_owned()
                     }
+                    _ if app.homebrew_update == crate::homebrew::Progress::Running => {
+                        gettext(locale, "Downloading update…").into_owned()
+                    }
                     _ => {
                         // Translators: {version} is a version number such as 1.2.0.
                         gettext(locale, "Update to {version}").replace("{version}", &update.version)

@@ -33,6 +33,7 @@ Spotifast follows each platform's conventions. On Linux:
 | Account-scoped Home shelves | `~/.cache/spotifast/home/` | Always |
 | Last run's log | `~/.local/state/spotifast/spotifast.log`, at most 10 MiB, with the lines before them in `spotifast.1.log` | Always |
 | Crash log | `~/.local/state/spotifast/panic.log` | Always |
+| What Homebrew said at the last **Update with Homebrew** | `homebrew.log` beside them, on macOS | Always |
 
 Starting with your computer (Settings > Playback on this computer) is kept
 where each system keeps it, not in `settings.json`:
@@ -503,6 +504,7 @@ a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
 update badge for checking its layout. `update-aur`, `update-homebrew`,
+`update-homebrew-running`, `update-homebrew-failed`,
 `update-apt`, `update-copr`, `update-nixos`, `update-deb`, `update-flatpak` and
 `update-appimage` open the update window of a copy that can't update itself,
 installed that way. `update-ready` opens it with a download ready to install,

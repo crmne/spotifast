@@ -10,8 +10,8 @@
 //! AppImage someone else owns) still hears about each release, once its
 //! signed `checksums.txt` verifies ([`Updater::verify`]). The update window
 //! then says how it was installed and shows the command that updates it,
-//! with a Copy button ([`Notice`]); Spotifast never runs it.
-
+//! with a Copy button ([`Notice`]). Spotifast runs only the Homebrew cask's,
+//! and only when asked to ([`crate::homebrew`]).
 //!
 //! A copy that can replace itself updates on its own, by fastframe-update's
 //! shared rules ([`policy`]): a newer release on the same major version
@@ -216,6 +216,17 @@ impl Route {
             Self::Managed { .. } | Self::Repository { .. } => None,
         }
     }
+
+    /// Whether the update window can run the command itself.
+    pub fn runs_here(&self) -> bool {
+        matches!(
+            self,
+            Self::Managed {
+                manager: Manager::HomebrewCask,
+                ..
+            }
+        )
+    }
 }
 
 /// Whether this copy can install `release`. Only a release whose
@@ -232,7 +243,10 @@ pub fn support(updater: &Updater, release: &Release) -> anyhow::Result<Support> 
 /// The notice for a copy that can't install `version`, for `reason`.
 pub fn notice(updater: &Updater, reason: &Unsupported, version: &str) -> Notice {
     log::info!("update {version} available; this copy can't install it: {reason:?}");
-    let managed = updater.managed_update().map(Managed::from);
+    let managed = updater
+        .managed_update()
+        .map(Managed::from)
+        .or_else(|| moved_cask(reason));
     let user = directories::UserDirs::new();
     let saved = |name: &str| {
         let home = user.as_ref().map(directories::UserDirs::home_dir);
@@ -268,6 +282,16 @@ impl From<ManagedUpdate> for Managed {
             command: update.command,
         }
     }
+}
+
+/// The cask behind a Mac app Homebrew installed. fastframe-update names a
+/// package from an executable inside Homebrew's own folders, but a cask's
+/// app is moved to Applications: it knows Homebrew owns it, not as what.
+fn moved_cask(reason: &Unsupported) -> Option<Managed> {
+    (*reason == Unsupported::Homebrew).then(|| Managed {
+        manager: Manager::HomebrewCask,
+        command: Some(crate::homebrew::command()),
+    })
 }
 
 /// How a copy `managed` reports gets `version` on processor `arch`.
@@ -583,6 +607,33 @@ mod tests {
                 manager: Manager::Nix,
                 command: None
             })
+        );
+    }
+
+    /// The app of a cask sits in Applications, where its path no longer says
+    /// which package it is.
+    #[test]
+    fn a_cask_moved_to_applications_gets_the_homebrew_command() {
+        let route = route(
+            moved_cask(&Unsupported::Homebrew),
+            "0.18.0",
+            "aarch64",
+            no_vendor,
+            no_repository,
+            saved,
+        )
+        .unwrap();
+        assert_eq!(route.command(), Some("brew upgrade --cask spotifast"));
+        assert!(route.runs_here());
+        assert_eq!(moved_cask(&Unsupported::NotWritable), None);
+        // Every other command is the person's to run.
+        assert!(!downloaded().unwrap().runs_here());
+        assert!(
+            !Route::Managed {
+                manager: Manager::Nix,
+                command: Some("nix profile upgrade spotifast".into()),
+            }
+            .runs_here()
         );
     }
 

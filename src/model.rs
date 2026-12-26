@@ -1589,6 +1589,8 @@ pub enum Action {
     ShowUpdate,
     DownloadUpdate,
     InstallUpdate,
+    /// Update the Homebrew cask this copy came from, then restart.
+    UpdateWithHomebrew,
     SettingsChanged,
     SetTheme(crate::settings::ThemeChoice),
     /// Draw the interface in this language from the next frame on.

@@ -351,7 +351,12 @@ song whose audio does not arrive is skipped as before.
   from a copy of the whole signed bundle in that directory, so replacing or
   restoring the installed app never moves the helper's own code.
   Settings, caches and credential stores are not replaced. Package-manager
-  installs keep their package-manager update path. Mac updates verify the bundle
+  installs keep their package-manager update path. **Update with Homebrew** in
+  the update window runs `brew update` and `brew upgrade --cask spotifast`:
+  Homebrew makes those requests itself, to its own servers and GitHub, and
+  Spotifast's proxy setting does not apply to them. It runs only on that
+  click, and Homebrew checks the download against the cask's SHA-256.
+  Mac updates that Spotifast installs itself verify the bundle
   identifier, version and code signature before replacing the whole app bundle.
   A Developer ID installation also requires the same signing team and a passing
   macOS security assessment. Apps running from a disk image or an App Translocation
