@@ -216,7 +216,7 @@ jobs:
       - uses: ruby/setup-ruby@v1
         if: runner.os == 'Windows'
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Windows Installer package
         if: runner.os == 'Windows'
         shell: pwsh
@@ -332,7 +332,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
           bundler-cache: true
           working-directory: docs
 

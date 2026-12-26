@@ -129,7 +129,7 @@ jobs:
           fetch-depth: 0
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Build the AppImage from the release archive
         run: |
           sudo apt-get update

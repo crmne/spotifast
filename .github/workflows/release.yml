@@ -134,7 +134,7 @@ jobs:
       - uses: ruby/setup-ruby@v1
         if: runner.os == 'Linux' && !contains(github.ref_name, '-')
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: AppImage
         if: runner.os == 'Linux' && !contains(github.ref_name, '-')
         run: |
@@ -201,7 +201,7 @@ jobs:
       # windows-signing environment names a certificate profile.
       - uses: ruby/setup-ruby@651ff0d62c5c79bed6d53ec518387aae20e72c1a # v1.329.0
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install native-packages
         run: gem install native-packages --version 0.17.0 --no-document
       - name: Sign in to Azure for code signing
@@ -296,7 +296,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install native packaging
         run: gem install native-packages --version 0.17.0 --no-document
 
@@ -360,7 +360,7 @@ jobs:
         run: python3 packaging/release-names.py dist "$GITHUB_REF_NAME"
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       # Sign the manifest release-names.py wrote (checksums.txt.sig), then
       # check the signature and every listed file against the committed key.
       # Updaters that carry the key refuse releases without a valid one.
