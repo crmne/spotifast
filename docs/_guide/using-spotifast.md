@@ -499,8 +499,8 @@ For the Homebrew cask on a Mac, the window also has an **Update with Homebrew**
 button. It refreshes Homebrew's list of versions (`brew update`), runs the
 command above, which updates Spotifast and nothing else, and restarts
 Spotifast on the new version. Music playing on this computer stops at the
-restart, not before. If Homebrew has no newer version yet, or fails, the
-window says so and Spotifast stays open.
+restart, not before. If Homebrew doesn't have the release yet, or can't
+install it, the window says so and Spotifast stays open.
 
 On NixOS or with Home Manager, update it the way you installed it. Other
 installations use the [Download page](/download/). Portable archives

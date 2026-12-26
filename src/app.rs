@@ -3978,6 +3978,15 @@ impl App {
                                         .replace("{version}", &notice.version.to_string()),
                                 );
                             }
+                            // A failure was about the release before this one.
+                            if self.update.as_ref() != Some(&notice)
+                                && matches!(
+                                    self.homebrew_update,
+                                    crate::homebrew::Progress::Failed(_)
+                                )
+                            {
+                                self.homebrew_update = crate::homebrew::Progress::Idle;
+                            }
                             // Whether it can be downloaded follows in
                             // UpdateSupport, from the same check.
                             self.update = Some(notice);
@@ -16898,9 +16907,13 @@ impl App {
                 }
             }
             Action::UpdateWithHomebrew => {
-                if self.homebrew_update != crate::homebrew::Progress::Running {
+                if self.homebrew_update != crate::homebrew::Progress::Running
+                    && let Some(release) = &self.update
+                {
                     self.homebrew_update = crate::homebrew::Progress::Running;
-                    self.backend.send(Command::UpdateWithHomebrew);
+                    self.backend.send(Command::UpdateWithHomebrew {
+                        release: release.version.clone(),
+                    });
                 }
             }
             Action::SetLibraryByYou(by_you) => {
@@ -39985,14 +39998,40 @@ mod tests {
         use crate::homebrew::{Failure, Progress};
         let ctx = egui::Context::default();
         let mut app = headless_app();
-        app.homebrew_update = Progress::Running;
+        // Offline sends nothing on, so no test runs Homebrew.
+        app.backend.set_offline(true);
+        let release = |version: &str| crate::updates::Release {
+            version: version.into(),
+            url: "https://example.invalid/release".into(),
+            published_at: None,
+        };
+        app.update = Some(release("998.0.0"));
+        app.apply(Action::UpdateWithHomebrew, &ctx);
+        app.apply(Action::UpdateWithHomebrew, &ctx);
+        assert_eq!(app.homebrew_update, Progress::Running);
+        assert_eq!(*app.backend.homebrew_updates.lock().unwrap(), ["998.0.0"]);
         app.handle_backend_events(vec![Event::HomebrewUpdated(Err(Failure::NotYet))]);
         assert_eq!(app.homebrew_update, Progress::Failed(Failure::NotYet));
         assert!(app.show_update, "a closed window opens on the failure");
         assert!(app.actions.is_empty(), "nothing to restart into");
 
+        // The same release keeps the failure, a newer one starts afresh.
+        for (version, progress) in [
+            ("998.0.0", Progress::Failed(Failure::NotYet)),
+            ("999.0.0", Progress::Idle),
+        ] {
+            app.handle_backend_events(vec![Event::UpdateChecked {
+                manual: false,
+                result: Ok(Some(release(version))),
+            }]);
+            assert_eq!(app.homebrew_update, progress, "{version}");
+        }
+
         app.apply(Action::UpdateWithHomebrew, &ctx);
-        assert_eq!(app.homebrew_update, Progress::Running);
+        assert_eq!(
+            *app.backend.homebrew_updates.lock().unwrap(),
+            ["998.0.0", "999.0.0"]
+        );
         app.handle_backend_events(vec![Event::HomebrewUpdated(Ok(()))]);
         assert!(matches!(app.actions.as_slice(), [Action::Quit]));
     }
