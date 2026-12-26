@@ -20,7 +20,9 @@ pub fn artifact(os: &str, arch: &str) -> Option<&'static str> {
         ("linux", "aarch64") => Some("soloist_release_arm64.tar.gz"),
         ("linux", "arm") => Some("soloist_release_arm32.tar.gz"),
         ("macos", "aarch64") => Some("soloist_release_osx_arm64.tar.gz"),
-        ("windows", "x86_64") => Some("soloist_release_windows_x86_64.zip"),
+        // Spotify publishes no Windows ARM64 build; Windows 11 on ARM runs the
+        // x86_64 one under emulation.
+        ("windows", "x86_64" | "aarch64") => Some("soloist_release_windows_x86_64.zip"),
         _ => None,
     }
 }
@@ -546,7 +548,10 @@ mod tests {
     #[test]
     fn platform_matrix_and_expiry_use_build_date() {
         assert!(artifact("macos", "x86_64").is_none());
-        assert!(artifact("windows", "aarch64").is_none());
+        assert_eq!(
+            artifact("windows", "aarch64"),
+            artifact("windows", "x86_64")
+        );
         assert!(artifact("windows", "x86_64").unwrap().ends_with(".zip"));
         for arch in ["arm", "aarch64", "x86_64"] {
             assert!(artifact("linux", arch).is_some());
