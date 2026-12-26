@@ -14,23 +14,30 @@ const LINE_GAP: f32 = 10.0;
 /// The gap between lines in full screen, wider than the panel's.
 const FULLSCREEN_LINE_GAP: f32 = 27.0;
 /// Where the line being sung sits, as a fraction of the visible lyrics from
-/// the top: high up, so the lines to come fill most of the view.
+/// the top: high up in the side panel, so the lines to come fill most of the
+/// view, and lower in full screen so it sits closer to the cover's middle.
 const SUNG_LINE_AT: f32 = 0.2;
+const FULLSCREEN_SUNG_LINE_AT: f32 = 0.33;
 
 /// How much bigger the line being sung is in full screen.
 const SUNG_LINE_GROWTH: f32 = 1.15;
 
 /// How far the top of a `line_height` row sits from the top of the view when
-/// it is scrolled to where a sung line sits. A row too tall to rise that far
-/// sits at the top instead.
-fn above_sung_line(viewport: f32, line_height: f32) -> f32 {
-    (viewport * SUNG_LINE_AT - line_height / 2.0).max(0.0)
+/// it is scrolled to `at`, a fraction of the viewport from the top. A row too
+/// tall to rise that far sits at the top instead.
+fn above_sung_line(viewport: f32, line_height: f32, at: f32) -> f32 {
+    (viewport * at - line_height / 2.0).max(0.0)
 }
 
-/// Scrolls so the middle of `line` sits `SUNG_LINE_AT` of the way down the
-/// visible lyrics.
-fn show_sung_line(ui: &egui::Ui, line: Rect, animation: Option<egui::style::ScrollAnimation>) {
-    let above = above_sung_line(ui.clip_rect().height(), line.height());
+/// Scrolls so the middle of `line` sits `at` of the way down the visible
+/// lyrics.
+fn show_sung_line(
+    ui: &egui::Ui,
+    line: Rect,
+    at: f32,
+    animation: Option<egui::style::ScrollAnimation>,
+) {
+    let above = above_sung_line(ui.clip_rect().height(), line.height(), at);
     let target = Rect::from_min_max(pos2(line.left(), line.top() - above), line.max);
     match animation {
         Some(animation) => ui.scroll_to_rect_animation(target, Some(Align::Min), animation),
@@ -107,14 +114,19 @@ fn show_unsynced_position(
 }
 
 /// The empty room to leave past the last line so the line being sung can
-/// rise to where a sung line sits. `content_below` runs from that line's
-/// centre to the last line's bottom plus the gap after it: once it already
-/// reaches that far, no room is needed, and none is needed when no line is
-/// being sung. A row too tall to rise to that position uses the same clamped
-/// target as `show_sung_line`.
-fn room_after_sung_line(viewport: f32, line_height: f32, content_below: Option<f32>) -> f32 {
+/// rise to `at`. `content_below` runs from that line's centre to the last
+/// line's bottom plus the gap after it: once it already reaches that far, no
+/// room is needed, and none is needed when no line is being sung. A row too
+/// tall to rise to that position uses the same clamped target as
+/// `show_sung_line`.
+fn room_after_sung_line(
+    viewport: f32,
+    line_height: f32,
+    at: f32,
+    content_below: Option<f32>,
+) -> f32 {
     content_below.map_or(0.0, |below| {
-        (viewport - above_sung_line(viewport, line_height) - line_height / 2.0 - below).max(0.0)
+        (viewport - above_sung_line(viewport, line_height, at) - line_height / 2.0 - below).max(0.0)
     })
 }
 
@@ -133,9 +145,15 @@ fn content_below_sung_line(
 /// raise, so they keep just this small floor.
 const UNSYNCED_END_ROOM: f32 = 60.0;
 
-fn end_room(viewport: f32, synced: bool, line_height: f32, content_below: Option<f32>) -> f32 {
+fn end_room(
+    viewport: f32,
+    synced: bool,
+    line_height: f32,
+    at: f32,
+    content_below: Option<f32>,
+) -> f32 {
     if synced {
-        room_after_sung_line(viewport, line_height, content_below)
+        room_after_sung_line(viewport, line_height, at, content_below)
     } else {
         UNSYNCED_END_ROOM
     }
@@ -629,7 +647,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                     app.lyrics_following = true;
                 }
                 if is_active && follow {
-                    show_sung_line(ui, rect, None);
+                    show_sung_line(ui, rect, SUNG_LINE_AT, None);
                 }
                 ui.add_space(LINE_GAP);
             }
@@ -650,6 +668,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
                 ui.clip_rect().height(),
                 lyrics.synced,
                 sung_height,
+                SUNG_LINE_AT,
                 content_below_sung_line(sung_center, last_bottom, LINE_GAP),
             ));
         },
@@ -1391,7 +1410,9 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     animation,
                 );
             }
-            // Room for the first line to sit where a sung line sits.
+            // Keep the initial top spacing compact (same as before) so the
+            // intro doesn't leave a tall gap; once the song scrolls, the
+            // active line still settles at FULLSCREEN_SUNG_LINE_AT.
             let padding = if lyrics.synced {
                 (viewport.height() * SUNG_LINE_AT - size).max(12.0)
             } else {
@@ -1476,7 +1497,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                     app.actions.push(Action::FollowLyrics);
                 }
                 if is_active && follow {
-                    show_sung_line(ui, rect, Some(animation));
+                    show_sung_line(ui, rect, FULLSCREEN_SUNG_LINE_AT, Some(animation));
                 }
                 ui.add_space(FULLSCREEN_LINE_GAP);
             }
@@ -1497,6 +1518,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
                 viewport.height(),
                 lyrics.synced,
                 sung_height,
+                FULLSCREEN_SUNG_LINE_AT,
                 content_below_sung_line(sung_center, last_bottom, FULLSCREEN_LINE_GAP),
             ));
         });
@@ -1531,13 +1553,14 @@ mod tests {
     #[test]
     fn room_after_the_sung_line_is_only_what_it_still_needs() {
         let h = 1000.0;
-        assert_eq!(super::room_after_sung_line(h, 100.0, None), 0.0);
-        assert_eq!(super::room_after_sung_line(h, 100.0, Some(5000.0)), 0.0);
+        let at = super::SUNG_LINE_AT;
+        assert_eq!(super::room_after_sung_line(h, 100.0, at, None), 0.0);
+        assert_eq!(super::room_after_sung_line(h, 100.0, at, Some(5000.0)), 0.0);
         // From a centre 400 to a last bottom 900, plus the 27 gap, the
         // room left under a 100-tall row is 273.
         let below = super::content_below_sung_line(Some(400.0), 900.0, 27.0);
         assert_eq!(below, Some(527.0));
-        assert_eq!(super::room_after_sung_line(h, 100.0, below), 273.0);
+        assert_eq!(super::room_after_sung_line(h, 100.0, at, below), 273.0);
     }
 
     /// A row too tall for the follow position to let it rise is clamped to
@@ -1545,14 +1568,20 @@ mod tests {
     #[test]
     fn a_tall_sung_row_does_not_need_room_above_its_clamped_follow() {
         let h = 1000.0;
+        let at = super::SUNG_LINE_AT;
         // A 600-tall final row: above clamps to zero, so only the 300 below
         // its centre and the 27 gap need room.
         let below = super::content_below_sung_line(Some(300.0), 600.0, 27.0);
-        assert_eq!(super::above_sung_line(h, 600.0), 0.0);
+        assert_eq!(super::above_sung_line(h, 600.0, at), 0.0);
         assert_eq!(below, Some(327.0));
-        assert_eq!(super::room_after_sung_line(h, 600.0, below), 373.0);
-        // A short row still rises to SUNG_LINE_AT.
-        assert_eq!(super::above_sung_line(h, 100.0), 150.0);
+        assert_eq!(super::room_after_sung_line(h, 600.0, at, below), 373.0);
+        // A short row still rises to SUNG_LINE_AT in the side panel and
+        // FULLSCREEN_SUNG_LINE_AT (33%) in full screen.
+        assert_eq!(super::above_sung_line(h, 100.0, at), 150.0);
+        assert_eq!(
+            super::above_sung_line(h, 100.0, super::FULLSCREEN_SUNG_LINE_AT),
+            280.0
+        );
     }
 
     /// Words without timing have no sung line to raise, so both views keep a
@@ -1560,14 +1589,12 @@ mod tests {
     #[test]
     fn untimed_lyrics_leave_only_the_small_end_floor() {
         let h = 1000.0;
-        assert_eq!(super::end_room(h, false, 0.0, None), 60.0);
-        assert_eq!(super::end_room(h, false, 0.0, Some(900.0)), 60.0);
-        assert_ne!(
-            super::end_room(h, false, 0.0, None),
-            h * (1.0 - super::SUNG_LINE_AT)
-        );
+        let at = super::SUNG_LINE_AT;
+        assert_eq!(super::end_room(h, false, 0.0, at, None), 60.0);
+        assert_eq!(super::end_room(h, false, 0.0, at, Some(900.0)), 60.0);
+        assert_ne!(super::end_room(h, false, 0.0, at, None), h * (1.0 - at));
         // The timed path still returns what the sung line needs.
-        assert_eq!(super::end_room(h, true, 100.0, Some(527.0)), 273.0);
+        assert_eq!(super::end_room(h, true, 100.0, at, Some(527.0)), 273.0);
     }
 
     /// A line growing into the sung line is laid out at one of two sizes all
