@@ -119,9 +119,11 @@ its player running, the next start stops that player first, so it cannot
 block the new one.
 
 Spotify publishes Linux x86_64, ARM64 and ARM32 builds, Apple Silicon builds
-for macOS 13 or newer, and Windows x86_64 builds. Intel Macs and native
-Windows ARM builds are not currently available. Flatpak sandbox restrictions
-may prevent the downloaded program from running or reaching the audio service.
+for macOS 13 or newer, and Windows x86_64 builds. Intel Macs are not
+currently supported. There is no native Windows ARM build either: on Windows 11
+on ARM, Spotifast downloads the x86_64 build, which Windows runs under
+emulation. Flatpak sandbox restrictions may prevent the downloaded program from
+running or reaching the audio service.
 
 ## Updates
 
