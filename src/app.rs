@@ -18079,18 +18079,35 @@ impl App {
         }
         for event in self.power.events() {
             use crate::power::Event;
-            match event {
-                Event::Suspending(ack) | Event::EndingSession(ack) => {
-                    self.save_state();
-                    self.plays.save(&self.files, &self.dirs.history_file());
-                    // The system may stop for good after this: the writes
-                    // reach the disk before it is told to go ahead, within
-                    // the time the system is held for.
-                    self.files.flush(SUSPEND_FLUSH_TIMEOUT);
-                    ack.done();
-                }
-                Event::Resumed | _ => {}
+            let (ack, suspending) = match event {
+                Event::Suspending(ack) => (ack, true),
+                Event::EndingSession(ack) => (ack, false),
+                Event::Resumed | _ => continue,
+            };
+            if suspending {
+                self.pause_for_sleep();
             }
+            self.save_state();
+            self.plays.save(&self.files, &self.dirs.history_file());
+            // The system may stop for good after this: the writes
+            // reach the disk before it is told to go ahead, within
+            // the time the system is held for.
+            self.files.flush(SUSPEND_FLUSH_TIMEOUT);
+            ack.done();
+        }
+    }
+
+    /// Pauses local playback before the device sleeps so waking up does not
+    /// resume audio unexpectedly. Leaves remote Connect devices alone.
+    fn pause_for_sleep(&mut self) {
+        if self.local.playback == Playback::Playing {
+            self.cancel_queued_play();
+            self.backend.player(PlayerCommand::Pause);
+            self.optimistic_playing = Some((false, Instant::now()));
+        } else if self.own_soloist_plays() {
+            self.cancel_queued_play();
+            self.remote(RemoteAction::Pause, self.soloist_device_id.clone());
+            self.optimistic_playing = Some((false, Instant::now()));
         }
     }
 
@@ -49774,6 +49791,59 @@ mod tests {
         assert!(plays("soloist", true));
         assert!(!plays("soloist", false), "a paused computer may sleep");
         assert!(!plays("speaker", true), "music in another room");
+    }
+
+    /// #1728: suspending pauses active local playback with an idempotent
+    /// command so waking up does not resume audio on wake, and leaves paused
+    /// local state and remote Connect speakers alone.
+    #[test]
+    fn suspending_pauses_local_playback_without_touching_paused_or_remote() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+
+        // Paused local playback: nothing sent on suspend.
+        app.local.connected = true;
+        app.local.playback = Playback::Paused;
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+        assert!(ack.is_done());
+        assert!(app.backend.take_player_commands().is_empty());
+
+        // Playing local playback: idempotent Pause sent before ack.
+        app.local.playback = Playback::Playing;
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+        assert!(ack.is_done());
+        assert_eq!(
+            app.backend.take_player_commands(),
+            vec![PlayerCommand::Pause]
+        );
+        assert!(matches!(app.optimistic_playing, Some((false, _))));
+
+        // Remote speaker playing elsewhere: untouched.
+        app.local.playback = Playback::Stopped;
+        app.optimistic_playing = None;
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("speaker".into()),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+        assert!(ack.is_done());
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(app.optimistic_playing.is_none());
     }
 
     #[test]
