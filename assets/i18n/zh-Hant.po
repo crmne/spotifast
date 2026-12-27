@@ -1486,23 +1486,23 @@ msgstr "無間斷播放"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "關閉按鈕行為"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "最小化至系統匣"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "「最小化至系統匣」會隱藏視窗並繼續播放音樂。「關閉」會結束 Spotifast。"
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "「最小化至系統匣」會將視窗隱藏至選單列並繼續播放音樂。「關閉」會結束 Spotifast。"
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2218,13 +2218,13 @@ msgstr "請在「系統設定」>「一般」>「登入項目」中允許 Spotif
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "若要在選單列中啟動，需將「關閉按鈕行為」設為「最小化至系統匣」。在此之前會開啟視窗。"
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "若要在系統匣中啟動，需將「關閉按鈕行為」設為「最小化至系統匣」。在此之前會開啟視窗。"
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

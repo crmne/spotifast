@@ -1539,23 +1539,23 @@ msgstr "Lecture sans blanc"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Comportement du bouton Fermer"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Réduire dans la zone de notification"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "« Réduire dans la zone de notification » masque la fenêtre et continue la lecture. « Fermer » quitte Spotifast."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "« Réduire dans la zone de notification » masque la fenêtre dans la barre des menus et continue la lecture. « Fermer » quitte Spotifast."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2322,13 +2322,13 @@ msgstr ""
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Démarrer dans la barre des menus nécessite « Comportement du bouton Fermer » réglé sur « Réduire dans la zone de notification ». D’ici là, la fenêtre s’ouvre."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Démarrer dans la zone de notification nécessite « Comportement du bouton Fermer » réglé sur « Réduire dans la zone de notification ». D’ici là, la fenêtre s’ouvre."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

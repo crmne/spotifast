@@ -1524,23 +1524,23 @@ msgstr "Sömlös uppspelning"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Beteende för stängningsknappen"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Minimera till systemfältet"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "”Minimera till systemfältet” döljer fönstret och fortsätter spela. ”Stäng” avslutar Spotifast."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "”Minimera till systemfältet” döljer fönstret i menyraden och fortsätter spela. ”Stäng” avslutar Spotifast."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2278,13 +2278,13 @@ msgstr "Tillåt Spotifast i Systeminställningar, Allmänt, Inloggningsobjekt."
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Start i menyraden kräver att ”Beteende för stängningsknappen” är inställt på ”Minimera till systemfältet”. Tills dess öppnas fönstret."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Start i systemfältet kräver att ”Beteende för stängningsknappen” är inställt på ”Minimera till systemfältet”. Tills dess öppnas fönstret."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

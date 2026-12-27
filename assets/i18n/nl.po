@@ -1536,23 +1536,23 @@ msgstr "Naadloos afspelen"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Gedrag van de sluitknop"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Minimaliseren naar systeemvak"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "'Minimaliseren naar systeemvak' verbergt het venster en blijft muziek afspelen. 'Sluiten' sluit Spotifast af."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "'Minimaliseren naar systeemvak' verbergt het venster in de menubalk en blijft muziek afspelen. 'Sluiten' sluit Spotifast af."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2304,13 +2304,13 @@ msgstr "Sta Spotifast toe in Systeeminstellingen, Algemeen, Inlogonderdelen."
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Starten in de menubalk vereist 'Gedrag van de sluitknop' ingesteld op 'Minimaliseren naar systeemvak'. Tot die tijd opent het venster."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Starten in het systeemvak vereist 'Gedrag van de sluitknop' ingesteld op 'Minimaliseren naar systeemvak'. Tot die tijd opent het venster."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

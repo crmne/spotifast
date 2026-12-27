@@ -1537,23 +1537,23 @@ msgstr "Odtwarzanie bez przerw"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Działanie przycisku zamknięcia"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Minimalizuj do zasobnika"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "„Minimalizuj do zasobnika” ukrywa okno i kontynuuje odtwarzanie. „Zamknij” zamyka Spotifast."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "„Minimalizuj do zasobnika” ukrywa okno na pasku menu i kontynuuje odtwarzanie. „Zamknij” zamyka Spotifast."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2311,13 +2311,13 @@ msgstr ""
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Uruchamianie na pasku menu wymaga opcji „Działanie przycisku zamknięcia” ustawionej na „Minimalizuj do zasobnika”. Do tego czasu otwiera się okno."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Uruchamianie w zasobniku wymaga opcji „Działanie przycisku zamknięcia” ustawionej na „Minimalizuj do zasobnika”. Do tego czasu otwiera się okno."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

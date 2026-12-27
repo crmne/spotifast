@@ -1529,23 +1529,23 @@ msgstr "Reprodução sem intervalos"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Comportamento do botão Fechar"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Minimizar para a bandeja"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "“Minimizar para a bandeja” oculta a janela e continua tocando. “Fechar” encerra o Spotifast."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "“Minimizar para a bandeja” oculta a janela na barra de menus e continua tocando. “Fechar” encerra o Spotifast."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2292,13 +2292,13 @@ msgstr "Permita o Spotifast em Ajustes do Sistema, Geral, Itens de Início."
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Iniciar na barra de menus requer “Comportamento do botão Fechar” definido como “Minimizar para a bandeja”. Até lá, a janela abre."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Iniciar na bandeja requer “Comportamento do botão Fechar” definido como “Minimizar para a bandeja”. Até lá, a janela abre."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

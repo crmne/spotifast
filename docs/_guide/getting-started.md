@@ -81,10 +81,11 @@ You can rename it in Settings.
 - **Closing the window does not stop the music.** Spotifast keeps playing
   from the system tray; reopen it from the tray icon and quit from the tray
   menu or Ctrl+Q. On macOS you can also reopen it from the Dock. **Settings >
-  Playback on this computer > Close button behaviour** can set the close
-  button to **Close** instead, and on macOS can keep Spotifast out of the
-  Dock, in the menu bar only. On Linux, including Flatpak, a desktop with a
-  working system tray is required for this behavior.
+  Playback on this computer > Close button behaviour** (under **Application**
+  when Soloist audio is enabled) can set the close button to **Close**
+  instead. On macOS, turn off **Show in Dock** in the same section to keep
+  Spotifast in the menu bar only. On Linux, including Flatpak, a desktop with
+  a working system tray is required for this behavior.
 - **The tray icon can match your panel.** On Linux and Windows, **Settings >
   Playback on this computer > Tray icon** shows it in colour, white or black.
   The macOS menu bar already draws it black or white to match itself.

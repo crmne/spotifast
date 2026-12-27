@@ -1518,23 +1518,23 @@ msgstr "ギャップレス再生"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "閉じるボタンの動作"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "トレイに最小化"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "「トレイに最小化」はウインドウを非表示にして再生を続けます。「閉じる」はSpotifastを終了します。"
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "「トレイに最小化」はウインドウをメニューバーに隠して再生を続けます。「閉じる」はSpotifastを終了します。"
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2283,13 +2283,13 @@ msgstr "システム設定の「一般」>「ログイン項目」でSpotifast�
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "メニューバーで起動するには「閉じるボタンの動作」を「トレイに最小化」に設定してください。それまではウインドウが開きます。"
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "トレイで起動するには「閉じるボタンの動作」を「トレイに最小化」に設定してください。それまではウインドウが開きます。"
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

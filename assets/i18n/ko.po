@@ -1508,23 +1508,23 @@ msgstr "갭리스 재생"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "닫기 버튼 동작"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "트레이로 최소화"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "'트레이로 최소화'는 창을 숨기고 음악을 계속 재생합니다. '닫기'는 Spotifast를 종료합니다."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "'트레이로 최소화'는 창을 메뉴 막대로 숨기고 음악을 계속 재생합니다. '닫기'는 Spotifast를 종료합니다."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2257,13 +2257,13 @@ msgstr "시스템 설정 > 일반 > 로그인 항목에서 Spotifast를 허용�
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "메뉴 막대에서 시작하려면 '닫기 버튼 동작'을 '트레이로 최소화'로 설정해야 합니다. 그 전까지는 창이 열립니다."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "트레이에서 시작하려면 '닫기 버튼 동작'을 '트레이로 최소화'로 설정해야 합니다. 그 전까지는 창이 열립니다."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

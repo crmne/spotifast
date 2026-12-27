@@ -1484,23 +1484,23 @@ msgstr "无缝播放"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "关闭按钮行为"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "最小化到托盘"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "“最小化到托盘”会隐藏窗口并继续播放音乐。“关闭”会退出 Spotifast。"
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "“最小化到托盘”会将窗口隐藏到菜单栏并继续播放音乐。“关闭”会退出 Spotifast。"
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2216,13 +2216,13 @@ msgstr "请在“系统设置”>“通用”>“登录项”中允许 Spotifast
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "要在菜单栏中启动，需要将“关闭按钮行为”设为“最小化到托盘”。在此之前会打开窗口。"
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "要在托盘中启动，需要将“关闭按钮行为”设为“最小化到托盘”。在此之前会打开窗口。"
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

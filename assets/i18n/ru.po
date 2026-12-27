@@ -1539,23 +1539,23 @@ msgstr "Воспроизведение без пауз"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Поведение кнопки закрытия"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Свернуть в трей"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "«Свернуть в трей» скрывает окно и продолжает воспроизведение. «Закрыть» закрывает Spotifast."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "«Свернуть в трей» скрывает окно в строке меню и продолжает воспроизведение. «Закрыть» закрывает Spotifast."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2309,13 +2309,13 @@ msgstr "Разрешите Spotifast в Системных настройках:
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Для запуска в строке меню нужно задать для «Поведение кнопки закрытия» значение «Свернуть в трей». До этого окно будет открываться."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Для запуска в трее нужно задать для «Поведение кнопки закрытия» значение «Свернуть в трей». До этого окно будет открываться."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."

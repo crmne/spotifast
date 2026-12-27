@@ -1536,23 +1536,23 @@ msgstr "Riproduzione senza pause"
 
 #: src/ui/settings.rs:759
 msgid "Close button behaviour"
-msgstr ""
+msgstr "Comportamento del pulsante Chiudi"
 
 #: src/ui/settings.rs:760
 msgid "Minimize to Tray"
-msgstr ""
+msgstr "Riduci nell’area di notifica"
 
 #: src/ui/settings.rs:765
 msgid ""
 "Minimize to Tray hides the window and keeps music playing. Close quits "
 "Spotifast."
-msgstr ""
+msgstr "«Riduci nell’area di notifica» nasconde la finestra e continua la riproduzione. «Chiudi» chiude Spotifast."
 
 #: src/ui/settings.rs:769
 msgid ""
 "Minimize to Tray hides the window to the menu bar and keeps music playing. "
 "Close quits Spotifast."
-msgstr ""
+msgstr "«Riduci nell’area di notifica» nasconde la finestra nella barra dei menu e continua la riproduzione. «Chiudi» chiude Spotifast."
 
 #: src/ui/settings.rs:773
 msgid "Audio cache"
@@ -2310,13 +2310,13 @@ msgstr ""
 msgid ""
 "Starting in the menu bar needs Close button behaviour set to Minimize to "
 "Tray. Until then, the window opens."
-msgstr ""
+msgstr "Per avviarsi nella barra dei menu, «Comportamento del pulsante Chiudi» deve essere impostato su «Riduci nell’area di notifica». Fino ad allora si apre la finestra."
 
 #: src/ui/settings.rs:2695
 msgid ""
 "Starting in the tray needs Close button behaviour set to Minimize to Tray. "
 "Until then, the window opens."
-msgstr ""
+msgstr "Per avviarsi nell’area di notifica, «Comportamento del pulsante Chiudi» deve essere impostato su «Riduci nell’area di notifica». Fino ad allora si apre la finestra."
 
 #: src/ui/settings.rs:2701
 msgid "Open Spotifast when you log in, with its window or in the menu bar."
