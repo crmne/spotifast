@@ -91,6 +91,17 @@ fn logged_path(path: &str) -> &str {
     path.split('?').next().unwrap_or_default()
 }
 
+/// A quota refusal returns before the usual request debug line, so it logs
+/// its own line naming the source and endpoint that ran out (#1681). The
+/// path goes through `logged_path`, so no query reaches the log.
+fn quota_refusal_log(source: ApiSource, method: &Method, path: &str, duration: Duration) -> String {
+    format!(
+        "Spotify quota exhausted source={source} method={method} path={} status=429 duration_ms={}",
+        logged_path(path),
+        duration.as_millis()
+    )
+}
+
 /// Where bearer tokens come from.
 ///
 /// The Web API is driven by a registered application's PKCE grant, refreshed
@@ -627,6 +638,10 @@ impl ApiClient {
                     .map_or(Duration::from_secs(1), Duration::from_secs);
                 let text = response.text().await.unwrap_or_default();
                 if is_quota_exhausted(&text) {
+                    log::warn!(
+                        "{}",
+                        quota_refusal_log(self.source, &method, path, started.elapsed())
+                    );
                     return Err(ApiError::QuotaExhausted);
                 }
                 // A rejected queue append is safe to retry. Keep its place
@@ -2475,6 +2490,23 @@ mod tests {
         assert!(!is_quota_exhausted(
             r#"{"error":{"status":429,"message":"Too many requests"}}"#
         ));
+    }
+
+    /// #1681: a quota refusal used to leave no trace in the log, so there
+    /// was no way to tell which endpoint had run out.
+    #[test]
+    fn quota_refusal_log_names_the_source_and_endpoint() {
+        let line = quota_refusal_log(
+            ApiSource::Personal,
+            &Method::GET,
+            "/artists/30uiS1n3uIGXJEYFR1GVDy/albums?limit=50",
+            Duration::from_millis(101),
+        );
+        assert_eq!(
+            line,
+            "Spotify quota exhausted source=personal method=GET \
+             path=/artists/30uiS1n3uIGXJEYFR1GVDy/albums status=429 duration_ms=101"
+        );
     }
 
     #[test]
