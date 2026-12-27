@@ -27,8 +27,19 @@ use crate::http::Http;
 /// It counts the textures of painted covers, which are on the GPU, and the
 /// encoded bytes of covers still waiting to be painted. A card's cover is
 /// scaled to the 192 or so pixels it covers and holds about 200 KB, so a page
-/// of cards stays well inside it.
-const HELD_BYTES: usize = 64 * 1024 * 1024;
+/// of cards stays well inside it. Drivers keep more than the texture itself:
+/// NVIDIA's on Windows commits two to three times this in the process.
+///
+/// Covers in use count but are never let go of (see [`IN_USE`]), so a window
+/// using more than this keeps them all.
+const HELD_BYTES: usize = 32 * 1024 * 1024;
+
+/// How close to the latest use of any cover another was used for both to be
+/// in use: on screen, or kept warm within reach of it. Letting go of a warm
+/// cover would only have the next frame read it back. Measured from that use,
+/// not the clock, so the covers of a window sitting idle stay in use.
+const IN_USE: Duration = Duration::from_secs(1);
+
 const MAX_ART_BYTES: usize = 8 * 1024 * 1024;
 
 /// How long another copy of the same artwork goes on being painted without
@@ -244,15 +255,27 @@ impl ArtLoader {
                 .textures
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
+            let latest = textures
+                .values()
+                .flat_map(HashMap::values)
+                .map(|copy| copy.painted)
+                .max();
             let mut failed: Vec<String> = Vec::new();
             let mut held: Vec<(String, Instant, usize)> = Vec::new();
+            let mut used_bytes = 0;
             for (url, entry) in entries.iter() {
-                let scaled: usize = textures
-                    .get(url)
-                    .map_or(0, |copies| copies.values().map(|copy| copy.bytes).sum());
+                let copies = textures.get(url);
+                let scaled: usize =
+                    copies.map_or(0, |copies| copies.values().map(|copy| copy.bytes).sum());
+                let in_use = latest.zip(copies).is_some_and(|(latest, copies)| {
+                    copies
+                        .values()
+                        .any(|copy| latest.duration_since(copy.painted) < IN_USE)
+                });
                 match entry {
                     // Forget failures so a later request can retry.
                     Entry::Failed(_) => failed.push(url.clone()),
+                    Entry::Ready { retained, .. } if in_use => used_bytes += *retained + scaled,
                     Entry::Ready {
                         last_used,
                         retained,
@@ -263,7 +286,7 @@ impl ArtLoader {
                     Entry::Pending => {}
                 }
             }
-            failed.extend(over_budget(held, HELD_BYTES));
+            failed.extend(over_budget(held, HELD_BYTES.saturating_sub(used_bytes)));
             failed
         };
         for url in letting_go {
@@ -467,12 +490,9 @@ fn nearest<'a>(uris: impl Iterator<Item = &'a str>, pixels: u32) -> Option<&'a s
 /// Which artwork to let go of so that what is kept fits `budget`,
 /// oldest first.
 ///
-/// "Oldest" is when egui last needed the bytes, which for a picture it
-/// has already made a texture of is when it first loaded. That makes
-/// this a rough order rather than a true reading of what is on screen,
-/// which is why the budget is generous: being roughly right about which
-/// to drop only matters once there is far more artwork than any window
-/// is showing.
+/// "Oldest" is when a cover was last used, or loaded if it has not been used
+/// yet. `held` leaves out the covers in use, and `budget` is what they leave
+/// of the whole.
 fn over_budget(mut held: Vec<(String, Instant, usize)>, budget: usize) -> Vec<String> {
     let mut total: usize = held.iter().map(|(_, _, bytes)| bytes).sum();
     if total <= budget {
@@ -2551,6 +2571,22 @@ mod tests {
         encoded + textures
     }
 
+    /// Records a 640 pixel copy of `url`'s artwork as last painted at
+    /// `painted`.
+    fn paint_large(loader: &ArtLoader, url: &str, painted: Instant) {
+        let uri = scaled_uri(url, 640);
+        assert!(loader.note_texture(url, &uri, 640, 640));
+        loader
+            .inner
+            .textures
+            .lock()
+            .expect("lock")
+            .get_mut(url)
+            .and_then(|copies| copies.get_mut(&uri))
+            .expect("the copy just painted")
+            .painted = painted;
+    }
+
     #[test]
     fn large_covers_evict_using_texture_sizes() {
         let one = texture_bytes(640, 640);
@@ -2592,13 +2628,13 @@ mod tests {
         for i in 0..40 {
             let url = format!("https://i.scdn.co/image/{i}");
             loader.release_bytes(&url);
-            assert!(loader.note_texture(&url, &scaled_uri(&url, 640), 640, 640));
+            paint_large(&loader, &url, now - Duration::from_secs(40 - i));
         }
         let before = retained_total(&loader);
         assert_eq!(before, 40 * one);
         assert!(
             before > HELD_BYTES,
-            "640×640 cover textures must exceed 64 MiB: {before}"
+            "640×640 cover textures must exceed the budget: {before}"
         );
         let ctx = egui::Context::default();
         loader.evict(&ctx);
@@ -2631,6 +2667,44 @@ mod tests {
             "its scaled copies go with it"
         );
         loader.forget_all();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rule: a window using more artwork than the budget keeps all of it,
+    /// however long it sits idle, and only covers no longer in use go.
+    #[test]
+    fn covers_in_use_are_never_evicted() {
+        let dir = std::env::temp_dir().join(format!("spotifast-art-shown-{}", std::process::id()));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime for eviction");
+        let loader = ArtLoader::new(
+            crate::http::plain_client(),
+            runtime.handle().clone(),
+            dir.clone(),
+        );
+        let now = Instant::now();
+        let url = |i: usize| format!("https://i.scdn.co/image/{i}");
+        let in_use = HELD_BYTES / texture_bytes(640, 640) + 4;
+        // The last two were scrolled away a minute before the latest use.
+        for i in 0..in_use + 2 {
+            let painted = now - Duration::from_secs(if i < in_use { 60 } else { 120 });
+            loader.inner.entries.lock().expect("lock").insert(
+                url(i),
+                Entry::Ready {
+                    bytes: None,
+                    last_used: painted,
+                    retained: 0,
+                },
+            );
+            paint_large(&loader, &url(i), painted);
+        }
+        loader.evict(&egui::Context::default());
+        let mut kept: Vec<usize> = (0..in_use + 2)
+            .filter(|i| loader.has_copy(&url(*i)))
+            .collect();
+        kept.sort_unstable();
+        assert_eq!(kept, (0..in_use).collect::<Vec<_>>());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
