@@ -363,23 +363,35 @@ song whose audio does not arrive is skipped as before.
 for GETs to `https://musicbrainz.org/ws/2/` and
 `https://api.listenbrainz.org/1/metadata/recording/`. Neither needs a key.
 
-A lookup reports each stage as it arrives, so the view fills in:
+A song is looked up only when its view is opened, or a recording in the view
+is clicked. Playing a song sends nothing. A lookup reports each stage as it
+arrives, so the view fills in:
 
 1. The song's ISRC, asked for with its recording and artist relationships.
    This one request brings the samples in both directions and the recording's
    credits, and they show at once. A result with another title is ignored.
-2. Without an ISRC, a match, or any samples on the match, an escaped search
-   for the title and the first credited artist, then for the title without a
-   version suffix Spotify adds, such as " - Remastered 2011". Among results
-   with the song's title and artist, a plain copy ranks before a noted version
-   (an "explicit", "clean" or "album version" note counts as plain), then a
+   Without an ISRC or a match, an escaped search for the title, without a
+   version suffix Spotify adds such as " - Remastered 2011", and the first
+   credited artist, then for the title as it is. Among results with the
+   song's title and artist, a plain copy ranks before a noted version (an
+   "explicit", "clean" or "album version" note counts as plain), then a
    length within three seconds, then the closest length, then the search's
-   order. At most two copies are read in all, and the first with samples is
-   kept, or the best when neither has any. The listener never chooses one.
-3. At the same time, the recording's full credits, including the writers of
-   the performed work, and one ListenBrainz request per 100 recordings for
-   every year, cover and linked Spotify track. If either fails, the samples
-   stay.
+   order. The listener never chooses one.
+2. The song's other copies. Sample links belong to one recording, and a
+   popular song has many, with its links spread over them. The copies share a
+   work: the one the recording performs, or, when it names none, the one found
+   by searching works for the recordings of step 1. Browsing that work's
+   recordings brings 100 copies and their sample links in each request, for up
+   to five requests. Samples of every copy with the song's title and artist
+   are merged; covers, remixes, live and other versions are not. If no work is
+   known, up to two more copies from the search are read on their own.
+3. The recording's full credits, including the writers of the performed work,
+   and one ListenBrainz request per 100 recordings for every year, cover and
+   linked Spotify track. If either fails, the samples stay.
+
+If step 2 fails, the samples found so far show. With none found, the view says
+that they could not be loaded and offers **Try again**, rather than that none
+are listed. Such an answer is not cached.
 
 Relationships with type ID `9efd9ce9-e702-448b-8e76-641515e8fe62` populate
 the two sample directions. Remixes, covers, and interpolations are not
@@ -393,15 +405,10 @@ or HTTP date) is at most three seconds is tried again, up to six tries in all.
 A longer one is an error with **Try again**, and its cooldown is kept. The
 other hosts take at most two requests at a time, unspaced. Two asks for the
 same URL send one request. Each request times out after 20 seconds and
-response bodies are capped at 2 MiB.
+response bodies are capped at 4 MiB.
 
-Once a song has been the playing one for two seconds, the backend looks it up
-ahead of time, and the covers of the first six recordings in each list are
-downloaded. A newer song cancels that task; a metered connection, offline
-mode, a podcast or a local file starts none. A request for an open view takes
-the next turn before any made ahead of time. Answers go to an app-side cache
-(32 lookups and 512 pictures, one hour each), so a song looked up ahead of
-time, or seen before, opens filled in without a request. Failures are not
+Answers go to an app-side cache (32 lookups and 512 pictures, one hour each),
+so a song seen before opens filled in without a request. Failures are not
 kept.
 
 A cover the bulk answer lacks is resolved only for a card in view: from a
@@ -432,8 +439,7 @@ Requests run on the backend runtime, use the configured proxy, carry a
 contactable Spotifast User-Agent, and, apart from the Web API search, carry
 no Spotify authorization. There is no new state file or setting. Closing the
 view, choosing another recording, or signing out cancels its tasks; signing
-out also cancels the lookup made ahead of time and empties the app-side
-cache. Request serials reject late results, and a failure never replaces an
+out also empties the app-side cache. Request serials reject late results, and a failure never replaces an
 answer the view already shows.
 
 ## Collection loading and artwork

@@ -62,13 +62,10 @@ Spotifast connects only to the services below.
   20-second lookup budget, respecting `Retry-After`; search can recover when
   the exact lookup is temporarily unavailable. A failed lookup can use older
   cached lyrics, but never caches an outage as a missing transcription.
-- **MusicBrainz and ListenBrainz.** For **Sample connections**, Spotifast sends
-  the playing song's ISRC, or its title and first artist, to
-  [musicbrainz.org](https://musicbrainz.org) once the song has played for two
-  seconds, so the view opens filled in. Songs skipped sooner are not sent, and
-  nothing is sent ahead of time on a metered connection, offline, or for
-  podcasts and local files. Opening the view for another song sends the same
-  details. The MusicBrainz IDs of the recordings and contributors shown are
+- **MusicBrainz and ListenBrainz.** When you open **Sample connections** for a
+  song, Spotifast sends its ISRC, or its title and first artist, to
+  [musicbrainz.org](https://musicbrainz.org). Songs you play are not sent. The
+  MusicBrainz IDs of the recordings and contributors shown are
   sent to MusicBrainz and to [listenbrainz.org](https://listenbrainz.org), run
   by the same foundation, for their years, covers and links. The
   [MetaBrainz privacy policy](https://metabrainz.org/privacy) applies.
