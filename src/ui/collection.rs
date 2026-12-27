@@ -361,7 +361,7 @@ pub fn actions_row(
             } else {
                 Icon::PlayFilled
             };
-            if app.play_pending(uri) {
+            if app.play_wait_shown(uri) {
                 theme::circle_spinner(
                     ui,
                     56.0,
@@ -369,50 +369,56 @@ pub fn actions_row(
                     palette.on_accent,
                     &gettext(locale, "Starting…"),
                 );
-            } else if ui
-                .add_enabled_ui(context_here || can_start, |ui| {
-                    theme::circle_button(
-                        ui,
-                        icon,
-                        56.0,
-                        palette.accent,
-                        palette.accent_hover,
-                        palette.on_accent,
-                        &if now_playing_here {
-                            gettext(locale, "Pause")
-                        } else {
-                            gettext(locale, "Play")
-                        },
-                    )
-                })
-                .inner
-                .on_disabled_hover_text(gettext(locale, "No playable songs in this view").as_ref())
-                .clicked()
-            {
-                // The context this page belongs to resumes where it was,
-                // paused or playing; only another context starts over.
-                if context_here {
-                    app.actions.push(Action::TogglePlay);
-                } else if let Some(uris) = actions.view.clone()
-                    && play_view
-                {
-                    app.actions.push(Action::PlayFromRow {
-                        context: RowContext::View {
-                            uris: Arc::clone(&uris),
-                            context_uri: uri.clone(),
-                            // Header playback needs no edit rights; row
-                            // menus carry theirs via the table conversion.
-                            editable_playlist: None,
-                        },
-                        uri: String::new(),
-                        index: 0,
-                    });
-                } else {
-                    app.actions.push(Action::PlayContext {
-                        uri: uri.clone(),
-                        offset_uri: None,
-                        offset_index: None,
-                    });
+            } else {
+                let button = ui
+                    .add_enabled_ui(context_here || can_start, |ui| {
+                        theme::circle_button(
+                            ui,
+                            icon,
+                            56.0,
+                            palette.accent,
+                            palette.accent_hover,
+                            palette.on_accent,
+                            &if now_playing_here {
+                                gettext(locale, "Pause")
+                            } else {
+                                gettext(locale, "Play")
+                            },
+                        )
+                    })
+                    .inner
+                    .on_disabled_hover_text(
+                        gettext(locale, "No playable songs in this view").as_ref(),
+                    );
+                let pending = app.play_pending(uri);
+                let pressed = super::widgets::play_pressed(&button, pending);
+                if pressed && (context_here || !pending) {
+                    // The context this page belongs to resumes where it was,
+                    // paused or playing; only another context starts over, and
+                    // one already on its way is not asked for again.
+                    if context_here {
+                        app.actions.push(Action::TogglePlay);
+                    } else if let Some(uris) = actions.view.clone()
+                        && play_view
+                    {
+                        app.actions.push(Action::PlayFromRow {
+                            context: RowContext::View {
+                                uris: Arc::clone(&uris),
+                                context_uri: uri.clone(),
+                                // Header playback needs no edit rights; row
+                                // menus carry theirs via the table conversion.
+                                editable_playlist: None,
+                            },
+                            uri: String::new(),
+                            index: 0,
+                        });
+                    } else {
+                        app.actions.push(Action::PlayContext {
+                            uri: uri.clone(),
+                            offset_uri: None,
+                            offset_index: None,
+                        });
+                    }
                 }
             }
             let shuffle = app.playing_context_shuffle();

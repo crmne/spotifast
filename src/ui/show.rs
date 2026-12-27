@@ -211,7 +211,7 @@ fn show_actions(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         if let Some(latest) = latest {
-            if app.play_pending(&latest.uri) {
+            if app.play_wait_shown(&latest.uri) {
                 theme::circle_spinner(
                     ui,
                     56.0,
@@ -219,21 +219,23 @@ fn show_actions(
                     palette.on_accent,
                     &gettext(locale, "Starting…"),
                 );
-            } else if theme::circle_button(
-                ui,
-                Icon::PlayFilled,
-                56.0,
-                palette.accent,
-                palette.accent_hover,
-                palette.on_accent,
-                &gettext(locale, "Play latest episode"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::PlayEpisode {
-                    uri: latest.uri.clone(),
-                    resume_ms: latest.resume_ms(),
-                });
+            } else {
+                let button = theme::circle_button(
+                    ui,
+                    Icon::PlayFilled,
+                    56.0,
+                    palette.accent,
+                    palette.accent_hover,
+                    palette.on_accent,
+                    &gettext(locale, "Play latest episode"),
+                );
+                // A play already on its way is not asked for again.
+                if button.clicked() && !app.play_pending(&latest.uri) {
+                    app.actions.push(Action::PlayEpisode {
+                        uri: latest.uri.clone(),
+                        resume_ms: latest.resume_ms(),
+                    });
+                }
             }
         }
         let (icon, color, tooltip) = if saved {
@@ -378,7 +380,7 @@ pub fn episode_row(
             Rect::from_center_size(lock.center(), Vec2::splat(16.0)),
         );
         response.on_hover_text(gettext(locale, "Only for the podcast's subscribers"));
-    } else if app.play_pending(&episode.uri) {
+    } else if app.play_wait_shown(&episode.uri) {
         theme::circle_spinner(
             &mut child,
             32.0,
@@ -386,24 +388,26 @@ pub fn episode_row(
             palette.window,
             &gettext(locale, "Starting…"),
         );
-    } else if theme::circle_button(
-        &mut child,
-        icon,
-        32.0,
-        palette.text,
-        palette.text_hover(),
-        palette.window,
-        &gettext(locale, "Play"),
-    )
-    .clicked()
-    {
-        if is_current {
-            app.actions.push(Action::TogglePlay);
-        } else {
-            app.actions.push(Action::PlayEpisode {
-                uri: episode.uri.clone(),
-                resume_ms: episode.resume_ms(),
-            });
+    } else {
+        let button = theme::circle_button(
+            &mut child,
+            icon,
+            32.0,
+            palette.text,
+            palette.text_hover(),
+            palette.window,
+            &gettext(locale, "Play"),
+        );
+        let pending = app.play_pending(&episode.uri);
+        if super::widgets::play_pressed(&button, pending) {
+            if is_current {
+                app.actions.push(Action::TogglePlay);
+            } else if !pending {
+                app.actions.push(Action::PlayEpisode {
+                    uri: episode.uri.clone(),
+                    resume_ms: episode.resume_ms(),
+                });
+            }
         }
     }
     let mut meta = Vec::new();

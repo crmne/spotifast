@@ -845,7 +845,7 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
     let following = app.is_saved(&artist.uri).unwrap_or(false);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
-        if app.play_pending(&artist.uri) {
+        if app.play_wait_shown(&artist.uri) {
             theme::circle_spinner(
                 ui,
                 56.0,
@@ -853,22 +853,24 @@ fn artist_actions(app: &mut App, ui: &mut egui::Ui, artist: &Artist) {
                 palette.on_accent,
                 &gettext(locale, "Starting…"),
             );
-        } else if theme::circle_button(
-            ui,
-            Icon::PlayFilled,
-            56.0,
-            palette.accent,
-            palette.accent_hover,
-            palette.on_accent,
-            &gettext(locale, "Play"),
-        )
-        .clicked()
-        {
-            app.actions.push(Action::PlayContext {
-                uri: artist.uri.clone(),
-                offset_uri: None,
-                offset_index: None,
-            });
+        } else {
+            let button = theme::circle_button(
+                ui,
+                Icon::PlayFilled,
+                56.0,
+                palette.accent,
+                palette.accent_hover,
+                palette.on_accent,
+                &gettext(locale, "Play"),
+            );
+            // A play already on its way is not asked for again.
+            if button.clicked() && !app.play_pending(&artist.uri) {
+                app.actions.push(Action::PlayContext {
+                    uri: artist.uri.clone(),
+                    offset_uri: None,
+                    offset_index: None,
+                });
+            }
         }
         if theme::pill_button(
             ui,

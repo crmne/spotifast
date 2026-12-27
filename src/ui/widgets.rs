@@ -553,6 +553,14 @@ fn row_cover_size(compact: bool) -> f32 {
     if compact { 36.0 } else { 40.0 }
 }
 
+/// Whether a play button takes the press in `response`. While the play it
+/// asked for is `pending` the button already shows what comes next, so the
+/// second click of a double-click would undo the first.
+pub(crate) fn play_pressed(response: &egui::Response, pending: bool) -> bool {
+    let repeated = response.double_clicked() || response.triple_clicked();
+    response.clicked() && !(pending && repeated)
+}
+
 /// A wrapping grid of cards, laid out row by row so only visible cards are
 /// measured and painted.
 pub fn virtual_wrapped_cards(
@@ -2193,6 +2201,7 @@ fn track_row_contents(
 pub(crate) struct RowLook {
     pub unavailable: bool,
     pub is_current: bool,
+    /// Whether its play has gone unanswered long enough to show a spinner.
     pub pending: bool,
     pub playing: bool,
     pub hovered: bool,
@@ -2226,7 +2235,7 @@ pub(crate) fn row_look(
     RowLook {
         unavailable: !app.row_playable(row.item),
         is_current,
-        pending: played_copy && app.play_pending(row.item.uri()),
+        pending: played_copy && app.play_wait_shown(row.item.uri()),
         playing: is_current && app.believed_playing(),
         hovered: ui.is_enabled() && (ui.rect_contains_pointer(rect) || response.has_focus()),
     }
