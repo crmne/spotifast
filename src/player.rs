@@ -1178,7 +1178,7 @@ impl Engine {
                     spirc.repeat_track(true)?;
                 }
             },
-            PlayerCommand::Transfer => spirc.transfer(None)?,
+            PlayerCommand::Transfer => self.take_playback()?,
             PlayerCommand::Load(spec) => {
                 let playing_track = spec
                     .offset_uri
@@ -1208,6 +1208,35 @@ impl Engine {
         }
         Ok(())
     }
+
+    /// Asks Spotify to move playback from the device playing to this
+    /// computer. `Spirc::transfer` waits for Spotify's answer in the task
+    /// that also takes the transfer Spotify sends meanwhile: moves from a
+    /// Sonos stood still for about three seconds, until Spotify answered
+    /// 410 Gone. Asked from a task of its own, the transfer is taken as it
+    /// arrives.
+    fn take_playback(&self) -> Result<()> {
+        if !playing_elsewhere(self.active_device().as_deref(), &self.device_id) {
+            // Perhaps this computer is not registered with Spotify yet:
+            // Spirc holds its commands until it is.
+            self.spirc.transfer(None)?;
+            return Ok(());
+        }
+        let session = self.session.clone();
+        tokio::spawn(async move {
+            let device = session.device_id().to_owned();
+            if let Err(error) = session.spclient().transfer(&device, &device, None).await {
+                log::warn!("Couldn't move playback to this computer: {error}");
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Whether Spotify has named a device other than `own` as the one playing,
+/// which it does only once this computer is registered.
+fn playing_elsewhere(active: Option<&str>, own: &str) -> bool {
+    active.is_some_and(|device| !device.is_empty() && device != own)
 }
 
 /// What to pick up: `resume` as it was when the session dropped, or where a
@@ -2664,6 +2693,14 @@ mod tests {
         assert_eq!(RepeatMode::Track.next(), RepeatMode::Off);
         assert_eq!(RepeatMode::from_api("track"), RepeatMode::Track);
         assert_eq!(RepeatMode::Context.api_name(), "context");
+    }
+
+    #[test]
+    fn a_move_here_skips_the_registration_wait_only_when_another_device_plays() {
+        assert!(super::playing_elsewhere(Some("sonos"), "own"));
+        assert!(!super::playing_elsewhere(None, "own"));
+        assert!(!super::playing_elsewhere(Some(""), "own"));
+        assert!(!super::playing_elsewhere(Some("own"), "own"));
     }
 
     #[test]

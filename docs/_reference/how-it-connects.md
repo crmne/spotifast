@@ -819,12 +819,19 @@ portal's Inhibit request for suspend, or a systemd-logind `idle` inhibitor
 when there is no portal (`systemd-inhibit --list`). None of them keeps the
 display on, and a sleep you ask for still happens.
 
-Since 0.9.0, selecting this computer in the device picker asks
-librespot to transfer playback from the active Connect device. Spotify supplies
+Since 0.9.0, selecting this computer in the device picker asks Spotify to
+transfer playback from the active Connect device. Spotify supplies
 the current song, position, playing or paused state, context, and queue together.
 This uses the existing playback session's Connect transfer request and needs
 no additional authorization. An old or unavailable Web API playback snapshot
 does not cause the previous local song to restart or replace the remote queue.
+
+The request goes out from a task of its own, so the task that takes incoming
+transfers is free while Spotify's answer is pending. While that task waited for
+the answer itself, moves from a Sonos stood still for about three seconds, until
+Spotify answered 410 Gone. Before Spotify has named another device as the one
+playing, as right after a start, the request waits until this computer is
+registered with Spotify.
 
 A device chosen in the picker stays the target while Spotifast runs, also
 while it waits in the tray, until a device list no longer has it. When the Web
