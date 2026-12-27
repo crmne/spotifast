@@ -1,17 +1,16 @@
 //! Recording sample relationships from MusicBrainz, never audio.
 //!
-//! An answer comes in stages, so the samples show before the rest is known:
-//! the song's ISRC names its recording and sample links in one request, then
-//! the writers' credits and every related recording's cover follow together.
-
+//! A lookup happens only for a view the listener opened. Its answer comes in
+//! stages, so the samples show before the rest is known: the song's own
+//! recording first, then the links entered on its other copies, then the
+//! writers' credits and every related recording's cover together.
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use tokio::sync::{Mutex, Notify, Semaphore};
+use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 
 use crate::api::models::Track;
@@ -26,7 +25,17 @@ const ROOT: &str = "https://musicbrainz.org/ws/2/";
 /// every related recording, where MusicBrainz takes one or two for each.
 const DETAILS: &str = "https://api.listenbrainz.org/1/metadata/recording/";
 const DETAILS_AT_ONCE: usize = 100;
-const MAX_BODY: usize = 2 * 1024 * 1024;
+/// A search for a song on many compilations lists every one of them, about
+/// 10 KB for each result.
+const MAX_BODY: usize = 4 * 1024 * 1024;
+/// The most MusicBrainz answers with at once.
+const PAGE: usize = 100;
+/// How many pages of a work's recordings are read. Five hundred cover
+/// nearly every song; a standard recorded thousands of times is cut short
+/// rather than keep the listener waiting.
+const WORK_PAGES: usize = 5;
+/// How many more copies are read one by one when no work lists them.
+const LONE_COPIES: usize = 2;
 const CACHE_LIFETIME: Duration = Duration::from_secs(3600);
 /// MusicBrainz allows one request a second.
 const SPACING: Duration = Duration::from_millis(1100);
@@ -153,9 +162,12 @@ pub struct Connections {
     pub contributors: Vec<Contributor>,
     pub samples_from: Vec<Recording>,
     pub sampled_by: Vec<Recording>,
-    /// This copy of the song has no sample links, and another is being
-    /// looked for that might.
+    /// The MusicBrainz work this is a recording of, which lists its copies.
+    pub work: Option<String>,
+    /// The song's other copies are still being read for their sample links.
     pub searching: bool,
+    /// Some of those copies could not be read, so samples may be missing.
+    pub incomplete: bool,
     /// The bulk lookup has answered, so a missing cover is worth asking for
     /// on its own.
     pub detailed: bool,
@@ -174,14 +186,17 @@ impl Connections {
         self.related().find(|recording| recording.id == id)
     }
 
-    /// The covers a view shows before any scrolling, to download ahead of
-    /// time.
-    pub fn first_covers(&self) -> impl Iterator<Item = &str> {
-        self.samples_from
-            .iter()
-            .take(6)
-            .chain(self.sampled_by.iter().take(6))
-            .filter_map(|recording| Some(recording.cover.as_ref()?.url.as_str()))
+    /// Adds the sample links of another copy of this song.
+    fn add_samples(&mut self, copy: Connections) {
+        for (list, more) in [
+            (&mut self.samples_from, copy.samples_from),
+            (&mut self.sampled_by, copy.sampled_by),
+        ] {
+            for recording in more {
+                add_related(list, recording);
+            }
+            sort_related(list);
+        }
     }
 
     fn add_details(&mut self, details: &HashMap<String, Detail>) {
@@ -216,6 +231,13 @@ pub enum Found {
     Connections(Box<Connections>),
     /// No MusicBrainz recording has the song's title and artist.
     Missing,
+}
+
+impl Found {
+    /// Whether every copy of the song was read, so the answer can be kept.
+    pub fn is_whole(&self) -> bool {
+        !matches!(self, Self::Connections(connections) if connections.incomplete)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -363,9 +385,9 @@ const KEEP: Duration = Duration::from_secs(3600);
 const KEEP_FOUND: usize = 32;
 const KEEP_PICTURES: usize = 512;
 
-/// Answers kept on the app side, so a view opens filled in: one looked up
-/// ahead of time for the playing song, or one seen before. Only whole answers
-/// are kept, never failures, which the next look asks for again.
+/// Answers kept on the app side, so a view seen before opens filled in. Only
+/// whole answers are kept, never failures, which the next look asks for
+/// again.
 #[derive(Default)]
 pub struct Cache {
     found: VecDeque<(std::time::Instant, Query, Found)>,
@@ -428,14 +450,6 @@ struct Cached {
     value: Value,
 }
 
-/// Who is waiting for an answer. A view the listener has open goes first;
-/// a lookup made ahead of time waits for every open view's request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Priority {
-    Now,
-    Later,
-}
-
 /// One provider per backend. MusicBrainz asks for one request a second, so
 /// its requests start at least 1.1 seconds apart, and the spacing survives a
 /// cancelled view or a new song. Only the start is spaced: a slow answer
@@ -445,12 +459,6 @@ pub struct Provider {
     http: Http,
     /// When the next MusicBrainz request may start.
     next_request: Mutex<Instant>,
-    /// Requests for an open view waiting for their MusicBrainz turn.
-    urgent: AtomicUsize,
-    turn_taken: Notify,
-    /// Only one lookup made ahead of time queues for a turn at once, so an
-    /// open view's request is never behind more than one of them.
-    later: Mutex<()>,
     others: Semaphore,
     /// One fetch per URL at a time: a second asker waits and reads the cache.
     in_flight: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -459,33 +467,11 @@ pub struct Provider {
     details_root: String,
 }
 
-/// An open view's request in line for its turn. It counts itself out even
-/// when the view closes first and its task is cancelled; left counted, it
-/// would hold back every lookup made ahead of time from then on.
-struct Waiting<'a>(&'a Provider);
-
-impl<'a> Waiting<'a> {
-    fn new(provider: &'a Provider) -> Self {
-        provider.urgent.fetch_add(1, Ordering::SeqCst);
-        Self(provider)
-    }
-}
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.urgent.fetch_sub(1, Ordering::SeqCst);
-        self.0.turn_taken.notify_waiters();
-    }
-}
-
 impl Provider {
     pub fn new(http: Http) -> Self {
         Self {
             http,
             next_request: Mutex::new(Instant::now()),
-            urgent: AtomicUsize::new(0),
-            turn_taken: Notify::new(),
-            later: Mutex::new(()),
             others: Semaphore::new(2),
             in_flight: std::sync::Mutex::new(HashMap::new()),
             cache: std::sync::Mutex::new(VecDeque::new()),
@@ -494,10 +480,10 @@ impl Provider {
         }
     }
 
-    async fn get(&self, id: &str, query: &[(&str, String)], priority: Priority) -> Result<Value> {
+    async fn get(&self, id: &str, query: &[(&str, String)]) -> Result<Value> {
         let mut url = reqwest::Url::parse(&format!("{}{id}", self.root))?;
         url.query_pairs_mut().extend_pairs(query);
-        self.get_url(url, priority).await
+        self.get_url(url).await
     }
 
     fn cached(&self, key: &str) -> Option<Value> {
@@ -509,7 +495,7 @@ impl Provider {
             .map(|entry| entry.value.clone())
     }
 
-    async fn get_url(&self, url: reqwest::Url, priority: Priority) -> Result<Value> {
+    async fn get_url(&self, url: reqwest::Url) -> Result<Value> {
         let key = url.to_string();
         if let Some(value) = self.cached(&key) {
             return Ok(value);
@@ -525,7 +511,7 @@ impl Provider {
             let _fetching = lock.lock().await;
             match self.cached(&key) {
                 Some(value) => Ok(value),
-                None => self.fetch_url(url, &key, priority).await,
+                None => self.fetch_url(url, &key).await,
             }
         };
         let mut in_flight = self.in_flight.lock().unwrap_or_else(|p| p.into_inner());
@@ -539,63 +525,27 @@ impl Provider {
         result
     }
 
-    /// Waits for the next MusicBrainz turn and claims it. A request made
-    /// ahead of time never holds the turn while it waits, so a request for
-    /// an open view arriving meanwhile goes first.
-    async fn musicbrainz_turn(&self, priority: Priority) -> Result<()> {
-        let busy = || anyhow::anyhow!("MusicBrainz is busy. Please try again later.");
-        let mut next = match priority {
-            Priority::Now => {
-                let waiting = Waiting::new(self);
-                let next = self.next_request.lock().await;
-                drop(waiting);
-                let wait = next.saturating_duration_since(Instant::now());
-                if wait > Duration::from_secs(5) {
-                    return Err(busy());
-                }
-                tokio::time::sleep(wait).await;
-                next
-            }
-            Priority::Later => loop {
-                let taken = self.turn_taken.notified();
-                if self.urgent.load(Ordering::SeqCst) > 0 {
-                    taken.await;
-                    continue;
-                }
-                let next = self.next_request.lock().await;
-                let wait = next.saturating_duration_since(Instant::now());
-                if wait.is_zero() && self.urgent.load(Ordering::SeqCst) == 0 {
-                    break next;
-                }
-                if wait > Duration::from_secs(5) {
-                    return Err(busy());
-                }
-                drop(next);
-                tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
-                    () = taken => {}
-                }
-            },
-        };
+    /// Waits for the next MusicBrainz turn and claims it.
+    async fn musicbrainz_turn(&self) -> Result<()> {
+        let mut next = self.next_request.lock().await;
+        let wait = next.saturating_duration_since(Instant::now());
+        if wait > Duration::from_secs(5) {
+            bail!("MusicBrainz is busy. Please try again later.");
+        }
+        tokio::time::sleep(wait).await;
         *next = Instant::now() + SPACING;
         Ok(())
     }
-
-    async fn fetch_url(&self, url: reqwest::Url, key: &str, priority: Priority) -> Result<Value> {
+    async fn fetch_url(&self, url: reqwest::Url, key: &str) -> Result<Value> {
         let musicbrainz = key.starts_with(&self.root);
         let mut tries = 1;
         let mut response = loop {
-            let later = match priority {
-                Priority::Later => Some(self.later.lock().await),
-                Priority::Now => None,
-            };
             let _permit = if musicbrainz {
-                self.musicbrainz_turn(priority).await?;
+                self.musicbrainz_turn().await?;
                 None
             } else {
                 Some(self.others.acquire().await?)
             };
-            drop(later);
             // Resolve the client after waiting, so proxy changes apply immediately.
             let client = self.http.client().map_err(anyhow::Error::msg)?;
             let response = client
@@ -661,20 +611,21 @@ impl Provider {
     }
 
     /// A song's connections, from the MusicBrainz recording that best matches
-    /// it, never asking the listener to choose one. `update` gets each stage
-    /// of the answer as it comes; the last one is returned.
+    /// it and every other copy of it, never asking the listener to choose
+    /// one. `update` gets each stage of the answer as it comes; the last one
+    /// is returned.
     pub async fn fetch(
         &self,
         query: &Query,
-        priority: Priority,
         mut update: impl FnMut(&Connections),
     ) -> Result<Found> {
+        let song = Song::from(query);
         let found = match query {
             Query::Recording(recording) => Some(Candidate {
-                connections: self.connections(&recording.id, priority).await?,
+                connections: self.connections(&recording.id).await?,
                 credited: true,
             }),
-            Query::Song { .. } => self.song(query, priority, &mut update).await?,
+            Query::Song { isrc, .. } => self.song(&song, isrc.as_deref()).await?,
         };
         let Some(Candidate {
             mut connections,
@@ -683,6 +634,13 @@ impl Provider {
         else {
             return Ok(Found::Missing);
         };
+        connections.searching = true;
+        update(&connections);
+        if let Err(error) = self.add_copies(&song, &mut connections, &mut update).await {
+            // Not the same as a song without samples, so the view says so.
+            log::debug!("sample connections: a song's copies are unread: {error:#}");
+            connections.incomplete = true;
+        }
         connections.searching = false;
         update(&connections);
         let id = connections.recording.id.clone();
@@ -692,8 +650,8 @@ impl Provider {
             .collect();
         // The writers' credits and the covers come from two services, so
         // neither waits for the other, and neither failing loses the samples.
-        let credits = self.connections(&id, priority);
-        let details = self.details(&ids, priority);
+        let credits = self.connections(&id);
+        let details = self.details(&ids);
         tokio::pin!(credits, details);
         while !(credited && connections.detailed) {
             tokio::select! {
@@ -715,36 +673,15 @@ impl Provider {
         Ok(Found::Connections(Box::new(connections)))
     }
 
-    async fn song(
-        &self,
-        query: &Query,
-        priority: Priority,
-        update: &mut impl FnMut(&Connections),
-    ) -> Result<Option<Candidate>> {
-        let Query::Song {
-            title,
-            artist,
-            first_artist,
-            duration_ms,
-            isrc,
-            ..
-        } = query
-        else {
-            return Ok(None);
-        };
-        let search_artist = if first_artist.is_empty() {
-            artist
-        } else {
-            first_artist
-        };
-        let mut best: Option<Candidate> = None;
+    /// The MusicBrainz recording a song is, by its ISRC or else its name.
+    async fn song(&self, song: &Song<'_>, isrc: Option<&str>) -> Result<Option<Candidate>> {
         // The song's own ISRC names its recording and brings its samples
         // along. Some are reused for several edits, so the length still
         // picks among them.
-        if let Some(isrc) = isrc.as_deref().filter(|s| valid_isrc(s)) {
-            let mut copies = self.by_isrc(isrc, priority).await?;
+        if let Some(isrc) = isrc.filter(|s| valid_isrc(s)) {
+            let mut copies = self.by_isrc(isrc).await?;
             let recordings: Vec<_> = copies.iter().map(|c| c.recording.clone()).collect();
-            let ranked = best_matches(&recordings, title, artist, search_artist, *duration_ms);
+            let ranked = best_matches(&recordings, song);
             let has_samples = |id: &str| {
                 copies
                     .iter()
@@ -756,59 +693,137 @@ impl Provider {
                 .or(ranked.first())
                 .and_then(|r| copies.iter().position(|c| c.recording.id == r.id));
             if let Some(index) = chosen {
-                let mut connections = copies.swap_remove(index);
-                if connections.has_samples() {
-                    return Ok(Some(Candidate {
-                        connections,
-                        credited: false,
-                    }));
-                }
-                connections.searching = true;
-                update(&connections);
-                best = Some(Candidate {
-                    connections,
-                    credited: false,
-                });
-            }
-        }
-        // Then by name: a song's sample links are often entered on one of its
-        // copies only, so a copy without any gives way to the next best.
-        let found = match self.by_name(title, search_artist, priority).await {
-            Ok(found) => found,
-            Err(error) => return best.map(Some).ok_or(error),
-        };
-        let seen = best
-            .as_ref()
-            .map(|copy| copy.connections.recording.id.clone());
-        let others = if best.is_some() { 1 } else { 2 };
-        for recording in best_matches(&found, title, artist, search_artist, *duration_ms)
-            .into_iter()
-            .filter(|recording| Some(&recording.id) != seen.as_ref())
-            .take(others)
-        {
-            let mut connections = match self.connections(&recording.id, priority).await {
-                Ok(connections) => connections,
-                Err(error) => return best.map(Some).ok_or(error),
-            };
-            if connections.has_samples() {
                 return Ok(Some(Candidate {
-                    connections,
-                    credited: true,
+                    connections: copies.swap_remove(index),
+                    credited: false,
                 }));
             }
-            if best.is_none() {
-                connections.searching = true;
-                update(&connections);
-                best = Some(Candidate {
-                    connections,
-                    credited: true,
-                });
-            }
         }
-        Ok(best)
+        let Some(best) = self.by_name(song).await?.into_iter().next() else {
+            return Ok(None);
+        };
+        Ok(Some(Candidate {
+            connections: self.connections(&best.id).await?,
+            credited: true,
+        }))
     }
 
-    async fn connections(&self, id: &str, priority: Priority) -> Result<Connections> {
+    /// Adds the samples entered on the song's other copies. MusicBrainz links
+    /// recordings, not songs, so the album version, the single edit and each
+    /// remaster hold different links, and often only one of them any. The
+    /// work they all perform lists them, links included, in one request.
+    async fn add_copies(
+        &self,
+        song: &Song<'_>,
+        connections: &mut Connections,
+        update: &mut impl FnMut(&Connections),
+    ) -> Result<()> {
+        // Without an artist, any recording of the title would be a copy.
+        if normalized(song.first_artist).is_empty() {
+            return Ok(());
+        }
+        let work = match &connections.work {
+            Some(work) => Some(work.clone()),
+            None => {
+                let copies = self.by_name(song).await?;
+                self.work_of(song, &copies).await?
+            }
+        };
+        let all_read = match work {
+            Some(work) => self.add_work(song, &work, connections, update).await?,
+            None => false,
+        };
+        if all_read || connections.has_samples() {
+            return Ok(());
+        }
+        let others: Vec<_> = self
+            .by_name(song)
+            .await?
+            .into_iter()
+            .filter(|copy| copy.id != connections.recording.id)
+            .take(LONE_COPIES)
+            .collect();
+        for copy in others {
+            connections.add_samples(self.connections(&copy.id).await?);
+            if connections.has_samples() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the samples of every copy of the song among a work's recordings,
+    /// which also include covers, remixes and concerts. Returns whether all
+    /// of them were read.
+    async fn add_work(
+        &self,
+        song: &Song<'_>,
+        work: &str,
+        connections: &mut Connections,
+        update: &mut impl FnMut(&Connections),
+    ) -> Result<bool> {
+        for page in 0..WORK_PAGES {
+            let value = self
+                .get(
+                    "recording",
+                    &[
+                        ("work", work.into()),
+                        ("inc", "artist-credits+recording-rels".into()),
+                        ("limit", PAGE.to_string()),
+                        ("offset", (page * PAGE).to_string()),
+                        ("fmt", "json".into()),
+                    ],
+                )
+                .await?;
+            let recordings = value
+                .get("recordings")
+                .and_then(Value::as_array)
+                .context("Missing MusicBrainz recordings")?;
+            let before = connections.related().count();
+            for copy in recordings.iter().filter_map(|r| parse_connections(r).ok()) {
+                if copy.recording.id != connections.recording.id && song.is_copy(&copy.recording) {
+                    connections.add_samples(copy);
+                }
+            }
+            if connections.related().count() > before {
+                update(connections);
+            }
+            let total = value
+                .get("recording-count")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            if recordings.is_empty() || (page + 1) * PAGE >= total {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The work most of these recordings perform. The best copy itself often
+    /// has no work entered, while its neighbours do.
+    async fn work_of(&self, song: &Song<'_>, copies: &[Recording]) -> Result<Option<String>> {
+        if copies.is_empty() {
+            return Ok(None);
+        }
+        let ids: Vec<_> = copies.iter().take(25).map(|r| r.id.as_str()).collect();
+        let value = self
+            .get(
+                "work/",
+                &[
+                    ("query", format!("rid:({})", ids.join(" OR "))),
+                    ("limit", "5".into()),
+                    ("fmt", "json".into()),
+                ],
+            )
+            .await?;
+        let works = value
+            .get("works")
+            .and_then(Value::as_array)
+            .context("Missing MusicBrainz works")?;
+        Ok(pick_work(works.iter(), song.title))
+    }
+    async fn connections(&self, id: &str) -> Result<Connections> {
         if !valid_id(id) {
             bail!("Invalid MusicBrainz recording ID");
         }
@@ -823,7 +838,6 @@ impl Provider {
                     ),
                     ("fmt", "json".into()),
                 ],
-                priority,
             )
             .await?;
         let connections = parse_connections(&value)?;
@@ -836,15 +850,17 @@ impl Provider {
     /// Every recording with this ISRC, sample links and all. Only the
     /// writers are missing: MusicBrainz keeps them on the work, which this
     /// request cannot reach.
-    async fn by_isrc(&self, isrc: &str, priority: Priority) -> Result<Vec<Connections>> {
+    async fn by_isrc(&self, isrc: &str) -> Result<Vec<Connections>> {
         let value = self
             .get(
                 &format!("isrc/{isrc}"),
                 &[
-                    ("inc", "artist-credits+recording-rels+artist-rels".into()),
+                    (
+                        "inc",
+                        "artist-credits+recording-rels+artist-rels+work-rels".into(),
+                    ),
                     ("fmt", "json".into()),
                 ],
-                priority,
             )
             .await?;
         if value.is_null() {
@@ -859,44 +875,38 @@ impl Provider {
             .collect())
     }
 
-    /// Recordings of this title and artist, or without any, of the title
-    /// less what Spotify appends to it, such as " - Remastered 2011", which
-    /// MusicBrainz leaves out.
-    async fn by_name(
-        &self,
-        title: &str,
-        artist: &str,
-        priority: Priority,
-    ) -> Result<Vec<Recording>> {
-        let cleaned = crate::lyrics::clean_title(title);
-        let titles = [Some(title), (cleaned != title).then_some(&*cleaned)];
+    /// The song's copies by name, best first. The title is asked for less
+    /// what Spotify appends to it, such as " - Remastered 2011", which
+    /// MusicBrainz leaves out, and only then as it is.
+    async fn by_name(&self, song: &Song<'_>) -> Result<Vec<Recording>> {
+        let titles = [
+            Some(&*song.cleaned),
+            (song.cleaned != song.title).then_some(song.title),
+        ];
         for title in titles.into_iter().flatten() {
             let found = self
-                .search(
-                    &format!(
-                        "recording:\"{}\" AND artist:\"{}\"",
-                        escape_search(title),
-                        escape_search(artist)
-                    ),
-                    priority,
-                )
+                .search(&format!(
+                    "recording:\"{}\" AND artist:\"{}\"",
+                    escape_search(title),
+                    escape_search(song.first_artist)
+                ))
                 .await?;
-            if !found.is_empty() {
-                return Ok(found);
+            let matches = best_matches(&found, song);
+            if !matches.is_empty() {
+                return Ok(matches.into_iter().cloned().collect());
             }
         }
         Ok(Vec::new())
     }
-
     /// The year, cover and Spotify track of many recordings at once.
-    async fn details(&self, ids: &[String], priority: Priority) -> Result<HashMap<String, Detail>> {
+    async fn details(&self, ids: &[String]) -> Result<HashMap<String, Detail>> {
         let mut details = HashMap::new();
         for ids in ids.chunks(DETAILS_AT_ONCE) {
             let mut url = reqwest::Url::parse(&self.details_root)?;
             url.query_pairs_mut()
                 .append_pair("recording_mbids", &ids.join(","))
                 .append_pair("inc", "release");
-            let value = match self.get_url(url, priority).await {
+            let value = match self.get_url(url).await {
                 Ok(value) => value,
                 Err(error) if details.is_empty() => return Err(error),
                 Err(_) => break,
@@ -921,7 +931,6 @@ impl Provider {
             .get(
                 &format!("artist/{id}"),
                 &[("inc", "url-rels".into()), ("fmt", "json".into())],
-                Priority::Now,
             )
             .await?;
         if value.get("id").and_then(Value::as_str) != Some(id) {
@@ -930,16 +939,15 @@ impl Provider {
         Ok(images::spotify_artist_page(&value).and_then(|url| crate::link::parse(&url)))
     }
 
-    async fn search(&self, query: &str, priority: Priority) -> Result<Vec<Recording>> {
+    async fn search(&self, query: &str) -> Result<Vec<Recording>> {
         let value = self
             .get(
                 "recording/",
                 &[
                     ("query", query.into()),
-                    ("limit", "25".into()),
+                    ("limit", PAGE.to_string()),
                     ("fmt", "json".into()),
                 ],
-                priority,
             )
             .await?;
         let results = value
@@ -962,6 +970,63 @@ impl Provider {
 struct Candidate {
     connections: Connections,
     credited: bool,
+}
+
+/// What tells a song's recordings apart from other ones.
+struct Song<'a> {
+    title: &'a str,
+    /// The title less what Spotify appends to it.
+    cleaned: String,
+    artist: &'a str,
+    first_artist: &'a str,
+    duration_ms: u32,
+}
+
+impl<'a> From<&'a Query> for Song<'a> {
+    fn from(query: &'a Query) -> Self {
+        let (first_artist, duration_ms) = match query {
+            Query::Song {
+                artist,
+                first_artist,
+                duration_ms,
+                ..
+            } if first_artist.is_empty() => (artist, *duration_ms),
+            Query::Song {
+                first_artist,
+                duration_ms,
+                ..
+            } => (first_artist, *duration_ms),
+            Query::Recording(recording) => {
+                (&recording.artist, recording.duration_ms.unwrap_or_default())
+            }
+        };
+        Self {
+            title: query.title(),
+            cleaned: crate::lyrics::clean_title(query.title()),
+            artist: query.artist(),
+            first_artist,
+            duration_ms,
+        }
+    }
+}
+
+impl Song<'_> {
+    fn is_by(&self, credit: &str) -> bool {
+        same_name(credit, self.artist) || credit_starts_with(credit, self.first_artist)
+    }
+
+    /// Whether a recording of the song's work is a copy of the song, rather
+    /// than a cover, a remix or a concert. A song in parts is one work, and
+    /// the part with the famous break is often the one with the links.
+    fn is_copy(&self, recording: &Recording) -> bool {
+        let title = without_part(&recording.title);
+        self.is_by(&recording.artist)
+            && !other_version(&recording.disambiguation)
+            && !title.is_empty()
+            && [self.title, &self.cleaned]
+                .into_iter()
+                .any(|own| without_part(own) == title)
+    }
 }
 
 #[derive(Default)]
@@ -1030,29 +1095,63 @@ pub(crate) fn same_name(a: &str, b: &str) -> bool {
     !a.is_empty() && normalized(a) == normalized(b)
 }
 
-/// Whether a credit such as "A feat. B" or "A & B" starts with `artist`.
+/// Whether a credit such as "A feat. B" or "A & B" starts with `artist`,
+/// whichever of the two writes "The" before it.
 fn credit_starts_with(credit: &str, artist: &str) -> bool {
-    let artist = normalized(artist);
-    !artist.is_empty() && normalized(credit).starts_with(&artist)
+    fn plain(name: &str) -> String {
+        let rest = name
+            .get(..4)
+            .filter(|the| the.eq_ignore_ascii_case("the "))
+            .map_or(name, |_| &name[4..]);
+        normalized(rest)
+    }
+    let artist = plain(artist);
+    !artist.is_empty() && plain(credit).starts_with(&artist)
 }
 
-/// The recordings of this song, best first: a plain copy before a noted
-/// version such as a Dolby Atmos mix, then the closest length. Remixes,
-/// live and sped-up versions carry another title and never match.
-fn best_matches<'a>(
-    candidates: &'a [Recording],
-    title: &str,
-    artist: &str,
-    first_artist: &str,
-    duration_ms: u32,
-) -> Vec<&'a Recording> {
-    let cleaned = crate::lyrics::clean_title(title);
+/// A title for comparing, less a last "Part 1" or "Pts. 1 & 2".
+fn without_part(title: &str) -> String {
+    let words: Vec<_> = title
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let end = words
+        .iter()
+        .rposition(|word| matches!(word.as_str(), "part" | "parts" | "pt" | "pts"))
+        .filter(|&at| {
+            at > 0
+                && at + 1 < words.len()
+                && words[at + 1..].iter().all(|word| {
+                    word.bytes().all(|b| b.is_ascii_digit())
+                        || matches!(word.as_str(), "i" | "ii" | "iii" | "one" | "two" | "and")
+                })
+        })
+        .unwrap_or(words.len());
+    words[..end].concat()
+}
+
+/// Whether MusicBrainz's note on a recording says it is not the song as
+/// released.
+fn other_version(note: &str) -> bool {
+    note.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+        ["live", "remix", "club", "dub", "karaoke", "mashup"]
+            .iter()
+            .any(|other| word.eq_ignore_ascii_case(other))
+    })
+}
+
+/// The recordings of this song, best first: the song as released before a
+/// concert or remix, then its own length, then a plain copy before a noted
+/// version such as a Dolby Atmos mix. Remixes and sped-up versions mostly
+/// carry another title and never match.
+fn best_matches<'a>(candidates: &'a [Recording], song: &Song<'_>) -> Vec<&'a Recording> {
     let mut matches: Vec<_> = candidates
         .iter()
         .enumerate()
         .filter(|(_, r)| {
-            (same_name(&r.title, title) || same_name(&r.title, &cleaned))
-                && (same_name(&r.artist, artist) || credit_starts_with(&r.artist, first_artist))
+            (same_name(&r.title, song.title) || same_name(&r.title, &song.cleaned))
+                && song.is_by(&r.artist)
         })
         .collect();
     matches.sort_by_key(|(index, r)| {
@@ -1062,12 +1161,66 @@ fn best_matches<'a>(
             "" | "explicit" | "clean" | "album version"
         );
         let distance = match r.duration_ms {
-            Some(length) if duration_ms > 0 => length.abs_diff(duration_ms),
+            Some(length) if song.duration_ms > 0 => length.abs_diff(song.duration_ms),
             _ => u32::MAX,
         };
-        (noted, distance > 3000, distance, *index)
+        (
+            other_version(&r.disambiguation),
+            distance > 3000,
+            noted,
+            distance,
+            *index,
+        )
     });
     matches.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The work to read a song's copies from: the one with its title, as a
+/// medley performs others too, or the first.
+fn pick_work<'a>(works: impl Iterator<Item = &'a Value>, title: &str) -> Option<String> {
+    let mut first = None;
+    for work in works {
+        let Some(id) = work
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| valid_id(id))
+        else {
+            continue;
+        };
+        if work
+            .get("title")
+            .and_then(Value::as_str)
+            .is_some_and(|name| without_part(name) == without_part(title))
+        {
+            return Some(id.to_owned());
+        }
+        first.get_or_insert_with(|| id.to_owned());
+    }
+    first
+}
+
+/// Adds a related recording once. Its own copies count as one: a song and
+/// its single edit are often both linked.
+fn add_related(list: &mut Vec<Recording>, recording: Recording) {
+    let known = list.iter().any(|r| {
+        r.id == recording.id
+            || (!r.artist.is_empty()
+                && same_name(&r.title, &recording.title)
+                && same_name(&r.artist, &recording.artist))
+    });
+    if !known {
+        list.push(recording);
+    }
+}
+
+fn sort_related(list: &mut [Recording]) {
+    list.sort_by_key(|r| {
+        (
+            r.artist.to_lowercase(),
+            r.title.to_lowercase(),
+            r.id.clone(),
+        )
+    });
 }
 
 fn stand_in(artist: &str) -> bool {
@@ -1132,12 +1285,18 @@ pub fn parse_connections(value: &Value) -> Result<Connections> {
         .get("relations")
         .and_then(Value::as_array)
         .context("Missing MusicBrainz relationships")?;
+    let performed = relations
+        .iter()
+        .filter(|relation| relation.get("type").and_then(Value::as_str) == Some("performance"))
+        .filter_map(|relation| relation.get("work"));
     let mut connections = Connections {
+        work: pick_work(performed, &recording.title),
         recording,
         contributors: contributors(value),
         samples_from: Vec::new(),
         sampled_by: Vec::new(),
         searching: false,
+        incomplete: false,
         detailed: false,
     };
     for relation in relations {
@@ -1154,18 +1313,12 @@ pub fn parse_connections(value: &Value) -> Result<Connections> {
             Some("backward") => &mut connections.sampled_by,
             _ => continue,
         };
-        if recording.id != connections.recording.id && !list.iter().any(|r| r.id == recording.id) {
-            list.push(recording);
+        if recording.id != connections.recording.id {
+            add_related(list, recording);
         }
     }
     for list in [&mut connections.samples_from, &mut connections.sampled_by] {
-        list.sort_by_key(|r| {
-            (
-                r.artist.to_lowercase(),
-                r.title.to_lowercase(),
-                r.id.clone(),
-            )
-        });
+        sort_related(list);
     }
     Ok(connections)
 }
@@ -1321,7 +1474,11 @@ mod tests {
             "[unknown] is not shown as an artist"
         );
         assert!(tomatoes.samples_from.is_empty());
-        assert_eq!(tomatoes.sampled_by.len(), 2);
+        assert_eq!(
+            tomatoes.sampled_by.len(),
+            1,
+            "two recordings of one song are listed once"
+        );
         assert!(
             tomatoes
                 .sampled_by
@@ -1603,20 +1760,8 @@ mod tests {
         )
     }
 
-    /// The paths asked for, without the query or headers.
-    fn paths(seen: &Seen) -> Vec<String> {
-        seen.lock()
-            .unwrap()
-            .iter()
-            .map(|(request, _)| {
-                let target = request.split(' ').nth(1).unwrap();
-                target.split('?').next().unwrap().to_owned()
-            })
-            .collect()
-    }
-
     async fn fetch(provider: &Provider, query: &Query) -> Result<Found> {
-        provider.fetch(query, Priority::Now, |_| {}).await
+        provider.fetch(query, |_| {}).await
     }
 
     fn song() -> Query {
@@ -1679,13 +1824,50 @@ mod tests {
         }
     }
 
-    /// What MusicBrainz lists of a recording under its ISRC: no writers.
+    /// The work every fixture recording performs.
+    const WORK: &str = "32d815ed-f1ee-349b-b102-e9250982d00c";
+
+    /// What MusicBrainz lists of a recording under its ISRC: its work, but
+    /// not who wrote it.
     fn listed(mut recording: Value) -> Value {
-        recording["relations"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|relation| relation["target-type"] != "work");
+        for relation in recording["relations"].as_array_mut().unwrap() {
+            if relation["target-type"] == "work" {
+                relation["work"]["relations"] = json!([]);
+            }
+        }
         recording
+    }
+
+    /// A page of the work's recordings, of `total`.
+    fn copies(total: usize, recordings: Vec<Value>) -> String {
+        ok(json!({"recording-count": total, "recordings": recordings}))
+    }
+
+    /// A recording sampled by one song called `sampler`, as a page lists it.
+    fn sampled(n: u8, title: &str, artist: &str, note: &str, sampler: &str) -> Value {
+        json!({
+            "id": format!("00000000-0000-4000-8000-0000000001{n:02}"),
+            "title": title,
+            "disambiguation": note,
+            "artist-credit": [{"name": artist, "joinphrase": ""}],
+            "relations": [{
+                "type-id": SAMPLES,
+                "target-type": "recording",
+                "direction": "backward",
+                "recording": {
+                    "id": format!("00000000-0000-4000-8000-0000000002{n:02}"),
+                    "title": sampler,
+                    "artist-credit": [{"name": "Sampler", "joinphrase": ""}],
+                },
+            }],
+        })
+    }
+
+    fn samplers(found: &Found) -> Vec<&str> {
+        match found {
+            Found::Connections(c) => c.sampled_by.iter().map(|r| r.title.as_str()).collect(),
+            Found::Missing => panic!("the song was found"),
+        }
     }
 
     /// The song's ISRC answers with its samples in one request, which show
@@ -1700,7 +1882,8 @@ mod tests {
                 "/ws/isrc/GBBMQ9800025",
                 ok(json!({"recordings": [listed(edit), listed(album.clone())]})),
             ),
-            ("/ws/recording/4e5f16e7", ok(album)),
+            ("/ws/recording/4e5f16e7", ok(album.clone())),
+            ("/ws/recording?work=32d815ed", copies(1, vec![album])),
             (
                 "/bulk/",
                 ok(json!({"7da4bc62-6876-4f21-9f01-1c79967df855": {
@@ -1718,13 +1901,14 @@ mod tests {
         .await;
         let mut stages = Vec::new();
         let found = provider
-            .fetch(&song(), Priority::Now, |c| stages.push(c.clone()))
+            .fetch(&song(), |c| stages.push(c.clone()))
             .await
             .unwrap();
-        assert_eq!(stages.len(), 3);
+        assert_eq!(stages.len(), 4);
         assert_eq!(stages[0].sampled_by.len(), 4);
         assert_eq!(stages[0].samples_from.len(), 2);
-        assert!(!stages[0].searching && !stages[0].detailed);
+        assert!(stages[0].searching && !stages[0].detailed);
+        assert!(!stages[1].searching && !stages[1].incomplete);
         assert!(
             !stages[0]
                 .contributors
@@ -1748,18 +1932,17 @@ mod tests {
             tomatoes.cover.as_ref().unwrap().url,
             "https://coverartarchive.org/release/5d617966-5ef7-46ea-96c7-1e43ee7b5d5b/28665744679-250.jpg"
         );
-        assert_eq!(whole.first_covers().count(), 1);
 
         // Everything is cached: asking again sends nothing.
         assert_eq!(fetch(&provider, &song()).await.unwrap(), found);
         let requests = seen.lock().unwrap();
-        assert_eq!(requests.len(), 3, "one request for all the covers");
+        assert_eq!(requests.len(), 4, "one request for all the covers");
         assert!(requests[0].0.contains("Spotifast/"));
         let turns: Vec<_> = requests
             .iter()
             .filter(|(request, _)| request.starts_with("GET /ws/"))
             .collect();
-        assert!(turns[1].0.contains("work-level-rels"));
+        assert!(turns[2].0.contains("work-level-rels"));
         assert!(turns[1].1.duration_since(turns[0].1) >= Duration::from_secs(1));
         for (request, _) in requests.iter() {
             assert!(!request.to_lowercase().contains("authorization:"));
@@ -1778,10 +1961,11 @@ mod tests {
         };
         assert_eq!(found.sampled_by.len(), 4);
         assert!(found.detailed && !found.searching);
+        assert!(found.incomplete, "its other copies were not read");
     }
 
     #[tokio::test]
-    async fn searches_name_the_first_artist_then_drop_spotify_title_suffixes() {
+    async fn searches_name_the_first_artist_and_drop_spotify_title_suffixes_first() {
         let empty = || ok(json!({"recordings": []}));
         let (provider, seen) = server(vec![
             ("/ws/recording/", empty()),
@@ -1800,11 +1984,11 @@ mod tests {
         let requests = seen.lock().unwrap();
         assert_eq!(
             search_query(&requests[0].0),
-            "recording:\"The Rockafeller Skank \\- Remastered 2015\" AND artist:\"Fatboy Slim\""
+            "recording:\"The Rockafeller Skank\" AND artist:\"Fatboy Slim\""
         );
         assert_eq!(
             search_query(&requests[1].0),
-            "recording:\"The Rockafeller Skank\" AND artist:\"Fatboy Slim\""
+            "recording:\"The Rockafeller Skank \\- Remastered 2015\" AND artist:\"Fatboy Slim\""
         );
     }
 
@@ -1836,54 +2020,261 @@ mod tests {
         recording
     }
 
-    /// The song's own recording shows its credits while a copy that has the
-    /// sample links is looked for, and gives way to it.
+    /// MusicBrainz enters a song's sample links on any one of its copies, or
+    /// a few on each. All of them count, and those of covers do not.
     #[tokio::test]
-    async fn a_copy_without_sample_links_gives_way_to_the_next_best() {
-        let listing =
-            || json!({"recordings": [copy(1, Some(413_880), ""), copy(2, Some(414_000), "")]});
+    async fn the_samples_of_every_copy_of_the_song_are_shown_together() {
+        let mut own = bare(1, 413_880);
+        own["relations"] = json!([
+            {"type": "performance", "target-type": "work", "work": {"id": WORK, "title": "x"}}
+        ]);
+        let title = "The Rockafeller Skank";
+        let mut duplicate = sampled(9, title, "Fatboy Slim", "", "Album Track");
+        duplicate["relations"][0]["recording"]["id"] =
+            json!("00000000-0000-4000-8000-000000000299");
         let (provider, seen) = server(vec![
-            ("/ws/isrc/", ok(json!({"recordings": [bare(1, 413_880)]}))),
-            ("/ws/recording/?", ok(listing())),
-            ("000000000002?", ok(copy(2, Some(414_000), ""))),
+            ("/ws/isrc/", ok(json!({"recordings": [own]}))),
+            (
+                "offset=0&",
+                copies(
+                    101,
+                    vec![
+                        sampled(1, title, "Fatboy Slim", "album version", "Album Track"),
+                        sampled(2, title, "Cover Band", "", "Of a Cover"),
+                        sampled(
+                            3,
+                            title,
+                            "Fatboy Slim",
+                            "live, 2001: Brighton",
+                            "Of a Concert",
+                        ),
+                        sampled(
+                            4,
+                            "The Rockafeller Skank (remix)",
+                            "Fatboy Slim",
+                            "",
+                            "Of a Remix",
+                        ),
+                    ],
+                ),
+            ),
+            (
+                "offset=100&",
+                copies(
+                    101,
+                    vec![
+                        sampled(
+                            5,
+                            "The Rockafeller Skank, Part 1",
+                            "Fatboy Slim",
+                            "",
+                            "Of a Part",
+                        ),
+                        sampled(
+                            6,
+                            title,
+                            "Fatboy Slim feat. Guest",
+                            "radio edit",
+                            "Of an Edit",
+                        ),
+                        duplicate,
+                    ],
+                ),
+            ),
         ])
         .await;
         let mut stages = Vec::new();
         let found = provider
-            .fetch(&song(), Priority::Now, |c| {
-                stages.push((c.recording.id.clone(), c.searching));
-            })
+            .fetch(&song(), |c| stages.push((c.sampled_by.len(), c.searching)))
             .await
             .unwrap();
-        assert_eq!(opened(&found), "00000000-0000-4000-8000-000000000002");
+        assert_eq!(samplers(&found), ["Album Track", "Of a Part", "Of an Edit"]);
         assert_eq!(
-            stages[..2],
-            [
-                ("00000000-0000-4000-8000-000000000001".into(), true),
-                ("00000000-0000-4000-8000-000000000002".into(), false)
-            ]
+            opened(&found),
+            "00000000-0000-4000-8000-000000000001",
+            "the song stays its own recording"
         );
+        assert!(found.is_whole());
         assert_eq!(
-            paths(&seen)[..3],
-            [
-                "/ws/isrc/GBBMQ9800025",
-                "/ws/recording/",
-                "/ws/recording/00000000-0000-4000-8000-000000000002"
-            ]
+            stages[..4],
+            [(0, true), (1, true), (3, true), (3, false)],
+            "each page shows as it comes"
         );
+        assert!(seen.lock().unwrap()[1].0.contains(&format!("work={WORK}")));
+    }
 
-        // When no copy has any, the best one still shows its contributors.
-        let (provider, _) = server(vec![
-            ("/ws/recording/?", ok(listing())),
+    /// The copy closest to the song often has no work entered. Its
+    /// neighbours name one, and it lists the copy with the links.
+    #[tokio::test]
+    async fn a_copy_without_a_work_finds_it_through_its_neighbours() {
+        let (provider, seen) = server(vec![
+            (
+                "/ws/recording/?",
+                ok(json!({"recordings": [copy(1, Some(413_880), ""), copy(2, Some(500_000), "")]})),
+            ),
             ("000000000001?", ok(bare(1, 413_880))),
-            ("000000000002?", ok(bare(2, 414_000))),
+            (
+                "/ws/work/?",
+                ok(json!({"works": [
+                    {"id": "00000000-0000-4000-8000-000000000300", "title": "A Medley"},
+                    {"id": WORK, "title": "The Rockafeller Skank"},
+                ]})),
+            ),
+            (
+                "/ws/recording?work=32d815ed",
+                copies(
+                    1,
+                    vec![sampled(
+                        1,
+                        "The Rockafeller Skank",
+                        "Fatboy Slim",
+                        "",
+                        "A Song",
+                    )],
+                ),
+            ),
         ])
         .await;
         let found = fetch(&provider, &by_name()).await.unwrap();
-        assert_eq!(opened(&found), "00000000-0000-4000-8000-000000000001");
-        assert!(matches!(found, Found::Connections(c) if !c.searching));
+        assert_eq!(samplers(&found), ["A Song"]);
+        assert!(found.is_whole());
+        assert_eq!(
+            search_query(&seen.lock().unwrap()[2].0),
+            "rid:(00000000-0000-4000-8000-000000000001 OR 00000000-0000-4000-8000-000000000002)"
+        );
     }
 
+    /// Without any work the next best copies are read one by one.
+    #[tokio::test]
+    async fn copies_no_work_lists_are_read_on_their_own() {
+        let listing =
+            || json!({"recordings": [copy(1, Some(413_880), ""), copy(2, Some(414_000), "")]});
+        for (second, count) in [(copy(2, Some(414_000), ""), 4), (bare(2, 414_000), 0)] {
+            let (provider, _) = server(vec![
+                ("/ws/recording/?", ok(listing())),
+                ("000000000001?", ok(bare(1, 413_880))),
+                ("/ws/work/?", ok(json!({"works": []}))),
+                ("000000000002?", ok(second)),
+            ])
+            .await;
+            let found = fetch(&provider, &by_name()).await.unwrap();
+            assert_eq!(opened(&found), "00000000-0000-4000-8000-000000000001");
+            assert_eq!(samplers(&found).len(), count);
+            assert!(found.is_whole());
+        }
+    }
+
+    /// Copies that could not be read are not a song without samples.
+    #[tokio::test]
+    async fn a_song_whose_copies_are_unread_does_not_claim_to_have_no_samples() {
+        let (provider, _) = server(vec![
+            (
+                "/ws/recording/?",
+                ok(json!({"recordings": [copy(1, Some(413_880), "")]})),
+            ),
+            ("000000000001?", ok(bare(1, 413_880))),
+            ("/ws/work/?", busy("120")),
+        ])
+        .await;
+        let found = fetch(&provider, &by_name()).await.unwrap();
+        assert!(samplers(&found).is_empty());
+        assert!(!found.is_whole());
+        assert!(matches!(found, Found::Connections(c) if c.incomplete && !c.searching));
+    }
+
+    #[test]
+    fn copies_of_a_song_are_told_from_its_covers_and_other_versions() {
+        let query = |title: &str, artist: &str| Query::Song {
+            title: title.into(),
+            artist: artist.into(),
+            first_artist: artist.into(),
+            duration_ms: 0,
+            isrc: None,
+            cover: None,
+        };
+        let recording = |title: &str, artist: &str, note: &str| {
+            let mut value = copy(1, None, note);
+            value["title"] = json!(title);
+            value["artist-credit"] = json!([{"name": artist, "joinphrase": ""}]);
+            parse_recording(&value).unwrap()
+        };
+        for (title, artist, other, credit, note, same) in [
+            (
+                "Funky Drummer - Pts. 1 & 2",
+                "James Brown",
+                "Funky Drummer, Part 1",
+                "James Brown",
+                "",
+                true,
+            ),
+            (
+                "Apache",
+                "Incredible Bongo Band",
+                "Apache",
+                "The Incredible Bongo Band",
+                "",
+                true,
+            ),
+            (
+                "Billie Jean",
+                "Michael Jackson",
+                "Billie Jean",
+                "Michael Jackson",
+                "album / single version",
+                true,
+            ),
+            (
+                "Under Pressure - Remastered 2011",
+                "Queen",
+                "Under Pressure",
+                "Queen & David Bowie",
+                "",
+                true,
+            ),
+            (
+                "Billie Jean",
+                "Michael Jackson",
+                "Billie Jean",
+                "Michael Jackson",
+                "live dancing, 1983",
+                false,
+            ),
+            (
+                "Ice Ice Baby",
+                "Vanilla Ice",
+                "Ice Ice Baby",
+                "Vanilla Ice",
+                "Club Mix",
+                false,
+            ),
+            (
+                "Apache",
+                "Incredible Bongo Band",
+                "Apache",
+                "The Shadows",
+                "",
+                false,
+            ),
+            (
+                "Funky Drummer",
+                "James Brown",
+                "Funky Drummer (remix)",
+                "James Brown",
+                "",
+                false,
+            ),
+        ] {
+            let query = query(title, artist);
+            let song = Song::from(&query);
+            assert_eq!(
+                song.is_copy(&recording(other, credit, note)),
+                same,
+                "{title} by {artist}, {other} by {credit} ({note})"
+            );
+        }
+        assert_eq!(without_part("Part of Me"), "partofme");
+        assert_eq!(without_part("Part 2"), "part2");
+    }
     #[tokio::test]
     async fn an_unknown_isrc_or_one_of_another_title_falls_back_to_the_name_search() {
         let mut other = copy(1, Some(413_880), "");
@@ -1991,61 +2382,41 @@ mod tests {
         assert_eq!(retry_after(&headers), Duration::from_secs(u64::MAX));
     }
 
-    /// An open view's request goes before a lookup made ahead of time that
-    /// was waiting longer, and the turns stay spaced.
     #[tokio::test]
-    async fn open_views_go_before_lookups_made_ahead_of_time() {
+    async fn musicbrainz_requests_start_a_second_apart() {
         let (provider, seen) = server(vec![
             ("/ws/first", ok(json!({}))),
-            ("/ws/later", ok(json!({}))),
-            ("/ws/now", ok(json!({}))),
+            ("/ws/next", ok(json!({}))),
         ])
         .await;
-        let provider = Arc::new(provider);
-        provider.get("first", &[], Priority::Now).await.unwrap();
-        let later = tokio::spawn({
-            let provider = Arc::clone(&provider);
-            async move { provider.get("later", &[], Priority::Later).await }
-        });
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        provider.get("now", &[], Priority::Now).await.unwrap();
-        later.await.unwrap().unwrap();
-        assert_eq!(paths(&seen), ["/ws/first", "/ws/now", "/ws/later"]);
-        for pair in seen.lock().unwrap().windows(2) {
-            assert!(pair[1].1.duration_since(pair[0].1) >= Duration::from_secs(1));
-        }
+        provider.get("first", &[]).await.unwrap();
+        provider.get("next", &[]).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert!(seen[1].1.duration_since(seen[0].1) >= Duration::from_secs(1));
     }
 
     /// Closing a view cancels its request, wherever that is in the line.
     #[tokio::test]
-    async fn a_view_closed_while_waiting_does_not_hold_back_later_lookups() {
-        let (provider, _) = server(vec![("/ws/later", ok(json!({})))]).await;
-        let turn = provider.next_request.lock().await;
-        let closed = provider.get("closed", &[], Priority::Now);
+    async fn a_view_closed_while_waiting_does_not_hold_back_the_next_one() {
+        let (provider, _) = server(vec![("/ws/next", ok(json!({})))]).await;
+        *provider.next_request.lock().await = Instant::now() + Duration::from_millis(500);
+        let closed = provider.get("closed", &[]);
         assert!(
             tokio::time::timeout(Duration::from_millis(50), closed)
                 .await
                 .is_err()
         );
-        drop(turn);
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            provider.get("later", &[], Priority::Later),
-        )
-        .await
-        .expect("no request is waiting any more")
-        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), provider.get("next", &[]))
+            .await
+            .expect("no request is waiting any more")
+            .unwrap();
     }
-
-    /// A view opened while the same lookup is on its way ahead of time
-    /// waits for that answer instead of asking again.
+    /// A contributor's portrait and page are both read from one address, and
+    /// the second to ask waits for the first's answer.
     #[tokio::test]
     async fn the_same_request_is_sent_once_however_many_ask() {
         let (provider, seen) = server(vec![("/ws/same", ok(json!({"n": 1})))]).await;
-        let (a, b) = tokio::join!(
-            provider.get("same", &[], Priority::Later),
-            provider.get("same", &[], Priority::Now)
-        );
+        let (a, b) = tokio::join!(provider.get("same", &[]), provider.get("same", &[]));
         assert_eq!(a.unwrap(), b.unwrap());
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert!(provider.in_flight.lock().unwrap().is_empty());
@@ -2076,6 +2447,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "asks MusicBrainz and ListenBrainz"]
     async fn samples_from_the_real_services() {
+        // All known to be sampled or to sample, some with an ISRC and some
+        // by name alone, as the Web API may leave it out. One provider, as
+        // in the app, so its spacing holds between them too.
+        let provider = Provider::new(Http::new(crate::http::plain_client()));
         for (title, artist, isrc, duration_ms) in [
             ("Stronger", "Kanye West", Some("USUM70741299"), 311_866),
             (
@@ -2085,19 +2460,44 @@ mod tests {
                 413_880,
             ),
             ("Amen, Brother", "The Winstons", None, 155_000),
+            ("Funky Drummer", "James Brown", None, 421_906),
+            ("Think (About It)", "Lyn Collins", None, 201_053),
+            ("Billie Jean", "Michael Jackson", None, 293_826),
+            ("Superstition", "Stevie Wonder", None, 245_493),
+            (
+                "Every Breath You Take - Remastered 2003",
+                "The Police",
+                None,
+                253_920,
+            ),
+            (
+                "Harder, Better, Faster, Stronger",
+                "Daft Punk",
+                None,
+                224_693,
+            ),
+            (
+                "Under Pressure - Remastered 2011",
+                "Queen, David Bowie",
+                None,
+                248_440,
+            ),
+            ("Good Times - 2018 Remaster", "CHIC", None, 496_000),
+            ("Ice Ice Baby", "Vanilla Ice", None, 254_120),
+            ("Apache", "Incredible Bongo Band", None, 293_426),
+            ("Bring The Noise", "Public Enemy", None, 226_000),
         ] {
-            let provider = Provider::new(Http::new(crate::http::plain_client()));
             let query = Query::Song {
                 title: title.into(),
                 artist: artist.into(),
-                first_artist: artist.into(),
+                first_artist: artist.split(", ").next().unwrap().into(),
                 duration_ms,
                 isrc: isrc.map(str::to_owned),
                 cover: None,
             };
             let start = Instant::now();
             let found = provider
-                .fetch(&query, Priority::Now, |c| {
+                .fetch(&query, |c| {
                     println!(
                         "{title}: {:>5} ms, {} used, {} by, {} credits, {} covers, {} linked{}",
                         start.elapsed().as_millis(),
@@ -2106,11 +2506,20 @@ mod tests {
                         c.contributors.len(),
                         c.related().filter(|r| r.cover.is_some()).count(),
                         c.related().filter(|r| r.spotify.is_some()).count(),
-                        if c.searching { ", searching" } else { "" }
+                        if c.searching {
+                            ", searching"
+                        } else if c.incomplete {
+                            ", incomplete"
+                        } else {
+                            ""
+                        }
                     );
                 })
                 .await;
-            assert!(matches!(found, Ok(Found::Connections(_))), "{found:?}");
+            assert!(
+                matches!(&found, Ok(Found::Connections(c)) if c.has_samples()),
+                "{title}: {found:?}"
+            );
         }
     }
 }

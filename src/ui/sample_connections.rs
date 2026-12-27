@@ -16,10 +16,24 @@ const PADDING: f32 = 24.0;
 /// The strip above the song, with Back and Close.
 const BAR: f32 = 44.0;
 const COVER: f32 = 96.0;
+/// The strip below the list, with where the answer comes from.
+const FOOTER: f32 = 44.0;
+/// How much shorter than the window the box stays. The dialog keeps 16 points
+/// clear above and below, and sets aside 104 more for a header of its own,
+/// even without one. What is taller than the rest it cuts off.
+const SPARE: f32 = 136.0;
+/// A window shorter than this gets a smaller header, so the list keeps most
+/// of the box.
+const SHORT: f32 = 640.0;
 const GAP: f32 = 8.0;
 /// A related recording's card, and the least width two share a row at.
 const CARD_HEIGHT: f32 = 72.0;
 const CARD_MIN: f32 = 270.0;
+/// A list left with less than this takes in the last line rather than have
+/// it stay below.
+const TIGHT_BODY: f32 = 100.0;
+/// The least the list takes while an answer comes in.
+const LEAST_BODY: f32 = 380.0;
 /// A contributor's tile.
 const CREDIT_HEIGHT: f32 = 60.0;
 const CREDIT_MIN: f32 = 210.0;
@@ -27,53 +41,178 @@ const PORTRAIT: f32 = 44.0;
 
 pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
     let screen = ctx.content_rect();
+    let cover = if screen.height() < SHORT || screen.width() < 540.0 {
+        64.0
+    } else {
+        COVER
+    };
+    let hero_height = BAR + cover + if cover < COVER { 12.0 } else { 24.0 };
+    let room = (screen.height() - SPARE - hero_height).max(0.0);
+    let answered = matches!(&view.result, Loadable::Loaded(Found::Connections(_)));
+    let footer_below = answered && room - FOOTER >= TIGHT_BODY;
+    let footer_height = if footer_below { FOOTER } else { 0.0 };
+    // The box is as tall as what it holds, as far as the window allows, and
+    // the list scrolls in what is left. Its height is known before it is
+    // placed: placed by the last frame's, a box that grew as its answer came
+    // in would hang out of the window until the next repaint.
+    let content_id = egui::Id::unique("sample-connections-content");
+    let content = ctx
+        .data(|data| data.get_temp::<f32>(content_id))
+        .unwrap_or(LEAST_BODY);
+    let least = match view.result {
+        Loadable::Failed(_) | Loadable::Loaded(Found::Missing) => 0.0,
+        // The same at every stage of the answer, so the box does not jump
+        // while the samples, then the credits, come in.
+        _ => LEAST_BODY,
+    };
+    let body_height = content.max(least).min(room - footer_height);
+    let height = hero_height + body_height + footer_height;
+    let top = (screen.height() - height) / 2.0;
     let mut open = true;
     let response = fastframe_ui::Dialog::new("sample-connections")
         .width(WIDTH)
         .padding(0.0)
         .close_button(false)
-        .centered()
+        .margin_top(top)
         .entrance(fastframe_ui::DialogEntrance::Fade)
         .show(ctx, &mut open, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let width = ui.available_width();
-            let hero = hero(app, ui, view);
-            // The same height at every stage of the answer, so the window
-            // does not jump while the samples, then the credits, come in.
-            let room = (screen.height() - hero - 72.0).max(120.0);
-            let least = match view.result {
-                Loadable::Failed(_) | Loadable::Loaded(Found::Missing) => 0.0,
-                _ => 380.0,
-            };
-            egui::ScrollArea::vertical()
+            let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            let (hero_rect, rest) = rect.split_top_bottom_at_y(rect.top() + hero_height);
+            let (body_rect, footer_rect) = rest.split_top_bottom_at_y(rest.top() + body_height);
+            hero(app, ui, view, hero_rect, cover);
+            let mut list = ui.new_child(UiBuilder::new().max_rect(body_rect));
+            let scrolled = egui::ScrollArea::vertical()
                 // Each recording opens at its top, not where the last was left.
                 .id_salt(("sample-relationships", view.request))
-                .auto_shrink([false, true])
-                .min_scrolled_height(120.0)
-                .max_height(room)
-                .show(ui, |ui| {
-                    ui.set_min_height(room.min(least));
-                    let inner = Rect::from_min_size(
-                        ui.cursor().min + vec2(PADDING, 20.0),
-                        vec2(width - 2.0 * PADDING, f32::INFINITY),
-                    );
-                    let body = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        body(app, ui, view);
-                        ui.add_space(24.0);
-                    });
-                    ui.expand_to_include_rect(body.response.rect);
+                .auto_shrink(false)
+                .min_scrolled_height(0.0)
+                .max_height(body_height)
+                .show(&mut list, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(PADDING as i8, 20))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            body(app, ui, view);
+                            if !footer_below
+                                && let Loadable::Loaded(Found::Connections(connections)) =
+                                    &view.result
+                            {
+                                ui.add_space(20.0);
+                                let size = vec2(ui.available_width(), FOOTER);
+                                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                                footer(app, ui, connections, rect);
+                            }
+                        });
                 });
+            let now = scrolled.content_size.y;
+            if (now - content).abs() > 0.5 {
+                ctx.data_mut(|data| data.insert_temp(content_id, now));
+                ctx.request_discard("the sample view's content changed height");
+            }
+            let above = scrolled.state.clamped_offset().y;
+            fade_edges(
+                ui,
+                &app.palette,
+                body_rect,
+                above,
+                now - body_height - above,
+            );
+            if footer_below && let Loadable::Loaded(Found::Connections(connections)) = &view.result
+            {
+                ui.painter().hline(
+                    footer_rect.x_range(),
+                    footer_rect.top(),
+                    Stroke::new(1.0, app.palette.outline),
+                );
+                footer(
+                    app,
+                    ui,
+                    connections,
+                    footer_rect.shrink2(vec2(PADDING, 0.0)),
+                );
+            }
         });
     app.dialog_rect = response.response.map(|response| response.rect);
+    // The dialog keeps clear of the bottom by the height it had last frame,
+    // so one that just shrank rests too high until it is drawn again.
+    if app
+        .dialog_rect
+        .is_some_and(|rect| (rect.top() - screen.top() - top).abs() > 1.0)
+    {
+        ctx.request_repaint();
+    }
     if !open {
         app.actions.push(Action::CloseDialog);
     }
 }
 
+/// Fades the list into the box where more of it is scrolled out of view, so
+/// a row passing under an edge does not look cut off.
+fn fade_edges(ui: &egui::Ui, palette: &Palette, rect: Rect, above: f32, below: f32) {
+    const REACH: f32 = 28.0;
+    let solid = palette.overlay;
+    let clear = egui::Color32::TRANSPARENT;
+    // It comes in with the distance left, rather than all at once.
+    let edge = |hidden: f32| solid.gamma_multiply((hidden / REACH).clamp(0.0, 1.0));
+    if above > 0.5 {
+        let strip = Rect::from_min_size(rect.min, vec2(rect.width(), REACH));
+        super::widgets::paint_vertical_gradient(ui, strip, edge(above), clear);
+    }
+    if below > 0.5 {
+        let strip = Rect::from_min_max(pos2(rect.left(), rect.bottom() - REACH), rect.max);
+        super::widgets::paint_vertical_gradient(ui, strip, clear, edge(below));
+    }
+}
+
+/// Where the answer comes from.
+fn footer(app: &mut App, ui: &mut egui::Ui, connections: &Connections, rect: Rect) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let link = theme::link(
+        &mut row,
+        gettext(locale, "View recording on MusicBrainz"),
+        theme::semibold(12.5),
+        palette.text,
+    );
+    if link.clicked() {
+        app.actions
+            .push(Action::OpenUrl(connections.recording.source_url()));
+    }
+    let left = rect.left();
+    let room = link.rect.left() - 16.0 - left;
+    // A narrow window keeps the link and leaves the note out.
+    if room < 120.0 {
+        return;
+    }
+    let note = ellipsized(
+        ui,
+        &gettext(
+            locale,
+            "Community metadata from MusicBrainz. Coverage varies by recording.",
+        ),
+        theme::regular(12.5),
+        palette.secondary,
+        room,
+        1,
+    );
+    let at = Rect::from_min_size(
+        pos2(left, rect.center().y - note.size().y / 2.0),
+        vec2(room, note.size().y),
+    );
+    ui.painter()
+        .galley(crate::bidi::galley_pos(at, &note), note, palette.secondary);
+}
+
 /// The song the view is about over its cover's colour, with what is known
-/// of its samples so far. Returns its height.
-fn hero(app: &mut App, ui: &mut egui::Ui, view: &View) -> f32 {
+/// of its samples so far.
+fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
     let palette = app.palette;
     let locale = app.locale;
     let connections = match &view.result {
@@ -91,10 +230,6 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View) -> f32 {
         request_cover(app, view, &connections.recording);
     }
 
-    let width = ui.available_width();
-    let cover = if width < 480.0 { 72.0 } else { COVER };
-    let height = BAR + 8.0 + cover + 20.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let tint = app
         .tint_for(art.as_deref())
         .unwrap_or(palette.surface_active);
@@ -111,7 +246,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View) -> f32 {
     ui.painter().rect_filled(cap, round, top);
     super::widgets::paint_vertical_gradient(ui, rest, top, palette.overlay);
 
-    let bar = Rect::from_min_size(rect.min, vec2(width, BAR)).shrink2(vec2(12.0, 4.0));
+    let bar = Rect::from_min_size(rect.min, vec2(rect.width(), BAR)).shrink2(vec2(12.0, 4.0));
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(bar)
@@ -119,7 +254,10 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View) -> f32 {
     );
     bar_buttons(app, &mut child, view);
 
-    let cover_rect = Rect::from_min_size(rect.min + vec2(PADDING, BAR + 8.0), Vec2::splat(cover));
+    let cover_rect = Rect::from_min_size(
+        rect.min + vec2(PADDING, BAR + if cover < COVER { 0.0 } else { 4.0 }),
+        Vec2::splat(cover),
+    );
     super::widgets::paint_shadow(ui, &palette, cover_rect, 6.0);
     super::widgets::paint_cover(
         ui,
@@ -139,7 +277,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View) -> f32 {
         theme::bold(if cover < COVER { 19.0 } else { 24.0 }),
         palette.text,
         room,
-        2,
+        if cover < COVER { 1 } else { 2 },
     );
     let year = connections.and_then(|c| c.recording.year.as_deref());
     let artist = ellipsized(
@@ -189,7 +327,6 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View) -> f32 {
         let mut child = ui.new_child(UiBuilder::new().max_rect(at));
         theme::spinner(&mut child, 14.0, palette.accent);
     }
-    height
 }
 
 /// Close, and Back once another recording has been explored.
@@ -238,21 +375,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
                 22.0,
             );
         }
-        Loadable::Failed(_) => {
-            note(
-                ui,
-                &palette,
-                &gettext(
-                    locale,
-                    "Couldn't load sample information. MusicBrainz may be busy. Please try again later.",
-                ),
-            );
-            ui.add_space(14.0);
-            if theme::pill_button(ui, &palette, &gettext(locale, "Try again"), false).clicked() {
-                app.actions
-                    .push(Action::SampleConnections(view.query.clone()));
-            }
-        }
+        Loadable::Failed(_) => unread(app, ui, view),
         Loadable::Loaded(Found::Missing) => {
             note(
                 ui,
@@ -263,28 +386,26 @@ fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
         Loadable::Loaded(Found::Connections(connections)) => {
             samples(app, ui, view, connections);
             contributors(app, ui, view, &connections.contributors);
-            ui.add_space(24.0);
-            note_small(
-                ui,
-                &palette,
-                &gettext(
-                    locale,
-                    "Community metadata from MusicBrainz. Coverage varies by recording.",
-                ),
-            );
-            ui.add_space(4.0);
-            if theme::link(
-                ui,
-                gettext(locale, "View recording on MusicBrainz"),
-                theme::semibold(12.5),
-                palette.text,
-            )
-            .clicked()
-            {
-                app.actions
-                    .push(Action::OpenUrl(connections.recording.source_url()));
-            }
         }
+    }
+}
+
+/// Says that the lookup, or part of it, failed, with a way to try again.
+fn unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
+    let palette = app.palette;
+    let locale = app.locale;
+    note(
+        ui,
+        &palette,
+        &gettext(
+            locale,
+            "Couldn't load sample information. MusicBrainz may be busy. Please try again later.",
+        ),
+    );
+    ui.add_space(14.0);
+    if theme::pill_button(ui, &palette, &gettext(locale, "Try again"), false).clicked() {
+        app.actions
+            .push(Action::SampleConnections(view.query.clone()));
     }
 }
 
@@ -294,6 +415,9 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
     if !connections.has_samples() {
         if connections.searching {
             skeletons(ui, &palette, 2, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
+        } else if connections.incomplete {
+            // Not that there are none: nobody knows yet.
+            unread(app, ui, view);
         } else {
             note(
                 ui,
@@ -792,127 +916,4 @@ fn label(ui: &mut egui::Ui, text: &str, font: egui::FontId, color: egui::Color32
 
 fn note(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     label(ui, text, theme::regular(14.0), palette.secondary);
-}
-
-fn note_small(ui: &mut egui::Ui, palette: &Palette, text: &str) {
-    label(ui, text, theme::regular(12.5), palette.secondary);
-}
-
-/// A card beneath Now playing. It counts the samples once the lookup made
-/// ahead of time has them.
-pub(super) fn entry(app: &mut App, ui: &mut egui::Ui, track: &crate::api::models::Track) {
-    // The tile sits where a song row's cover does, the words where its title does.
-    const TILE_LEFT: f32 = 10.0;
-    const TILE: f32 = 36.0;
-    const WORDS_LEFT: f32 = TILE_LEFT + TILE + 6.0;
-    const CHEVRON: f32 = 16.0;
-    const WORDS_RIGHT: f32 = 12.0 + CHEVRON + 8.0;
-    let Some(query) = Query::from_track(track) else {
-        return;
-    };
-    let palette = app.palette;
-    let title = gettext(app.locale, "Sample connections");
-    let subtitle = match app.known_samples(&query) {
-        Some(known) => summary(app.locale, known.samples_from.len(), known.sampled_by.len()),
-        None => None,
-    }
-    .unwrap_or_else(|| {
-        gettext(
-            app.locale,
-            "Explore samples and the people behind this song",
-        )
-        .into_owned()
-    });
-    let width = ui.available_width();
-    let words_width = (width - WORDS_LEFT - WORDS_RIGHT).max(0.0);
-    let line = |text: &str, font, color, rows| {
-        crate::bidi::layout(
-            ui.painter(),
-            text,
-            font,
-            color,
-            words_width,
-            rows,
-            Some(crate::bidi::ELLIPSIS),
-        )
-    };
-    let title_galley = line(&title, theme::semibold(14.0), palette.text, 1);
-    // A narrow side panel wraps the subtitle rather than cutting it short.
-    let subtitle_galley = line(&subtitle, theme::regular(12.5), palette.secondary, 2);
-    let words_height = title_galley.size().y + 2.0 + subtitle_galley.size().y;
-    let height = theme::ROW_HEIGHT.max(words_height + 20.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            ui.is_enabled(),
-            format!("{title}, {subtitle}"),
-        )
-    });
-    if ui.is_rect_visible(rect) {
-        let hovered = response.hovered() || response.has_focus();
-        let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            theme::RADIUS,
-            if hovered {
-                palette.surface_hover
-            } else {
-                palette.surface
-            },
-        );
-        let tile = Rect::from_min_size(
-            pos2(rect.left() + TILE_LEFT, rect.center().y - TILE / 2.0),
-            vec2(TILE, TILE),
-        );
-        painter.rect_filled(
-            tile,
-            4.0,
-            if palette.dark {
-                palette.surface_active
-            } else {
-                palette.surface_hover
-            },
-        );
-        theme::paint_icon(ui, Icon::Disc, tile, 18.0, palette.accent);
-        let chevron = Rect::from_center_size(
-            pos2(rect.right() - 12.0 - CHEVRON / 2.0, rect.center().y),
-            vec2(CHEVRON, CHEVRON),
-        );
-        theme::paint_icon(
-            ui,
-            Icon::ChevronRight,
-            chevron,
-            CHEVRON,
-            if hovered {
-                palette.text
-            } else {
-                palette.secondary
-            },
-        );
-        let top = rect.center().y - words_height / 2.0;
-        let title_rect = Rect::from_min_max(
-            pos2(rect.left() + WORDS_LEFT, top),
-            pos2(rect.left() + WORDS_LEFT + words_width, top),
-        );
-        let subtitle_rect = title_rect.translate(vec2(0.0, title_galley.size().y + 2.0));
-        let subtitle_pos = crate::bidi::galley_pos(subtitle_rect, &subtitle_galley);
-        painter.galley(
-            crate::bidi::galley_pos(title_rect, &title_galley),
-            title_galley,
-            palette.text,
-        );
-        if hovered {
-            painter.galley_with_override_text_color(subtitle_pos, subtitle_galley, palette.text);
-        } else {
-            painter.galley(subtitle_pos, subtitle_galley, palette.secondary);
-        }
-    }
-    theme::focus_ring(ui, &response);
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        app.actions.push(Action::SampleConnections(query));
-    }
 }

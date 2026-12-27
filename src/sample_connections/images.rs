@@ -3,7 +3,7 @@
 use anyhow::Result;
 use serde_json::Value;
 
-use super::{Priority, Provider, valid_id};
+use super::{Provider, valid_id};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
@@ -45,7 +45,6 @@ impl Provider {
                             ("limit", "100".into()),
                             ("fmt", "json".into()),
                         ],
-                        Priority::Now,
                     )
                     .await?;
                 Ok(release_picture(&value))
@@ -55,7 +54,6 @@ impl Provider {
                     .get(
                         &format!("artist/{id}"),
                         &[("inc", "url-rels".into()), ("fmt", "json".into())],
-                        Priority::Now,
                     )
                     .await?;
                 if value.get("id").and_then(Value::as_str) != Some(id) {
@@ -71,7 +69,7 @@ impl Provider {
                     return Ok(None);
                 };
                 let url = format!("https://www.wikidata.org/wiki/Special:EntityData/{entity}.json");
-                let value = self.get_url(url.parse()?, Priority::Now).await?;
+                let value = self.get_url(url.parse()?).await?;
                 let Some(filename) = portrait_filename(&value, &entity) else {
                     return Ok(None);
                 };
@@ -85,7 +83,7 @@ impl Provider {
                     ("format", "json"),
                     ("formatversion", "2"),
                 ]);
-                Ok(commons_picture(&self.get_url(url, Priority::Now).await?))
+                Ok(commons_picture(&self.get_url(url).await?))
             }
             _ => Ok(None),
         }
@@ -97,7 +95,7 @@ impl Provider {
     async fn spotify_preview(&self, page: &str, family: &str) -> Option<Picture> {
         let mut url = reqwest::Url::parse("https://open.spotify.com/oembed").ok()?;
         url.query_pairs_mut().append_pair("url", page);
-        spotify_picture(&self.get_url(url, Priority::Now).await.ok()?, page, family)
+        spotify_picture(&self.get_url(url).await.ok()?, page, family)
     }
 }
 

@@ -1357,7 +1357,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
             }
             "sample-rockafeller" | "sample-tomatoes" | "sample-loading" | "sample-searching"
-            | "sample-empty" | "sample-error" => {
+            | "sample-empty" | "sample-incomplete" | "sample-error" => {
                 let body = if surface == "sample-tomatoes" {
                     include_str!("testdata/samples/tomatoes.json")
                 } else {
@@ -1406,12 +1406,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 let result = match surface {
                     "sample-loading" => Loadable::Loading,
                     "sample-error" => Loadable::Failed("Service unavailable".into()),
-                    "sample-empty" | "sample-searching" => {
+                    "sample-empty" | "sample-incomplete" | "sample-searching" => {
                         Loadable::Loaded(crate::sample_connections::Found::Connections(Box::new(
                             crate::sample_connections::Connections {
                                 samples_from: Vec::new(),
                                 sampled_by: Vec::new(),
                                 searching: surface == "sample-searching",
+                                incomplete: surface == "sample-incomplete",
                                 ..connections
                             },
                         )))
@@ -2289,50 +2290,53 @@ mod tests {
         (ctx, app)
     }
 
-    /// Through whole frames, since the playing song is only held while one
-    /// is drawn.
+    /// Nothing about a song leaves the computer until its view is opened,
+    /// however long it plays or its queue is looked at.
     #[test]
-    fn drawing_the_window_looks_up_the_playing_songs_samples_once() {
-        let (ctx, mut app) = accessible_app("sample-ahead");
-        let _ = accessible_frame(&ctx, &mut app, vec![]);
-        app.backend.take_sample_lookups();
+    fn only_opening_the_view_looks_a_song_up() {
+        let (ctx, mut app) = accessible_app("sample-on-demand");
         app.offline = false;
+        app.open(Page::Queue);
+        let mut tree = accessible_frame(&ctx, &mut app, vec![]);
         for _ in 0..3 {
-            let _ = accessible_frame(&ctx, &mut app, vec![]);
+            tree = accessible_frame(&ctx, &mut app, vec![]);
         }
-        let lookups = app.backend.take_sample_lookups();
-        assert_eq!(lookups.len(), 1, "{lookups:?}");
-        assert!(lookups[0].1, "made ahead of time");
+        assert!(app.now_playing().is_some());
+        assert!(app.backend.take_sample_lookups().is_empty());
+        assert!(
+            !tree.nodes.iter().any(|(_, node)| node
+                .label()
+                .is_some_and(|label| label.starts_with("Sample connections"))),
+            "the queue has no card for it"
+        );
+        let song = sample_query(&app);
+        app.apply(Action::SampleConnections(song.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![song]);
+        app.backend.shutdown();
+    }
+
+    /// What the song menu asks for the first song of the queue.
+    fn sample_query(app: &App) -> crate::sample_connections::Query {
+        let Loadable::Loaded(queue) = &app.queue else {
+            panic!("the demo has a queue")
+        };
+        queue
+            .queue
+            .iter()
+            .find_map(|item| match item {
+                PlayableItem::Track(track) => crate::sample_connections::Query::from_track(track),
+                _ => None,
+            })
+            .expect("a Spotify song")
     }
 
     #[test]
-    fn sample_card_opens_immediately_and_old_answers_cannot_replace_another_song() {
-        let (ctx, mut app) = accessible_app("sample-card");
-        app.open(Page::Queue);
-        let _ = accessible_frame(&ctx, &mut app, vec![]);
-        let tree = accessible_frame(&ctx, &mut app, vec![]);
-        let card = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.role() == egui::accesskit::Role::Button
-                    && node
-                        .label()
-                        .is_some_and(|label| label.starts_with("Sample connections"))
-            })
-            .expect("card beneath Now playing")
-            .0;
-        let _ = accessible_frame(
-            &ctx,
-            &mut app,
-            vec![accessible_action(
-                card,
-                egui::accesskit::Action::Click,
-                None,
-            )],
-        );
+    fn a_sample_view_opens_immediately_and_old_answers_cannot_replace_another_song() {
+        let (ctx, mut app) = accessible_app("sample-view");
+        let song = sample_query(&app);
+        app.apply(Action::SampleConnections(song), &ctx);
         let Some(Dialog::SampleConnections(view)) = &app.dialog else {
-            panic!("card opens the view")
+            panic!("the view opens")
         };
         assert!(view.result.is_loading());
         let old_request = view.request;
@@ -2382,6 +2386,69 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// The box is whole inside the window in the very frame its answer comes
+    /// in, as no other frame may follow, and its last line is never cut.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_sample_box_is_whole_in_the_window_at_every_stage() {
+        let (ctx, mut app) = accessible_app("sample-box");
+        for (width, height) in [(1240.0, 800.0), (760.0, 520.0), (507.0, 347.0)] {
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+            for surface in [
+                "sample-error",
+                "sample-loading",
+                "sample-searching",
+                "sample-rockafeller",
+                "sample-empty",
+                "sample-incomplete",
+                "sample-tomatoes",
+            ] {
+                apply_flags(&mut app, None, Some(surface));
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(window),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                let case = format!("{surface} at {width}x{height}");
+                let shown = app.dialog_rect.expect("the box is drawn");
+                assert!(window.contains_rect(shown), "{case}: {shown:?}");
+                let middle = shown.center().y - window.center().y;
+                let again = output.viewport_output[&egui::ViewportId::ROOT]
+                    .repaint_delay
+                    .is_zero();
+                assert!(
+                    middle.abs() < 2.0 || again,
+                    "{case}: left {middle} off the middle"
+                );
+                // The smallest window has the last line in the list instead.
+                if height < 400.0 || matches!(surface, "sample-error" | "sample-loading") {
+                    continue;
+                }
+                let (link, clip) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text)
+                            if text.galley.job.text == "View recording on MusicBrainz" =>
+                        {
+                            let rect = text.galley.rect.translate(text.pos.to_vec2());
+                            Some((rect, shape.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{case}: no link"));
+                assert!(
+                    shown.contains_rect(link) && clip.contains_rect(link),
+                    "{case}: the link at {link:?} is cut by {clip:?}"
+                );
+            }
+        }
+        app.backend.shutdown();
+    }
+
     #[cfg(feature = "demo")]
     #[test]
     fn sample_views_render_in_both_themes_at_narrow_and_normal_sizes() {
@@ -2399,6 +2466,7 @@ mod tests {
                     "sample-tomatoes",
                     "sample-loading",
                     "sample-empty",
+                    "sample-incomplete",
                     "sample-error",
                 ] {
                     apply_flags(&mut app, None, Some(surface));
@@ -2416,7 +2484,6 @@ mod tests {
                         output.textures_delta.clear();
                         // The modal is the surface under test. Background text can
                         // extend past a narrow window and be clipped by its panel.
-                        // The queue's card shows the same words beneath the modal.
                         let modal_start = output.shapes.iter().rposition(|shape| matches!(&shape.shape,
                             egui::Shape::Text(text) if text.galley.job.text == "Sample connections"
                         ));
