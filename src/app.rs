@@ -11733,7 +11733,14 @@ impl App {
                         ) {
                             self.remote_started_at = Some(Instant::now());
                         }
-                        if action == RemoteAction::Shuffle {
+                        if action == RemoteAction::Shuffle
+                            || (action == RemoteAction::Play
+                                && self
+                                    .assumed_context
+                                    .as_ref()
+                                    .is_some_and(|assumed| assumed.shuffle == Some(true)))
+                        {
+                            self.shuffle_set_at = Some(Instant::now());
                             self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
                             if let Some(pending) = &mut self.queue_shuffle_pending {
                                 pending.at = Instant::now();
@@ -32104,6 +32111,50 @@ mod tests {
         assert!(matches!(sent[..], [ApiRequest::ShufflePlay { .. }]));
         poll(&mut app, false);
         assert!(app.shuffle_wanted, "the list is still starting");
+        app.backend.shutdown();
+    }
+
+    /// A ShufflePlay that sends a URI list resets shuffle to off on the device
+    /// before turning it back on, and the backend reports its completion as
+    /// `RemoteAction::Play`. If that exchange runs past the initial hold, the
+    /// acknowledgement must refresh `shuffle_set_at` so a lagging poll does
+    /// not turn shuffle off (#1589).
+    #[test]
+    fn a_slow_shuffle_play_keeps_shuffle_on_when_poll_lags_after_ack() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-slow-shuffle-play-ack");
+        let poll = |app: &mut App, shuffle_state| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("own".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    shuffle_state,
+                    ..Default::default()
+                })),
+            });
+        };
+        app.shuffle_wanted = true;
+        poll(&mut app, true);
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(1),
+            false,
+        );
+        // Simulate the initial 5s hold expiring before the remote acknowledges.
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Play,
+            result: Ok(()),
+        });
+        poll(&mut app, false);
+        assert!(
+            app.shuffle_wanted,
+            "the refreshed hold must survive a lagging poll right after ShufflePlay completes"
+        );
         app.backend.shutdown();
     }
 
