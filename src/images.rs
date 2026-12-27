@@ -914,6 +914,8 @@ pub struct LyricsBackdrop {
     retry_at: Option<Instant>,
     pending: Option<std::sync::mpsc::Receiver<Result<Option<egui::ColorImage>, String>>>,
     texture: Option<egui::TextureHandle>,
+    /// What `texture` was made from.
+    picture: Option<Arc<egui::ColorImage>>,
     /// Whether `texture` has no see-through pixel.
     opaque: bool,
 }
@@ -940,6 +942,7 @@ impl LyricsBackdrop {
             *self = Self {
                 uri: uri.map(str::to_owned),
                 texture: self.texture.take().filter(|_| uri.is_some()),
+                picture: self.picture.take().filter(|_| uri.is_some()),
                 opaque: self.opaque,
                 ..Default::default()
             };
@@ -973,8 +976,10 @@ impl LyricsBackdrop {
                     self.opaque = image
                         .as_ref()
                         .is_some_and(|image| image.pixels().iter().all(|pixel| pixel.a() == 255));
-                    self.texture = image.map(|image| {
-                        ctx.load_texture("lyrics-backdrop", image, egui::TextureOptions::LINEAR)
+                    self.picture = image.map(Arc::new);
+                    self.texture = self.picture.clone().map(|picture| {
+                        let picture = egui::ImageData::Color(picture);
+                        ctx.load_texture("lyrics-backdrop", picture, egui::TextureOptions::LINEAR)
                     });
                     self.pending = None;
                 }
@@ -995,6 +1000,11 @@ impl LyricsBackdrop {
     /// whatever is painted behind it through them.
     pub fn is_opaque(&self) -> bool {
         self.opaque
+    }
+
+    /// The pixels of the backdrop last handed out.
+    pub fn picture(&self) -> Option<&Arc<egui::ColorImage>> {
+        self.picture.as_ref()
     }
 }
 
