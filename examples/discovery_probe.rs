@@ -1,4 +1,4 @@
-//! Compare batch publication with live Cast publication, without signing in.
+//! Compare batch publication with live Connect and Cast results, without signing in.
 //! `cargo run --example discovery_probe -- [--batch] [runs]`
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,32 +13,33 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or(3);
     for run in 1..=runs {
         let start = Instant::now();
-        let first = AtomicU64::new(u64::MAX);
-        let receivers =
-            spotifast::zeroconf::discover_with_updates(Duration::from_secs(3), |rows| {
-                if !batch && !rows.is_empty() {
-                    let _ = first.compare_exchange(
-                        u64::MAX,
-                        start.elapsed().as_millis() as u64,
-                        Ordering::Relaxed,
-                        Ordering::Relaxed,
-                    );
-                }
-            })?;
-        let receivers = spotifast::zeroconf::resolve_receivers(receivers)?;
-        let final_ms = start.elapsed().as_millis();
-        if batch && receivers.iter().any(|row| row.cast) {
-            first.store(final_ms as u64, Ordering::Relaxed);
-        }
-        let first = first.load(Ordering::Relaxed);
+        let connect = AtomicU64::new(u64::MAX);
+        let cast = AtomicU64::new(u64::MAX);
+        let record = |rows: &[spotifast::zeroconf::Receiver]| {
+            let ms = start.elapsed().as_millis() as u64;
+            for row in rows {
+                let first = if row.cast { &cast } else { &connect };
+                first.fetch_min(ms, Ordering::Relaxed);
+            }
+        };
+        let timeout = Duration::from_secs(3);
+        let receivers = if batch {
+            let rows = spotifast::zeroconf::discover(timeout)?;
+            spotifast::zeroconf::resolve_receivers(rows)?
+        } else {
+            spotifast::zeroconf::discover_resolved(timeout, |rows| record(&rows))?
+        };
+        record(&receivers);
+        let first = |time: &AtomicU64| match time.load(Ordering::Relaxed) {
+            u64::MAX => "none".into(),
+            ms => ms.to_string(),
+        };
         println!(
-            "run={run} mode={} first_cast_ms={} complete_ms={final_ms} cast_count={} total_count={}",
+            "run={run} mode={} first_cast_ms={} first_connect_ms={} complete_ms={} cast_count={} total_count={}",
             if batch { "batch" } else { "stream" },
-            if first == u64::MAX {
-                "none".into()
-            } else {
-                first.to_string()
-            },
+            first(&cast),
+            first(&connect),
+            start.elapsed().as_millis(),
             receivers.iter().filter(|row| row.cast).count(),
             receivers.len()
         );

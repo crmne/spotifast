@@ -624,12 +624,16 @@ Spotify's device list only shows signed-in receivers. A new librespot or
 spotifyd receiver is therefore invisible to the Web API.
 
 Receivers announce themselves over mDNS as `_spotify-connect._tcp` and answer
-a small HTTP interface. Opening or refreshing the picker first reads
-`getInfo` to find each receiver's name and device ID. These probes run off
-the UI thread, four at a time, with a two-second limit per receiver and six
-seconds overall after discovery. Only responding receivers with a name and
-ID are offered. Matching IDs are combined; separate devices can have the
-same name. These reads send no account credential.
+a small HTTP interface. During the three-second search, Spotifast asks each
+receiver for its name and device ID with `getInfo` as soon as its address
+is known. Each verified receiver becomes selectable while the search and
+other checks continue. An idle Sonos can take a command at once.
+
+Up to four checks run off the UI thread, with two seconds per receiver and
+up to six seconds after the search to finish outstanding checks. A reply
+for a withdrawn or replaced announcement is ignored. Matching device IDs
+are combined. Separate devices can have the same name. These reads send
+no account credentials.
 
 When a receiver is selected, Spotifast encrypts the stored librespot credential
 with a receiver-specific key and a key from a Diffie-Hellman exchange. The
@@ -721,10 +725,10 @@ The picker shows the first resolved Cast announcement immediately while its
 three-second browse continues, batching subsequent changes at most every 100 ms.
 It retains at most 128 Cast services and one pending UI update, ignores unchanged
 advertisements, and bounds provisional rows during receiver churn.
-Cast rows do not wait for the subsequent
-Connect receiver probes. Reopening or refreshing the picker during that work
-shares the scan. Existing rows remain available during refresh; the completed
-scan removes departed devices and reconciles Connect/Cast duplicates as before.
+Cast rows do not wait for Connect receiver checks. Reopening or refreshing
+the picker during that work shares the scan. Existing rows remain available
+during refresh. The completed scan removes departed devices and reconciles
+Connect/Cast duplicates.
 If Connect probe setup fails, current Cast results still complete the scan and
 remove stale rows.
 No receiver address is saved to disk or assumed reachable on the next launch.
