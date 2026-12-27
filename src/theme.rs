@@ -254,6 +254,8 @@ fn status_detail(status: Option<fastframe_theme::Status>, locale: Locale) -> Cow
     }
 }
 
+/// The room a menu leaves around its rows.
+pub const MENU_PADDING: i8 = 6;
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
 pub const ROW_HEIGHT: f32 = 56.0;
@@ -265,6 +267,8 @@ pub const PLAYER_BAR_HEIGHT: f32 = 88.0;
 /// take the same edge and swap places there, so a width that suits one
 /// has to suit the other, or the window would jump on the swap.
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 280.0;
+/// The padding inside each right-hand panel's edges.
+pub const SIDE_PANEL_PADDING: i8 = 12;
 pub const TOP_BAR_HEIGHT: f32 = 56.0;
 pub const CUSTOM_TOP_BAR_HEIGHT: f32 = 48.0;
 
@@ -501,7 +505,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.interact_size = Vec2::new(40.0, 28.0);
-    style.spacing.menu_margin = egui::Margin::same(6);
+    style.spacing.menu_margin = egui::Margin::same(MENU_PADDING);
     style.spacing.window_margin = egui::Margin::same(16);
     style.spacing.scroll = egui::style::ScrollStyle {
         bar_width: 8.0,
@@ -509,7 +513,8 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         floating_allocated_width: 0.0,
         handle_min_length: 28.0,
         bar_inner_margin: 3.0,
-        bar_outer_margin: 2.0,
+        // Every bar touches the edge it runs along.
+        bar_outer_margin: 0.0,
         dormant_background_opacity: 0.0,
         dormant_handle_opacity: 0.0,
         active_background_opacity: 0.0,
