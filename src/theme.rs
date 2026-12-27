@@ -929,7 +929,9 @@ fn paint_circle_button(
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
+        // A row of cards takes the drag of a press on a card's button.
+        let hovered = response.hovered()
+            || (response.is_pointer_button_down_on() && response.contains_pointer());
         let grow = if hovered { 1.05 } else { 1.0 };
         let radius = diameter / 2.0 * grow;
         let fill = if hovered { fill_hover } else { fill };
@@ -1474,6 +1476,59 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// A row of cards takes the drag of a press on a card's play button. The
+    /// button stays lit while it is held all the same.
+    #[test]
+    fn a_held_circle_button_stays_lit_while_its_row_takes_the_drag() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let cell = Rect::from_min_size(egui::pos2(40.0, 30.0), Vec2::splat(44.0));
+        let (row, button) = (egui::Id::unique("row"), egui::Id::unique("play"));
+        let (dark, lit) = (Color32::GRAY, Color32::WHITE);
+        let frame = |events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.interact(cell.expand(20.0), row, Sense::drag());
+                circle_button_in_cell(
+                    ui,
+                    button,
+                    cell,
+                    Icon::PlayFilled,
+                    44.0,
+                    dark,
+                    lit,
+                    dark,
+                    "Play",
+                );
+            });
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Circle(disc) => Some(disc.fill),
+                    _ => None,
+                })
+        };
+        let at = cell.center();
+        frame(vec![egui::Event::PointerMoved(at)]);
+        assert_eq!(frame(vec![]), Some(lit), "hovered");
+        frame(vec![egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        ctx.set_dragged_id(row);
+        assert_eq!(frame(vec![]), Some(lit), "held");
+        assert_eq!(ctx.dragged_id(), Some(row));
+        frame(vec![egui::Event::PointerMoved(at + Vec2::splat(200.0))]);
+        assert_eq!(frame(vec![]), Some(dark), "left");
     }
 
     /// Palette files name the sixteen colours every app shares and
