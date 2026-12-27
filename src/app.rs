@@ -21062,7 +21062,7 @@ mod tests {
         assert_eq!(page_offset, 0.0, "the enclosing page must stay put");
     }
 
-    /// One frame of a 1600 point shelf on a 600 point page, as the app draws
+    /// One frame of a shelf of real cards on a 600 point page, as the app draws
     /// it: the shelf's content, the page's rect, and how far the page has
     /// scrolled.
     fn shelf_frame(
@@ -21087,14 +21087,35 @@ mod tests {
             app.scrolling.apply(ui.ctx());
             let page = egui::ScrollArea::vertical().show(ui, |ui| {
                 page_rect = ui.available_rect_before_wrap();
-                crate::ui::widgets::shelf(
+                use crate::ui::widgets;
+                let palette = app.palette;
+                widgets::shelf(
                     ui,
-                    &app.palette,
+                    &palette,
                     app.locale,
                     "paged-test-shelf",
                     "Shelf",
                     |ui| {
-                        content = ui.allocate_space(egui::vec2(1600.0, 228.0)).1;
+                        for index in 0..9 {
+                            let card = widgets::card(
+                                ui,
+                                app,
+                                None,
+                                "A title",
+                                "Artist",
+                                widgets::CardCover::square(false),
+                            );
+                            if index == 1 {
+                                widgets::set_album_drag(
+                                    ui.ctx(),
+                                    &card.response,
+                                    "spotify:album:one",
+                                    "A title",
+                                    None,
+                                );
+                            }
+                            content = content.union(card.response.rect);
+                        }
                     },
                 );
                 ui.allocate_space(egui::vec2(100.0, 1200.0));
@@ -21302,18 +21323,242 @@ mod tests {
             let at = from - egui::vec2(20.0 * step as f32, 0.0);
             steps.push(vec![egui::Event::PointerMoved(at)]);
         }
-        steps.push(vec![primary(to, false)]);
-        let mut shelf = start;
-        let mut page_offset = 0.0;
-        for (frame, events) in (1..).zip(steps) {
-            (shelf, _, page_offset) = shelf_frame(&mut app, &ctx, frame, events);
+        let mut frame = 0;
+        for events in steps {
+            frame += 1;
+            shelf_frame(&mut app, &ctx, frame, events);
         }
-        assert!(
-            start.left() - shelf.left() > 100.0,
-            "dragging the cards must scroll the shelf: moved {}",
-            start.left() - shelf.left()
+        frame += 1;
+        let (left, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+        assert!(start.left() - left.left() > 100.0);
+        assert_eq!(offset, 0.0);
+
+        // Reverse direction without releasing the primary mouse button.
+        for step in 1..=8 {
+            let at = to + egui::vec2(20.0 * step as f32, 0.0);
+            frame += 1;
+            shelf_frame(&mut app, &ctx, frame, vec![egui::Event::PointerMoved(at)]);
+        }
+        let end = to + egui::vec2(160.0, 0.0);
+        let (right, _, offset) = shelf_frame(&mut app, &ctx, frame + 1, vec![primary(end, false)]);
+        assert!(right.left() - left.left() > 100.0);
+        assert_eq!(offset, 0.0, "the page must stay put");
+    }
+
+    /// A row of cards takes the drag from the press on, however little the
+    /// pointer has moved, glides on when it is let go, and gives way past its
+    /// first card before it springs back.
+    #[test]
+    fn a_dragged_shelf_follows_at_once_glides_on_and_bounces() {
+        let step = egui::vec2(20.0, 0.0);
+        for way in [-1.0, 1.0] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let mut at = egui::pos2(page.center().x, start.center().y);
+            let mut frame = 0;
+            let mut show = |events| {
+                frame += 1;
+                shelf_frame(&mut app, &ctx, frame, events).0.left() - start.left()
+            };
+            show(vec![egui::Event::PointerMoved(at)]);
+            show(vec![primary(at, true)]);
+            if way < 0.0 {
+                at.x -= 4.0;
+                show(vec![egui::Event::PointerMoved(at)]);
+                // egui places the cards before it takes the frame's drag.
+                let moved = show(vec![]);
+                assert!((moved + 4.0).abs() < 1.0, "it moves at once: {moved}");
+            }
+            for _ in 0..8 {
+                at += way * step;
+                show(vec![egui::Event::PointerMoved(at)]);
+            }
+            let held = show(vec![primary(at, false)]);
+            let mut rest = held;
+            for _ in 0..180 {
+                rest = show(vec![]);
+            }
+            if way < 0.0 {
+                assert!((held + 164.0).abs() < 2.0, "it follows the pointer: {held}");
+                assert!(held - rest > 50.0, "it glides on: {held} to {rest}");
+            } else {
+                assert!((10.0..150.0).contains(&held), "it gives way: {held}");
+                assert!(rest.abs() < 1.0, "it springs back: {rest}");
+            }
+            app.backend.shutdown();
+        }
+    }
+
+    /// The row takes the drag of a pressed card, and the card its click.
+    #[test]
+    fn a_card_in_a_shelf_is_still_clicked() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let at = egui::pos2(page.center().x, start.center().y);
+        shelf_frame(&mut app, &ctx, 1, vec![egui::Event::PointerMoved(at)]);
+        shelf_frame(&mut app, &ctx, 2, vec![primary(at, true)]);
+        shelf_frame(&mut app, &ctx, 3, vec![primary(at, false)]);
+        let clicked = ctx
+            .interaction_snapshot(|snapshot| snapshot.clicked)
+            .and_then(|id| ctx.read_response(id))
+            .expect("a click");
+        assert!(clicked.sense.senses_click() && clicked.rect.contains(at));
+    }
+
+    #[test]
+    fn a_finger_swipe_on_an_album_scrolls_one_axis_without_picking_it_up() {
+        use egui::{Event, TouchPhase};
+        // Up or down, a finger may also cross onto the card before.
+        for (vertical, crossing) in [(false, false), (true, false), (true, true)] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let second = crate::ui::widgets::CARD_WIDTH + crate::ui::widgets::CARD_GAP / 2.0;
+            let from = if crossing {
+                egui::pos2(start.left() + second + 14.0, start.center().y)
+            } else {
+                egui::pos2(page.center().x, start.center().y)
+            };
+            let touch = |phase, pos| Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: None,
+            };
+            // egui-winit pairs a first finger with an emulated primary press.
+            let down = vec![
+                touch(TouchPhase::Start, from),
+                Event::PointerMoved(from),
+                primary(from, true),
+            ];
+            shelf_frame(&mut app, &ctx, 1, down);
+            let mut at = from;
+            for step in 1..=8 {
+                at -= if crossing {
+                    egui::vec2(6.0, 12.0)
+                } else if vertical {
+                    egui::vec2(2.0, 10.0)
+                } else {
+                    egui::vec2(15.0, 2.0)
+                };
+                let events = vec![touch(TouchPhase::Move, at), Event::PointerMoved(at)];
+                shelf_frame(&mut app, &ctx, step + 1, events);
+                assert!(egui::DragAndDrop::payload::<crate::model::DragAlbum>(&ctx).is_none());
+            }
+            let up = vec![
+                touch(TouchPhase::End, at),
+                primary(at, false),
+                Event::PointerGone,
+            ];
+            let (row, _, offset) = shelf_frame(&mut app, &ctx, 10, up);
+            if vertical {
+                assert_eq!(row.left(), start.left());
+                assert!(offset > if crossing { 60.0 } else { 40.0 });
+            } else {
+                assert!(start.left() - row.left() > 70.0);
+                assert_eq!(offset, 0.0);
+            }
+            assert!(ctx.dragged_id().is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn ctrl_wheel_does_not_move_a_card_row() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (start, page, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+        let at = egui::pos2(page.center().x, start.center().y);
+        let wheel = |modifiers| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -3.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ]
+        };
+        let zoom = ctx.zoom_factor();
+        shelf_frame(
+            &mut app,
+            &ctx,
+            1,
+            wheel(egui::Modifiers::CTRL | egui::Modifiers::COMMAND),
         );
-        assert_eq!(page_offset, 0.0, "the page must stay put");
+        let mut shelf = start;
+        for frame in 2..32 {
+            let (row, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+            assert_eq!(offset, 0.0);
+            shelf = row;
+        }
+        assert_eq!(shelf.left(), start.left());
+        assert_eq!(ctx.zoom_factor(), zoom);
+        shelf_frame(&mut app, &ctx, 32, wheel(egui::Modifiers::NONE));
+        let (row, _, offset) = shelf_frame(&mut app, &ctx, 33, vec![]);
+        assert!(offset > 0.0, "plain wheel scrolls the page");
+        assert!((row.left() - shelf.left()).abs() < 1.0);
+    }
+
+    /// An album comes out of its row once the pointer has left the row for a
+    /// moment. A row let go just outside takes no album along, and any other
+    /// card, with nowhere to go, keeps dragging the row.
+    #[test]
+    fn an_album_dragged_out_of_a_shelf_can_still_be_dropped() {
+        let album = |ctx: &egui::Context| {
+            egui::DragAndDrop::payload::<crate::model::DragAlbum>(ctx)
+                .map(|album| album.uri.clone())
+        };
+        for (x, stays, uri) in [
+            (300.0, true, Some("spotify:album:one".to_string())),
+            (300.0, false, None),
+            (100.0, true, None),
+        ] {
+            let mut app = headless_app();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let (start, _, _) = shelf_frame(&mut app, &ctx, 0, vec![]);
+            let at = egui::pos2(x, start.center().y);
+            let outside = egui::pos2(x, start.bottom() + 60.0);
+            shelf_frame(&mut app, &ctx, 1, vec![egui::Event::PointerMoved(at)]);
+            shelf_frame(&mut app, &ctx, 2, vec![primary(at, true)]);
+            shelf_frame(&mut app, &ctx, 3, vec![egui::Event::PointerMoved(outside)]);
+            assert_eq!(album(&ctx), None, "not the moment it leaves");
+            if !stays {
+                shelf_frame(&mut app, &ctx, 4, vec![primary(outside, false)]);
+            }
+            let mut row = start;
+            let mut offset = 0.0;
+            for frame in 5..25 {
+                (row, _, offset) = shelf_frame(&mut app, &ctx, frame, vec![]);
+            }
+            assert_eq!(album(&ctx), uri);
+            assert_eq!(row.left(), start.left());
+            assert_eq!(offset, 0.0);
+            // The album has the pointer now, or the row still has.
+            let aside = outside - egui::vec2(40.0, 0.0);
+            let aside_event = vec![egui::Event::PointerMoved(aside)];
+            shelf_frame(&mut app, &ctx, 25, aside_event);
+            let (row, _, _) = shelf_frame(&mut app, &ctx, 26, vec![]);
+            let moved = start.left() - row.left();
+            if stays && uri.is_none() {
+                assert!((moved - 40.0).abs() < 1.0, "the row follows: {moved}");
+            } else {
+                assert_eq!(moved, 0.0);
+            }
+            shelf_frame(&mut app, &ctx, 27, vec![primary(aside, false)]);
+            assert_eq!(album(&ctx), None);
+            app.backend.shutdown();
+        }
     }
 
     /// A song playing from one playlist is an ordinary row in another that
