@@ -100,7 +100,8 @@ You can rename it in Settings.
   macOS).
 - **Play and Pause fade.** With the default audio settings, music played on
   this computer fades in or out to avoid a hard cut.
-- **Play buttons show progress.** The button spins until Spotify responds.
+- **Play buttons show progress.** A press shows at once. If Spotify takes
+  longer than a second to respond, the button spins until it does.
 - **Pages keep their shape while they load.** Until Spotify answers, grey
   rows and cards in the shape of the songs, albums and playlists to come
   stand in for them. A list that is loading more at its end still shows

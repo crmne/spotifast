@@ -783,13 +783,13 @@ fn transport_id(ui: &mut egui::Ui, name: &'static str) -> egui::Id {
 }
 
 /// Whether the transport draws its loading spinner in place of play/pause.
-/// It spins from a press of Play or a song pick until Spotify reacts. A play
-/// held for a connecting engine keeps the pause control instead: the wait may
-/// be long, and Pause is what cancels it (#1324).
+/// It spins from a moment after a press of Play or a song pick until Spotify
+/// reacts, so a quick answer never shows it. A play held for a connecting
+/// engine keeps the pause control instead: the wait may be long, and Pause is
+/// what cancels it (#1324).
 pub(crate) fn transport_shows_spinner(app: &App, now: Option<&NowPlaying>) -> bool {
     let playing = now.is_some_and(|now| now.playing);
-    let loading = now.is_some_and(|now| now.loading);
-    (loading || app.any_play_pending()) && !(playing && app.play_held())
+    app.transport_wait_shown(now) && !(playing && app.play_held())
 }
 
 fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region: Rect) {
@@ -894,7 +894,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         };
         let hover = palette.text_hover();
         let id = transport_id(ui, "play");
-        if theme::circle_button_in_cell(
+        let button = theme::circle_button_in_cell(
             ui,
             id,
             disc,
@@ -908,9 +908,8 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             } else {
                 gettext(app.locale, "Play")
             },
-        )
-        .clicked()
-        {
+        );
+        if super::widgets::play_pressed(&button, app.any_play_pending()) {
             app.actions.push(Action::TogglePlay);
         }
     }
