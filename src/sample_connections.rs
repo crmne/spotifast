@@ -44,6 +44,9 @@ const SPACING: Duration = Duration::from_millis(1100);
 /// is no failure until it has gone on for a while.
 const TRIES: usize = 6;
 const LONGEST_RETRY: Duration = Duration::from_secs(3);
+/// How long a request is tried again for. Under load MusicBrainz can take
+/// most of a minute to refuse a few, and the view must not load that long.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recording {
@@ -463,6 +466,7 @@ pub struct Provider {
     /// One fetch per URL at a time: a second asker waits and reads the cache.
     in_flight: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     cache: std::sync::Mutex<VecDeque<Cached>>,
+    patience: Duration,
     root: String,
     details_root: String,
 }
@@ -475,6 +479,7 @@ impl Provider {
             others: Semaphore::new(2),
             in_flight: std::sync::Mutex::new(HashMap::new()),
             cache: std::sync::Mutex::new(VecDeque::new()),
+            patience: PATIENCE,
             root: ROOT.into(),
             details_root: DETAILS.into(),
         }
@@ -536,9 +541,11 @@ impl Provider {
         *next = Instant::now() + SPACING;
         Ok(())
     }
+
     async fn fetch_url(&self, url: reqwest::Url, key: &str) -> Result<Value> {
         let musicbrainz = key.starts_with(&self.root);
         let mut tries = 1;
+        let started = Instant::now();
         let mut response = loop {
             let _permit = if musicbrainz {
                 self.musicbrainz_turn().await?;
@@ -577,7 +584,7 @@ impl Provider {
                 let mut turn = self.next_request.lock().await;
                 *turn = next.max(*turn);
             }
-            if tries == TRIES || cooldown > LONGEST_RETRY {
+            if tries == TRIES || cooldown > LONGEST_RETRY || started.elapsed() >= self.patience {
                 bail!("MusicBrainz is busy. Please try again later.");
             }
             tries += 1;
@@ -2327,6 +2334,14 @@ mod tests {
         let next = *provider.next_request.lock().await;
         assert!(next.duration_since(Instant::now()) > Duration::from_secs(115));
         assert!(provider.cache.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn short_refusals_that_go_on_too_long_are_an_error() {
+        let (mut provider, seen) = server(vec![("/ws/isrc/", busy("1"))]).await;
+        provider.patience = Duration::ZERO;
+        assert!(fetch(&provider, &song()).await.is_err());
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

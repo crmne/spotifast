@@ -401,7 +401,8 @@ from works it is based on. Artist identities merge contributor roles.
 MusicBrainz requests start at least 1.1 seconds apart, including cancelled
 ones; only the start is spaced. MusicBrainz often answers 503 when busy and
 asks for another try a second later. A 429 or 503 whose `Retry-After` (seconds
-or HTTP date) is at most three seconds is tried again, up to six tries in all.
+or HTTP date) is at most three seconds is tried again, up to six tries in all
+and for at most 20 seconds.
 A longer one is an error with **Try again**, and its cooldown is kept. The
 other hosts take at most two requests at a time, unspaced. Two asks for the
 same URL send one request. Each request times out after 20 seconds and
