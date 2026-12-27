@@ -12871,10 +12871,14 @@ impl App {
             self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
         }
         let shuffle = shuffle_first || self.shuffle_wanted;
-        if shuffle {
+        if shuffle
+            || self
+                .shuffle_set_at
+                .is_some_and(|at| at.elapsed() <= Duration::from_secs(5))
+        {
             // Starting a plain list turns shuffle off until the request
-            // after it turns it on again. A poll answered in between must
-            // not read as the listener having turned it off.
+            // after it turns it on again, and starting a song right after
+            // turning shuffle off must not let a lagging poll flip it back on.
             self.shuffle_set_at = Some(Instant::now());
         }
         if request.offset_uri.is_none()
@@ -32104,6 +32108,51 @@ mod tests {
         assert!(matches!(sent[..], [ApiRequest::ShufflePlay { .. }]));
         poll(&mut app, false);
         assert!(app.shuffle_wanted, "the list is still starting");
+        app.backend.shutdown();
+    }
+
+    /// Turning shuffle off and immediately starting a song in a playlist must
+    /// refresh the shuffle hold so a lagging poll still reporting shuffle on
+    /// does not turn shuffle back on (#1518).
+    #[test]
+    fn starting_a_song_right_after_turning_shuffle_off_keeps_shuffle_off() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-shuffle-off-play");
+        let poll = |app: &mut App, shuffle_state| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("own".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    shuffle_state,
+                    ..Default::default()
+                })),
+            });
+        };
+        app.shuffle_wanted = true;
+        poll(&mut app, true);
+        app.set_shuffle(false);
+        // Simulate 4s passing before the user clicks a song in the playlist.
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(4));
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(1),
+            false,
+        );
+        // The hold was refreshed by start_play, so even after another 2s a
+        // lagging poll reporting shuffle_state=true must not re-enable it.
+        let refreshed = app.shuffle_set_at.expect("shuffle_set_at refreshed");
+        assert!(
+            refreshed.elapsed() < Duration::from_secs(1),
+            "start_play must refresh the recent shuffle-off hold"
+        );
+        // A stale poll flipping remote shuffle back to true must still be ignored
+        // while the refreshed hold is active.
+        poll(&mut app, true);
+        assert!(!app.shuffle_wanted, "shuffle must stay off");
         app.backend.shutdown();
     }
 
