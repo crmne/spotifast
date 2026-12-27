@@ -2464,6 +2464,22 @@ mod tests {
         accessible_frame_height(ctx, app, events, 800.0)
     }
 
+    /// The node named `label` nearest the foot of the window, such as the
+    /// player bar's button where a page has one of the same name.
+    fn lowest_node(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &str,
+        role: egui::accesskit::Role,
+    ) -> egui::accesskit::NodeId {
+        let top = |node: &egui::accesskit::Node| node.bounds().map_or(0.0, |rect| rect.y0);
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some(label) && node.role() == role)
+            .max_by(|(_, a), (_, b)| top(a).total_cmp(&top(b)))
+            .unwrap_or_else(|| panic!("missing {label:?} with role {role:?}"))
+            .0
+    }
+
     fn accessible_frame_height(
         ctx: &egui::Context,
         app: &mut App,
@@ -14760,6 +14776,146 @@ mod tests {
             );
         }
         app.backend.shutdown();
+    }
+
+    /// The playlist picker's scroll bar runs along its menu's edge, whole,
+    /// from the heart and from a song's menu alike, and neither menu grows
+    /// for it from one frame to the next.
+    #[test]
+    fn the_playlist_pickers_scroll_bar_touches_its_menus_edge() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let songs = vec![PlayableItem::Track(track(0))];
+        for heart in [true, false] {
+            let (ctx, mut app) = accessible_app(&format!("picker-scroll-bar-{heart}"));
+            app.backend.set_offline(true);
+            let owner = app.user_id().unwrap().to_string();
+            app.library.playlists = Loadable::Loaded(
+                (0..60)
+                    .map(|n| Playlist {
+                        id: format!("p{n}"),
+                        uri: format!("spotify:playlist:p{n}"),
+                        name: format!("Picked list {n}"),
+                        owner: crate::api::models::Owner {
+                            id: Some(owner.clone()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .collect(),
+            );
+            let time = std::cell::Cell::new(0.0);
+            let draw = |app: &mut App, events| {
+                // A quarter of a second a frame, so fades have settled.
+                time.set(time.get() + 0.25);
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1280.0, 800.0),
+                        )),
+                        time: Some(time.get()),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if heart {
+                            app.frame_ui(ui);
+                        } else {
+                            crate::ui::widgets::open_menu(ui, |ui| {
+                                crate::ui::widgets::picked_menu(ui, app, &songs, &[], None)
+                            });
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+                output
+            };
+            // A menu's first frame only measures it.
+            draw(&mut app, vec![]);
+            let output = draw(&mut app, vec![]);
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let add = if heart {
+                lowest_node(&tree, "Add to playlist", Role::Button)
+            } else {
+                accessible_node(&tree, "Add to playlist", Role::Button)
+            };
+            draw(
+                &mut app,
+                vec![accessible_action(add, AccessibleAction::Click, None)],
+            );
+            let mut widths: Vec<f32> = Vec::new();
+            // The bar shows while the pointer is over the list.
+            let mut pointer = Vec::new();
+            for frame in 0..8 {
+                let output = draw(&mut app, std::mem::take(&mut pointer));
+                let tree = output.platform_output.accesskit_update.unwrap();
+                let bounds = |id| {
+                    let bounds = tree
+                        .nodes
+                        .iter()
+                        .find(|(node, _)| *node == id)
+                        .and_then(|(_, node)| node.bounds())
+                        .expect("bounds");
+                    egui::Rect::from_min_max(
+                        egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                        egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                    )
+                };
+                let role = if heart { Role::CheckBox } else { Role::Button };
+                let row = bounds(accessible_node(&tree, "Picked list 1", role));
+                // The menu holding the row: the topmost layer there.
+                let menu = ctx
+                    .layer_id_at(row.center())
+                    .and_then(|layer| ctx.memory(|memory| memory.area_rect(layer.id)))
+                    .expect("the menu's area");
+                widths.push(menu.width());
+                // The Library behind the menu has a bar of its own.
+                let bar = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.role() == Role::ScrollBar)
+                    .map(|(id, _)| bounds(*id))
+                    .find(|bar| menu.expand(1.0).contains_rect(*bar) && bar.left() > row.center().x)
+                    .unwrap_or_else(|| panic!("no scroll bar in {menu:?}, heart {heart}"));
+                assert!(
+                    (bar.right() - menu.right()).abs() < 1.1,
+                    "the bar {bar:?} must end at the menu's edge {menu:?}, heart {heart}"
+                );
+                assert!(
+                    (menu.right() - row.right() - f32::from(crate::theme::MENU_PADDING)).abs()
+                        < 1.1,
+                    "the rows {row:?} keep the menu's padding {menu:?}, heart {heart}"
+                );
+                pointer = vec![egui::Event::PointerMoved(row.center())];
+                if frame < 4 {
+                    continue;
+                }
+                // What is painted there is not cut by the padding.
+                let painted: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .map(|shape| (shape.shape.visual_bounding_rect(), shape.clip_rect))
+                    .filter(|(rect, _)| {
+                        rect.width() < 16.0
+                            && rect.height() > 16.0
+                            && (rect.right() - bar.right()).abs() < 1.1
+                            && bar.y_range().contains(rect.center().y)
+                    })
+                    .collect();
+                assert!(
+                    !painted.is_empty()
+                        && painted
+                            .iter()
+                            .all(|(rect, clip)| clip.right() >= rect.right() - 0.1),
+                    "the bar {bar:?} is not painted whole: {painted:?}, heart {heart}"
+                );
+            }
+            assert!(
+                widths.windows(2).skip(1).all(|pair| pair[0] == pair[1]),
+                "the menu keeps its width: {widths:?}, heart {heart}"
+            );
+            app.backend.shutdown();
+        }
     }
 
     /// Once a touch screen was used, a scrolled page takes drags itself. A

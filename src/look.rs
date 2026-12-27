@@ -84,7 +84,7 @@ pub fn look(palette: &Palette) -> Look {
             // Menus: 28-point rows, text 10 in, the icon's 16 and 10 to the
             // label, 6 around the rows (widgets.rs before fastframe-ui).
             metrics.menu.row_height = 28.0;
-            metrics.menu.padding = 6.0;
+            metrics.menu.padding = f32::from(crate::theme::MENU_PADDING);
             metrics.menu.inset = 10.0;
             metrics.menu.icon = 16.0;
             metrics.menu.icon_gap = 10.0;
