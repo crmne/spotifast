@@ -2808,6 +2808,10 @@ impl Worker {
                             if command == PlayerCommand::Toggle
                                 && engine.carrying()
                                 && engine.keep_player().toggle() => {}
+                        Some(engine)
+                            if command == PlayerCommand::Pause
+                                && engine.carrying()
+                                && engine.keep_player().pause() => {}
                         Some(engine) => {
                             if let Err(error) = engine.command(command) {
                                 self.emit(Event::Error(format!("Playback error: {error}")));
@@ -2817,6 +2821,8 @@ impl Worker {
                         // pauses and plays on its own player (#268).
                         None if command == PlayerCommand::Toggle
                             && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
+                        None if command == PlayerCommand::Pause
+                            && self.kept_player.as_ref().is_some_and(KeptPlayer::pause) => {}
                         None => {
                             if matches!(&command, PlayerCommand::Load(_)) {
                                 // Something else chosen: the old song stops.

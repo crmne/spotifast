@@ -18100,12 +18100,18 @@ impl App {
     /// Pauses local playback before the device sleeps so waking up does not
     /// resume audio unexpectedly. Leaves remote Connect devices alone.
     fn pause_for_sleep(&mut self) {
-        if self.local.playback == Playback::Playing {
-            self.cancel_queued_play();
+        // Cancel any cold-start play waiting for the engine even when local
+        // playback still reads Stopped so waking up does not replay it.
+        self.cancel_queued_play();
+        let pending_local_play = self
+            .optimistic_playing
+            .is_some_and(|(playing, at)| playing && at.elapsed() < PLAYBACK_HOLD);
+        if matches!(self.local.playback, Playback::Playing | Playback::Loading)
+            || pending_local_play
+        {
             self.backend.player(PlayerCommand::Pause);
             self.optimistic_playing = Some((false, Instant::now()));
         } else if self.own_soloist_plays() {
-            self.cancel_queued_play();
             self.remote(RemoteAction::Pause, self.soloist_device_id.clone());
             self.optimistic_playing = Some((false, Instant::now()));
         }

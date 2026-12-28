@@ -607,6 +607,26 @@ impl KeptPlayer {
         true
     }
 
+    /// Idempotently pauses the retained song while there is no session to ask.
+    /// False when there is no song left to pause.
+    pub fn pause(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.track.is_none() {
+            return false;
+        }
+        match state.playback {
+            Playback::Playing | Playback::Loading => {
+                state.position_ms = state.position_now();
+                state.position_at = None;
+                state.playback = Playback::Paused;
+                self.player.pause();
+                true
+            }
+            Playback::Paused => true,
+            Playback::Stopped => false,
+        }
+    }
+
     /// Whether the player still has a song, playing or paused.
     pub fn has_song(&self) -> bool {
         self.now().is_some()
@@ -1115,12 +1135,16 @@ impl Engine {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
         }
-        if command == PlayerCommand::Toggle {
+        if matches!(command, PlayerCommand::Toggle | PlayerCommand::Pause) {
             let held = {
                 let mut state = lock(&self.state);
                 let watch = lock(&self.watch);
                 (watch.stalled || watch.reloading.is_some()).then(|| {
-                    toggle_held(&mut state);
+                    if command == PlayerCommand::Toggle {
+                        toggle_held(&mut state);
+                    } else {
+                        pause_held(&mut state);
+                    }
                     state.clone()
                 })
             };
@@ -1655,6 +1679,18 @@ fn toggle_held(state: &mut LocalState) {
         Playback::Stopped => return,
     };
     state.position_at = None;
+}
+
+/// Idempotent pause while the song is held for the next session: leaves an
+/// already-paused song paused instead of resuming it.
+fn pause_held(state: &mut LocalState) {
+    match state.playback {
+        Playback::Playing | Playback::Loading => {
+            state.playback = Playback::Paused;
+            state.position_at = None;
+        }
+        Playback::Paused | Playback::Stopped => {}
+    }
 }
 
 fn set<T: PartialEq>(target: &mut T, value: T) -> bool {
