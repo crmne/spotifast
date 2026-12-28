@@ -1185,8 +1185,10 @@ pub struct App {
     /// The repeat mode saved by the last run, which the first local load
     /// starts with: the engine starts at off.
     repeat_wanted: RepeatMode,
-    /// Last local shuffle change, used to ignore its echo from the engine.
+    /// Last local shuffle change or play-triggered hold renewal, used to ignore its echo from the engine.
     shuffle_set_at: Option<Instant>,
+    /// Last explicit local shuffle toggle, so repeated unshuffled plays cannot chain-renew the hold.
+    shuffle_changed_at: Option<Instant>,
     /// When tracks recently came up unavailable, to spot a key-service
     /// cascade and reconnect once instead of skipping through an album.
     unavailable_at: Vec<Instant>,
@@ -1944,6 +1946,7 @@ impl App {
             shuffle_wanted: session.shuffle_on,
             repeat_wanted: RepeatMode::from_api(&session.repeat),
             shuffle_set_at: None,
+            shuffle_changed_at: None,
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
             premium_notice_shown: false,
@@ -12873,7 +12876,7 @@ impl App {
         let shuffle = shuffle_first || self.shuffle_wanted;
         if shuffle
             || self
-                .shuffle_set_at
+                .shuffle_changed_at
                 .is_some_and(|at| at.elapsed() <= Duration::from_secs(5))
         {
             // Starting a plain list turns shuffle off until the request
@@ -13955,8 +13958,10 @@ impl App {
         if let Some((_, shuffle_first)) = &mut self.liked_play_wait {
             *shuffle_first = false;
         }
+        let now = Instant::now();
         self.shuffle_wanted = shuffle;
-        self.shuffle_set_at = Some(Instant::now());
+        self.shuffle_set_at = Some(now);
+        self.shuffle_changed_at = Some(now);
         self.session_dirty = true;
         if let Some(assumed) = &mut self.assumed_context {
             assumed.shuffle = Some(shuffle);
@@ -32136,7 +32141,9 @@ mod tests {
         poll(&mut app, true);
         app.set_shuffle(false);
         // Simulate 4s passing before the user clicks a song in the playlist.
-        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(4));
+        let four_seconds_ago = Instant::now() - Duration::from_secs(4);
+        app.shuffle_set_at = Some(four_seconds_ago);
+        app.shuffle_changed_at = Some(four_seconds_ago);
         app.play_request(
             PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
                 .starting_at_index(1),
@@ -32153,6 +32160,29 @@ mod tests {
         // while the refreshed hold is active.
         poll(&mut app, true);
         assert!(!app.shuffle_wanted, "shuffle must stay off");
+
+        // Once the explicit shuffle toggle is older than 5s, another unshuffled
+        // play must not keep renewing the hold indefinitely.
+        let previous_hold = Instant::now() - Duration::from_secs(2);
+        app.shuffle_set_at = Some(previous_hold);
+        app.shuffle_changed_at = Some(Instant::now() - Duration::from_secs(6));
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(0),
+            false,
+        );
+        assert_eq!(
+            app.shuffle_set_at,
+            Some(previous_hold),
+            "repeated unshuffled plays past 5s must not renew shuffle_set_at"
+        );
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        poll(&mut app, false);
+        poll(&mut app, true);
+        assert!(
+            app.shuffle_wanted,
+            "remote shuffle change must be adopted after the hold expires"
+        );
         app.backend.shutdown();
     }
 
