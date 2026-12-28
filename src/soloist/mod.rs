@@ -23,7 +23,10 @@ use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -687,7 +690,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     outputs.extend(terminal.map(terminal::reader));
     outputs.extend(child.stdout.take().map(|stdout| Box::new(stdout) as Output));
     outputs.extend(child.stderr.take().map(|stderr| Box::new(stderr) as Output));
-    keep_output(
+    let (reporting, output_readers) = keep_output(
         &data.join("soloist-output.log"),
         redact::Redaction::new(&key.value, &key.account),
         notify,
@@ -953,9 +956,17 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         result => result,
     };
     client.listening(None);
+    // The child is retired here, and with it its right to report streams:
+    // its readers drain at their own pace and may still hold buffered lines
+    // when its replacement is already reporting through the same handle.
+    // Fence them first, then reap, then let the drain finish so everything
+    // the child said is logged before the cache clears and ownership passes.
+    reporting.store(false, Ordering::Relaxed);
     // Always reap our own child before another launch or sign-out cleanup.
     let _ = child.kill().await;
     let _ = child.wait().await;
+    let _ =
+        tokio::time::timeout(OUTPUT_DRAIN, futures_util::future::join_all(output_readers)).await;
     bond.release();
     #[cfg(target_os = "macos")]
     exit_guard::watch(None);
@@ -1026,10 +1037,20 @@ mod exit_guard {
     }
 }
 
+/// How long a retired child's readers get to finish draining what the pipe
+/// still holds before the run clears the stream cache. A reaped child leaves
+/// EOF a few buffered lines away; a reader an inherited handle keeps open is
+/// already fenced from reporting, so the bound only delays the clear.
+const OUTPUT_DRAIN: Duration = Duration::from_millis(100);
+
 /// Soloist's own account of why it stopped goes to a file beside its data.
 /// Each start replaces the file, keeping the run before it beside it: people
 /// restart before they report. A long run stops at `OUTPUT_LIMIT`, so what
 /// led to an early exit is what stays.
+///
+/// Drains the child's output to `path`, reporting what the log carries until
+/// the returned readers are retired. Each handle resolves once its stream
+/// reaches EOF.
 async fn keep_output(
     path: &std::path::Path,
     redaction: redact::Redaction,
@@ -1037,10 +1058,11 @@ async fn keep_output(
     listening: &Arc<tokio::sync::Notify>,
     formats_from_log: bool,
     outputs: Vec<Output>,
-) {
+) -> (Arc<AtomicBool>, Vec<tokio::task::JoinHandle<()>>) {
+    let reporting = Arc::new(AtomicBool::new(true));
     let _ = tokio::fs::rename(path, path.with_extension("previous.log")).await;
     let Ok(file) = tokio::fs::File::create(path).await else {
-        return;
+        return (reporting, Vec::new());
     };
     let file = Arc::new(tokio::sync::Mutex::new((file, 0)));
     let redaction = Arc::new(redaction);
@@ -1048,15 +1070,20 @@ async fn keep_output(
         notify: notify.clone(),
         listening: listening.clone(),
         formats_from_log,
+        reporting: reporting.clone(),
     };
-    for output in outputs {
-        tokio::spawn(copy_output(
-            output,
-            redaction.clone(),
-            watch.clone(),
-            file.clone(),
-        ));
-    }
+    let readers = outputs
+        .into_iter()
+        .map(|output| {
+            tokio::spawn(copy_output(
+                output,
+                redaction.clone(),
+                watch.clone(),
+                file.clone(),
+            ))
+        })
+        .collect();
+    (reporting, readers)
 }
 
 type Output = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
@@ -1130,6 +1157,12 @@ struct Watch {
     /// Whether the log carries the stream formats: Soloist 2.1 and newer
     /// report quality on the API instead, where the message loop reads it.
     formats_from_log: bool,
+    /// Whether this run's child still owns the stream reports: its readers
+    /// drain at their own pace, and once the run retires the child what they
+    /// still hold describes a player that is gone. Cleared before the child
+    /// is reaped, so a log-reporting child cannot publish buffered lines
+    /// over its API-reporting replacement's fresh reports.
+    reporting: Arc<AtomicBool>,
 }
 
 const OUTPUT_LIMIT: usize = 1 << 20;
@@ -1165,6 +1198,7 @@ async fn copy_output(
             (watch.notify)(Update::Registered);
         }
         if watch.formats_from_log
+            && watch.reporting.load(Ordering::Relaxed)
             && let Some(stream) = reader.line(&line)
         {
             (watch.notify)(Update::Stream(Some(stream)));
@@ -1365,6 +1399,7 @@ mod tests {
                 notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
                 listening: listening.clone(),
                 formats_from_log: true,
+                reporting: Arc::new(AtomicBool::new(true)),
             },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
@@ -1421,6 +1456,7 @@ mod tests {
                 notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
                 listening,
                 formats_from_log: false,
+                reporting: Arc::new(AtomicBool::new(true)),
             },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
@@ -1443,6 +1479,54 @@ mod tests {
                 .iter()
                 .all(|update| !matches!(update, Update::Stream(_))),
             "the log reported a format the API already names"
+        );
+    }
+
+    /// A retired child still holds buffered output when its replacement is
+    /// already reporting through the same handle: once the run retires it,
+    /// its log lines keep being written but stop reporting streams, so they
+    /// cannot overwrite what the newer child named.
+    #[tokio::test]
+    async fn a_retired_child_reports_no_streams() {
+        use tokio::io::AsyncWriteExt;
+        let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
+        let file = tokio::fs::File::create(&path).await.unwrap();
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        // The flag as this run leaves it once the child has been retired.
+        let reporting = Arc::new(AtomicBool::new(false));
+        let copy = tokio::spawn(copy_output(
+            stream,
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening: Arc::new(tokio::sync::Notify::new()),
+                formats_from_log: true,
+                reporting: reporting.clone(),
+            },
+            Arc::new(tokio::sync::Mutex::new((file, 0))),
+        ));
+        child
+            .write_all(
+                b"\ttrack_uri: spotify:track:a\n\
+                  \tcodec: flac\n\
+                  \tbitrate: 1400000 bits/s\n\
+                  \tsample rate: 44100 Hz\n",
+            )
+            .await
+            .unwrap();
+        drop(child);
+        copy.await.unwrap();
+        let kept = tokio::fs::read_to_string(&path).await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert!(
+            updates.lock().unwrap().is_empty(),
+            "the retired child republished a buffered format"
+        );
+        assert!(
+            kept.contains("codec: flac"),
+            "the log still keeps what it said"
         );
     }
 
