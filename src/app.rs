@@ -4076,6 +4076,7 @@ impl App {
                 }
             }
             Update::Stream(None) => self.soloist_streams.clear(),
+            Update::QualityUnknown(uri) => self.soloist_streams.retain(|kept| kept.uri != uri),
             Update::KeyNotKept => {
                 let message = if crate::credentials::sealed_by_portal() {
                     gettext(self.locale, "Soloist will use this key until Spotifast quits, but can't save it: no Secret portal backend answered. Enable one, such as GNOME Keyring or KWallet, to keep the key.")
@@ -33007,6 +33008,33 @@ mod tests {
         app.on_soloist(crate::soloist::Update::Stream(Some(stream())));
         app.apply(Action::SetSoloist(false), &ctx);
         assert!(app.soloist_streams.is_empty(), "turning off forgets them");
+        app.backend.shutdown();
+    }
+
+    /// A Soloist 2.1 snapshot that stops naming a tier for its song takes
+    /// that song's report with it. The reports of the other songs stay.
+    #[test]
+    fn a_quality_the_api_forgot_leaves_the_other_tracks_alone() {
+        use crate::soloist::Update;
+        let (_ctx, mut app) = listening_on_soloist("soloist-forgets-one-quality");
+        let stream = |uri: &str| crate::soloist::quality::Stream {
+            uri: uri.into(),
+            tier: Some(crate::soloist::quality::Tier::VeryHigh),
+            ..Default::default()
+        };
+        app.on_soloist(Update::Stream(Some(stream("spotify:track:a"))));
+        app.on_soloist(Update::Stream(Some(stream("spotify:track:b"))));
+        app.on_soloist(Update::QualityUnknown("spotify:track:a".into()));
+        assert_eq!(
+            app.soloist_streams
+                .iter()
+                .map(|kept| kept.uri.as_str())
+                .collect::<Vec<_>>(),
+            ["spotify:track:b"],
+            "only the snapshot's own track is invalidated"
+        );
+        assert!(app.soloist_stream("spotify:track:a").is_none());
+        assert!(app.soloist_stream("spotify:track:b").is_some());
         app.backend.shutdown();
     }
 

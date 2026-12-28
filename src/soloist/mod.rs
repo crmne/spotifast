@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 pub use audio::OutputVolume;
 pub use protocol::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
@@ -166,6 +166,10 @@ pub enum Update {
     /// log, or the quality from the API of Soloist 2.1 and newer. `None`
     /// once it stops.
     Stream(Option<quality::Stream>),
+    /// A Soloist 2.1 snapshot for this track named no quality tier, or
+    /// `unknown`: whatever was cached for it no longer holds, and only it.
+    /// The URI is empty when the snapshot carried no item.
+    QualityUnknown(String),
     /// Soloist logged its first Connect cluster message: it has registered
     /// with Spotify, so the device list can name it now.
     Registered,
@@ -578,6 +582,21 @@ impl Drop for CancelDownload {
         self.0.abort();
     }
 }
+
+/// What a Soloist 2.1 `playback_state` snapshot says about its track: the
+/// quality it names, or that no tier is known for it, in which case the
+/// cached report must go with the snapshot that stopped naming one.
+fn stream_report(message: &Value) -> Update {
+    match quality::from_playback_state(message) {
+        Some(stream) => Update::Stream(Some(stream)),
+        None => Update::QualityUnknown(
+            message["item"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+    }
+}
 async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Result<Outcome> {
     let Player {
         root,
@@ -856,11 +875,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                         // states it: snapshots arrive on connect, on a change
                         // of track, status, speed or quality, and on the
                         // polls below.
-                        if api_quality
-                            && kind == "playback_state"
-                            && let Some(stream) = quality::from_playback_state(&message)
-                        {
-                            notify(Update::Stream(Some(stream)));
+                        if api_quality && kind == "playback_state" {
+                            notify(stream_report(&message));
                         }
                         if let Some(value) = message["is_active"].as_bool() { active = value; client.active(active); }
                         if kind == "auth_state" {
@@ -1428,6 +1444,36 @@ mod tests {
                 .all(|update| !matches!(update, Update::Stream(_))),
             "the log reported a format the API already names"
         );
+    }
+
+    /// The latest snapshot is the truth about its track: Soloist 2.1 naming
+    /// a tier reports it, and a snapshot that names none, however it withholds
+    /// it, invalidates that track alone.
+    #[test]
+    fn a_snapshot_without_a_known_tier_invalidates_its_track() {
+        let known = json!({
+            "type": "playback_state",
+            "item": {"uri": "spotify:track:a"},
+            "audio_quality": {"tier": "lossless", "source_bit_depth": 24},
+        });
+        assert!(matches!(
+            stream_report(&known),
+            Update::Stream(Some(stream)) if stream.uri == "spotify:track:a"
+                && stream.tier == Some(quality::Tier::Lossless)
+        ));
+        for unknown in [
+            json!({"item": {"uri": "spotify:track:a"}, "audio_quality": {"tier": "unknown"}}),
+            json!({"item": {"uri": "spotify:track:a"}, "audio_quality": null}),
+            json!({"item": {"uri": "spotify:track:a"}}),
+        ] {
+            assert!(
+                matches!(stream_report(&unknown),
+                    Update::QualityUnknown(uri) if uri == "spotify:track:a"),
+                "{unknown}"
+            );
+        }
+        // A snapshot with no item invalidates only the item-less report.
+        assert!(matches!(stream_report(&json!({})), Update::QualityUnknown(uri) if uri.is_empty()));
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]
