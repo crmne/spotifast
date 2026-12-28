@@ -23,10 +23,7 @@ use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -959,9 +956,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     // The child is retired here, and with it its right to report streams:
     // its readers drain at their own pace and may still hold buffered lines
     // when its replacement is already reporting through the same handle.
-    // Fence them first, then reap, then let the drain finish so everything
-    // the child said is logged before the cache clears and ownership passes.
-    reporting.store(false, Ordering::Relaxed);
+    // Fence them first, under the lock they report under, then reap, then
+    // let the drain finish so everything the child said is logged before
+    // the cache clears and ownership passes.
+    *reporting.lock().unwrap_or_else(|p| p.into_inner()) = false;
     // Always reap our own child before another launch or sign-out cleanup.
     let _ = child.kill().await;
     let _ = child.wait().await;
@@ -1058,8 +1056,8 @@ async fn keep_output(
     listening: &Arc<tokio::sync::Notify>,
     formats_from_log: bool,
     outputs: Vec<Output>,
-) -> (Arc<AtomicBool>, Vec<tokio::task::JoinHandle<()>>) {
-    let reporting = Arc::new(AtomicBool::new(true));
+) -> (Arc<Mutex<bool>>, Vec<tokio::task::JoinHandle<()>>) {
+    let reporting = Arc::new(Mutex::new(true));
     let _ = tokio::fs::rename(path, path.with_extension("previous.log")).await;
     let Ok(file) = tokio::fs::File::create(path).await else {
         return (reporting, Vec::new());
@@ -1159,10 +1157,13 @@ struct Watch {
     formats_from_log: bool,
     /// Whether this run's child still owns the stream reports: its readers
     /// drain at their own pace, and once the run retires the child what they
-    /// still hold describes a player that is gone. Cleared before the child
-    /// is reaped, so a log-reporting child cannot publish buffered lines
-    /// over its API-reporting replacement's fresh reports.
-    reporting: Arc<AtomicBool>,
+    /// still hold describes a player that is gone. Held as one step with the
+    /// report, and taken by the retirement before it clears the flag, so a
+    /// reader either reports before its child is retired or never: a
+    /// log-reporting child cannot publish buffered lines over its
+    /// API-reporting replacement's fresh reports. The notify callback is a
+    /// channel send that never takes this lock.
+    reporting: Arc<Mutex<bool>>,
 }
 
 const OUTPUT_LIMIT: usize = 1 << 20;
@@ -1197,11 +1198,11 @@ async fn copy_output(
             registered = true;
             (watch.notify)(Update::Registered);
         }
-        if watch.formats_from_log
-            && watch.reporting.load(Ordering::Relaxed)
-            && let Some(stream) = reader.line(&line)
-        {
-            (watch.notify)(Update::Stream(Some(stream)));
+        if watch.formats_from_log {
+            let reporting = watch.reporting.lock().unwrap_or_else(|p| p.into_inner());
+            if *reporting && let Some(stream) = reader.line(&line) {
+                (watch.notify)(Update::Stream(Some(stream)));
+            }
         }
         let line = format!("{}\n", redaction.line(&line));
         let mut file = file.lock().await;
@@ -1399,7 +1400,7 @@ mod tests {
                 notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
                 listening: listening.clone(),
                 formats_from_log: true,
-                reporting: Arc::new(AtomicBool::new(true)),
+                reporting: Arc::new(Mutex::new(true)),
             },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
@@ -1456,7 +1457,7 @@ mod tests {
                 notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
                 listening,
                 formats_from_log: false,
-                reporting: Arc::new(AtomicBool::new(true)),
+                reporting: Arc::new(Mutex::new(true)),
             },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
@@ -1495,7 +1496,7 @@ mod tests {
         let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = updates.clone();
         // The flag as this run leaves it once the child has been retired.
-        let reporting = Arc::new(AtomicBool::new(false));
+        let reporting = Arc::new(Mutex::new(false));
         let copy = tokio::spawn(copy_output(
             stream,
             Arc::new(redact::Redaction::new("secret", "listener")),
