@@ -18103,9 +18103,15 @@ impl App {
         // Cancel any cold-start play waiting for the engine even when local
         // playback still reads Stopped so waking up does not replay it.
         self.cancel_queued_play();
-        let pending_local_play = self
-            .optimistic_playing
-            .is_some_and(|(playing, at)| playing && at.elapsed() < PLAYBACK_HOLD);
+        // Cancel any Liked Songs play still waiting for its rows so waking up
+        // does not replay it either.
+        if self.liked_play_wait.take().is_some() {
+            self.clear_play_pending();
+        }
+        let pending_local_play = matches!(self.target(), Target::Local)
+            && self
+                .optimistic_playing
+                .is_some_and(|(playing, at)| playing && at.elapsed() < PLAYBACK_HOLD);
         if matches!(self.local.playback, Playback::Playing | Playback::Loading)
             || pending_local_play
         {
