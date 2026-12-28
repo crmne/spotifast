@@ -248,6 +248,19 @@ pub enum ApiRequest {
         track_uri: String,
         hidden: bool,
     },
+    /// The artists the listener asked not to play, over the playback
+    /// session.
+    BannedArtists {
+        generation: u64,
+    },
+    /// Ban an artist, or let them play again.
+    SetArtistBanned {
+        artist_uri: String,
+        banned: bool,
+        /// Orders this write against the others sent for the same artist,
+        /// so a late failure cannot undo a newer choice.
+        generation: u64,
+    },
     MyPlaylists {
         offset: u32,
         generation: u64,
@@ -437,6 +450,8 @@ pub enum ApiRequest {
     },
     Remote {
         action: RemoteAction,
+        /// The sender's id for this command, echoed by its reply.
+        token: u64,
         device_id: Option<String>,
         play: Option<PlayRequest>,
         position_ms: u32,
@@ -451,6 +466,8 @@ pub enum ApiRequest {
     /// Shuffle on, then start the context, one after the other: sent as two
     /// independent requests they race, and shuffle sometimes lost.
     ShufflePlay {
+        /// The sender's id for this command, echoed by its reply.
+        token: u64,
         device_id: Option<String>,
         play: PlayRequest,
     },
@@ -480,6 +497,7 @@ impl ApiRequest {
                 | Self::NewReleases { .. }
                 | Self::NewReleaseTracks { .. }
                 | Self::HiddenSongs { .. }
+                | Self::BannedArtists { .. }
                 | Self::MyPlaylists { .. }
                 | Self::PlaylistCover { .. }
                 | Self::PlaylistSample { .. }
@@ -543,6 +561,16 @@ pub enum ApiResponse {
         playlist_uri: String,
         track_uri: String,
         hidden: bool,
+        result: ApiResult<()>,
+    },
+    BannedArtists {
+        generation: u64,
+        result: ApiResult<Vec<String>>,
+    },
+    ArtistBannedSet {
+        artist_uri: String,
+        banned: bool,
+        generation: u64,
         result: ApiResult<()>,
     },
     MyPlaylists {
@@ -732,6 +760,8 @@ pub enum ApiResponse {
     },
     Remote {
         action: RemoteAction,
+        /// The id of the command answered.
+        token: u64,
         result: ApiResult<()>,
     },
     Transferred {
@@ -5698,6 +5728,9 @@ fn operation_for(api: &ApiGateway, request: &ApiRequest) -> Operation {
         ApiRequest::HiddenSongs { .. } | ApiRequest::SetHiddenInPlaylist { .. } => {
             Operation::UserData
         }
+        ApiRequest::BannedArtists { .. } | ApiRequest::SetArtistBanned { .. } => {
+            Operation::UserData
+        }
         ApiRequest::SearchCatalogue { .. } => Operation::CatalogSearch,
         ApiRequest::Search { .. } => Operation::PlaylistSearch,
         ApiRequest::PlaySearch { kind, .. } | ApiRequest::SearchMore { kind, .. }
@@ -6191,6 +6224,66 @@ async fn handle(
             Vec::new(),
         );
     }
+    if let ApiRequest::BannedArtists { generation } = request {
+        let result = match playback_session(api, engine) {
+            Ok(session) => {
+                let _permit = background_session.acquire().await.ok();
+                match tokio::time::timeout(
+                    SESSION_READ_TIMEOUT,
+                    session_reads::banned_artists(session),
+                )
+                .await
+                {
+                    Ok(answer) => answer.map_err(|error| ApiError::Network(format!("{error:#}"))),
+                    Err(_) => Err(ApiError::Network(
+                        "the banned artists read took too long".into(),
+                    )),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        return (
+            ApiResponse::BannedArtists { generation, result },
+            Vec::new(),
+        );
+    }
+    if let ApiRequest::SetArtistBanned {
+        artist_uri,
+        banned,
+        generation,
+    } = request
+    {
+        let result = match playback_session(api, engine) {
+            Ok(session) => {
+                match tokio::time::timeout(
+                    SESSION_READ_TIMEOUT,
+                    session_reads::set_artist_banned(
+                        session,
+                        &artist_uri,
+                        banned,
+                        jiff::Timestamp::now().as_second(),
+                    ),
+                )
+                .await
+                {
+                    Ok(answer) => answer.map_err(|error| ApiError::Network(format!("{error:#}"))),
+                    Err(_) => Err(ApiError::Network(
+                        "the artist ban write took too long".into(),
+                    )),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        return (
+            ApiResponse::ArtistBannedSet {
+                artist_uri,
+                banned,
+                generation,
+                result,
+            },
+            Vec::new(),
+        );
+    }
     // A duplicate check reads the whole list before the add it guards can
     // start. The session reads the list's URIs a thousand rows at a time;
     // the Web API pages fifty rows with every field, dozens of requests in a
@@ -6376,7 +6469,9 @@ async fn handle(
         | ApiRequest::NewReleaseTracks { .. }
         | ApiRequest::HiddenSongs { .. }
         | ApiRequest::PlaylistHolds { .. }
-        | ApiRequest::SetHiddenInPlaylist { .. } => unreachable!("handled before Web API routing"),
+        | ApiRequest::SetHiddenInPlaylist { .. }
+        | ApiRequest::BannedArtists { .. }
+        | ApiRequest::SetArtistBanned { .. } => unreachable!("handled before Web API routing"),
         ApiRequest::MyPlaylists { offset, generation } => ApiResponse::MyPlaylists {
             offset,
             generation,
@@ -6746,6 +6841,7 @@ async fn handle(
         },
         ApiRequest::Remote {
             action,
+            token,
             device_id,
             play,
             position_ms,
@@ -6764,10 +6860,19 @@ async fn handle(
                 RemoteAction::Shuffle => routed!(set_shuffle(flag, device)),
                 RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
             };
-            ApiResponse::Remote { action, result }
+            ApiResponse::Remote {
+                action,
+                token,
+                result,
+            }
         }
-        ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
+        ApiRequest::ShufflePlay {
+            token,
+            device_id,
+            play,
+        } => ApiResponse::Remote {
             action: RemoteAction::Play,
+            token,
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
@@ -6872,6 +6977,7 @@ async fn over_connect(
     Some(match request {
         ApiRequest::Remote {
             action,
+            token,
             device_id,
             play,
             position_ms,
@@ -6892,10 +6998,15 @@ async fn over_connect(
             };
             ApiResponse::Remote {
                 action: *action,
+                token: *token,
                 result,
             }
         }
-        ApiRequest::ShufflePlay { device_id, play } => {
+        ApiRequest::ShufflePlay {
+            token,
+            device_id,
+            play,
+        } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
             let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
@@ -6906,6 +7017,7 @@ async fn over_connect(
             .await;
             ApiResponse::Remote {
                 action: RemoteAction::Play,
+                token: *token,
                 result,
             }
         }
@@ -8810,6 +8922,7 @@ mod authorization_tests {
     fn a_refusal_for_a_restricted_device_sends_the_command_over_connect() {
         let refused = |status, message: &str| ApiResponse::Remote {
             action: RemoteAction::Pause,
+            token: 1,
             result: Err(ApiError::Status {
                 status,
                 message: message.into(),
@@ -8830,6 +8943,7 @@ mod authorization_tests {
         assert!(!refused_as_restricted(&refused(404, "Restricted device")));
         assert!(!refused_as_restricted(&ApiResponse::Remote {
             action: RemoteAction::Pause,
+            token: 1,
             result: Ok(()),
         }));
         let batch = |added| ApiResponse::QueueBatchAdded {
@@ -8845,6 +8959,7 @@ mod authorization_tests {
 
         let pause = |device_id: Option<&str>| ApiRequest::Remote {
             action: RemoteAction::Pause,
+            token: 1,
             device_id: device_id.map(str::to_string),
             play: None,
             position_ms: 0,

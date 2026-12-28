@@ -314,6 +314,7 @@ fn quick_access(app: &mut App, ui: &mut egui::Ui) {
                                 &PlayableItem::Track(track.clone()),
                                 None,
                                 None,
+                                None,
                             ),
                             None => widgets::context_menu_items(
                                 ui,
@@ -600,6 +601,7 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui) {
                             &PlayableItem::Track(track.clone()),
                             None,
                             None,
+                            None,
                         );
                     });
             }
@@ -758,6 +760,7 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui) {
                             &PlayableItem::Episode(episode.clone()),
                             None,
                             None,
+                            None,
                         );
                     });
             }
@@ -899,6 +902,7 @@ fn track_list(
                 index,
                 number: None,
                 item: &item,
+                original_item: None,
                 context: &context,
                 show_cover: !app.settings.tracklist_compact,
                 show_album: true,
@@ -914,6 +918,7 @@ fn track_list(
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
     }
@@ -979,6 +984,7 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 index,
                 number: None,
                 item: &item,
+                original_item: None,
                 context: &context,
                 show_cover: !app.settings.tracklist_compact,
                 show_album: true,
@@ -994,6 +1000,7 @@ fn top_tracks(app: &mut App, ui: &mut egui::Ui) {
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
     }

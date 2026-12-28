@@ -98,6 +98,18 @@ pub(super) fn hero_images<'a>(
 }
 
 pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
+    hero_with_note(app, ui, hero, None);
+}
+
+/// Draws the hero, and `note` at full opacity after the description or,
+/// when there is none, after the byline. A page that dims itself keeps its
+/// status pill in the text column this way, beside the facts it belongs to.
+pub(super) fn hero_with_note(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    hero: Hero<'_>,
+    mut note: Option<&mut dyn FnMut(&mut egui::Ui)>,
+) {
     let palette = app.palette;
     let art = app.backend.art().clone();
     let softened = hero
@@ -188,10 +200,17 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
             } else {
                 theme::text(ui, hero.title, theme::bold(size), palette.text);
             }
+            let has_description = hero
+                .description
+                .as_ref()
+                .is_some_and(|description| !description.is_empty());
             if let Some(description) = &hero.description
                 && !description.is_empty()
             {
                 hero_description(app, ui, &palette, description);
+            }
+            if has_description && let Some(note) = note.as_mut() {
+                note(ui);
             }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -234,6 +253,9 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                     }
                 }
             });
+            if !has_description && let Some(note) = note.as_mut() {
+                note(ui);
+            }
         });
     });
     ui.add_space(20.0);
@@ -330,6 +352,9 @@ pub struct Actions<'a> {
     /// Play the songs on screen even with Shuffle on: some of the context's
     /// songs are hidden (#779).
     pub plays_shown_rows: bool,
+    /// More pages of songs are still loading before this view can say none
+    /// are playable.
+    pub view_loading: bool,
 }
 
 /// The big play button and its neighbours; returns the filter text if a
@@ -361,13 +386,20 @@ pub fn actions_row(
             } else {
                 Icon::PlayFilled
             };
-            if app.play_pending(uri) {
+            if app.play_pending(uri) || (!context_here && actions.view_loading) {
                 theme::circle_spinner(
                     ui,
                     56.0,
                     palette.accent,
                     palette.on_accent,
-                    &gettext(locale, "Starting…"),
+                    &gettext(
+                        locale,
+                        if app.play_pending(uri) {
+                            "Starting…"
+                        } else {
+                            "Loading…"
+                        },
+                    ),
                 );
             } else if ui
                 .add_enabled_ui(context_here || can_start, |ui| {
@@ -579,6 +611,10 @@ pub struct Table<'a> {
     /// Play the rows on screen rather than the Spotify context, even
     /// unsorted: some of the context's songs are hidden here (#779).
     pub plays_shown_rows: bool,
+    /// Whether rows can offer "Hide in this playlist", decided by the
+    /// page's own header rather than a library lookup: a playlist opened
+    /// directly is in no known source while its rows draw.
+    pub can_hide: bool,
 }
 
 /// The server's row space, including unloaded and unavailable entries.
@@ -823,6 +859,7 @@ mod column {
     pub const ADDED_BY: &str = "added_by";
     pub const ADDED: &str = "added";
     pub const PLAYS: &str = "plays";
+    pub const HIDE: &str = "hide";
     pub const HEART: &str = "heart";
     pub const DURATION: &str = "duration";
     pub const MORE: &str = "more";
@@ -909,6 +946,7 @@ fn song_columns(
     table: &Table<'_>,
     show_cover: bool,
     sort: Option<TableSort>,
+    hide: bool,
 ) -> Vec<fastframe_ui::Column<'static>> {
     use fastframe_ui::Column;
     // The number keeps the 8 points the rows always started in.
@@ -998,6 +1036,14 @@ fn song_columns(
             .hide_below(wider_than(PLAYS_FROM))
             .sortable()
             .painted(),
+        );
+    }
+    if hide {
+        columns.push(
+            Column::new(column::HIDE, "")
+                .width(36.0)
+                .resizable(false)
+                .painted(),
         );
     }
     columns.push(
@@ -1130,6 +1176,9 @@ struct SongRowsView<'t, 'a> {
     picked: &'t std::collections::BTreeSet<usize>,
     picked_songs: &'t [PlayableItem],
     picked_positions: &'t [u32],
+    /// The rows as the list holds them, before the hide state was put on
+    /// for display: copy and drag payloads read these.
+    payload_items: Option<&'t [TableItem]>,
     sort: Option<TableSort>,
     show_cover: bool,
     /// The date added's column, among the columns given to the table: a
@@ -1137,6 +1186,11 @@ struct SongRowsView<'t, 'a> {
     /// the artists.
     added_column: Option<usize>,
     thin: bool,
+    /// The context a row's hide control writes to, when hiding is offered.
+    hide_in: Option<&'t str>,
+    /// Whether starting playback from a row is blocked while a hidden album
+    /// finishes loading its full track list.
+    play_blocked: bool,
     /// How many songs' rows there are, loaded or not.
     rows: usize,
     /// Whether the songs show in the album's own order, numbered as
@@ -1210,10 +1264,16 @@ impl<'t> SongRowsView<'t, '_> {
     /// The song at `drawn`, as the song lists' cells read it.
     fn track_row(&self, drawn: &DrawnRow) -> TrackRow<'t> {
         let (item, added_at, adder) = &self.table.items[drawn.index];
+        let original_item = self
+            .payload_items
+            .and_then(|items| items.get(drawn.index))
+            .map(|(original, _, _)| original)
+            .filter(|original| original.uri() == item.uri());
         TrackRow {
             index: drawn.track_index,
             number: Some(drawn.number),
             item,
+            original_item,
             context: self.context,
             show_cover: self.show_cover,
             show_album: self.table.show_album,
@@ -1229,6 +1289,9 @@ impl<'t> SongRowsView<'t, '_> {
             picked_songs: self.picked_songs,
             picked_positions: self.picked_positions,
             position: playlist_position(self.table, drawn.index),
+            hide_in: self
+                .hide_in
+                .filter(|_| item.is_track() && !item.uri().starts_with("spotify:local:")),
         }
     }
 }
@@ -1476,8 +1539,9 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     /// row stays as usable as any other: picked, dragged, its menu opened.
     fn row_reads_disabled(&self, slot: usize) -> bool {
         self.view.slot(slot).is_ok_and(|row| {
-            (self.view.item_index)(row)
-                .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
+            self.view.play_blocked
+                || (self.view.item_index)(row)
+                    .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
         })
     }
 
@@ -1500,7 +1564,22 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             .iter()
             .find(|drawn| drawn.response.drag_started())
         {
-            widgets::set_row_drag(ctx, self.app, &self.view.track_row(drawn), &drawn.response);
+            let mut row = self.view.track_row(drawn);
+            // The row shows the hide state; what is dragged is the song.
+            let hide_context = match self.view.context {
+                RowContext::Context { uri, .. } => Some(uri.as_str()),
+                RowContext::View { context_uri, .. } => Some(context_uri.as_str()),
+                _ => None,
+            };
+            let original = self
+                .view
+                .payload_items
+                .and_then(|items| items.get(drawn.index))
+                .map(|(item, _, _)| item);
+            let restored = payload_original(self.app, hide_context, row.item, original);
+            row.item = restored;
+            row.original_item = Some(restored);
+            widgets::set_row_drag(ctx, self.app, &row, &drawn.response);
         }
         true
     }
@@ -1674,7 +1753,7 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         let palette = self.app.palette;
         let track_row = view.track_row(drawn);
         let look = drawn.look;
-        let menu_id = view.rows_id.with(("row-menu", drawn.track_index));
+        let menu_id = view.rows_id.with(("row-menu", drawn.index));
         // Each cell keeps the insets the song lists always had, from where
         // the look's padding starts its text (as the headings' do), across
         // the row's whole height. A painted cell has no Ui of its own:
@@ -1694,7 +1773,11 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
         match cell.key {
             column::NUMBER => {
                 let control = full.with_min_x(full.left() + 8.0);
-                widgets::number_cell(ui, app, &track_row, &look, control, None);
+                let mut number_look = look;
+                if view.play_blocked {
+                    number_look.unavailable = true;
+                }
+                widgets::number_cell(ui, app, &track_row, &number_look, control, None);
                 if let Some(drawn) = self.drawn.last_mut() {
                     drawn.control = Some(control);
                 }
@@ -1710,6 +1793,10 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             column::ADDED_BY => widgets::added_by_cell(ui, app, &palette, &track_row, trimmed),
             column::ADDED => widgets::added_cell(ui, app, &track_row, full),
             column::PLAYS => widgets::plays_cell(ui, app, &track_row, full),
+            column::HIDE => {
+                let id = cell.id.with("hide");
+                widgets::hide_button_at(ui, id, full, app, &track_row, &look);
+            }
             // Centred in the cell, drawn without a Ui (`Button::show_at`):
             // a row moving aside for a drop only moves the rect.
             column::HEART => {
@@ -1773,6 +1860,14 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     // order, as a plain list of tracks, and its rows cannot edit server
     // positions that no longer match the screen.
     let context = view_context(&table.context, entry.view_uris.as_ref());
+    // Hiding comes from the page's own header, not from a lookup: the
+    // playlist page is out of `playlist_pages` while its rows draw.
+    let hide_in = match &table.context {
+        RowContext::Context { uri, .. } => Some(uri.as_str()),
+        RowContext::View { context_uri, .. } => Some(context_uri.as_str()),
+        _ => None,
+    }
+    .filter(|_| table.can_hide);
     // Positional playlist edits require the displayed rows to match server order.
     let move_playlist = (sort.is_none() && needle.is_empty())
         .then(|| match &table.context {
@@ -1907,13 +2002,28 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     }
     let picked: std::collections::BTreeSet<usize> =
         app.picked_rows(&table.page).cloned().unwrap_or_default();
-    // Keep complete rows for immediate optimistic playlist additions.
+    let payload_items: Option<Arc<Vec<TableItem>>> = hidden_payload_id(&table.page)
+        .and_then(|id| ui.data(|data| data.get_temp(hidden_payload_key(&id))));
+    let hide_context = match &table.context {
+        RowContext::Context { uri, .. } => Some(uri.as_str()),
+        RowContext::View { context_uri, .. } => Some(context_uri.as_str()),
+        _ => None,
+    };
+    // Keep complete rows for immediate optimistic playlist additions. A
+    // row drawn with a hide state is kept as the song itself: the hide is
+    // this table's display, not the destination playlist's.
     let picked_songs: Vec<PlayableItem> = picked
         .iter()
         .filter_map(|row| item_index(*row))
-        .filter_map(|index| table.items.get(index))
-        .filter(|(item, _, _)| !item.uri().is_empty())
-        .map(|(item, _, _)| item.clone())
+        .filter_map(|index| table.items.get(index).map(|item| (index, item)))
+        .filter(|(_, (item, _, _))| !item.uri().is_empty())
+        .map(|(index, (item, _, _))| {
+            let original = payload_items
+                .as_ref()
+                .and_then(|items| items.get(index))
+                .map(|(item, _, _)| item);
+            payload_item(app, hide_context, item, original)
+        })
         .collect();
     let picked_positions = picked_positions(&table, &picked, &item_index);
     let mut pick = None;
@@ -1926,7 +2036,20 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
     let focused_row_id = rows_id.with("focused-row");
     if rows > 0 {
         let width = ui.available_width();
-        let columns = song_columns(locale, width, &table, show_cover, sort);
+        let columns = song_columns(
+            locale,
+            width,
+            &table,
+            show_cover,
+            sort,
+            table.can_hide && !thin,
+        );
+        let play_blocked = matches!(table.page, Page::Album(_))
+            && table.plays_shown_rows
+            && (table.row_offset > 0
+                || table
+                    .pagination
+                    .is_some_and(|page| page.loaded_count < page.total as usize));
         let row_view = SongRowsView {
             table: &table,
             finite,
@@ -1936,12 +2059,15 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             picked: &picked,
             picked_songs: &picked_songs,
             picked_positions: &picked_positions,
+            payload_items: payload_items.as_ref().map(|items| items.as_slice()),
             sort,
             show_cover,
             added_column: columns
                 .iter()
                 .position(|column| column.key() == column::ADDED),
             thin,
+            hide_in,
+            play_blocked,
             rows,
             album_order,
             discs: &discs,
@@ -2082,6 +2208,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 &drawn.look,
                 &drawn.response,
                 drawn.control,
+                row_view.play_blocked,
             ) {
                 pick = Some((drawn.row, asked));
             }
@@ -2921,6 +3048,54 @@ fn playlist_rows(
     (rows, positions, duration_ms)
 }
 
+/// Where the rows of the table at `page` keep their pre-hide copies.
+fn hidden_payload_id(page: &Page) -> Option<String> {
+    match page {
+        Page::Playlist(id) => Some(id.clone()),
+        Page::Album(id) => Some(format!("album-{id}")),
+        _ => None,
+    }
+}
+
+fn hidden_payload_key(id: &str) -> egui::Id {
+    egui::Id::unique("hidden-rows-payload").with(id)
+}
+
+/// `displayed` without a hide state that belongs only to the table it is
+/// drawn in: copy and drag payloads carry the song's own availability,
+/// while a genuinely unplayable song keeps its state.
+fn payload_item(
+    app: &App,
+    context: Option<&str>,
+    displayed: &PlayableItem,
+    original: Option<&PlayableItem>,
+) -> PlayableItem {
+    payload_original(app, context, displayed, original).clone()
+}
+
+/// The song `displayed` stands for: the cached `original` only when it is
+/// the same song and the row only wears this table's hide state.
+fn payload_original<'a>(
+    app: &App,
+    context: Option<&str>,
+    displayed: &'a PlayableItem,
+    original: Option<&'a PlayableItem>,
+) -> &'a PlayableItem {
+    let Some(original) = original.filter(|original| original.uri() == displayed.uri()) else {
+        return displayed;
+    };
+    let marked_for_display = matches!(
+        displayed,
+        PlayableItem::Track(track) if track.is_playable == Some(false)
+    ) && context
+        .is_some_and(|context| app.hidden_in(context, displayed.uri()));
+    if marked_for_display {
+        original
+    } else {
+        displayed
+    }
+}
+
 /// A playlist's rows with the songs hidden in it marked unplayable, kept
 /// until the rows, the list or the hidden songs change.
 fn hidden_rows(
@@ -2933,6 +3108,19 @@ fn hidden_rows(
 ) -> Arc<Vec<TableItem>> {
     type Marked = (usize, u64, u64, Arc<Vec<TableItem>>);
     let key = egui::Id::unique("hidden-rows").with(id);
+    // Nothing hidden here: the rows are their own payload, and a cache left
+    // from when something was hidden would only keep memory.
+    if app
+        .hidden_songs
+        .get(playlist_uri)
+        .is_none_or(|songs| songs.is_empty())
+    {
+        ui.data_mut(|d| {
+            d.remove::<Marked>(key);
+            d.remove::<Arc<Vec<TableItem>>>(hidden_payload_key(id));
+        });
+        return Arc::clone(items);
+    }
     let source = Arc::as_ptr(items) as usize;
     let revision = app.hidden_songs_revision;
     if let Some((cached_source, cached_items_revision, cached_revision, rows)) =
@@ -2947,21 +3135,19 @@ fn hidden_rows(
         items
             .iter()
             .map(|(item, added_at, added_by)| {
-                let item = match item {
-                    PlayableItem::Track(track) if app.hidden_in(playlist_uri, &track.uri) => {
-                        PlayableItem::Track(crate::api::models::Track {
-                            is_playable: Some(false),
-                            ..track.clone()
-                        })
-                    }
-                    other => other.clone(),
-                };
-                (item, added_at.clone(), added_by.clone())
+                (
+                    app.hidden_item(playlist_uri, item),
+                    added_at.clone(),
+                    added_by.clone(),
+                )
             })
             .collect(),
     );
     ui.data_mut(|d| {
         d.insert_temp::<Marked>(key, (source, items_revision, revision, Arc::clone(&rows)));
+        // The rows show the hide state; copy and drag payloads keep the
+        // song's own availability.
+        d.insert_temp::<Arc<Vec<TableItem>>>(hidden_payload_key(id), Arc::clone(items));
     });
     rows
 }
@@ -3132,6 +3318,7 @@ pub fn top_songs(app: &mut App, ui: &mut egui::Ui) {
             filter: "",
             items_revision: app.home.top_songs_generation,
             plays_shown_rows: false,
+            can_hide: false,
         },
     );
 }
@@ -3163,11 +3350,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 .hidden_songs
                 .get(&playlist.uri)
                 .is_some_and(|songs| !songs.is_empty());
-            let items = if hides {
-                hidden_rows(ui, app, id, &playlist.uri, &items, page.items.revision)
-            } else {
-                items
-            };
+            // Called even with nothing hidden: it clears a cache left from
+            // when something was, and hands the rows back untouched.
+            let items = hidden_rows(ui, app, id, &playlist.uri, &items, page.items.revision);
             let items_revision = page.items.revision.wrapping_add(app.hidden_songs_revision);
             if items.is_empty() && !app.network_reachable {
                 widgets::empty_state(
@@ -3263,6 +3448,9 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 .can_edit_playlist(playlist)
                 .then(|| (playlist.id.clone(), playlist.snapshot_id.clone()));
             let editable_playlist_name = editable.as_ref().map(|_| playlist.name.as_str());
+            // The page's own header decides hiding, so Release Radar works
+            // even though no library, search or Home shelf holds it.
+            let can_hide = app.can_hide_playlist(playlist);
             table(
                 app,
                 ui,
@@ -3297,6 +3485,7 @@ pub fn playlist(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     filter: &page.filter,
                     items_revision,
                     plays_shown_rows: hides,
+                    can_hide,
                 },
             );
         }
@@ -3403,15 +3592,9 @@ fn saved_playlist_rows(
     let uri = format!("spotify:playlist:{id}");
     // Never a revision the confirmed rows use.
     let revision = u64::MAX - page.generation;
-    let items = if app
-        .hidden_songs
-        .get(&uri)
-        .is_some_and(|songs| !songs.is_empty())
-    {
-        hidden_rows(ui, app, id, &uri, &items, revision)
-    } else {
-        items
-    };
+    // Called even with nothing hidden: it clears a cache left from
+    // when something was, and hands the rows back untouched.
+    let items = hidden_rows(ui, app, id, &uri, &items, revision);
     table(
         app,
         ui,
@@ -3440,6 +3623,7 @@ fn saved_playlist_rows(
             filter: &page.filter,
             items_revision: revision.wrapping_sub(app.hidden_songs_revision),
             plays_shown_rows: true,
+            can_hide: playlist.is_some_and(|playlist| app.can_hide_playlist(playlist)),
         },
     );
     true
@@ -3497,6 +3681,21 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     .collect();
                 remember_table_items(app, key, generation, revision, names, rows)
             };
+            // A hidden song is greyed here too: the album is its own hide
+            // context, and the ban is stored under the album's URI.
+            let hides = app
+                .hidden_songs
+                .get(&album.uri)
+                .is_some_and(|songs| !songs.is_empty());
+            let items = hidden_rows(
+                ui,
+                app,
+                &format!("album-{id}"),
+                &album.uri,
+                &items,
+                page.tracks.revision,
+            );
+            let items_revision = page.tracks.revision.wrapping_add(app.hidden_songs_revision);
             if items.is_empty() && !app.network_reachable {
                 widgets::empty_state(
                     ui,
@@ -3524,16 +3723,42 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                 ViewOptions {
                     needle: "",
                     sort,
-                    plays_shown_rows: false,
+                    plays_shown_rows: hides,
                 },
-                page.tracks.revision,
+                items_revision,
             );
             let album_view = table_view.view_uris.as_ref().map(Arc::clone);
-            let actions = album_actions(app.locale, album, saved, album_view);
+            // A hidden album plays an explicit track list rather than the
+            // album context, so finish loading the entire list from offset 0
+            // before offering Play to avoid starting a truncated list.
+            let incomplete_hidden = hides && !page.tracks.is_complete();
+            let waiting_on_more = incomplete_hidden
+                && app.network_reachable
+                && (page.tracks.loading || page.tracks.error.is_none());
+            if incomplete_hidden
+                && app.network_reachable
+                && !page.tracks.loading
+                && page.tracks.error.is_none()
+                && (page.tracks.base_offset > 0 || page.tracks.can_load_more())
+            {
+                app.actions
+                    .push(Action::LoadMore(Page::Album(id.to_string())));
+            }
+            let header_view = if incomplete_hidden {
+                Some(Arc::from([]))
+            } else {
+                album_view
+            };
+            let mut actions = album_actions(app.locale, album, saved, header_view);
+            actions.plays_shown_rows = hides;
+            actions.view_loading = waiting_on_more;
             if !app.network_reachable {
                 disabled_actions_row(app, ui, actions, None);
             } else {
                 actions_row(app, ui, actions, None);
+            }
+            if incomplete_hidden && let Some(error) = page.tracks.error.as_deref() {
+                widgets::error_row(ui, app, error, Some(Page::Album(id.to_string())));
             }
             table(
                 app,
@@ -3565,8 +3790,11 @@ pub fn album(app: &mut App, ui: &mut egui::Ui, id: &str) {
                     error: page.tracks.error.as_deref(),
                     can_load_more: page.tracks.can_load_more(),
                     filter: "",
-                    items_revision: page.tracks.revision,
-                    plays_shown_rows: false,
+                    items_revision,
+                    plays_shown_rows: hides,
+                    // An album is a context of its own: one hidden song in
+                    // it is skipped there and nowhere else.
+                    can_hide: app.local_ready,
                 },
             );
             ui.add_space(24.0);
@@ -3771,6 +3999,7 @@ fn playlist_actions<'a>(
         name: &playlist.name,
         save_radio: None,
         plays_shown_rows: false,
+        view_loading: false,
     }
 }
 
@@ -3794,6 +4023,7 @@ fn album_actions<'a>(
         name: &album.name,
         save_radio: None,
         plays_shown_rows: false,
+        view_loading: false,
     }
 }
 
@@ -4020,6 +4250,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
         name: &liked_title,
         save_radio: None,
         plays_shown_rows: false,
+        view_loading: false,
     };
     if !app.network_reachable {
         disabled_actions_row(app, ui, actions, Some(&mut filter));
@@ -4076,6 +4307,7 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             filter: &filter,
             items_revision: app.library.liked.revision,
             plays_shown_rows: false,
+            can_hide: false,
         },
     );
 }
@@ -5225,6 +5457,7 @@ mod tests {
                             filter: "",
                             items_revision: 0,
                             plays_shown_rows: false,
+                            can_hide: false,
                         },
                     )
                 })
@@ -5315,6 +5548,7 @@ mod tests {
                     filter: "unmatched",
                     items_revision: 0,
                     plays_shown_rows: false,
+                    can_hide: false,
                 },
             )
         });
@@ -5466,6 +5700,7 @@ mod tests {
                                 filter: "",
                                 items_revision: loaded as u64,
                                 plays_shown_rows: false,
+                                can_hide: false,
                             },
                         );
                     });
@@ -5559,6 +5794,7 @@ mod tests {
                                 filter: "",
                                 items_revision: 1,
                                 plays_shown_rows: false,
+                                can_hide: false,
                             },
                         );
                     });
@@ -5677,6 +5913,7 @@ mod tests {
                             filter: "",
                             items_revision: 1,
                             plays_shown_rows: false,
+                            can_hide: false,
                         },
                     );
                 },
@@ -6275,6 +6512,23 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) -> egui::accesskit::TreeUpdate {
+            self.frame_with_payload(None, events)
+        }
+
+        /// A frame whose hidden-rows payload is `stale` when given, so a
+        /// test can pin what a drag reads at an index whose row changed
+        /// since the cache was written.
+        fn frame_with_payload(
+            &mut self,
+            stale: Option<Arc<Vec<TableItem>>>,
+            events: Vec<egui::Event>,
+        ) -> egui::accesskit::TreeUpdate {
+            let stale_given = stale.is_some();
+            if let Some(stale) = stale {
+                self.ctx.data_mut(|data| {
+                    data.insert_temp::<Arc<Vec<TableItem>>>(hidden_payload_key("test"), stale);
+                });
+            }
             let mut output = self.ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(
@@ -6296,11 +6550,26 @@ mod tests {
                     );
                     let page = egui::ScrollArea::vertical().animated(self.animated);
                     page.show(ui, |ui| {
+                        let originals = Arc::new(self.items.clone());
+                        // A stale cache under test stays: do not write this
+                        // frame's rows over it.
+                        let items = if stale_given {
+                            Arc::clone(&originals)
+                        } else {
+                            hidden_rows(
+                                ui,
+                                &self.app,
+                                "test",
+                                "spotify:playlist:test",
+                                &originals,
+                                self.items_revision,
+                            )
+                        };
                         table(
                             &mut self.app,
                             ui,
                             Table {
-                                items: &self.items,
+                                items: &items,
                                 row_offset: 0,
                                 pagination: None,
                                 context: RowContext::Context {
@@ -6322,6 +6591,7 @@ mod tests {
                                 filter: &self.filter,
                                 items_revision: self.items_revision,
                                 plays_shown_rows: false,
+                                can_hide: false,
                             },
                         );
                     });
@@ -6814,6 +7084,187 @@ mod tests {
         );
     }
 
+    /// The middle of the row labelled `Play {name},`, on its duration, where
+    /// the row has no control of its own.
+    fn song_row_at(tree: &egui::accesskit::TreeUpdate, name: &str) -> egui::Pos2 {
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label()
+                    .is_some_and(|label| label.starts_with(&format!("Play {name},")))
+            })
+            .and_then(|(_, node)| node.bounds())
+            .expect("the song's row");
+        pos2(
+            (bounds.x1 - 70.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        )
+    }
+
+    /// Presses the song's row and moves the pointer until it drags, reading
+    /// `stale` as the hidden-rows payload when given.
+    fn drag_song_row(table: &mut KeyboardTable, name: &str, stale: Option<Arc<Vec<TableItem>>>) {
+        let at = song_row_at(&table.frame_with_payload(stale.clone(), vec![]), name);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        table.frame_with_payload(stale.clone(), vec![egui::Event::PointerMoved(at)]);
+        table.frame_with_payload(stale.clone(), vec![press(true)]);
+        for step in 1..=4 {
+            table.frame_with_payload(
+                stale.clone(),
+                vec![egui::Event::PointerMoved(at + vec2(0.0, 8.0 * step as f32))],
+            );
+        }
+    }
+
+    /// A dragged row carries its own song: a payload cache entry left at its
+    /// index by an earlier list is not the song under the pointer.
+    #[test]
+    fn dragging_a_row_keeps_its_own_song_over_a_stale_payload() {
+        let mut table = KeyboardTable::new();
+        let stale: Arc<Vec<TableItem>> = Arc::new(vec![(
+            PlayableItem::Track(Track {
+                id: Some("other".into()),
+                uri: "spotify:track:other".into(),
+                name: "Other Song".into(),
+                is_playable: Some(true),
+                ..Default::default()
+            }),
+            None,
+            None,
+        )]);
+        drag_song_row(&mut table, "Bohemian Rhapsody", Some(stale));
+        let held = egui::DragAndDrop::payload::<DragTrack>(&table.ctx).expect("the row drags");
+        assert!(
+            held.items
+                .iter()
+                .any(|item| item.uri() == "spotify:track:t_0"),
+            "the dragged row keeps its own song, not the cached one: {:?}",
+            held.items.iter().map(PlayableItem::uri).collect::<Vec<_>>()
+        );
+    }
+
+    /// A hidden row dragged carries the song's own availability: the hide is
+    /// this table's display state, not the song's.
+    #[test]
+    fn dragging_a_hidden_row_keeps_the_songs_availability() {
+        let mut table = KeyboardTable::new();
+        table.app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:test".into(),
+                track_uri: "spotify:track:t_0".into(),
+                hidden: true,
+            },
+            &table.ctx,
+        );
+        drag_song_row(&mut table, "Bohemian Rhapsody", None);
+        let held = egui::DragAndDrop::payload::<DragTrack>(&table.ctx).expect("the row drags");
+        let dragged = held
+            .items
+            .iter()
+            .find(|item| item.uri() == "spotify:track:t_0")
+            .expect("the hidden song is dragged");
+        let PlayableItem::Track(dragged) = dragged else {
+            panic!("expected a track");
+        };
+        assert_ne!(
+            dragged.is_playable,
+            Some(false),
+            "the hide stays a display state"
+        );
+    }
+
+    /// With nothing hidden in the context, the rows are their own payload:
+    /// no marked copy and no payload entry are kept.
+    #[test]
+    fn a_context_with_nothing_hidden_keeps_its_rows_as_they_are() {
+        let ctx = egui::Context::default();
+        let app = test_app();
+        let id = "no-hide";
+        let items: Arc<Vec<TableItem>> = Arc::new(make_test_tracks());
+        // A payload left from when this context still had a hidden song.
+        let stale: Arc<Vec<TableItem>> = Arc::new(make_test_tracks());
+        ctx.data_mut(|data| {
+            data.insert_temp::<Arc<Vec<TableItem>>>(hidden_payload_key(id), stale.clone());
+            data.insert_temp::<(usize, u64, u64, Arc<Vec<TableItem>>)>(
+                egui::Id::unique("hidden-rows").with(id),
+                (Arc::as_ptr(&items) as usize, 0, 0, stale),
+            );
+        });
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rows = hidden_rows(ui, &app, id, "spotify:playlist:p", &items, 0);
+            assert!(
+                Arc::ptr_eq(&rows, &items),
+                "nothing is hidden: the rows stay as they are"
+            );
+            assert!(
+                ui.data(|data| data
+                    .get_temp::<Arc<Vec<TableItem>>>(hidden_payload_key(id))
+                    .is_none()),
+                "the payload cache is gone"
+            );
+            assert!(
+                ui.data(|data| data
+                    .get_temp::<(usize, u64, u64, Arc<Vec<TableItem>>)>(
+                        egui::Id::unique("hidden-rows").with(id)
+                    )
+                    .is_none()),
+                "the marked rows cache is gone"
+            );
+        });
+        output.textures_delta.clear();
+    }
+
+    /// A context with a hidden song keeps caching the unmarked original for
+    /// payloads, and marks the row for display.
+    #[test]
+    fn a_context_with_a_hidden_song_caches_the_unmarked_rows() {
+        let ctx = egui::Context::default();
+        let mut app = test_app();
+        app.hidden_songs.insert(
+            "spotify:playlist:p".into(),
+            std::collections::HashSet::from(["spotify:track:t_0".into()]),
+        );
+        let id = "hidden";
+        let items: Arc<Vec<TableItem>> = Arc::new(make_test_tracks());
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rows = hidden_rows(ui, &app, id, "spotify:playlist:p", &items, 0);
+            let marked = rows
+                .iter()
+                .find(|(item, _, _)| item.uri() == "spotify:track:t_0")
+                .expect("the hidden song's row");
+            let PlayableItem::Track(marked) = &marked.0 else {
+                panic!("expected a track");
+            };
+            assert_eq!(
+                marked.is_playable,
+                Some(false),
+                "the row is marked for display"
+            );
+            let payload = ui
+                .data(|data| data.get_temp::<Arc<Vec<TableItem>>>(hidden_payload_key(id)))
+                .expect("the unmarked rows are cached");
+            assert!(
+                Arc::ptr_eq(&payload, &items),
+                "the cache keeps the original rows"
+            );
+            let PlayableItem::Track(original) = &payload[0].0 else {
+                panic!("expected a track");
+            };
+            assert_eq!(
+                original.is_playable,
+                Some(true),
+                "the payload keeps the song's availability"
+            );
+        });
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn dropping_an_album_between_playlist_songs_keeps_its_position() {
         let mut table = KeyboardTable::new();
@@ -6981,6 +7432,75 @@ mod tests {
 
         // #then nothing is pasted into it
         assert!(table.app.actions.is_empty());
+    }
+
+    /// Copying a row hidden in its playlist keeps the song's own
+    /// availability: the destination playlist does not inherit this
+    /// table's hide, and a genuinely unplayable song stays unplayable.
+    #[test]
+    fn copying_a_hidden_row_keeps_the_songs_availability() {
+        let command = if cfg!(target_os = "macos") {
+            egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::CTRL | egui::Modifiers::COMMAND
+        };
+        let select_all = vec![egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: command,
+        }];
+        let copied = |table: &KeyboardTable| match table.app.actions.as_slice() {
+            [Action::CopySongs(items)] => items.clone(),
+            other => panic!("expected one copy, got {other:?}"),
+        };
+
+        // #given one song hidden here and one really unplayable
+        let mut table = KeyboardTable::new();
+        table.editable = true;
+        if let PlayableItem::Track(track) = &mut table.items[2].0 {
+            track.is_playable = Some(false);
+        }
+        table.frame(vec![]);
+        table.app.apply(
+            Action::SetHiddenInPlaylist {
+                playlist_uri: "spotify:playlist:test".into(),
+                track_uri: "spotify:track:t_0".into(),
+                hidden: true,
+            },
+            &table.ctx,
+        );
+        table.frame(vec![]);
+
+        // #when every row is selected and copied
+        table.frame(select_all);
+        table.app.actions.clear();
+        table.frame(vec![egui::Event::Copy]);
+
+        // #then the hidden row carries the song's availability...
+        let items = copied(&table);
+        let hidden = items
+            .iter()
+            .find(|item| item.uri() == "spotify:track:t_0")
+            .expect("the hidden song is copied");
+        let PlayableItem::Track(hidden) = hidden else {
+            panic!("expected a track");
+        };
+        assert_ne!(
+            hidden.is_playable,
+            Some(false),
+            "the hide stays a display state"
+        );
+        // ...and the genuinely unplayable one keeps its state.
+        let unplayable = items
+            .iter()
+            .find(|item| item.uri() == "spotify:track:t_2")
+            .expect("the unplayable song is copied");
+        let PlayableItem::Track(unplayable) = unplayable else {
+            panic!("expected a track");
+        };
+        assert_eq!(unplayable.is_playable, Some(false));
     }
 
     /// Cut copies the picked songs and removes them from a playlist the
@@ -7626,6 +8146,7 @@ mod tests {
                             name: "Seed Radio",
                             save_radio: Some("spotify:track:seed".into()),
                             plays_shown_rows: false,
+                            view_loading: false,
                         },
                         None,
                     )
@@ -7711,6 +8232,7 @@ mod tests {
                                     name: "Test",
                                     save_radio: None,
                                     plays_shown_rows: false,
+                                    view_loading: false,
                                 },
                                 Some(&mut filter),
                             )
@@ -7840,6 +8362,7 @@ mod tests {
                         name: "Test",
                         save_radio: None,
                         plays_shown_rows: false,
+                        view_loading: false,
                     },
                     None,
                 );
@@ -7904,6 +8427,7 @@ mod tests {
                             name: "Test",
                             save_radio: None,
                             plays_shown_rows: false,
+                            view_loading: false,
                         },
                         None,
                     );
@@ -7963,6 +8487,7 @@ mod tests {
                     name: "Test",
                     save_radio: None,
                     plays_shown_rows: false,
+                    view_loading: false,
                 },
                 None,
             );
@@ -8011,6 +8536,7 @@ mod tests {
                     name: "Test",
                     save_radio: None,
                     plays_shown_rows: false,
+                    view_loading: false,
                 },
                 None,
             );
@@ -8063,6 +8589,7 @@ mod tests {
                     name: "Test",
                     save_radio: None,
                     plays_shown_rows: false,
+                    view_loading: false,
                 },
                 None,
             );
@@ -8111,6 +8638,7 @@ mod tests {
                     name: "Test",
                     save_radio: None,
                     plays_shown_rows: false,
+                    view_loading: false,
                 },
                 None,
             );
@@ -8164,6 +8692,7 @@ mod tests {
                     name: "Test",
                     save_radio: None,
                     plays_shown_rows: false,
+                    view_loading: false,
                 },
                 Some(&mut filter),
             );
@@ -8212,6 +8741,7 @@ mod tests {
                     name: "Test",
                     save_radio: None,
                     plays_shown_rows: false,
+                    view_loading: false,
                 },
                 Some(&mut filter),
             );
@@ -8264,5 +8794,207 @@ mod tests {
             app.table_rows.contains_key(&Page::Playlist("pl4".into())),
             "the open page stays"
         );
+    }
+
+    #[test]
+    fn album_with_hidden_first_page_loads_more_before_disabling_play() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        theme::install(&ctx);
+        let mut app = test_app();
+        app.network_reachable = true;
+        app.local_ready = true;
+        let album_id = "alb-more";
+        let album_uri = format!("spotify:album:{album_id}");
+        let mut tracks = Vec::new();
+        for i in 0..50 {
+            let track_uri = format!("spotify:track:{i}");
+            app.hidden_songs
+                .entry(album_uri.clone())
+                .or_default()
+                .insert(track_uri.clone());
+            tracks.push(crate::api::models::Track {
+                id: Some(format!("{i}")),
+                uri: track_uri,
+                name: format!("Track {i}"),
+                is_playable: Some(true),
+                ..Default::default()
+            });
+        }
+        app.album_pages.insert(
+            album_id.into(),
+            crate::model::AlbumPage {
+                album: crate::model::Loadable::Loaded(crate::api::models::Album {
+                    id: album_id.into(),
+                    uri: album_uri,
+                    name: "Long Album".into(),
+                    total_tracks: Some(120),
+                    ..Default::default()
+                }),
+                tracks: crate::model::PagedList {
+                    items: tracks,
+                    total: Some(120),
+                    next_offset: Some(50),
+                    loaded_once: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| album(&mut app, ui, album_id),
+        );
+        output.textures_delta.clear();
+        assert!(
+            app.actions.iter().any(
+                |action| matches!(action, Action::LoadMore(Page::Album(id)) if id == album_id)
+            ),
+            "expected LoadMore for partially loaded album with hidden first page: {:?}",
+            app.actions
+        );
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Loading…")),
+            "expected Play button to show a loading spinner while fetching more tracks"
+        );
+        // Even with 49 playable rows loaded out of 120, keep loading the rest
+        // before enabling Play so tracks 51-120 are not dropped.
+        app.actions.clear();
+        if let Some(hidden) = app
+            .hidden_songs
+            .get_mut(&format!("spotify:album:{album_id}"))
+        {
+            hidden.retain(|uri| uri == "spotify:track:0");
+        }
+        app.hidden_songs_revision = app.hidden_songs_revision.wrapping_add(1);
+        let mut partial_output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| album(&mut app, ui, album_id),
+        );
+        partial_output.textures_delta.clear();
+        let cache_id = egui::Id::unique("table-view-cache").with(Page::Album(album_id.to_string()));
+        let cached_len = ctx.data(|data| {
+            data.get_temp::<Arc<TableCache>>(cache_id)
+                .and_then(|cache| cache.view_uris.as_ref().map(|uris| uris.len()))
+        });
+        assert_eq!(
+            cached_len,
+            Some(49),
+            "expected rebuilt playback view to carry the 49 playable tracks"
+        );
+        assert!(
+            app.actions.iter().any(
+                |action| matches!(action, Action::LoadMore(Page::Album(id)) if id == album_id)
+            ),
+            "expected LoadMore for partially loaded album with one hidden track: {:?}",
+            app.actions
+        );
+        let partial_tree = partial_output.platform_output.accesskit_update.unwrap();
+        assert!(
+            partial_tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Loading…")),
+            "expected Play button to stay loading until every track window is loaded"
+        );
+
+        // An unloaded prefix (base_offset > 0, next_offset == None) is still
+        // incomplete and triggers a LoadMore reset from offset 0.
+        app.actions.clear();
+        if let Some(page) = app.album_pages.get_mut(album_id) {
+            page.tracks.base_offset = 70;
+            page.tracks.next_offset = None;
+        }
+        let mut gap_output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| album(&mut app, ui, album_id),
+        );
+        gap_output.textures_delta.clear();
+        assert!(
+            app.actions.iter().any(
+                |action| matches!(action, Action::LoadMore(Page::Album(id)) if id == album_id)
+            ),
+            "expected LoadMore when album prefix is missing: {:?}",
+            app.actions
+        );
+        let gap_tree = gap_output.platform_output.accesskit_update.unwrap();
+        assert!(
+            gap_tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Loading…")),
+            "expected Play button to stay loading while fetching the missing prefix"
+        );
+        // If a later page fails while the hidden album still holds its partial
+        // track list, header Play stays disabled (no truncated playback) and
+        // Retry is shown.
+        app.actions.clear();
+        if let Some(page) = app.album_pages.get_mut(album_id) {
+            page.tracks.base_offset = 0;
+            page.tracks.loading = false;
+            page.tracks.next_offset = Some(50);
+            page.tracks.error = Some("network timeout".into());
+        }
+        let mut failed_output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| album(&mut app, ui, album_id),
+        );
+        failed_output.textures_delta.clear();
+        let failed_tree = failed_output.platform_output.accesskit_update.unwrap();
+        assert!(
+            failed_tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Retry")),
+            "expected Retry button after failed album page"
+        );
+        let (_, play_node) = failed_tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Play"))
+            .expect("expected header Play button");
+        assert!(
+            play_node.is_disabled(),
+            "expected header Play to stay disabled after a failed album page"
+        );
+
+        // Retrying a missing prefix resets the album load to offset 0.
+        if let Some(page) = app.album_pages.get_mut(album_id) {
+            page.tracks.base_offset = 70;
+            page.tracks.next_offset = None;
+            page.tracks.error = None;
+        }
+        app.apply(Action::LoadMore(Page::Album(album_id.into())), &ctx);
+        let page = app.album_pages.get(album_id).unwrap();
+        assert_eq!(page.tracks.base_offset, 0);
+        assert!(page.tracks.loading);
+        app.backend.shutdown();
     }
 }

@@ -570,6 +570,26 @@ msgstr "In dieser Playlist einblenden"
 msgid "Hide in this playlist"
 msgstr "In dieser Playlist ausblenden"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "Diesen Song ausblenden"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "Diesen Song einblenden"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "Diesen Künstler nicht spielen"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "Diesen Künstler wieder spielen"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "Erscheint nicht in Empfehlungen"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "Zum Song-Radio"
@@ -1131,6 +1151,12 @@ msgstr "Wähle ein Gerät oder aktiviere die Wiedergabe auf diesem Computer"
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "Wähle etwas zum Abspielen"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "500 von {count} Songs werden auf dem anderen Gerät abgespielt"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290

@@ -78,8 +78,33 @@ instead. The shelf stays hidden when there are no releases.
 In Discover Weekly and Spotify's other playlists, a song's menu offers
 **Hide in this playlist**, as Spotify's apps do. A hidden song stays in the
 list, greyed out, and is skipped when the playlist plays; **Show in this
-playlist** brings it back. Spotify keeps the choice, so it carries over to
+playlist** brings it back. Because **Play** on the still-current playlist
+or album only pauses or resumes playback without rebuilding the queue,
+double-click the restored song to include a previously removed song in the
+current run, or start something else, come back, and press **Play**.
+Spotify keeps the choice, so it carries over to
 its other apps. This needs local playback.
+
+The same X also sits on the row itself, left of the like button, and in the
+player bar for the playing song. A row hides its song in the context of the
+page it is on - a playlist, an album, or an artist's Popular list - while
+the bar uses the context the song is playing from. Hiding the playing song
+moves to the next one at once when it is playing from that same context.
+On another device, Spotify does not report when the same song restarts as
+another copy from the playlist, so hiding that copy greys it out and keeps
+playing until you press Next.
+An album keeps its bans under the album's address and an artist's Popular
+list under the artist's, so a song hidden there stays hidden in that one
+place. Compact rows and windows 560 points wide or narrower leave the X
+out; the song's menu still offers Hide in this playlist, or Hide this song
+on an album or artist page.
+
+An artist's **…** menu offers **Hide from recommendations**, and **Show in
+recommendations** to undo it. Spotifast writes that to the account's banned
+artist set, so Spotify's other apps see it too. While an artist is banned,
+their page is dimmed and shows **Artist hidden from mixes**; their music
+still plays when you open it directly. Hiding songs and banning artists both
+go through the playback session, so both need local playback.
 
 On Home, in Search and on artist pages, point at a row of cards, or move into
 it with `Tab`, to see a round arrow at each edge with more cards beyond it.

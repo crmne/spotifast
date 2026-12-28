@@ -564,6 +564,26 @@ msgstr "이 플레이리스트에서 표시하기"
 msgid "Hide in this playlist"
 msgstr "이 플레이리스트에서 숨기기"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "이 곡 숨기기"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "이 곡 표시하기"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "이 아티스트 재생 안 함"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "이 아티스트 다시 재생"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "추천에 표시되지 않음"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "곡 라디오로 이동"
@@ -1116,6 +1136,12 @@ msgstr "기기를 선택하거나 이 컴퓨터에서 재생을 활성화하세�
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "재생할 항목을 선택하세요"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "다른 기기에서 {count}곡 중 500곡 재생 중"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290

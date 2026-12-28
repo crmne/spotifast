@@ -568,6 +568,26 @@ msgstr "Visa i den här spellistan"
 msgid "Hide in this playlist"
 msgstr "Dölj i den här spellistan"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "Dölj den här låten"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "Visa den här låten"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "Spela inte denna artist"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "Spela denna artist igen"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "Visas inte i rekommendationer"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "Gå till låtradio"
@@ -1124,6 +1144,12 @@ msgstr "Välj en enhet eller aktivera uppspelning på den här datorn"
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "Välj något att spela"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "Spelar 500 av {count} låtar på den andra enheten"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290

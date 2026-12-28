@@ -1301,12 +1301,32 @@ pub fn item_menu(
     item: &PlayableItem,
     context: Option<&RowContext>,
     index: Option<usize>,
+    hide_in: Option<&str>,
 ) {
-    item_menu_at(ui, app, item, context, index, None);
+    // Surfaces without a table resolve hiding through the lookup; the
+    // playlist pages pass the flag their own header computed. Albums and
+    // artist pages are their own context, so they need no lookup.
+    let hide_in = hide_in.or_else(|| {
+        context
+            .and_then(|context| match context {
+                RowContext::Context { uri, .. } => Some(uri.as_str()),
+                RowContext::View { context_uri, .. } => Some(context_uri.as_str()),
+                _ => None,
+            })
+            .filter(|context_uri| {
+                item.is_track()
+                    && (app.can_hide_in(context_uri)
+                        || (app.local_ready
+                            && (context_uri.starts_with("spotify:album:")
+                                || context_uri.starts_with("spotify:artist:"))))
+            })
+    });
+    item_menu_at(ui, app, item, context, index, None, hide_in);
 }
 
 /// [`item_menu`] for a playlist row at `position`, so removing it removes
-/// that copy of a song the list holds more than once.
+/// that copy of a song the list holds more than once. `hide_in` is the
+/// playlist offering hiding, already resolved by the caller.
 fn item_menu_at(
     ui: &mut MenuUi<'_>,
     app: &mut App,
@@ -1314,6 +1334,7 @@ fn item_menu_at(
     context: Option<&RowContext>,
     index: Option<usize>,
     position: Option<u32>,
+    hide_in: Option<&str>,
 ) {
     let palette = app.palette;
     let locale = app.locale;
@@ -1445,19 +1466,14 @@ fn item_menu_at(
     }
     // Spotify's own mixes hide a song for this listener without removing
     // it from anyone's copy (#779).
-    let hide_in = match context {
-        Some(RowContext::Context { uri, .. }) => Some(uri),
-        Some(RowContext::View { context_uri, .. }) => Some(context_uri),
-        _ => None,
-    }
-    .filter(|playlist| item.is_track() && app.can_hide_in(playlist))
-    .cloned();
-    if let Some(playlist_uri) = hide_in {
+    if let Some(playlist_uri) = hide_in.filter(|_| item.is_track()) {
+        let playlist_uri = playlist_uri.to_string();
         let hidden = app.hidden_in(&playlist_uri, &uri);
+        let (hide, show) = hide_names(locale, &playlist_uri);
         let (icon, text) = if hidden {
-            (Icon::Eye, gettext(locale, "Show in this playlist"))
+            (Icon::CircleMinus, show)
         } else {
-            (Icon::EyeOff, gettext(locale, "Hide in this playlist"))
+            (Icon::XHide, hide)
         };
         if menu_item(ui, &palette, Some(icon), &text) {
             app.actions.push(Action::SetHiddenInPlaylist {
@@ -1689,6 +1705,20 @@ pub fn context_menu_items(
     if owned_playlist.is_none() && menu_item(ui, &palette, Some(icon), &text) {
         app.actions.push(Action::ToggleSaved(uri.to_string()));
     }
+    // Only a session that has read the ban set can name the state, so the
+    // item is absent rather than wrong before that.
+    if kind == "artist" && app.local_ready && app.artist_bans_known() {
+        let banned = app.is_artist_banned(uri);
+        let (icon, text) = if banned {
+            (Icon::Eye, gettext(locale, "Show in recommendations"))
+        } else {
+            (Icon::EyeOff, gettext(locale, "Hide from recommendations"))
+        };
+        if menu_item(ui, &palette, Some(icon), &text) {
+            app.actions
+                .push(Action::ToggleArtistBanned(uri.to_string()));
+        }
+    }
     if let Some(playlist) = owned_playlist {
         if menu_item(
             ui,
@@ -1803,6 +1833,9 @@ pub struct TrackRow<'a> {
     pub index: usize,
     pub number: Option<usize>,
     pub item: &'a PlayableItem,
+    /// Unmasked original item for drag payloads and row menus when `item`
+    /// wears a display-only hide state.
+    pub original_item: Option<&'a PlayableItem>,
     pub context: &'a RowContext,
     pub show_cover: bool,
     pub show_album: bool,
@@ -1834,6 +1867,16 @@ pub struct TrackRow<'a> {
     pub picked_positions: &'a [u32],
     /// This row's position in its playlist, whatever the view's order.
     pub position: Option<u32>,
+    /// The playlist offering "Hide in this playlist" on this row, when the
+    /// page's own header says the song can be hidden there. `None` keeps
+    /// the column away everywhere hiding is not offered.
+    pub hide_in: Option<&'a str>,
+}
+
+impl<'a> TrackRow<'a> {
+    fn original_item(&self) -> &'a PlayableItem {
+        self.original_item.unwrap_or(self.item)
+    }
 }
 
 /// Draw each credited artist separately so its Spotify id remains clickable.
@@ -1878,6 +1921,7 @@ struct Columns {
     added_by: f32,
     added: f32,
     plays: f32,
+    hide: f32,
     heart: f32,
     duration: f32,
     more: f32,
@@ -1919,6 +1963,11 @@ fn columns(width: f32, row: &TrackRow<'_>) -> Columns {
         },
         plays: if row.show_plays && !row.compact && plays_fit(width) {
             PLAYS_WIDTH
+        } else {
+            0.0
+        },
+        hide: if row.hide_in.is_some() && !row.compact && !row.thin && medium {
+            36.0
         } else {
             0.0
         },
@@ -2105,7 +2154,7 @@ fn track_row_contents(
         cover_cell(ui, app, &row, &look, cell, play, spinner);
         x += cols.cover;
     }
-    let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
+    let right_fixed = cols.hide + cols.heart + cols.duration + cols.more + 8.0;
     let text_right =
         rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
     let title_rect = Rect::from_min_max(
@@ -2148,6 +2197,14 @@ fn track_row_contents(
         x += cols.plays;
     }
 
+    // Hide, left of the like, as in Spotify.
+    if cols.hide > 0.0 {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.hide, row_height));
+        let id = ids.button_in_child();
+        hide_cell(ui, app, &row, &look, cell, id);
+        x += cols.hide;
+    }
+
     // Heart.
     if cols.heart > 0.0 {
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.heart, row_height));
@@ -2164,7 +2221,7 @@ fn track_row_contents(
     x += cols.duration;
 
     // More.
-    let menu_id = ids.scope.with(("row-menu", row.index));
+    let menu_id = ids.scope.with(("row-menu", row.number, row.index));
     if cols.more > 0.0 {
         let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(cols.more, row_height));
         let id = ids.button_in_child();
@@ -2182,7 +2239,7 @@ fn track_row_contents(
         None
     }
     .map(|width| Rect::from_min_size(pos2(rect.left() + 8.0, rect.top()), vec2(width, row_height)));
-    let pick = row_clicks(ui, app, &row, &look, &response, control);
+    let pick = row_clicks(ui, app, &row, &look, &response, control, false);
     crate::autoscroll::row(ui, &response);
     (response, pick)
 }
@@ -2309,7 +2366,7 @@ pub(crate) fn set_row_drag(
     if !(row.item.is_track() && response.drag_started_by(egui::PointerButton::Primary)) {
         return;
     }
-    let items = dragged_items(row.item, row.picked, row.picked_songs);
+    let items = dragged_items(row.original_item(), row.picked, row.picked_songs);
     // The rows' positions travel with them, so dropped back between
     // their own playlist's rows they move instead of adding copies.
     let source_playlist = match row.context {
@@ -2342,7 +2399,7 @@ pub(crate) fn set_row_drag(
             _ => None,
         })
         .flatten();
-    let preview = items.first().unwrap_or(row.item);
+    let preview = items.first().unwrap_or(row.original_item());
     egui::DragAndDrop::set_payload(
         ctx,
         DragTrack {
@@ -2749,6 +2806,15 @@ pub(crate) fn plays_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
 /// The Like button, shown on a hovered or liked row, in its cell,
 /// `heart_rect`: sensed as `id` over the whole cell and drawn in its
 /// middle, as a centred child Ui over the cell once held it.
+fn row_hidden_here(app: &App, row: &TrackRow<'_>) -> bool {
+    let context = row.hide_in.or(match row.context {
+        RowContext::Context { uri, .. } => Some(uri.as_str()),
+        RowContext::View { context_uri, .. } => Some(context_uri.as_str()),
+        _ => None,
+    });
+    context.is_some_and(|context| app.hidden_in(context, row.item.uri()))
+}
+
 pub(crate) fn heart_cell(
     ui: &Ui,
     app: &mut App,
@@ -2758,6 +2824,11 @@ pub(crate) fn heart_cell(
     id: egui::Id,
 ) {
     if !row.item.is_track() {
+        return;
+    }
+    // A hidden song shows the hide control's state instead: the two are
+    // never lit on one row, even while local playback is unavailable.
+    if row_hidden_here(app, row) {
         return;
     }
     let saved = app.is_saved(row.item.uri());
@@ -2787,12 +2858,105 @@ pub(crate) fn heart_button_at(
     if !row.item.is_track() {
         return;
     }
+    // A hidden song shows the hide control's state instead: the two are
+    // never lit on one row, even while local playback is unavailable.
+    if row_hidden_here(app, row) {
+        return;
+    }
     let saved = app.is_saved(row.item.uri());
     let hidden = heart_hidden(ui, look, saved, id);
     let (icon, color, hover, tooltip) = heart_look(app, saved);
     if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, hidden, &tooltip).clicked() {
         app.actions
             .push(Action::ToggleSaved(row.item.uri().to_string()));
+    }
+}
+
+/// The hide control's wording for the context it hides from: a playlist
+/// keeps Spotify's "Hide in this playlist", while an album or artist page
+/// just names the song.
+fn hide_names(locale: Locale, context: &str) -> (std::rc::Rc<str>, std::rc::Rc<str>) {
+    if context.starts_with("spotify:album:") || context.starts_with("spotify:artist:") {
+        (
+            row_button_name(locale, "Hide this song"),
+            row_button_name(locale, "Show this song"),
+        )
+    } else {
+        (
+            row_button_name(locale, "Hide in this playlist"),
+            row_button_name(locale, "Show in this playlist"),
+        )
+    }
+}
+
+/// The hide control's icon, colours and name for `hidden`.
+pub(super) fn hide_look(
+    app: &App,
+    hidden: bool,
+    context: &str,
+) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+    let (hide, show) = hide_names(app.locale, context);
+    if hidden {
+        (
+            Icon::CircleMinus,
+            app.palette.danger,
+            app.palette.danger,
+            show,
+        )
+    } else {
+        (Icon::XHide, app.palette.secondary, app.palette.text, hide)
+    }
+}
+
+/// The hide control centred in `rect`, sensed as `id`, for a painted table
+/// cell: Spotify's cross on hover, its circle-minus once hidden.
+pub(crate) fn hide_button_at(
+    ui: &Ui,
+    id: egui::Id,
+    rect: Rect,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+) {
+    let Some(context) = row.hide_in else {
+        return;
+    };
+    let hidden = app.hidden_in(context, row.item.uri());
+    let (icon, color, hover, tooltip) = hide_look(app, hidden, context);
+    let shown = hidden || look.hovered || ui.memory(|memory| memory.has_focus(id));
+    if theme::icon_button_at(ui, id, rect, icon, 16.0, color, hover, !shown, &tooltip).clicked() {
+        app.actions.push(Action::SetHiddenInPlaylist {
+            playlist_uri: context.to_string(),
+            track_uri: row.item.uri().to_string(),
+            hidden: !hidden,
+        });
+    }
+}
+
+/// The hide control in `cell`, sensed as `id`, for a row of an ordinary
+/// list: the same pair as the table's painted cell.
+pub(crate) fn hide_cell(
+    ui: &Ui,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+    cell: Rect,
+    id: egui::Id,
+) {
+    let Some(context) = row.hide_in else {
+        return;
+    };
+    let hidden = app.hidden_in(context, row.item.uri());
+    let (icon, color, hover, tooltip) = hide_look(app, hidden, context);
+    let shown = hidden || look.hovered || ui.memory(|memory| memory.has_focus(id));
+    if theme::icon_button_in_cell(ui, id, cell, icon, 16.0, color, hover, !shown, &tooltip)
+        .clicked()
+    {
+        app.actions.push(Action::SetHiddenInPlaylist {
+            playlist_uri: context.to_string(),
+            track_uri: row.item.uri().to_string(),
+            hidden: !hidden,
+        });
     }
 }
 
@@ -2927,10 +3091,11 @@ fn more_menu(more: &egui::Response, app: &mut App, row: &TrackRow<'_>, menu_id: 
         item_menu_at(
             ui,
             app,
-            row.item,
+            row.original_item(),
             Some(row.context),
             Some(row.index),
             row.position,
+            row.hide_in,
         )
     });
 }
@@ -2946,11 +3111,16 @@ pub(crate) fn row_clicks(
     look: &RowLook,
     response: &egui::Response,
     control: Option<Rect>,
+    play_blocked: bool,
 ) -> Option<RowPick> {
     let mut pick = None;
     let unavailable = look.unavailable;
     let accessible_click = response.clicked() && response.interact_pointer_pos().is_none();
-    if ui.is_enabled() && (response.double_clicked() || accessible_click) && !unavailable {
+    if ui.is_enabled()
+        && (response.double_clicked() || accessible_click)
+        && !unavailable
+        && !play_blocked
+    {
         app.actions.push(Action::PlayFromRow {
             context: row.context.clone(),
             uri: row.item.uri().to_string(),
@@ -2962,7 +3132,7 @@ pub(crate) fn row_clicks(
                 .interact_pointer_pos()
                 .is_some_and(|pos| control_rect.contains(pos))
         });
-        if on_control && !unavailable {
+        if on_control && !unavailable && !play_blocked {
             if look.is_current {
                 app.actions.push(Action::TogglePlay);
             } else {
@@ -3009,10 +3179,11 @@ pub(crate) fn row_clicks(
             item_menu_at(
                 ui,
                 app,
-                row.item,
+                row.original_item(),
                 Some(row.context),
                 Some(row.index),
                 row.position,
+                row.hide_in,
             );
         }
     });
@@ -5259,6 +5430,7 @@ mod tests {
                                     index: 0,
                                     number: Some(1),
                                     item: &item,
+                                    original_item: None,
                                     context: &context,
                                     show_cover: false,
                                     show_album: false,
@@ -5274,6 +5446,7 @@ mod tests {
                                     picked_songs: &[],
                                     picked_positions: &[],
                                     position: None,
+                                    hide_in: None,
                                 },
                             );
                             rect = response.rect;
@@ -5443,6 +5616,7 @@ mod tests {
                                 index: 0,
                                 number: Some(1),
                                 item,
+                                original_item: None,
                                 context: &context,
                                 show_cover: true,
                                 show_album: true,
@@ -5458,6 +5632,7 @@ mod tests {
                                 picked_songs: &[],
                                 picked_positions: &[],
                                 position: None,
+                                hide_in: None,
                             },
                         );
                     },

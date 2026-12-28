@@ -178,6 +178,7 @@ pub fn radio(app: &mut App, ui: &mut egui::Ui, seed: &str) {
             filter: "",
             items_revision: generation,
             plays_shown_rows: false,
+            can_hide: false,
         },
     );
 }
@@ -200,6 +201,7 @@ fn radio_actions<'a>(
         name,
         save_radio: Some(seed.to_string()),
         plays_shown_rows: false,
+        view_loading: false,
     }
 }
 
