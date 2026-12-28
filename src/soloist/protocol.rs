@@ -209,11 +209,8 @@ impl Client {
                 }
                 .await
                 .map_err(failure);
-                // The same answer the Web API's shuffle play gives.
-                Some(ApiResponse::Remote {
-                    action: RemoteAction::Play,
-                    result,
-                })
+                // Distinguish ShufflePlay from plain resume acknowledgements.
+                Some(ApiResponse::ShufflePlay { result })
             }
             // Adding remains on the existing serialized queue writer, so an
             // album and a single addition cannot overtake one another.

@@ -1187,6 +1187,11 @@ pub struct App {
     repeat_wanted: RepeatMode,
     /// Last local shuffle change, used to ignore its echo from the engine.
     shuffle_set_at: Option<Instant>,
+    /// Number of remote `ShufflePlay` requests currently awaiting acknowledgement.
+    shuffle_play_in_flight: usize,
+    /// Whether the most recent shuffle/play intent still expects an in-flight
+    /// `ShufflePlay` to keep shuffle enabled when it is acknowledged.
+    shuffle_play_wanted: bool,
     /// When tracks recently came up unavailable, to spot a key-service
     /// cascade and reconnect once instead of skipping through an album.
     unavailable_at: Vec<Instant>,
@@ -1944,6 +1949,8 @@ impl App {
             shuffle_wanted: session.shuffle_on,
             repeat_wanted: RepeatMode::from_api(&session.repeat),
             shuffle_set_at: None,
+            shuffle_play_in_flight: 0,
+            shuffle_play_wanted: false,
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
             premium_notice_shown: false,
@@ -11664,98 +11671,10 @@ impl App {
                 ),
             },
             ApiResponse::Remote { action, result } => {
-                if action == RemoteAction::Play {
-                    self.remote_plays_pending = self.remote_plays_pending.saturating_sub(1);
-                    let sent = self.play_sent.take();
-                    if let Err(error) = &result
-                        && error.status() == Some(404)
-                        && let Some(play) = sent
-                        && self.is_connected()
-                    {
-                        // Spotify answers 404 for a device it has dropped,
-                        // and now and then for one still there. Its device
-                        // list tells which before anything moves, and the
-                        // play shows as asked meanwhile.
-                        self.gone_device_check = Some(GoneDeviceCheck {
-                            play,
-                            error: error.clone(),
-                        });
-                        self.devices_fetched_at = None;
-                        self.refresh_devices();
-                        return;
-                    }
-                }
-                let mut drag_step = false;
-                if let RemoteAction::Volume { request } = action {
-                    let Some(pending) = &mut self.pending_remote_volume else {
-                        return;
-                    };
-                    if pending.request != request {
-                        // An earlier write must not settle a newer adjustment.
-                        return;
-                    }
-                    if result.is_ok() {
-                        drag_step = !pending.settle;
-                        pending.after_poll = Some(self.remote_poll_seq);
-                        pending.written_at = Some(Instant::now());
-                        // The level a drag reached meanwhile goes next.
-                        self.send_queued_remote_volume();
-                    } else {
-                        self.remote_volume_refused_at = Some(Instant::now());
-                        // A release may already be waiting behind the refused preview.
-                        if matches!(self.queued_remote_volume, Some((_, _, true))) {
-                            self.send_queued_remote_volume();
-                            if self.remote_volume_request != request {
-                                return;
-                            }
-                        }
-                        self.queued_remote_volume = None;
-                    }
-                }
-                if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
-                    self.clear_play_pending();
-                }
-                if action == RemoteAction::Repeat
-                    && let Some(chosen) = &mut self.chosen_repeat
-                {
-                    chosen.unanswered = chosen.unanswered.saturating_sub(1);
-                    if result.is_err() && chosen.unanswered == 0 {
-                        self.chosen_repeat = None;
-                    }
-                }
-                match result {
-                    Ok(()) => {
-                        self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
-                        self.remote_command_at = Some(Instant::now());
-                        if matches!(
-                            action,
-                            RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
-                        ) {
-                            self.remote_started_at = Some(Instant::now());
-                        }
-                        if action == RemoteAction::Shuffle
-                            || (action == RemoteAction::Play
-                                && self
-                                    .assumed_context
-                                    .as_ref()
-                                    .is_some_and(|assumed| assumed.shuffle == Some(true)))
-                        {
-                            self.shuffle_set_at = Some(Instant::now());
-                            self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
-                            if let Some(pending) = &mut self.queue_shuffle_pending {
-                                pending.at = Instant::now();
-                            } else {
-                                self.note_shuffle_pending();
-                            }
-                        }
-                    }
-                    Err(error) => self.remote_failed(action, &error),
-                }
-                // A drag sends several levels a second. The recheck planned
-                // above reads playback once it pauses, not after each step.
-                if !drag_step {
-                    self.poll_remote_soon();
-                }
+                self.handle_remote_response(action, result, false);
+            }
+            ApiResponse::ShufflePlay { result } => {
+                self.handle_remote_response(RemoteAction::Play, result, true);
             }
             ApiResponse::Transferred { device_id, result } => match result {
                 // Soloist cannot carry on a plain list it no longer knows:
@@ -12883,6 +12802,8 @@ impl App {
             // after it turns it on again. A poll answered in between must
             // not read as the listener having turned it off.
             self.shuffle_set_at = Some(Instant::now());
+        } else {
+            self.shuffle_play_wanted = false;
         }
         if request.offset_uri.is_none()
             && request.offset_position.is_none()
@@ -13045,6 +12966,8 @@ impl App {
                 }
                 self.remember_remote_play(device_id.as_deref(), Some(&request));
                 if shuffle {
+                    self.shuffle_play_in_flight = self.shuffle_play_in_flight.saturating_add(1);
+                    self.shuffle_play_wanted = true;
                     self.backend.api(ApiRequest::ShufflePlay {
                         device_id,
                         play: request,
@@ -13951,6 +13874,113 @@ impl App {
         }
     }
 
+    fn handle_remote_response(
+        &mut self,
+        action: RemoteAction,
+        result: crate::backend::ApiResult<()>,
+        from_shuffle_play: bool,
+    ) {
+        let restore_shuffle = if from_shuffle_play {
+            self.shuffle_play_in_flight = self.shuffle_play_in_flight.saturating_sub(1);
+            let keep = result.is_ok() && self.shuffle_play_wanted;
+            if self.shuffle_play_in_flight == 0 {
+                self.shuffle_play_wanted = false;
+            }
+            keep
+        } else {
+            false
+        };
+        if action == RemoteAction::Play {
+            self.remote_plays_pending = self.remote_plays_pending.saturating_sub(1);
+            let sent = self.play_sent.take();
+            if let Err(error) = &result
+                && error.status() == Some(404)
+                && let Some(play) = sent
+                && self.is_connected()
+            {
+                // Spotify answers 404 for a device it has dropped,
+                // and now and then for one still there. Its device
+                // list tells which before anything moves, and the
+                // play shows as asked meanwhile.
+                self.gone_device_check = Some(GoneDeviceCheck {
+                    play,
+                    error: error.clone(),
+                });
+                self.devices_fetched_at = None;
+                self.refresh_devices();
+                return;
+            }
+        }
+        let mut drag_step = false;
+        if let RemoteAction::Volume { request } = action {
+            let Some(pending) = &mut self.pending_remote_volume else {
+                return;
+            };
+            if pending.request != request {
+                // An earlier write must not settle a newer adjustment.
+                return;
+            }
+            if result.is_ok() {
+                drag_step = !pending.settle;
+                pending.after_poll = Some(self.remote_poll_seq);
+                pending.written_at = Some(Instant::now());
+                // The level a drag reached meanwhile goes next.
+                self.send_queued_remote_volume();
+            } else {
+                self.remote_volume_refused_at = Some(Instant::now());
+                // A release may already be waiting behind the refused preview.
+                if matches!(self.queued_remote_volume, Some((_, _, true))) {
+                    self.send_queued_remote_volume();
+                    if self.remote_volume_request != request {
+                        return;
+                    }
+                }
+                self.queued_remote_volume = None;
+            }
+        }
+        if matches!(action, RemoteAction::Play | RemoteAction::Pause) {
+            self.clear_play_pending();
+        }
+        if action == RemoteAction::Repeat
+            && let Some(chosen) = &mut self.chosen_repeat
+        {
+            chosen.unanswered = chosen.unanswered.saturating_sub(1);
+            if result.is_err() && chosen.unanswered == 0 {
+                self.chosen_repeat = None;
+            }
+        }
+        match result {
+            Ok(()) => {
+                self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
+                self.remote_command_at = Some(Instant::now());
+                if matches!(
+                    action,
+                    RemoteAction::Play | RemoteAction::Next | RemoteAction::Previous
+                ) {
+                    self.remote_started_at = Some(Instant::now());
+                }
+                if action == RemoteAction::Shuffle || restore_shuffle {
+                    if restore_shuffle {
+                        self.shuffle_wanted = true;
+                    }
+                    self.shuffle_set_at = Some(Instant::now());
+                    self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+                    if let Some(pending) = &mut self.queue_shuffle_pending {
+                        pending.at = Instant::now();
+                    } else {
+                        self.note_shuffle_pending();
+                    }
+                }
+            }
+            Err(error) => self.remote_failed(action, &error),
+        }
+        // A drag sends several levels a second. The recheck planned
+        // above reads playback once it pauses, not after each step.
+        if !drag_step {
+            self.poll_remote_soon();
+        }
+    }
+
     fn set_shuffle(&mut self, shuffle: bool) {
         // A Shuffle Play still waiting for Liked Songs follows this newer
         // choice, which `shuffle_wanted` now holds, rather than turning
@@ -13959,6 +13989,7 @@ impl App {
             *shuffle_first = false;
         }
         self.shuffle_wanted = shuffle;
+        self.shuffle_play_wanted = false;
         self.shuffle_set_at = Some(Instant::now());
         self.session_dirty = true;
         if let Some(assumed) = &mut self.assumed_context {
@@ -32115,10 +32146,10 @@ mod tests {
     }
 
     /// A ShufflePlay that sends a URI list resets shuffle to off on the device
-    /// before turning it back on, and the backend reports its completion as
-    /// `RemoteAction::Play`. If that exchange runs past the initial hold, the
-    /// acknowledgement must refresh `shuffle_set_at` so a lagging poll does
-    /// not turn shuffle off (#1589).
+    /// before turning it back on. If the initial hold expires before that
+    /// exchange finishes, a temporary off-poll must not leave shuffle disabled
+    /// after ShufflePlay succeeds, and a plain resume must not refresh the hold
+    /// (#1589).
     #[test]
     fn a_slow_shuffle_play_keeps_shuffle_on_when_poll_lags_after_ack() {
         let (_ctx, mut app) = listening_on_soloist("soloist-slow-shuffle-play-ack");
@@ -32144,7 +32175,74 @@ mod tests {
                 .starting_at_index(1),
             false,
         );
-        // Simulate the initial 5s hold expiring before the remote acknowledges.
+        // Initial hold expires and a temporary off-poll arrives before ack.
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        poll(&mut app, false);
+        assert!(!app.shuffle_wanted, "expired hold accepted off-poll");
+        app.handle_api(ApiResponse::ShufflePlay { result: Ok(()) });
+        assert!(
+            app.shuffle_wanted,
+            "ShufflePlay ack restores the pending shuffle intent"
+        );
+        // An on-poll afterward keeps shuffle enabled and the next track uses ShufflePlay.
+        poll(&mut app, true);
+        assert!(app.shuffle_wanted);
+        let _ = app.backend.take_remote_play_requests();
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(0),
+            false,
+        );
+        assert!(matches!(
+            app.backend.take_remote_play_requests()[..],
+            [ApiRequest::ShufflePlay { .. }]
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn plain_resume_does_not_refresh_shuffle_hold_or_override_explicit_off() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-plain-resume-shuffle");
+        let poll = |app: &mut App, shuffle_state| {
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("own".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    shuffle_state,
+                    ..Default::default()
+                })),
+            });
+        };
+        app.shuffle_wanted = true;
+        poll(&mut app, true);
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(1),
+            false,
+        );
+        // Explicit shuffle off supersedes the in-flight ShufflePlay ack.
+        app.set_shuffle(false);
+        app.handle_api(ApiResponse::ShufflePlay { result: Ok(()) });
+        assert!(
+            !app.shuffle_wanted,
+            "late ShufflePlay ack must not undo explicit off"
+        );
+
+        // Plain resume while assumed_context still remembers an earlier shuffle
+        // must not renew the expired hold.
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        poll(&mut app, true);
+        assert!(app.shuffle_wanted, "remote shuffle on adopted after hold");
+        app.assumed_context = Some(AssumedContext {
+            uri: "spotify:playlist:p".into(),
+            shuffle: Some(true),
+            at: Instant::now(),
+        });
         app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
         app.handle_api(ApiResponse::Remote {
             action: RemoteAction::Play,
@@ -32152,8 +32250,8 @@ mod tests {
         });
         poll(&mut app, false);
         assert!(
-            app.shuffle_wanted,
-            "the refreshed hold must survive a lagging poll right after ShufflePlay completes"
+            !app.shuffle_wanted,
+            "plain resume must not suppress remote off-poll"
         );
         app.backend.shutdown();
     }

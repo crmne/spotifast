@@ -734,6 +734,9 @@ pub enum ApiResponse {
         action: RemoteAction,
         result: ApiResult<()>,
     },
+    ShufflePlay {
+        result: ApiResult<()>,
+    },
     Transferred {
         device_id: String,
         result: ApiResult<()>,
@@ -6766,8 +6769,7 @@ async fn handle(
             };
             ApiResponse::Remote { action, result }
         }
-        ApiRequest::ShufflePlay { device_id, play } => ApiResponse::Remote {
-            action: RemoteAction::Play,
+        ApiRequest::ShufflePlay { device_id, play } => ApiResponse::ShufflePlay {
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
@@ -6846,6 +6848,7 @@ fn refused_as_restricted(response: &ApiResponse) -> bool {
         return false;
     }
     let (ApiResponse::Remote { result, .. }
+    | ApiResponse::ShufflePlay { result }
     | ApiResponse::Transferred { result, .. }
     | ApiResponse::QueueAdded { result, .. }
     | ApiResponse::QueueBatchAdded { result, .. }) = response
@@ -6904,10 +6907,7 @@ async fn over_connect(
                 async move { crate::sonos::command(session, to, &body).await }
             })
             .await;
-            ApiResponse::Remote {
-                action: RemoteAction::Play,
-                result,
-            }
+            ApiResponse::ShufflePlay { result }
         }
         ApiRequest::Transfer { device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
