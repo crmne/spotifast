@@ -155,3 +155,159 @@ fn the_app_captures_only_while_playback_starts() {
         assert_eq!(route.join().unwrap(), 0);
     });
 }
+
+/// The app's side of the route, with this test in the helper's place.
+struct FakeHelper {
+    commands: std::io::PipeReader,
+    frames: std::io::PipeWriter,
+}
+
+impl FakeHelper {
+    const OPENED: u32 = 1;
+    const SAMPLES: u32 = 2;
+    const MUTED: u32 = 3;
+
+    fn tell(&self, kind: u32, value: u32) {
+        use std::io::Write;
+        let frame = [kind.to_ne_bytes(), value.to_ne_bytes()].concat();
+        (&self.frames).write_all(&frame).unwrap();
+    }
+    fn play(&self) {
+        use std::io::Write;
+        self.tell(Self::SAMPLES, 480);
+        (&self.frames)
+            .write_all(&0.1_f32.to_ne_bytes().repeat(480))
+            .unwrap();
+    }
+    /// Waits for the app to ask for something.
+    fn asked(&mut self) -> u8 {
+        use std::io::Read;
+        let mut command = [0];
+        self.commands.read_exact(&mut command).unwrap();
+        command[0]
+    }
+}
+
+#[derive(Default)]
+struct Heard {
+    flags: AtomicU32,
+    rate: AtomicU32,
+    failures: AtomicU32,
+}
+
+/// Plays through the route, which has muted `soloist` by the time `then` runs.
+fn with_fake_helper(soloist: u32, then: impl FnOnce(FakeHelper, &Heard)) -> i32 {
+    use std::os::fd::AsRawFd;
+    extern "C" fn control(heard: *mut c_void) -> u32 {
+        // SAFETY: `heard` outlives the route, which is joined below.
+        unsafe { &*heard.cast::<Heard>() }
+            .flags
+            .load(Ordering::Acquire)
+    }
+    extern "C" fn process(heard: *mut c_void, _: *mut f32, _: usize, rate: u32) {
+        // SAFETY: as in `control`.
+        let heard = unsafe { &*heard.cast::<Heard>() };
+        heard.rate.store(rate, Ordering::Release);
+    }
+    extern "C" fn event(heard: *mut c_void, event: u32) {
+        if event == 3 {
+            // SAFETY: as in `control`.
+            let heard = unsafe { &*heard.cast::<Heard>() };
+            heard.failures.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    struct Stop<'a>(&'a Heard);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.flags.store(STOP, Ordering::Release);
+        }
+    }
+    let (commands, asks) = std::io::pipe().unwrap();
+    let (hears, frames) = std::io::pipe().unwrap();
+    let mut helper = FakeHelper { commands, frames };
+    let heard = Heard::default();
+    heard.flags.store(PLAYING, Ordering::Release);
+    thread::scope(|scope| {
+        let route = scope.spawn(|| {
+            // SAFETY: the callbacks match the header; the pipes and `heard`
+            // outlive the call.
+            unsafe {
+                spotifast_soloist_audio(
+                    soloist,
+                    asks.as_raw_fd(),
+                    hears.as_raw_fd(),
+                    (&raw const heard).cast_mut().cast(),
+                    control,
+                    process,
+                    event,
+                )
+            }
+        });
+        let stop = Stop(&heard);
+        helper.tell(FakeHelper::OPENED, 48_000);
+        assert_eq!(helper.asked(), b'P');
+        helper.play();
+        assert_eq!(helper.asked(), b'M');
+        helper.tell(FakeHelper::MUTED, 0);
+        then(helper, &heard);
+        drop(stop);
+        route.join().unwrap()
+    })
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// AirPods coming or going change the output. That used to fail the route,
+/// and Soloist was restarted each time.
+#[test]
+fn playback_goes_on_when_the_output_changes() {
+    let status = with_fake_helper(std::process::id(), |helper, heard| {
+        for rate in [48_000, 44_100, 48_000] {
+            helper.tell(FakeHelper::OPENED, rate);
+            // The change resets what was held, so more than one packet.
+            wait_until("no sound after the output changed", || {
+                // A failed route no longer reads, and playing on would block.
+                assert_eq!(heard.failures.load(Ordering::Acquire), 0);
+                helper.play();
+                heard.rate.load(Ordering::Acquire) == rate
+            });
+        }
+    });
+    assert_eq!(status, 0);
+}
+
+/// Only the helper mutes Soloist, which runs at full volume under it.
+#[test]
+fn soloist_is_held_still_when_the_helper_dies() {
+    let mut soloist = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let pid = soloist.id();
+    let stopped = || {
+        let state = std::process::Command::new("ps")
+            .args(["-o", "state=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        state.stdout.starts_with(b"T")
+    };
+    let result = std::panic::catch_unwind(|| {
+        with_fake_helper(pid, |helper, heard| {
+            assert!(!stopped());
+            drop(helper);
+            wait_until("the lost helper went unnoticed", || {
+                heard.failures.load(Ordering::Acquire) == 1
+            });
+            assert!(stopped());
+        })
+    });
+    soloist.kill().unwrap();
+    soloist.wait().unwrap();
+    assert_ne!(result.unwrap(), 0);
+}

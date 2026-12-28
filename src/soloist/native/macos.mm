@@ -152,7 +152,7 @@ struct API_AVAILABLE(macos(14.2)) Capture {
         }
         return noErr;
     }
-    bool open(pid_t pid) {
+    bool open(pid_t pid, CATapMuteBehavior behavior = CATapUnmuted) {
         AudioObjectID process = 0; UInt32 size = sizeof process;
         auto address = property(kAudioHardwarePropertyTranslatePIDToProcessObject);
         if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof pid, &pid, &size, &process) || !process)
@@ -166,7 +166,8 @@ struct API_AVAILABLE(macos(14.2)) Capture {
         description.name = @"Spotifast Soloist";
         description.privateTap = YES;
         // Waiting for permission must not silence ordinary playback.
-        description.muteBehavior = CATapUnmuted;
+        description.muteBehavior = behavior;
+        muted = behavior != CATapUnmuted;
         check(AudioHardwareCreateProcessTap(description, &tap));
         tapFormat = get<AudioStreamBasicDescription>(tap, kAudioTapPropertyFormat);
         if (tapFormat.mFormatID != kAudioFormatLinearPCM || !(tapFormat.mFormatFlags & kAudioFormatFlagIsFloat)
@@ -209,49 +210,86 @@ struct API_AVAILABLE(macos(14.2)) Capture {
         check(AudioDeviceStop(device, io));
         running = false;
     }
-    void checkDevice() {
+    // Whether the output it was opened for is no longer the one in use.
+    bool stale() {
+        check(error.load());
         auto current = get<AudioStreamBasicDescription>(tap, kAudioTapPropertyFormat);
-        if (output != get<AudioObjectID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice)
+        return output != get<AudioObjectID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice)
             || current.mSampleRate != tapFormat.mSampleRate || current.mFormatFlags != tapFormat.mFormatFlags
-            || current.mChannelsPerFrame != tapFormat.mChannelsPerFrame || layout(output) != channels)
-            throw static_cast<OSStatus>(kAudioHardwareBadDeviceError);
+            || current.mChannelsPerFrame != tapFormat.mChannelsPerFrame || layout(output) != channels;
+    }
+};
+// The helper's work: it follows the output from device to device, as AirPods
+// come and go, while Soloist plays on.
+struct API_AVAILABLE(macos(14.2)) Helper {
+    using Clock = std::chrono::steady_clock;
+    pid_t pid; int commands, frames;
+    std::unique_ptr<Capture> capture;
+    bool wanted = false, muted = false, reopen = false;
+    Clock::time_point failing, failed, nextCheck;
+    bool tell(Kind kind, uint32_t value) {
+        const Frame frame = {kind, value};
+        return put(frames, &frame, sizeof frame);
+    }
+    // The old tap mutes Soloist until the new one does.
+    bool replace() {
+        auto next = std::make_unique<Capture>();
+        if (!next->open(pid, muted ? CATapMuted : CATapUnmuted)) return true; // No audio device yet.
+        if (!tell(Opened, static_cast<uint32_t>(next->format.mSampleRate))) return false;
+        if (wanted) next->start();
+        capture = std::move(next);
+        reopen = false;
+        return true;
+    }
+    // Takes in what the app asks. False once it has closed the stream.
+    bool listen(int milliseconds) {
+        if (!readable(commands, milliseconds)) return true;
+        char asked[16];
+        const ssize_t count = read(commands, asked, sizeof asked);
+        if (count <= 0) return false;
+        for (ssize_t i = 0; i < count; ++i) switch (asked[i]) {
+            case Start: wanted = true; break;
+            case Stop: wanted = false; break;
+            case Mute:
+                // Audio from before was already heard on the dry route.
+                muted = true;
+                if (capture) { capture->mute(CATapMuted); capture->input.discard(); }
+                if (!tell(Muted, 0)) return false;
+                break;
+            default: break;
+        }
+        return true;
+    }
+    bool work() {
+        if (!capture || reopen) return replace();
+        if (wanted) capture->start(); else capture->stop();
+        const auto now = Clock::now();
+        if (now >= nextCheck) {
+            nextCheck = now + std::chrono::milliseconds(250);
+            if (capture->stale()) { reopen = true; return true; }
+        }
+        if (capture->overflow.exchange(false)) { capture->input.discard(); if (!tell(Gap, 0)) return false; }
+        std::array<float, frameSamples> samples;
+        while (const size_t count = capture->running ? capture->input.pop(samples.data(), samples.size()) : 0)
+            if (!tell(Samples, static_cast<uint32_t>(count)) || !put(frames, samples.data(), count * sizeof(float))) return false;
+        return true;
     }
     // Returns once the app has closed either stream.
-    void run(pid_t pid, int commands, int frames) {
-        auto tell = [&](Kind kind, uint32_t value) {
-            const Frame frame = {kind, value};
-            return put(frames, &frame, sizeof frame);
-        };
-        while (!open(pid)) {
-            // Nothing is asked before Opened, so this is the app leaving.
-            if (readable(commands, 100)) return;
-        }
-        if (!tell(Opened, static_cast<uint32_t>(format.mSampleRate))) return;
-        std::array<float, frameSamples> samples{};
-        auto nextCheck = std::chrono::steady_clock::now();
-        for (;;) {
-            check(error.load());
-            if (readable(commands, 2)) {
-                char asked[16];
-                const ssize_t count = read(commands, asked, sizeof asked);
-                if (count <= 0) return;
-                for (ssize_t i = 0; i < count; ++i) switch (asked[i]) {
-                    case Start: start(); break;
-                    case Stop: stop(); break;
-                    case Mute:
-                        // Audio from before was already heard on the dry route.
-                        mute(running ? CATapMutedWhenTapped : CATapMuted); input.discard();
-                        if (!tell(Muted, 0)) return;
-                        break;
-                    default: break;
-                }
+    void run() {
+        int pause = 0;
+        while (true) {
+            try {
+                if (!listen(pause) || !work()) return;
+                pause = !capture ? 100 : reopen ? 20 : 2;
+            } catch (OSStatus error) {
+                // A device on its way in or out refuses for a moment.
+                const auto now = Clock::now();
+                if (!capture) throw;
+                if (now - failed > std::chrono::seconds(2)) failing = now;
+                failed = now;
+                if (now - failing > std::chrono::seconds(6)) throw;
+                reopen = true; pause = 100;
             }
-            auto now = std::chrono::steady_clock::now();
-            if (now >= nextCheck) { nextCheck = now + std::chrono::milliseconds(500); checkDevice(); }
-            if (overflow.exchange(false)) { input.discard(); if (!tell(Gap, 0)) return; }
-            if (!running) continue;
-            while (const size_t count = input.pop(samples.data(), samples.size()))
-                if (!tell(Samples, static_cast<uint32_t>(count)) || !put(frames, samples.data(), count * sizeof(float))) return;
         }
     }
 };
@@ -264,6 +302,7 @@ struct API_AVAILABLE(macos(14.2)) Hold {
     bool failed = false;
     // Playback goes on without it when anything here fails.
     void set(bool wanted) {
+        if (!wanted) failed = false;
         if (failed || wanted == (own && own->running)) return;
         try {
             if (!wanted) { own->stop(); return; }
@@ -290,13 +329,13 @@ struct API_AVAILABLE(macos(14.2)) Route {
     std::atomic<bool> queueing{false};
     bool muted = false, asked = false, running = false, playing = false, overflow = false, gone = false;
     std::vector<char> received;
-    std::chrono::steady_clock::time_point started;
+    bool queueRunning = false;
+    std::chrono::steady_clock::time_point started, nextTry, failing;
     Hold hold;
     Route(void *ctx, Control ctl, int commands, int frames)
         : context(ctx), control(ctl), commands(commands), frames(frames) {}
     ~Route() {
-        audible.store(false); queueing.store(false);
-        if (queue) { AudioQueueStop(queue, true); AudioQueueDispose(queue, true); }
+        close();
     }
     static void render(void *ctx, AudioQueueRef queue, AudioQueueBufferRef buffer) {
         auto &self = *static_cast<Route *>(ctx);
@@ -314,9 +353,11 @@ struct API_AVAILABLE(macos(14.2)) Route {
     }
     void ask(Command command) { if (!put(commands, &command, 1)) lost(); }
     [[noreturn]] void lost() { gone = true; throw static_cast<OSStatus>(kAudioHardwareNotRunningError); }
-    // The queue follows the default device; a change restarts the route to
-    // renegotiate its format.
+    // The queue follows the default device. The helper reopens its tap for a
+    // new one, and says so again, as the format may differ.
     void open(uint32_t sampleRate) {
+        if (sampleRate < 8000 || sampleRate > 192000) lost();
+        close();
         rate = sampleRate;
         const AudioStreamBasicDescription format = {rate, kAudioFormatLinearPCM,
             static_cast<AudioFormatFlags>(kAudioFormatFlagIsFloat) | kAudioFormatFlagIsPacked,
@@ -325,23 +366,42 @@ struct API_AVAILABLE(macos(14.2)) Route {
         check(AudioQueueSetParameter(queue, kAudioQueueParam_Volume, 1));
         const UInt32 bytes = sampleRate / 100 * 8;
         for (auto &buffer : buffers) check(AudioQueueAllocateBuffer(queue, bytes, &buffer));
+        overflow = true; // Nothing held from the last output fits this one.
+    }
+    void close() {
+        audible.store(false); queueing.store(false); queueRunning = false;
+        if (!queue) return;
+        AudioQueueStop(queue, true); AudioQueueDispose(queue, true);
+        queue = nullptr; error.store(noErr);
+    }
+    // The device may refuse for a moment while it comes in, as AirPods do.
+    void keepPlaying() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!running || queueRunning || !queue || now < nextTry) return;
+        queueing.store(true);
+        for (auto buffer : buffers) render(this, queue, buffer);
+        const OSStatus status = AudioQueueStart(queue, nullptr);
+        queueRunning = status == noErr;
+        if (queueRunning) { failing = {}; return; }
+        queueing.store(false); AudioQueueReset(queue);
+        if (failing == std::chrono::steady_clock::time_point{}) failing = now;
+        if (now - failing > std::chrono::seconds(6)) throw status;
+        nextTry = now + std::chrono::milliseconds(100);
     }
     // The capture and the output run only while Soloist plays: either one
     // keeps AirPods on this computer.
     void start() {
         ask(Start);
-        queueing.store(true);
-        for (auto buffer : buffers) render(this, queue, buffer);
-        check(AudioQueueStart(queue, nullptr));
         running = true;
         started = std::chrono::steady_clock::now();
     }
     void stop() {
         hold.set(false);
         ask(Stop);
-        queueing.store(false);
-        check(AudioQueueStop(queue, true));
         running = false;
+        queueing.store(false);
+        if (queueRunning) check(AudioQueueStop(queue, true));
+        queueRunning = false; failing = {};
     }
     void play(float *samples, size_t count, Process process) {
         if (!playing) return;
@@ -375,7 +435,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
             memcpy(samples.data(), received.data() + at + sizeof frame, payload);
             at += sizeof frame + payload;
             switch (frame.kind) {
-                case Opened: if (queue || frame.value < 8000 || frame.value > 192000) lost(); open(frame.value); break;
+                case Opened: open(frame.value); break;
                 case Samples: play(samples.data(), frame.value, process); break;
                 case Muted: muted = true; event(context, 2); event(context, 1); break;
                 case Gap: overflow = true; break;
@@ -400,6 +460,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
             const int step = queue ? spotifast_soloist_step(running, wanted, idle.count()) : 0;
             if (step > 0) start();
             else if (step < 0) stop();
+            keepPlaying();
             const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - started);
             hold.set(spotifast_soloist_hold(running, std::max<int64_t>(since.count(), 0)));
             receive(process, event);
@@ -427,9 +488,9 @@ int run(uint32_t pid, int commands, int frames, void *context, Control control, 
 }
 void capture(uint32_t pid, int commands, int frames) API_AVAILABLE(macos(14.2));
 void capture(uint32_t pid, int commands, int frames) {
-    Capture capture;
+    Helper helper{static_cast<pid_t>(pid), commands, frames};
     try {
-        capture.run(static_cast<pid_t>(pid), commands, frames);
+        helper.run();
     } catch (OSStatus error) {
         const Frame frame = {Failed, static_cast<uint32_t>(error)};
         char ignored[16];
