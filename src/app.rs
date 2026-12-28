@@ -890,6 +890,8 @@ pub struct App {
     /// The device polls last reported playing. A takeover counts from it
     /// even when the new device first reports paused.
     takeover_origin: Option<String>,
+    /// Soloist is selected for want of anything playing, not by a choice.
+    soloist_by_default: bool,
     /// The last poll sent before the listener's latest play or transfer
     /// settled. Its answer may describe playback from before that choice,
     /// so it never confirms a takeover.
@@ -1768,6 +1770,7 @@ impl App {
             deferred_takeover: None,
             transfer_started: None,
             takeover_origin: None,
+            soloist_by_default: false,
             takeover_after_poll: None,
             queue: match &session.last_track {
                 Some(current) if !session.last_queue_rows.is_empty() => {
@@ -4234,6 +4237,7 @@ impl App {
                 self.transfer_remote(id, play);
             } else if !self.local.is_active() && self.selected_device.is_none() && !elsewhere {
                 self.selected_device = Some(id);
+                self.soloist_by_default = true;
             }
             self.poll_remote_soon();
         }
@@ -9869,6 +9873,7 @@ impl App {
                                 .is_some_and(|selected| !self.device_offered(selected))
                         {
                             self.selected_device = self.soloist_when_idle();
+                            self.soloist_by_default = self.selected_device.is_some();
                         }
                         if let Some(check) = self.gone_device_check.take() {
                             self.settle_gone_device_check(check);
@@ -11775,6 +11780,7 @@ impl App {
                     // A late answer must not undo a choice made since.
                     if self.transferring_to.as_ref() == Some(&device_id) {
                         self.transferring_to = None;
+                        self.takeover_origin = Some(device_id.clone());
                         self.selected_device = Some(device_id);
                         self.show_devices = false;
                     }
@@ -14145,9 +14151,14 @@ impl App {
     }
 
     /// Only follow a change away from the selected device. A running
-    /// speaker elsewhere is not enough to undo an explicit choice.
+    /// speaker elsewhere is not enough to undo an explicit choice. An idle
+    /// Soloist nobody chose gives way to any device that plays.
     fn follow_takeover(&mut self, from: &str, device: &str) {
-        if self.selected_device.as_deref() != Some(from)
+        let from = match &self.selected_device {
+            Some(own) if self.soloist_by_default => own.clone(),
+            _ => from.to_owned(),
+        };
+        if self.selected_device.as_deref() != Some(from.as_str())
             || from == device
             || device.is_empty()
             || self.local_device_id.as_deref() == Some(device)
@@ -14155,10 +14166,11 @@ impl App {
             return;
         }
         if self.takeover_held() {
-            self.deferred_takeover = Some((from.to_owned(), device.to_owned()));
+            self.deferred_takeover = Some((from, device.to_owned()));
             return;
         }
         self.deferred_takeover = None;
+        self.soloist_by_default = false;
         self.selected_device = Some(device.to_owned());
         self.queue_recheck_at = Some(Instant::now());
     }
@@ -14181,6 +14193,7 @@ impl App {
     /// or reported by a poll sent before it, must not undo the choice.
     fn note_playback_choice(&mut self, device: Option<&str>) {
         self.deferred_takeover = None;
+        self.soloist_by_default = false;
         self.takeover_after_poll = Some(self.remote_poll_seq);
         if let Some(device) = device {
             // Playback goes there now: a later switch counts from it, even
@@ -14211,7 +14224,12 @@ impl App {
             .take()
             .filter(|(_, pending)| pending == device)
             .map(|(from, _)| from)
-            .or_else(|| self.takeover_origin.clone());
+            .or_else(|| self.takeover_origin.clone())
+            .or_else(|| {
+                self.selected_device
+                    .clone()
+                    .filter(|_| self.soloist_by_default)
+            });
         self.takeover_origin = Some(device.to_owned());
         if let Some(from) = from {
             self.follow_takeover(&from, device);
@@ -31650,6 +31668,38 @@ mod tests {
             let transfers = app.backend.take_transfer_requests();
             assert!(transfers.is_empty(), "{transfers:?}");
             assert!(app.selected_device.is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    /// Soloist selected because nothing played gives way to a phone that
+    /// starts, so Pause reaches the phone. Chosen by hand, it stays.
+    #[test]
+    fn the_controls_follow_a_phone_that_plays_while_soloist_idles() {
+        for chosen in [false, true] {
+            let (ctx, mut app) = listening_on_soloist("soloist-idle-follow");
+            assert_eq!(app.selected_device.as_deref(), Some("own"));
+            app.takeover_origin = Some("phone".into());
+            if chosen {
+                app.apply(Action::Transfer("own".into()), &ctx);
+                app.takeover_origin = Some("phone".into());
+                app.transfer_started = None;
+            }
+            app.remote_poll_seq += 1;
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(PlaybackState {
+                    device: Some(Device {
+                        id: Some("phone".into()),
+                        ..Default::default()
+                    }),
+                    is_playing: true,
+                    item: Some(queued_song("spotify:track:phone")),
+                    ..Default::default()
+                })),
+            });
+            let expected = if chosen { "own" } else { "phone" };
+            assert_eq!(app.target(), Target::Remote(Some(expected.into())));
             app.backend.shutdown();
         }
     }

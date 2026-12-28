@@ -868,7 +868,8 @@ poll can report the move, even when the new device first reports paused,
 as it often does while another app starts the move. During a play or transfer started in Spotifast,
 the controls wait for a poll sent after the request settles to confirm the
 switch: the answer to an earlier poll may still describe playback from
-before the choice. A transfer has a six-second hold.
+before the choice. A transfer has a six-second hold. Soloist selected only
+because nothing was playing gives way to any device that starts.
 
 Spotify also pushes the Connect cluster to the session over its existing
 Dealer connection whenever playback changes anywhere. Spotifast reads the
