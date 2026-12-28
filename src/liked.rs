@@ -656,7 +656,7 @@ impl LikedSongs {
             }
         }
         removed.sort_unstable();
-        additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        additions.sort_by_cached_key(|item| std::cmp::Reverse(track_timestamp(item)));
         let shift = Shift {
             added: additions.len() as u32,
             removed,
@@ -1050,6 +1050,26 @@ mod tests {
         assert_eq!(view.items[0].track.uri, item(888).track.uri);
         assert_eq!(view.items[1].track.uri, item(999).track.uri);
         assert_eq!(view.items[2].track.uri, item(0).track.uri);
+    }
+
+    /// A time is written without its trailing zeros, so its text does not sort
+    /// as the time does.
+    #[test]
+    fn new_likes_within_a_second_follow_added_time() {
+        let mut songs = loaded(50, 50);
+        for (n, added_at) in [
+            (777, "2026-09-09T10:00:00Z"),
+            (888, "2026-09-09T10:00:00.123Z"),
+            (999, "2026-09-09T10:00:00.123001Z"),
+        ] {
+            let uri = item(n).track.uri;
+            songs.change(uri.clone(), true, item(n).track);
+            songs.changes.get_mut(&uri).unwrap().item.added_at = Some(added_at.into());
+        }
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        let shown: Vec<_> = view.items[..3].iter().map(|x| &x.track.uri).collect();
+        assert_eq!(shown, [999, 888, 777].map(|n| item(n).track.uri).each_ref());
     }
 
     /// Syncs, then checks the view against a rebuild from scratch, so the
