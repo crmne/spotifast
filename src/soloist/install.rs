@@ -13,6 +13,9 @@ const CDN: &str = "soloist-builds.spotifycdn.com";
 const ARCHIVE_LIMIT: usize = 80 * 1024 * 1024;
 const EXPANDED_LIMIT: u64 = 160 * 1024 * 1024;
 pub const DAY: u64 = 86_400;
+/// A Developer ID signature from Spotify's Apple team.
+#[cfg(target_os = "macos")]
+const SIGNATURE: &str = r#"identifier "com.spotify.soloist" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "2FNC3A47ZF""#;
 
 pub fn artifact(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
@@ -418,11 +421,28 @@ fn extract(bytes: &[u8], zipped: bool, destination: &Path, exe: &str) -> Result<
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+async fn verify_signature(path: &Path) -> Result<()> {
+    let mut command = tokio::process::Command::new("/usr/bin/codesign");
+    command
+        .args(["--verify", "--strict", "-R"])
+        .arg(format!("={SIGNATURE}"))
+        .arg(path)
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await??;
+    ensure!(
+        output.status.success(),
+        "Downloaded Soloist is not signed by Spotify: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+}
+
 /// Downloads Spotify's Soloist archive for this platform, extracts the player
-/// into a staging folder, checks that it runs and that its build has not
-/// expired, then moves it into `root` under its SHA-256 digest unless that
-/// build is already there. Recording the returned build as current or pending
-/// is left to the caller.
+/// into a staging folder, checks on macOS that Spotify signed it, checks that it
+/// runs and that its build has not expired, then moves it into `root` under its
+/// SHA-256 digest unless that build is already there. Recording the returned
+/// build as current or pending is left to the caller.
 pub async fn download(
     root: &Path,
     http: &crate::http::Http,
@@ -477,6 +497,8 @@ pub async fn download(
         return Err(error);
     }
     let result = async {
+        #[cfg(target_os = "macos")]
+        verify_signature(&stage.join(executable())).await?;
         let mut command = tokio::process::Command::new(stage.join(executable()));
         command.arg("--version").kill_on_drop(true);
         #[cfg(windows)] command.creation_flags(0x08000000);
@@ -695,6 +717,48 @@ mod tests {
         let result = extract(&bytes, true, &root, "soloist.exe");
         let _ = std::fs::remove_dir_all(root);
         result.unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_ad_hoc_signed_or_unsigned_player_is_refused() {
+        let dir = scratch();
+        private_dir(&dir).unwrap();
+        let adhoc = dir.join("adhoc");
+        std::fs::copy("/usr/bin/true", &adhoc).unwrap();
+        let signed = std::process::Command::new("/usr/bin/codesign")
+            .args([
+                "--force",
+                "--sign",
+                "-",
+                "--identifier",
+                "com.spotify.soloist",
+            ])
+            .arg(&adhoc)
+            .status()
+            .unwrap();
+        let unsigned = dir.join("unsigned");
+        std::fs::write(&unsigned, b"executable").unwrap();
+        let adhoc = verify_signature(&adhoc).await;
+        let unsigned = verify_signature(&unsigned).await;
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(signed.success());
+        let error = adhoc.unwrap_err().to_string();
+        assert!(error.contains("failed to satisfy"), "{error}");
+        assert!(unsigned.is_err());
+    }
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires SOLOIST_QA_TAR pointing to Spotify's current official Mac archive"]
+    async fn official_mac_archive_is_signed_by_spotify() {
+        let bytes = std::fs::read(std::env::var("SOLOIST_QA_TAR").unwrap()).unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("soloist-mac-archive-qa-{}", rand::random::<u64>()));
+        let extracted = extract(&bytes, false, &root, "soloist");
+        let verified = verify_signature(&root.join("soloist")).await;
+        let _ = std::fs::remove_dir_all(root);
+        extracted.unwrap();
+        verified.unwrap();
     }
     fn build(name: &str, built: u64) -> Build {
         Build {
