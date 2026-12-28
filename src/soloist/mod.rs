@@ -18,12 +18,12 @@ use anyhow::{Context, Result, bail, ensure};
 pub use audio::OutputVolume;
 pub use protocol::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -162,8 +162,14 @@ pub enum Update {
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
     RolledBack,
-    /// The format Soloist logged for a file it opened, or `None` once it stops.
+    /// The stream Soloist reported for a file it opened: the format from its
+    /// log, or the quality from the API of Soloist 2.1 and newer. `None`
+    /// once it stops.
     Stream(Option<quality::Stream>),
+    /// A Soloist 2.1 snapshot for this track named no quality tier, or
+    /// `unknown`: whatever was cached for it no longer holds, and only it.
+    /// The URI is empty when the snapshot carried no item.
+    QualityUnknown(String),
     /// Soloist logged its first Connect cluster message: it has registered
     /// with Spotify, so the device list can name it now.
     Registered,
@@ -576,6 +582,21 @@ impl Drop for CancelDownload {
         self.0.abort();
     }
 }
+
+/// What a Soloist 2.1 `playback_state` snapshot says about its track: the
+/// quality it names, or that no tier is known for it, in which case the
+/// cached report must go with the snapshot that stopped naming one.
+fn stream_report(message: &Value) -> Update {
+    match quality::from_playback_state(message) {
+        Some(stream) => Update::Stream(Some(stream)),
+        None => Update::QualityUnknown(
+            message["item"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+    }
+}
 async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Result<Outcome> {
     let Player {
         root,
@@ -658,16 +679,20 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
     let started = Instant::now();
     let listening = Arc::new(tokio::sync::Notify::new());
+    // Soloist 2.1 and newer report the delivered stream's quality on their
+    // API snapshots; older builds report a format only in their verbose log.
+    let api_quality = quality::reports_quality(&build.version);
     let mut outputs: Vec<Output> = Vec::new();
     #[cfg(target_os = "linux")]
     outputs.extend(terminal.map(terminal::reader));
     outputs.extend(child.stdout.take().map(|stdout| Box::new(stdout) as Output));
     outputs.extend(child.stderr.take().map(|stderr| Box::new(stderr) as Output));
-    keep_output(
+    let (reporting, output_readers) = keep_output(
         &data.join("soloist-output.log"),
         redact::Redaction::new(&key.value, &key.account),
         notify,
         &listening,
+        !api_quality,
         outputs,
     )
     .await;
@@ -846,6 +871,13 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                             reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                         }
                         let kind = message["type"].as_str().unwrap_or_default();
+                        // The delivered quality, on the API where Soloist
+                        // states it: snapshots arrive on connect, on a change
+                        // of track, status, speed or quality, and on the
+                        // polls below.
+                        if api_quality && kind == "playback_state" {
+                            notify(stream_report(&message));
+                        }
                         if let Some(value) = message["is_active"].as_bool() { active = value; client.active(active); }
                         if kind == "auth_state" {
                             let authenticated = message["logged_in"].as_bool().unwrap_or(false);
@@ -921,9 +953,18 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         result => result,
     };
     client.listening(None);
+    // The child is retired here, and with it its right to report streams:
+    // its readers drain at their own pace and may still hold buffered lines
+    // when its replacement is already reporting through the same handle.
+    // Fence them first, under the lock they report under, then reap, then
+    // let the drain finish so everything the child said is logged before
+    // the cache clears and ownership passes.
+    *reporting.lock().unwrap_or_else(|p| p.into_inner()) = false;
     // Always reap our own child before another launch or sign-out cleanup.
     let _ = child.kill().await;
     let _ = child.wait().await;
+    let _ =
+        tokio::time::timeout(OUTPUT_DRAIN, futures_util::future::join_all(output_readers)).await;
     bond.release();
     #[cfg(target_os = "macos")]
     exit_guard::watch(None);
@@ -994,35 +1035,53 @@ mod exit_guard {
     }
 }
 
+/// How long a retired child's readers get to finish draining what the pipe
+/// still holds before the run clears the stream cache. A reaped child leaves
+/// EOF a few buffered lines away; a reader an inherited handle keeps open is
+/// already fenced from reporting, so the bound only delays the clear.
+const OUTPUT_DRAIN: Duration = Duration::from_millis(100);
+
 /// Soloist's own account of why it stopped goes to a file beside its data.
 /// Each start replaces the file, keeping the run before it beside it: people
 /// restart before they report. A long run stops at `OUTPUT_LIMIT`, so what
 /// led to an early exit is what stays.
+///
+/// Drains the child's output to `path`, reporting what the log carries until
+/// the returned readers are retired. Each handle resolves once its stream
+/// reaches EOF.
 async fn keep_output(
     path: &std::path::Path,
     redaction: redact::Redaction,
     notify: &Notify,
     listening: &Arc<tokio::sync::Notify>,
+    formats_from_log: bool,
     outputs: Vec<Output>,
-) {
+) -> (Arc<Mutex<bool>>, Vec<tokio::task::JoinHandle<()>>) {
+    let reporting = Arc::new(Mutex::new(true));
     let _ = tokio::fs::rename(path, path.with_extension("previous.log")).await;
     let Ok(file) = tokio::fs::File::create(path).await else {
-        return;
+        return (reporting, Vec::new());
     };
     let file = Arc::new(tokio::sync::Mutex::new((file, 0)));
     let redaction = Arc::new(redaction);
     let watch = Watch {
         notify: notify.clone(),
         listening: listening.clone(),
+        formats_from_log,
+        reporting: reporting.clone(),
     };
-    for output in outputs {
-        tokio::spawn(copy_output(
-            output,
-            redaction.clone(),
-            watch.clone(),
-            file.clone(),
-        ));
-    }
+    let readers = outputs
+        .into_iter()
+        .map(|output| {
+            tokio::spawn(copy_output(
+                output,
+                redaction.clone(),
+                watch.clone(),
+                file.clone(),
+            ))
+        })
+        .collect();
+    (reporting, readers)
 }
 
 type Output = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
@@ -1093,6 +1152,18 @@ fn plain(line: &str) -> Cow<'_, str> {
 struct Watch {
     notify: Notify,
     listening: Arc<tokio::sync::Notify>,
+    /// Whether the log carries the stream formats: Soloist 2.1 and newer
+    /// report quality on the API instead, where the message loop reads it.
+    formats_from_log: bool,
+    /// Whether this run's child still owns the stream reports: its readers
+    /// drain at their own pace, and once the run retires the child what they
+    /// still hold describes a player that is gone. Held as one step with the
+    /// report, and taken by the retirement before it clears the flag, so a
+    /// reader either reports before its child is retired or never: a
+    /// log-reporting child cannot publish buffered lines over its
+    /// API-reporting replacement's fresh reports. The notify callback is a
+    /// channel send that never takes this lock.
+    reporting: Arc<Mutex<bool>>,
 }
 
 const OUTPUT_LIMIT: usize = 1 << 20;
@@ -1127,8 +1198,11 @@ async fn copy_output(
             registered = true;
             (watch.notify)(Update::Registered);
         }
-        if let Some(stream) = reader.line(&line) {
-            (watch.notify)(Update::Stream(Some(stream)));
+        if watch.formats_from_log {
+            let reporting = watch.reporting.lock().unwrap_or_else(|p| p.into_inner());
+            if *reporting && let Some(stream) = reader.line(&line) {
+                (watch.notify)(Update::Stream(Some(stream)));
+            }
         }
         let line = format!("{}\n", redaction.line(&line));
         let mut file = file.lock().await;
@@ -1325,6 +1399,8 @@ mod tests {
             Watch {
                 notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
                 listening: listening.clone(),
+                formats_from_log: true,
+                reporting: Arc::new(Mutex::new(true)),
             },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
@@ -1361,6 +1437,128 @@ mod tests {
             update,
             Update::Stream(Some(stream)) if stream.uri == "spotify:track:a" && stream.codec == "flac"
         )));
+    }
+
+    /// Soloist 2.1 reports stream quality on its API: its log lines stay
+    /// diagnostics, and must not reach the player bar a second time.
+    #[tokio::test]
+    async fn the_log_names_no_format_once_the_api_reports_quality() {
+        use tokio::io::AsyncWriteExt;
+        let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
+        let file = tokio::fs::File::create(&path).await.unwrap();
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        let listening = Arc::new(tokio::sync::Notify::new());
+        let copy = tokio::spawn(copy_output(
+            stream,
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening,
+                formats_from_log: false,
+                reporting: Arc::new(Mutex::new(true)),
+            },
+            Arc::new(tokio::sync::Mutex::new((file, 0))),
+        ));
+        child
+            .write_all(
+                b"\ttrack_uri: spotify:track:a\n\
+                  \tcodec: flac\n\
+                  \tbitrate: 1400000 bits/s\n\
+                  \tsample rate: 44100 Hz\n",
+            )
+            .await
+            .unwrap();
+        drop(child);
+        copy.await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert!(
+            updates
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|update| !matches!(update, Update::Stream(_))),
+            "the log reported a format the API already names"
+        );
+    }
+
+    /// A retired child still holds buffered output when its replacement is
+    /// already reporting through the same handle: once the run retires it,
+    /// its log lines keep being written but stop reporting streams, so they
+    /// cannot overwrite what the newer child named.
+    #[tokio::test]
+    async fn a_retired_child_reports_no_streams() {
+        use tokio::io::AsyncWriteExt;
+        let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
+        let file = tokio::fs::File::create(&path).await.unwrap();
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        // The flag as this run leaves it once the child has been retired.
+        let reporting = Arc::new(Mutex::new(false));
+        let copy = tokio::spawn(copy_output(
+            stream,
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening: Arc::new(tokio::sync::Notify::new()),
+                formats_from_log: true,
+                reporting: reporting.clone(),
+            },
+            Arc::new(tokio::sync::Mutex::new((file, 0))),
+        ));
+        child
+            .write_all(
+                b"\ttrack_uri: spotify:track:a\n\
+                  \tcodec: flac\n\
+                  \tbitrate: 1400000 bits/s\n\
+                  \tsample rate: 44100 Hz\n",
+            )
+            .await
+            .unwrap();
+        drop(child);
+        copy.await.unwrap();
+        let kept = tokio::fs::read_to_string(&path).await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert!(
+            updates.lock().unwrap().is_empty(),
+            "the retired child republished a buffered format"
+        );
+        assert!(
+            kept.contains("codec: flac"),
+            "the log still keeps what it said"
+        );
+    }
+
+    /// The latest snapshot is the truth about its track: Soloist 2.1 naming
+    /// a tier reports it, and a snapshot that names none, however it withholds
+    /// it, invalidates that track alone.
+    #[test]
+    fn a_snapshot_without_a_known_tier_invalidates_its_track() {
+        let known = json!({
+            "type": "playback_state",
+            "item": {"uri": "spotify:track:a"},
+            "audio_quality": {"tier": "lossless", "source_bit_depth": 24},
+        });
+        assert!(matches!(
+            stream_report(&known),
+            Update::Stream(Some(stream)) if stream.uri == "spotify:track:a"
+                && stream.tier == Some(quality::Tier::Lossless)
+        ));
+        for unknown in [
+            json!({"item": {"uri": "spotify:track:a"}, "audio_quality": {"tier": "unknown"}}),
+            json!({"item": {"uri": "spotify:track:a"}, "audio_quality": null}),
+            json!({"item": {"uri": "spotify:track:a"}}),
+        ] {
+            assert!(
+                matches!(stream_report(&unknown),
+                    Update::QualityUnknown(uri) if uri == "spotify:track:a"),
+                "{unknown}"
+            );
+        }
+        // A snapshot with no item invalidates only the item-less report.
+        assert!(matches!(stream_report(&json!({})), Update::QualityUnknown(uri) if uri.is_empty()));
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]

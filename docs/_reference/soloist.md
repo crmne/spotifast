@@ -18,9 +18,10 @@ about privacy, updates and playback limitations.
 remembered across launches and updates; existing Soloist listeners continue
 straight into the app. An interrupted setup resumes on the next launch.
 Soloist is Spotify's separate software, downloaded from Spotify when you
-choose to enable it. It supports lossless playback. Its API does not report
-the audio format actually delivered, but its log does: while it plays here, the
-player bar shows what Soloist reports under the playing song's artist.
+choose to enable it. It supports lossless playback. While it plays here, the
+player bar shows what Soloist reports about the delivered stream under the
+playing song's artist: Soloist 2.1 and newer name its quality on their API,
+and older builds report the format only in their log, which Spotifast reads.
 
 ## Setup
 
@@ -188,13 +189,17 @@ account that includes it. Soloist logs a normalization mode and gain for every
 song even with normalization off; its output is then unscaled. Autoplay,
 gapless playback and crossfade are not exposed.
 
-The line under the artist in the player bar shows the codec Soloist reports for
-the playing song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
-bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent
-colour. The bit depth follows from Spotify's quality tier and the file's
-bitrate. Hovering it lists the bitrate, the quality tier, the decoded
-and output formats and whether normalization is on. It appears only while
-Soloist on this computer plays.
+The line under the artist in the player bar shows the stream Soloist reports
+for the playing song. Soloist 2.1 and newer report the quality of the
+delivered stream on their API: Spotify's name for the tier, such as
+`Very high`, or `Lossless 24-bit` when the source bit depth is known. The API
+names no codec, bitrate or sample rate, and Spotifast does not guess them.
+Older builds report the codec in their log with its bit depth and sample
+rate, such as `FLAC 24/44.1`, or the bitrate for a lossy stream, such as
+`Vorbis 160`; there the bit depth follows from Spotify's quality tier and the
+file's bitrate. Lossless shows in the accent colour. Hovering the line lists
+what Soloist reported for it, with whether normalization is on. It appears
+only while Soloist on this computer plays.
 
 Its
 [startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub const LEVELS: [u8; 4] = [2, 3, 4, 5];
@@ -153,6 +154,81 @@ impl DeviceSettings {
     }
 }
 
+/// The quality of the delivered stream as Soloist 2.1 names it on its
+/// WebSocket API. Spotify's `playback_state` message adds nothing else about
+/// the stream, so Spotifast shows this and infers no codec, bitrate or
+/// sample rate from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Low,
+    Normal,
+    High,
+    VeryHigh,
+    Lossless,
+}
+
+impl Tier {
+    /// The tier Soloist names a stream with, or `None` for `unknown` and
+    /// for anything this version of Spotifast does not know.
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "low" => Some(Self::Low),
+            "normal" => Some(Self::Normal),
+            "high" => Some(Self::High),
+            "very_high" => Some(Self::VeryHigh),
+            "lossless" => Some(Self::Lossless),
+            _ => None,
+        }
+    }
+
+    /// Spotify's own name for the tier, as its apps and Spotifast's Soloist
+    /// settings call it.
+    pub fn name(&self, locale: crate::i18n::Locale) -> Cow<'static, str> {
+        use crate::i18n::gettext;
+        match self {
+            Self::Low => gettext(locale, "Low"),
+            Self::Normal => gettext(locale, "Normal"),
+            Self::High => gettext(locale, "High"),
+            Self::VeryHigh => gettext(locale, "Very high"),
+            Self::Lossless => gettext(locale, "Lossless"),
+        }
+    }
+}
+
+/// Whether this Soloist build reports `audio_quality` on its WebSocket API.
+/// Spotify added it in Soloist 2.1; older builds report the delivered format
+/// only in their verbose log, and Spotifast keeps reading that. An
+/// unreadable version keeps the log too.
+pub fn reports_quality(version: &str) -> bool {
+    let mut parts = version.split('.').map(str::parse::<u32>);
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (2, 1),
+        _ => false,
+    }
+}
+
+/// The stream a Soloist 2.1 `playback_state` message reports, or `None` when
+/// it names no known quality tier. Only what Spotify states here is kept:
+/// the tier, and for lossless the source bit depth. A bit depth beside a
+/// lossy tier contradicts the API and is not shown.
+pub fn from_playback_state(message: &Value) -> Option<Stream> {
+    let quality = &message["audio_quality"];
+    let tier = quality["tier"].as_str().and_then(Tier::parse)?;
+    let source_bit_depth = (tier == Tier::Lossless)
+        .then(|| quality["source_bit_depth"].as_u64())
+        .flatten()
+        .and_then(|bits| u8::try_from(bits).ok());
+    Some(Stream {
+        uri: message["item"]["uri"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        tier: Some(tier),
+        source_bit_depth,
+        ..Stream::default()
+    })
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stream {
     pub uri: String,
@@ -164,11 +240,16 @@ pub struct Stream {
     pub output: String,
     pub normalization: String,
     pub gain_db: Option<f32>,
+    /// The quality tier from Soloist 2.1's WebSocket API. The log path,
+    /// which names the codec and bitrates instead, leaves this `None`.
+    pub tier: Option<Tier>,
+    /// The lossless source bit depth from the same report.
+    pub source_bit_depth: Option<u8>,
 }
 
 impl Stream {
     pub fn lossless(&self) -> bool {
-        matches!(self.codec.as_str(), "flac" | "alac")
+        self.tier == Some(Tier::Lossless) || matches!(self.codec.as_str(), "flac" | "alac")
     }
 
     pub fn codec_name(&self) -> String {
@@ -193,6 +274,13 @@ impl Stream {
     }
 
     pub fn bit_depth(&self) -> Option<u8> {
+        if let Some(tier) = self.tier {
+            // The API names the source bit depth of a lossless stream and
+            // nothing for the rest; Spotifast does not infer the rest.
+            return (tier == Tier::Lossless)
+                .then_some(self.source_bit_depth)
+                .flatten();
+        }
         if !self.lossless() {
             return None;
         }
@@ -207,7 +295,14 @@ impl Stream {
         }
     }
 
-    pub fn label(&self) -> String {
+    pub fn label(&self, locale: crate::i18n::Locale) -> String {
+        if let Some(tier) = self.tier {
+            // bit_depth only names bits for a lossless tier.
+            return match self.bit_depth() {
+                Some(bits) => format!("{} {bits}-bit", tier.name(locale)),
+                None => tier.name(locale).into_owned(),
+            };
+        }
         match self.bit_depth() {
             Some(bits) => format!("{} {bits}/{}", self.codec_name(), self.khz()),
             None if self.lossless() || self.kbps() == 0 => {
@@ -287,6 +382,7 @@ fn number(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Locale;
 
     #[test]
     fn verbose_output_names_each_opened_file() {
@@ -311,17 +407,121 @@ mod tests {
         let streams: Vec<_> = lines.iter().filter_map(|line| reader.line(line)).collect();
         assert_eq!(streams.len(), 3);
         assert_eq!(streams[0].uri, "spotify:track:a");
-        assert_eq!(streams[0].label(), "Vorbis 160");
+        assert_eq!(streams[0].label(Locale::English), "Vorbis 160");
         assert!(!streams[0].lossless());
         let flac = &streams[2];
         assert_eq!(flac.uri, "spotify:track:b");
         assert_eq!(flac.bit_depth(), Some(24));
-        assert_eq!(flac.label(), "FLAC 24/44.1");
+        assert_eq!(flac.label(Locale::English), "FLAC 24/44.1");
         assert_eq!(flac.output, "32-bit-float-pcm, 44100 Hz");
         assert_eq!(flac.sample_format, "32-bit-float-pcm");
         assert_eq!(flac.gain_db, Some(-5.038745));
         assert_eq!(flac.normalization, "album");
         assert!(flac.lossless());
+        // The log path never claims a tier: the API names those instead.
+        assert_eq!(flac.tier, None);
+    }
+
+    /// The `playback_state` example from Spotify's Soloist WebSocket docs,
+    /// and the limits of what it states: Spotifast keeps the tier and the
+    /// lossless bit depth and invents no codec, bitrate or sample rate.
+    #[test]
+    fn the_api_reports_only_the_tier_and_lossless_bit_depth() {
+        let state = json!({
+            "type": "playback_state",
+            "status": "playing",
+            "audio_quality": {"tier": "lossless", "source_bit_depth": 24},
+            "item": {"uri": "spotify:track:2JRo0gjbX4GrCqBYdRohoo", "entity_type": "track"},
+        });
+        let stream = from_playback_state(&state).expect("the documented snapshot");
+        assert_eq!(stream.uri, "spotify:track:2JRo0gjbX4GrCqBYdRohoo");
+        assert_eq!(stream.tier, Some(Tier::Lossless));
+        assert!(stream.lossless());
+        assert_eq!(stream.bit_depth(), Some(24));
+        assert_eq!(stream.label(Locale::English), "Lossless 24-bit");
+        assert_eq!(stream.kbps(), 0, "the API names no bitrate");
+        assert_eq!(stream.sample_rate, 0, "the API names no sample rate");
+        assert!(stream.codec.is_empty(), "the API names no codec");
+
+        let lossy = json!({
+            "audio_quality": {"tier": "very_high", "source_bit_depth": null},
+            "item": {"uri": "spotify:track:b"},
+        });
+        let stream = from_playback_state(&lossy).expect("a lossy tier");
+        assert_eq!(stream.tier, Some(Tier::VeryHigh));
+        assert!(!stream.lossless());
+        assert_eq!(stream.bit_depth(), None);
+        assert_eq!(stream.label(Locale::English), "Very high");
+
+        for tier in ["low", "normal", "high"] {
+            let stream = from_playback_state(&json!({"audio_quality": {"tier": tier}}))
+                .unwrap_or_else(|| panic!("{tier} is a documented tier"));
+            assert!(!stream.lossless());
+        }
+        assert_eq!(
+            from_playback_state(&json!({"audio_quality": {"tier": "low"}}))
+                .unwrap()
+                .label(Locale::English),
+            "Low"
+        );
+        assert_eq!(
+            from_playback_state(&json!({"audio_quality": {"tier": "normal"}}))
+                .unwrap()
+                .label(Locale::English),
+            "Normal"
+        );
+        assert_eq!(
+            from_playback_state(&json!({"audio_quality": {"tier": "high"}}))
+                .unwrap()
+                .label(Locale::English),
+            "High"
+        );
+        // Lossless without a bit depth yet: only the tier shows.
+        let depthless = json!({"audio_quality": {"tier": "lossless", "source_bit_depth": null}});
+        let stream = from_playback_state(&depthless).expect("lossless without a depth");
+        assert_eq!(stream.bit_depth(), None);
+        assert_eq!(stream.label(Locale::English), "Lossless");
+        // `unknown`, an unfamiliar tier and a missing report say nothing.
+        for message in [
+            json!({"audio_quality": {"tier": "unknown"}}),
+            json!({"audio_quality": {"tier": "medium"}}),
+            json!({}),
+        ] {
+            assert!(from_playback_state(&message).is_none(), "{message:?}");
+        }
+        // A bit depth beside a lossy tier contradicts the API.
+        let odd = json!({"audio_quality": {"tier": "high", "source_bit_depth": 16}});
+        assert_eq!(
+            from_playback_state(&odd).expect("a lossy tier").bit_depth(),
+            None
+        );
+        // No entity in the message leaves the stream without a uri, as a
+        // log stream opened before its track_uri line.
+        let no_item = json!({"audio_quality": {"tier": "normal"}});
+        assert!(
+            from_playback_state(&no_item)
+                .expect("a tier")
+                .uri
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn only_soloist_2_1_and_newer_report_quality_on_the_api() {
+        for version in ["2.1", "2.1.0.5", "2.2", "2.10.3.1", "3.0.0.0"] {
+            assert!(reports_quality(version), "{version} reports quality");
+        }
+        // An unreadable version keeps the log path.
+        for version in [
+            "1.3",
+            "1.3.10.42",
+            "2.0.99.9",
+            "2",
+            "",
+            "soloist-git-abc123",
+        ] {
+            assert!(!reports_quality(version), "{version} keeps the log");
+        }
     }
 
     #[test]

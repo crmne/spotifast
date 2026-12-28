@@ -1336,6 +1336,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         output: "32-bit-float-pcm, 44100 Hz".into(),
                         normalization: "album".into(),
                         gain_db: Some(-4.7),
+                        ..Default::default()
+                    });
+                }
+            }
+            // Soloist 2.1 reports the delivered quality on its API, where it
+            // names no codec, bitrate or sample rate: together with
+            // `soloist-playing`, this shows what the player bar has then,
+            // against the log details that surface alone reports.
+            "soloist-quality-api" => {
+                if let Some(now) = app.now_playing() {
+                    app.soloist_streams.clear();
+                    app.soloist_streams.push(crate::soloist::quality::Stream {
+                        uri: now.uri,
+                        tier: Some(crate::soloist::quality::Tier::Lossless),
+                        source_bit_depth: Some(24),
+                        ..Default::default()
                     });
                 }
             }
@@ -7607,6 +7623,62 @@ mod tests {
         let found = draw(&mut app, badge);
         assert!(shows(&found, "Sample rate"), "{found:?}");
         assert!(!shows(&found, tip), "{found:?}");
+        app.backend.shutdown();
+    }
+
+    /// Soloist 2.1 reports the delivered quality on its API, where it names
+    /// no codec, bitrate or sample rate: the player bar shows the tier
+    /// Spotify named and invents nothing around it.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_player_bar_shows_a_quality_report_without_the_log_details() {
+        let (ctx, mut app) = accessible_app("player-bar-api-quality");
+        apply_flags(&mut app, None, Some("soloist-playing"));
+        let now = app.now_playing().unwrap();
+        app.soloist_streams.clear();
+        app.soloist_streams.push(crate::soloist::quality::Stream {
+            uri: now.uri,
+            tier: Some(crate::soloist::quality::Tier::Lossless),
+            source_bit_depth: Some(24),
+            ..Default::default()
+        });
+        ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, pos: egui::Pos2| {
+            time += 1.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| crate::ui::player_bar::show(app, ui),
+            );
+            output.textures_delta.clear();
+            menu_text(&output)
+        };
+        let shows = |found: &[(String, egui::Rect)], words: &str| {
+            found.iter().any(|(text, _)| text.contains(words))
+        };
+        let found = draw(&mut app, egui::pos2(640.0, 300.0));
+        assert!(shows(&found, "Lossless 24-bit"), "{found:?}");
+        assert!(!shows(&found, "FLAC"), "{found:?}");
+        let format = found
+            .iter()
+            .find(|(text, _)| text.starts_with("Lossless"))
+            .unwrap()
+            .1;
+        for _ in 0..3 {
+            draw(&mut app, format.center());
+        }
+        let found = draw(&mut app, format.center());
+        assert!(shows(&found, "Quality tier"), "{found:?}");
+        assert!(!shows(&found, "Sample rate"), "{found:?}");
+        assert!(!shows(&found, "Bitrate"), "{found:?}");
         app.backend.shutdown();
     }
 
