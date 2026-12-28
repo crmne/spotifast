@@ -68,6 +68,11 @@ a banner over the app says so while Spotifast restarts it, and offers **Try
 again** if that does not work. **Settings → Spotify Soloist → Spotify access**
 connects the separate Spotify session for Made for you, listening activity and
 Spotify lyrics without changing players.
+While Soloist plays, the line under the artist in the player bar shows the
+delivered stream: Soloist 2.1 and newer report its quality on the API, such as
+`Very high` or `Lossless 24-bit`, while older builds and builds whose version
+Spotifast cannot read keep the details taken from Soloist's log, such as
+`FLAC 24/44.1`.
 
 ## Your music, on your desktop
 
