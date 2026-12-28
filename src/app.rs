@@ -6916,7 +6916,7 @@ impl App {
         for command in commands {
             let playing = self.now_playing().is_some_and(|now| now.playing);
             let action = match command {
-                MediaCommand::Play => (!playing).then_some(Action::TogglePlay),
+                MediaCommand::Play => self.media_play(),
                 MediaCommand::Pause | MediaCommand::Stop => playing.then_some(Action::TogglePlay),
                 MediaCommand::PlayPause => Some(Action::TogglePlay),
                 MediaCommand::Next => Some(Action::Next),
@@ -7020,6 +7020,50 @@ impl App {
         self.taskbar_hiding_supported || self.windows_controls_visible()
     }
 
+    /// Whether the sound of `now` comes out of this computer: the built-in
+    /// player or our own Soloist, not another Connect device.
+    fn plays_on_this_computer(&self, now: &NowPlaying) -> bool {
+        if now.local {
+            return true;
+        }
+        let Some(own) = self.soloist_device_id.as_deref() else {
+            return false;
+        };
+        match self.remote_fresh() {
+            Some(remote) => {
+                let device = remote.state.device.as_ref();
+                device.and_then(|device| device.id.as_deref()) == Some(own)
+            }
+            None => self.targets_own_soloist(),
+        }
+    }
+
+    /// The playback state the desktop's media controls are told.
+    ///
+    /// macOS takes Playing to mean this Mac makes the sound, and moves
+    /// AirPods here from the phone that is really playing, which pauses it.
+    /// Another device's song is shown there as paused instead, which keeps
+    /// the media keys and Control Centre working for it.
+    fn media_playback(&self) -> MediaPlayback {
+        match self.now_playing() {
+            None => MediaPlayback::Stopped,
+            Some(now)
+                if now.playing
+                    && (!cfg!(target_os = "macos") || self.plays_on_this_computer(&now)) =>
+            {
+                MediaPlayback::Playing
+            }
+            // Still loading reads as paused: Play resumes it.
+            Some(_) => MediaPlayback::Paused,
+        }
+    }
+
+    /// What the desktop's Play asks for. A song shown as paused while another
+    /// device plays it makes the play/pause key arrive as Play and mean Pause.
+    fn media_play(&self) -> Option<Action> {
+        (self.media_playback() != MediaPlayback::Playing).then_some(Action::TogglePlay)
+    }
+
     fn sync_media_controls(&mut self, ctx: &egui::Context) {
         let art_file = self
             .now_playing()
@@ -7027,12 +7071,7 @@ impl App {
             .and_then(|url| self.media_art_file(ctx, &url));
         let state = match self.now_playing() {
             Some(now) => MediaState {
-                // Still loading reads as paused: Play resumes it.
-                playback: if now.playing {
-                    MediaPlayback::Playing
-                } else {
-                    MediaPlayback::Paused
-                },
+                playback: self.media_playback(),
                 track: Some(MediaTrack {
                     id: now.uri.clone(),
                     title: now.title.clone(),
@@ -48513,6 +48552,62 @@ mod tests {
             "{:?}",
             app.actions
         );
+    }
+
+    /// Telling macOS that a phone's song plays here pulls AirPods off the
+    /// phone, so there it reads as paused, and the play/pause key, which then
+    /// arrives as Play, still pauses it.
+    #[test]
+    fn another_devices_song_reads_as_paused_in_macos_media_controls() {
+        let mut app = headless_app();
+        app.soloist_device_id = Some("own".into());
+        let playing_on = |id: Option<&str>| {
+            Some(RemoteSnapshot {
+                state: PlaybackState {
+                    is_playing: true,
+                    item: Some(queued_song("spotify:track:song")),
+                    device: Some(Device {
+                        id: id.map(Into::into),
+                        name: "Device".into(),
+                        is_active: true,
+                        ..Device::default()
+                    }),
+                    ..PlaybackState::default()
+                },
+                received_at: Instant::now(),
+            })
+        };
+        let elsewhere = if cfg!(target_os = "macos") {
+            MediaPlayback::Paused
+        } else {
+            MediaPlayback::Playing
+        };
+        // A Sonos is reported without an id.
+        for id in [Some("phone"), None] {
+            app.remote = playing_on(id);
+            assert!(app.now_playing().is_some_and(|now| now.playing));
+            assert_eq!(app.media_playback(), elsewhere, "{id:?}");
+            assert_eq!(
+                matches!(app.media_play(), Some(Action::TogglePlay)),
+                cfg!(target_os = "macos"),
+                "{id:?}"
+            );
+        }
+        app.remote = playing_on(Some("own"));
+        assert_eq!(app.media_playback(), MediaPlayback::Playing);
+        assert!(app.media_play().is_none());
+
+        app.remote = None;
+        app.local = LocalState {
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:local".into(),
+                ..Default::default()
+            }),
+            ..LocalState::default()
+        };
+        assert_eq!(app.media_playback(), MediaPlayback::Playing);
+        app.backend.shutdown();
     }
 
     /// A skin with a bitmap in it, for pretending one was read.
