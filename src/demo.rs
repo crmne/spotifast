@@ -1340,6 +1340,21 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     });
                 }
             }
+            // Soloist 2.1 reports the delivered quality on its API, where it
+            // names no codec, bitrate or sample rate: together with
+            // `soloist-playing`, this shows what the player bar has then,
+            // against the log details that surface alone reports.
+            "soloist-quality-api" => {
+                if let Some(now) = app.now_playing() {
+                    app.soloist_streams.clear();
+                    app.soloist_streams.push(crate::soloist::quality::Stream {
+                        uri: now.uri,
+                        tier: Some(crate::soloist::quality::Tier::Lossless),
+                        source_bit_depth: Some(24),
+                        ..Default::default()
+                    });
+                }
+            }
             "prerelease-light-artwork" => {
                 for page in app.album_pages.values_mut() {
                     if let Some(data) = &mut page.prerelease {
