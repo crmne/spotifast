@@ -98,10 +98,30 @@ pub fn look(palette: &Palette) -> Look {
         })
 }
 
+/// Colours for a selected [`SoftStyle`] pill button, derived from the active [`Palette`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SoftActiveColors {
+    fill: Color32,
+    text: Color32,
+}
+
+fn soft_active_id() -> egui::Id {
+    egui::Id::unique("spotifast_soft_active")
+}
+
 /// Draws fastframe-ui's components in Spotifast's look and `palette`,
 /// keeping the egui style [`crate::theme::apply`] builds.
 pub fn apply(ctx: &egui::Context, palette: &Palette) {
     fastframe_ui::set_look(ctx, look(palette));
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            soft_active_id(),
+            SoftActiveColors {
+                fill: palette.pill_active.unwrap_or(palette.text),
+                text: palette.on_pill_active.unwrap_or(palette.window),
+            },
+        );
+    });
 }
 
 /// The size whose height is nearest `edge` points, for a control that
@@ -159,15 +179,18 @@ impl ButtonStyle for SoftStyle {
     fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
         let theme = button.tokens();
         let state = button.state;
+        let active = ui
+            .ctx()
+            .data(|data| data.get_temp::<SoftActiveColors>(soft_active_id()));
         let fill = if state.selected {
-            theme.foreground
+            active.map_or(theme.foreground, |colors| colors.fill)
         } else if state.hovered {
             theme.secondary.hover
         } else {
             theme.secondary.background
         };
         let text = if state.selected {
-            theme.background
+            active.map_or(theme.background, |colors| colors.text)
         } else {
             theme.foreground
         };
