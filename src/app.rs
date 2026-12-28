@@ -49859,6 +49859,99 @@ mod tests {
     }
 
     #[test]
+    fn suspending_clears_deferred_liked_play_and_pending_indicator() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        let liked = "spotify:collection:tracks".to_string();
+        app.local.connected = true;
+        app.local.playback = Playback::Paused;
+        app.liked_play_wait = Some((PlayRequest::context(liked.clone()), false));
+        app.set_play_pending(vec![liked.clone()]);
+        assert!(app.play_pending(&liked));
+
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+
+        assert!(ack.is_done());
+        assert!(app.liked_play_wait.is_none());
+        assert!(!app.any_play_pending());
+        assert!(!app.play_pending(&liked));
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(app.backend.take_remote_pause_requests().is_empty());
+    }
+
+    #[test]
+    fn suspending_pauses_recent_optimistic_local_play() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.local.connected = true;
+        app.local.playback = Playback::Paused;
+        app.selected_device = None;
+        app.soloist_device_id = None;
+        app.optimistic_playing = Some((true, Instant::now()));
+        assert!(matches!(app.target(), Target::Local));
+
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+
+        assert!(ack.is_done());
+        assert_eq!(
+            app.backend.take_player_commands(),
+            vec![PlayerCommand::Pause]
+        );
+        assert!(app.backend.take_remote_pause_requests().is_empty());
+        assert!(matches!(app.optimistic_playing, Some((false, _))));
+    }
+
+    #[test]
+    fn suspending_pauses_recent_optimistic_soloist_play_remotely() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.local.playback = Playback::Stopped;
+        app.soloist_device_id = Some("soloist".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("soloist".into()),
+                    ..Default::default()
+                }),
+                is_playing: false,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.optimistic_playing = Some((true, Instant::now()));
+        assert!(matches!(
+            app.target(),
+            Target::Remote(Some(ref id)) if id == "soloist"
+        ));
+
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+
+        assert!(ack.is_done());
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(matches!(
+            app.backend.take_remote_pause_requests().as_slice(),
+            [ApiRequest::Remote {
+                action: RemoteAction::Pause,
+                device_id: Some(device),
+                ..
+            }] if device == "soloist"
+        ));
+        assert!(matches!(app.optimistic_playing, Some((false, _))));
+    }
+
+    #[test]
     fn network_error_sanitization_never_exposes_raw_url() {
         use crate::api::ApiError;
         use crate::i18n::Locale;

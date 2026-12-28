@@ -1345,6 +1345,8 @@ pub struct Backend {
     #[cfg(test)]
     remote_play_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    remote_pause_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
@@ -1455,6 +1457,8 @@ impl Backend {
             playlist_add_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_pause_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1607,6 +1611,19 @@ impl Backend {
             self.remote_play_requests
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(request.clone());
+        }
+        #[cfg(test)]
+        if matches!(
+            request,
+            ApiRequest::Remote {
+                action: RemoteAction::Pause,
+                ..
+            }
+        ) {
+            self.remote_pause_requests
+                .lock()
+                .unwrap()
                 .push(request.clone());
         }
         #[cfg(test)]
@@ -1835,6 +1852,11 @@ impl Backend {
     #[cfg(test)]
     pub(crate) fn take_saved_tracks_requests(&self) -> Vec<u32> {
         std::mem::take(&mut *self.saved_tracks_requests.lock().unwrap())
+    }
+
+    #[cfg(test)]
+    pub fn take_remote_pause_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_pause_requests.lock().unwrap())
     }
 
     #[cfg(test)]
