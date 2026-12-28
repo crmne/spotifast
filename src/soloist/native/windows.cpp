@@ -103,7 +103,10 @@ extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control cont
                 }
                 playing = wanted;
             }
-            if (!playing) { Sleep(25); continue; }
+            if (!playing) {
+                event(context, 4); // Wait for playback or shutdown, then recheck both flags.
+                continue;
+            }
             WaitForSingleObject(capture.ready.value, 50);
             UINT32 next = 0;
             check(capture.packets->GetNextPacketSize(&next));

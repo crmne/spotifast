@@ -133,6 +133,8 @@ struct State {
     /// Why the route failed, for the log and for nothing else.
     fault: Mutex<Option<String>>,
     playing: AtomicBool,
+    #[cfg(all(target_os = "windows", feature = "soloist-native-audio"))]
+    capture_wake: (Mutex<()>, std::sync::Condvar),
     sounding: AtomicBool,
     volume: AtomicU8,
     /// How far our queue puts the sound behind Soloist's clock.
@@ -159,6 +161,8 @@ impl State {
             failed: AtomicBool::new(false),
             fault: Mutex::new(None),
             playing: AtomicBool::new(false),
+            #[cfg(all(target_os = "windows", feature = "soloist-native-audio"))]
+            capture_wake: Default::default(),
             sounding: AtomicBool::new(false),
             volume: AtomicU8::new(0),
             delay_ms: AtomicU32::new(0),
@@ -177,6 +181,26 @@ impl State {
             *fault = Some(reason);
         }
         self.failed.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "soloist-native-audio"))]
+impl State {
+    /// Only the Windows capture worker waits here, after stopping WASAPI.
+    fn wait_for_playback(&self) {
+        let (lock, wake) = &self.capture_wake;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !self.stop.load(Ordering::Acquire) && !self.playing.load(Ordering::Acquire) {
+            guard = wake.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn wake_capture(&self) {
+        // Pair with the check above so a resume or shutdown cannot slip
+        // between checking the flags and going to sleep.
+        let (lock, wake) = &self.capture_wake;
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        wake.notify_one();
     }
 }
 
@@ -199,6 +223,10 @@ impl State {
                 .playing
                 .store(self.sounding.load(Ordering::Acquire), Ordering::Release),
             None => {}
+        }
+        #[cfg(all(target_os = "windows", feature = "soloist-native-audio"))]
+        if self.playing.load(Ordering::Acquire) {
+            self.wake_capture();
         }
     }
 }
@@ -224,6 +252,8 @@ pub struct Bridge {
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.state.stop.store(true, Ordering::Release);
+        #[cfg(all(target_os = "windows", feature = "soloist-native-audio"))]
+        self.state.wake_capture();
     }
 }
 impl Bridge {
@@ -510,6 +540,39 @@ mod tests {
         let later = Instant::now() + LEAD_HOLD + Duration::from_millis(1);
         volume.report(40, later);
         assert_eq!(volume.route_percent(), Some(40));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn paused_capture_wakes_on_reactivation_or_shutdown() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+
+        for shutdown in [false, true] {
+            let state = Arc::new(State::new());
+            let bridge = Bridge {
+                state: state.clone(),
+            };
+            bridge.update(&serde_json::json!({"status":"buffering", "is_active":false}));
+            let (tx, rx) = channel();
+            let worker = std::thread::spawn(move || {
+                tx.send(()).unwrap();
+                state.wait_for_playback();
+                tx.send(()).unwrap();
+            });
+            let timeout = Duration::from_secs(5);
+            rx.recv_timeout(timeout).unwrap();
+            assert_eq!(
+                rx.recv_timeout(Duration::from_millis(50)),
+                Err(RecvTimeoutError::Timeout)
+            );
+            if shutdown {
+                drop(bridge);
+            } else {
+                bridge.update(&serde_json::json!({"is_active":true}));
+            }
+            rx.recv_timeout(timeout).unwrap();
+            worker.join().unwrap();
+        }
     }
 
     /// Soloist reports `buffering` before it is the active device (#1573).
