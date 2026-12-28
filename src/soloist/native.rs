@@ -161,6 +161,8 @@ mod adapter {
             3 => {
                 context.state.fail("native capture stopped");
             }
+            #[cfg(target_os = "windows")]
+            4 => context.state.wait_for_playback(),
             _ => {}
         }
     }

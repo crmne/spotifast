@@ -122,6 +122,8 @@ impl Drop for SilentOutput {
 struct State {
     stop: bool,
     playing: bool,
+    waits: usize,
+    controls: usize,
     gate: bool,
     gated: bool,
     callbacks: usize,
@@ -165,7 +167,8 @@ impl Shared {
 extern "C" fn control(context: *mut c_void) -> u32 {
     // SAFETY: the worker holds the Arc until the native function returns.
     let shared = unsafe { &*context.cast::<Shared>() };
-    let state = shared.lock();
+    let mut state = shared.lock();
+    state.controls += 1;
     u32::from(state.stop) | (u32::from(state.playing) << 1)
 }
 
@@ -203,6 +206,16 @@ extern "C" fn event(context: *mut c_void, event: u32) {
     if event == 2 {
         shared.lock().resets += 1;
         shared.changed.notify_all();
+    } else if event == 4 {
+        let mut state = shared.lock();
+        state.waits += 1;
+        shared.changed.notify_all();
+        while !state.playing && !state.stop {
+            state = shared
+                .changed
+                .wait(state)
+                .unwrap_or_else(|e| e.into_inner());
+        }
     }
 }
 
@@ -280,9 +293,15 @@ fn pause_resume_process_loopback() {
             baseline
         };
         shared.wait_for("pause reset event", |state| state.resets > resets);
+        shared.wait_for("capture waiting for playback", |state| state.waits > cycle);
+        let controls = shared.lock().controls;
         thread::sleep(Duration::from_millis(400));
         let samples = {
             let mut state = shared.lock();
+            assert_eq!(
+                state.controls, controls,
+                "polled during pause in cycle {cycle}"
+            );
             assert_eq!(
                 state.callbacks, callbacks,
                 "callback during pause in cycle {cycle}"
@@ -294,6 +313,7 @@ fn pause_resume_process_loopback() {
             );
             let samples = state.samples;
             state.playing = true;
+            shared.changed.notify_all();
             samples
         };
         shared.wait_for("resumed audio samples", |state| state.samples > samples);
