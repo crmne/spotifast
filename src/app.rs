@@ -1192,6 +1192,9 @@ pub struct App {
     /// Whether the most recent shuffle/play intent still expects an in-flight
     /// `ShufflePlay` to keep shuffle enabled when it is acknowledged.
     shuffle_play_wanted: bool,
+    /// Whether `shuffle_wanted` was restored by a `ShufflePlay` ack and should
+    /// be cleared if the first poll after the hold still reports shuffle off.
+    shuffle_restore_unconfirmed: bool,
     /// When tracks recently came up unavailable, to spot a key-service
     /// cascade and reconnect once instead of skipping through an album.
     unavailable_at: Vec<Instant>,
@@ -1951,6 +1954,7 @@ impl App {
             shuffle_set_at: None,
             shuffle_play_in_flight: 0,
             shuffle_play_wanted: false,
+            shuffle_restore_unconfirmed: false,
             unavailable_at: Vec::new(),
             last_unavailable_reconnect: None,
             premium_notice_shown: false,
@@ -9951,18 +9955,27 @@ impl App {
                             state,
                             received_at: Instant::now(),
                         });
+                        let hold_expired = self
+                            .shuffle_set_at
+                            .is_none_or(|at| at.elapsed() > Duration::from_secs(5));
                         if let (Some(previous), Some(current)) = (
                             previous_shuffle,
                             self.remote
                                 .as_ref()
                                 .map(|remote| remote.state.shuffle_state),
-                        ) && previous != current
-                            && self
-                                .shuffle_set_at
-                                .is_none_or(|at| at.elapsed() > Duration::from_secs(5))
+                        ) && hold_expired
                         {
-                            // Accept shuffle changes from another device.
-                            self.shuffle_wanted = current;
+                            if previous != current {
+                                // Accept shuffle changes from another device.
+                                self.shuffle_wanted = current;
+                                self.shuffle_restore_unconfirmed = false;
+                            } else if self.shuffle_restore_unconfirmed {
+                                self.shuffle_restore_unconfirmed = false;
+                                if !current {
+                                    // A URI-list ShufflePlay can succeed even when the follow-up shuffle failed.
+                                    self.shuffle_wanted = false;
+                                }
+                            }
                         }
                         if let Some(context) = self
                             .remote
@@ -12794,6 +12807,7 @@ impl App {
         self.queue_shuffle_pending = None;
         if shuffle_first {
             self.shuffle_wanted = true;
+            self.shuffle_restore_unconfirmed = false;
             self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
         }
         let shuffle = shuffle_first || self.shuffle_wanted;
@@ -12804,6 +12818,7 @@ impl App {
             self.shuffle_set_at = Some(Instant::now());
         } else {
             self.shuffle_play_wanted = false;
+            self.shuffle_restore_unconfirmed = false;
         }
         if request.offset_uri.is_none()
             && request.offset_position.is_none()
@@ -13962,6 +13977,7 @@ impl App {
                 if action == RemoteAction::Shuffle || restore_shuffle {
                     if restore_shuffle {
                         self.shuffle_wanted = true;
+                        self.shuffle_restore_unconfirmed = true;
                     }
                     self.shuffle_set_at = Some(Instant::now());
                     self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
@@ -13989,7 +14005,10 @@ impl App {
             *shuffle_first = false;
         }
         self.shuffle_wanted = shuffle;
-        self.shuffle_play_wanted = false;
+        self.shuffle_restore_unconfirmed = false;
+        if !shuffle {
+            self.shuffle_play_wanted = false;
+        }
         self.shuffle_set_at = Some(Instant::now());
         self.session_dirty = true;
         if let Some(assumed) = &mut self.assumed_context {
@@ -32197,6 +32216,19 @@ mod tests {
             app.backend.take_remote_play_requests()[..],
             [ApiRequest::ShufflePlay { .. }]
         ));
+
+        // If a URI-list ShufflePlay ack succeeded while the follow-up shuffle
+        // failed, the first off-poll after the hold clears the provisional restore
+        // even when previous == current == false.
+        poll(&mut app, false);
+        app.handle_api(ApiResponse::ShufflePlay { result: Ok(()) });
+        assert!(app.shuffle_wanted && app.shuffle_restore_unconfirmed);
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        poll(&mut app, false);
+        assert!(
+            !app.shuffle_wanted && !app.shuffle_restore_unconfirmed,
+            "first post-hold off-poll must clear an unconfirmed restore"
+        );
         app.backend.shutdown();
     }
 
@@ -32231,6 +32263,22 @@ mod tests {
         assert!(
             !app.shuffle_wanted,
             "late ShufflePlay ack must not undo explicit off"
+        );
+
+        // Explicit shuffle on must keep a pending ShufflePlay restoration alive.
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(0),
+            true,
+        );
+        app.set_shuffle(true);
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        poll(&mut app, false);
+        assert!(!app.shuffle_wanted);
+        app.handle_api(ApiResponse::ShufflePlay { result: Ok(()) });
+        assert!(
+            app.shuffle_wanted,
+            "set_shuffle(true) must not cancel pending ShufflePlay restoration"
         );
 
         // Plain resume while assumed_context still remembers an earlier shuffle
