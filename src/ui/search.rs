@@ -196,6 +196,7 @@ fn all(app: &mut App, ui: &mut egui::Ui, results: &SearchResults) {
                             &PlayableItem::Track(track.clone()),
                             None,
                             None,
+                            None,
                         );
                     },
                 );
@@ -467,6 +468,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 index,
                 number: None,
                 item,
+                original_item: None,
                 context: &context,
                 show_cover: true,
                 show_album: limit == usize::MAX,
@@ -482,6 +484,7 @@ fn songs(app: &mut App, ui: &mut egui::Ui, results: &SearchResults, limit: usize
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
     }

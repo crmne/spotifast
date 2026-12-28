@@ -565,6 +565,26 @@ msgstr "Tampilkan di playlist ini"
 msgid "Hide in this playlist"
 msgstr "Sembunyikan di playlist ini"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "Sembunyikan lagu ini"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "Tampilkan lagu ini"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "Sembunyikan dari rekomendasi"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "Tampilkan di rekomendasi"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "Artis disembunyikan dari mix"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "Ke radio lagu"
@@ -1118,6 +1138,12 @@ msgstr "Pilih perangkat, atau aktifkan pemutaran di komputer ini"
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "Pilih sesuatu untuk diputar"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "Memutar 500 dari {count} lagu di perangkat lain"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290

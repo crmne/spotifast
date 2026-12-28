@@ -573,6 +573,26 @@ msgstr "Показати в цьому плейлисті"
 msgid "Hide in this playlist"
 msgstr "Приховати в цьому плейлисті"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "Приховати цю пісню"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "Показати цю пісню"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "Не відтворювати цього виконавця"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "Знову відтворювати цього виконавця"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "Не показується в рекомендаціях"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "Перейти до радіо пісні"
@@ -1133,6 +1153,12 @@ msgstr "Виберіть пристрій або увімкніть відтво
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "Виберіть, що відтворити"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "Відтворюється 500 із {count} треків на іншому пристрої"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290

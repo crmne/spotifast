@@ -422,6 +422,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
                 index: 0,
                 number: Some(1),
                 item: current,
+                original_item: None,
                 context: &context,
                 show_cover: true,
                 show_album: !compact,
@@ -437,6 +438,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
         ui.add_space(SECTION_GAP);
@@ -699,6 +701,7 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
                 index,
                 number: None,
                 item: &item,
+                original_item: None,
                 context: &context,
                 show_cover: true,
                 show_album: false,
@@ -714,6 +717,7 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui) {
                 picked_songs: &[],
                 picked_positions: &[],
                 position: None,
+                hide_in: None,
             },
         );
     });
@@ -781,6 +785,7 @@ fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shif
             index,
             number: Some(index + 1),
             item: &item,
+            original_item: None,
             context: &RowContext::Queue,
             show_cover: true,
             show_album: !compact,
@@ -796,6 +801,7 @@ fn queue_row(app: &mut App, ui: &mut egui::Ui, index: usize, compact: bool, shif
             picked_songs: &[],
             picked_positions: &[],
             position: None,
+            hide_in: None,
         },
     );
 }

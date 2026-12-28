@@ -179,7 +179,10 @@ impl Client {
                 Some(ApiResponse::Queue { seq: *seq, result })
             }
             ApiRequest::Remote {
-                action, device_id, ..
+                action,
+                token,
+                device_id,
+                ..
             } if device_id.is_some() && device_id == &device.id => {
                 let commands = commands(request, self.autoplay())?;
                 let result = async {
@@ -193,12 +196,15 @@ impl Client {
                 .map_err(failure);
                 Some(ApiResponse::Remote {
                     action: *action,
+                    token: *token,
                     result,
                 })
             }
-            ApiRequest::ShufflePlay { device_id, play }
-                if device_id.is_some() && device_id == &device.id =>
-            {
+            ApiRequest::ShufflePlay {
+                token,
+                device_id,
+                play,
+            } if device_id.is_some() && device_id == &device.id => {
                 let commands = shuffle_play_commands(play, self.autoplay())?;
                 let result = async {
                     let _guard = self.serial.lock().await;
@@ -212,6 +218,7 @@ impl Client {
                 // The same answer the Web API's shuffle play gives.
                 Some(ApiResponse::Remote {
                     action: RemoteAction::Play,
+                    token: *token,
                     result,
                 })
             }
@@ -545,6 +552,7 @@ mod tests {
     fn remote(action: RemoteAction) -> ApiRequest {
         ApiRequest::Remote {
             action,
+            token: 1,
             device_id: Some("soloist".into()),
             play: None,
             position_ms: 0,

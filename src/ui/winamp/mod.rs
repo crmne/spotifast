@@ -1864,6 +1864,7 @@ mod tests {
             can_set_volume: true,
             is_episode: false,
             resuming: false,
+            sequence: 0,
         }
     }
 

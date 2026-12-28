@@ -564,6 +564,26 @@ msgstr "在此歌单中显示"
 msgid "Hide in this playlist"
 msgstr "在此歌单中隐藏"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "隐藏此歌曲"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "显示此歌曲"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "不再播放该艺人"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "重新播放该艺人"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "不在推荐中显示"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "前往歌曲电台"
@@ -1104,6 +1124,12 @@ msgstr "请选择一个设备，或在这台电脑上启用播放"
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "选择要播放的内容"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "正在另一台设备上播放 {count} 首歌曲中的 500 首"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290

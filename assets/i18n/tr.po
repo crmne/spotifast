@@ -569,6 +569,26 @@ msgstr "Bu çalma listesinde göster"
 msgid "Hide in this playlist"
 msgstr "Bu çalma listesinde gizle"
 
+#: src/ui/widgets.rs:2866
+msgid "Hide this song"
+msgstr "Bu şarkıyı gizle"
+
+#: src/ui/widgets.rs:2867
+msgid "Show this song"
+msgstr "Bu şarkıyı göster"
+
+#: src/ui/widgets.rs:1712
+msgid "Hide from recommendations"
+msgstr "Bu sanatçıyı çalma"
+
+#: src/ui/widgets.rs:1710
+msgid "Show in recommendations"
+msgstr "Bu sanatçıyı yeniden çal"
+
+#: src/ui/artist.rs:956
+msgid "Artist hidden from mixes"
+msgstr "Önerilerde gösterilmiyor"
+
 #: src/ui/widgets.rs:1477
 msgid "Go to song radio"
 msgstr "Şarkı radyosuna git"
@@ -1126,6 +1146,12 @@ msgstr "Bir cihaz seçin veya bu bilgisayarda çalmayı etkinleştirin"
 #: src/app.rs:13504
 msgid "Pick something to play"
 msgstr "Çalmak için bir şey seçin"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playable songs.
+#: src/app.rs:14434
+#, rust-format
+msgid "Playing 500 of {count} songs on the other device"
+msgstr "Diğer cihazda {count} şarkının 500 tanesi çalınıyor"
 
 #. Translators: {error} is an error message.
 #: src/app.rs:14290
