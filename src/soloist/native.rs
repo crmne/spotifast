@@ -118,6 +118,10 @@ mod adapter {
             event: extern "C" fn(*mut c_void, u32),
         ) -> i32;
     }
+    #[cfg(all(test, target_os = "macos"))]
+    mod macos_test {
+        include!("native/macos_test.rs");
+    }
     #[cfg(all(test, target_os = "windows"))]
     mod windows_test {
         include!("native/windows_test.rs");

@@ -79,6 +79,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
     AudioObjectID tap = 0, device = 0, output = 0;
     AudioDeviceIOProcID io = nullptr;
     AudioQueueRef queue = nullptr;
+    std::array<AudioQueueBufferRef, 3> buffers{};
     CATapDescription *description = nil;
     // The tap carries the output stream's own channels; `format` is the
     // stereo pair taken from it, which the DSP and the queue play.
@@ -88,10 +89,13 @@ struct API_AVAILABLE(macos(14.2)) Route {
     Ring input, rendered;
     std::atomic<bool> audible{false}, overflow{false}, resetOutput{false};
     std::atomic<OSStatus> error{noErr};
-    bool muted = false;
+    // Set while the queue runs: a stopping queue returns its buffers through
+    // render(), which must not hand them back.
+    std::atomic<bool> queueing{false};
+    bool muted = false, running = false;
     Route(void *ctx, Control ctl) : context(ctx), control(ctl) {}
     ~Route() {
-        audible.store(false);
+        audible.store(false); queueing.store(false);
         if (queue) { AudioQueueStop(queue, true); AudioQueueDispose(queue, true); }
         if (io) { AudioDeviceStop(device, io); AudioDeviceDestroyIOProcID(device, io); }
         if (device) AudioHardwareDestroyAggregateDevice(device);
@@ -125,6 +129,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
     }
     static void render(void *ctx, AudioQueueRef queue, AudioQueueBufferRef buffer) {
         auto &self = *static_cast<Route *>(ctx);
+        if (!self.queueing.load()) return;
         auto data = static_cast<float *>(buffer->mAudioData);
         const size_t count = buffer->mAudioDataBytesCapacity / sizeof(float);
         size_t copied = 0;
@@ -134,7 +139,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
         std::fill(data + copied, data + count, 0.f);
         buffer->mAudioDataByteSize = static_cast<UInt32>(count * sizeof(float));
         OSStatus result = AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
-        if (result) self.error.store(result);
+        if (result && self.queueing.load()) self.error.store(result);
     }
     bool open(pid_t pid) {
         AudioObjectID process = 0; UInt32 size = sizeof process;
@@ -169,21 +174,36 @@ struct API_AVAILABLE(macos(14.2)) Route {
                                                 @kAudioSubTapDriftCompensationKey:@YES}]};
         check(AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &device));
         check(AudioDeviceCreateIOProcID(device, capture, this, &io));
-        check(AudioDeviceStart(device, io));
-        // Prepare a silent output before muting Soloist. The queue follows the
-        // default device; a change restarts the route to renegotiate its format.
+        // The queue follows the default device; a change restarts the route to
+        // renegotiate its format.
         check(AudioQueueNewOutput(&format, render, this, nullptr, nullptr, 0, &queue));
         check(AudioQueueSetParameter(queue, kAudioQueueParam_Volume, 1));
         const UInt32 bytes = static_cast<UInt32>(format.mSampleRate / 100) * 8;
-        for (int i = 0; i < 3; ++i) {
-            AudioQueueBufferRef buffer = nullptr;
-            check(AudioQueueAllocateBuffer(queue, bytes, &buffer)); render(this, queue, buffer);
-        }
-        check(AudioQueueStart(queue, nullptr));
+        for (auto &buffer : buffers) check(AudioQueueAllocateBuffer(queue, bytes, &buffer));
         return true;
     }
-    void mute() {
-        description.muteBehavior = CATapMutedWhenTapped;
+    // Runs the capture and a silent output. macOS ranks a process doing both
+    // like a call, above any music, when it decides which device AirPods play,
+    // so they run only while Soloist plays.
+    void start() {
+        check(AudioDeviceStart(device, io));
+        queueing.store(true);
+        for (auto buffer : buffers) render(this, queue, buffer);
+        check(AudioQueueStart(queue, nullptr));
+        running = true;
+    }
+    void stop() {
+        // Muted only while tapped, Soloist would come back at full volume
+        // until the capture runs again.
+        if (muted) mute(CATapMuted);
+        queueing.store(false);
+        check(AudioQueueStop(queue, true));
+        check(AudioDeviceStop(device, io));
+        running = false;
+    }
+    void mute(CATapMuteBehavior behavior) {
+        if (description.muteBehavior == behavior) return;
+        description.muteBehavior = behavior;
         auto address = property(kAudioTapPropertyDescription);
         CATapDescription *value = description;
         check(AudioObjectSetPropertyData(tap, &address, 0, nullptr, sizeof value, &value));
@@ -192,7 +212,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
     void run(Process process, Event event) {
         std::array<float, 1920> samples{};
         bool playing = false;
-        auto nextCheck = std::chrono::steady_clock::now();
+        auto nextCheck = std::chrono::steady_clock::now(), lastWanted = nextCheck;
         while (!(control(context) & 1)) {
             check(error.load());
             bool wanted = (control(context) & 2) != 0;
@@ -200,6 +220,11 @@ struct API_AVAILABLE(macos(14.2)) Route {
                 audible.store(false); resetOutput.store(true); input.discard(); event(context, 2); playing = wanted;
             }
             auto now = std::chrono::steady_clock::now();
+            if (wanted) lastWanted = now;
+            const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastWanted);
+            const int step = spotifast_soloist_step(running, wanted, idle.count());
+            if (step > 0) start();
+            else if (step < 0) stop();
             if (now >= nextCheck) {
                 nextCheck = now + std::chrono::milliseconds(500);
                 auto current = get<AudioStreamBasicDescription>(tap, kAudioTapPropertyFormat);
@@ -213,7 +238,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
                 if (!muted) {
                     if (!std::any_of(samples.begin(), samples.begin() + count, [](float value) { return value != 0.f; }))
                         continue; // Permission pending, denied, or the source is silent.
-                    mute(); input.discard(); event(context, 2); event(context, 1);
+                    mute(CATapMutedWhenTapped); input.discard(); event(context, 2); event(context, 1);
                     continue; // Discard audio that was already heard on the dry route.
                 }
                 process(context, samples.data(), count, static_cast<uint32_t>(format.mSampleRate));
@@ -242,6 +267,11 @@ int run(uint32_t pid, void *context, Control control, Process process, Event eve
         return static_cast<int>(error);
     }
 }
+}
+extern "C" int spotifast_soloist_step(bool running, bool wanted, int64_t idle_ms) {
+    if (wanted) return running ? 0 : 1;
+    // Not at once: Soloist reports a pause between songs too.
+    return running && idle_ms >= 1000 ? -1 : 0;
 }
 extern "C" int spotifast_soloist_audio(uint32_t pid, void *context, Control control, Process process, Event event) {
     @autoreleasepool {
