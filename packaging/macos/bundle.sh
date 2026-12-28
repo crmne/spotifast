@@ -22,6 +22,10 @@ executable=Spotifast
 identifier=rocks.spotifast.Spotifast
 cp "$binary" "$app/Contents/MacOS/$executable"
 chmod 755 "$app/Contents/MacOS/$executable"
+# Soloist's sound is captured by this program in a second process, which macOS
+# must not count as the app itself (src/soloist/native/capture.rs).
+mkdir -p "$app/Contents/Helpers"
+ln -s "../MacOS/$executable" "$app/Contents/Helpers/spotifast-capture"
 # The build number has to be numbers: a release candidate's -rc1 comes off.
 build="${version%%-*}"
 sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" \

@@ -356,6 +356,10 @@ permission leaves ordinary playback available. Once routed, an output-device,
 sample-rate or speaker-configuration change stops the player, and Spotifast
 restarts it.
 
+On Mac the capture runs in a second Spotifast process, `spotifast-capture`,
+while Soloist is on. macOS treats an app that captures and plays at once like a
+call, which would keep AirPods from switching to your phone.
+
 On Windows, WASAPI captures only the owned Soloist process and its children
 for the spectrum, oscilloscope and MilkDrop. It does not change the audio
 output, so Soloist EQ remains unavailable. Capture failure leaves playback

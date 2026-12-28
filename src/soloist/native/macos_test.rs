@@ -63,15 +63,15 @@ fn property(object: u32, selector: &[u8; 4], pid: Option<u32>) -> u32 {
     value
 }
 
-/// Whether macOS counts this process as recording.
-fn capturing() -> bool {
-    let process = property(1, b"id2p", Some(std::process::id()));
-    process != 0 && property(process, b"piri", None) != 0
+/// Whether macOS counts a process as recording (`piri`) or playing (`piro`).
+fn runs(pid: u32, selector: &[u8; 4]) -> bool {
+    let process = property(1, b"id2p", Some(pid));
+    process != 0 && property(process, selector, None) != 0
 }
 
 #[test]
-#[ignore = "requires an available playback device and macOS 14.2"]
-fn a_paused_route_does_not_capture() {
+#[ignore = "requires an available playback device, macOS 14.2 and a built spotifast"]
+fn the_app_plays_and_only_its_helper_captures_and_only_while_playing() {
     extern "C" fn control(flags: *mut c_void) -> u32 {
         // SAFETY: the flags outlive the route, which the test joins.
         unsafe { &*flags.cast::<AtomicU32>() }.load(Ordering::Acquire)
@@ -86,21 +86,29 @@ fn a_paused_route_does_not_capture() {
         }
     }
     let flags = AtomicU32::new(0);
+    let own = std::process::id();
+    // target/debug/deps/<test> sits below target/debug/spotifast.
+    let test = std::env::current_exe().unwrap();
+    let program = test.ancestors().nth(2).unwrap().join("spotifast");
+    let helper = super::super::capture::Helper::start(&program, own).unwrap();
     let wait_for = |wanted: bool| {
-        let deadline = Instant::now() + Duration::from_secs(4);
-        while capturing() != wanted {
-            assert!(Instant::now() < deadline, "capturing stayed {}", !wanted);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runs(helper.id(), b"piri") != wanted || runs(own, b"piro") != wanted {
+            assert!(!runs(own, b"piri"), "the app captured");
+            assert!(Instant::now() < deadline, "the route stayed {}", !wanted);
             thread::sleep(Duration::from_millis(20));
         }
+        assert!(!runs(own, b"piri"), "the app captured");
     };
-    assert!(!capturing());
     thread::scope(|scope| {
         // It taps this process, which plays nothing but the route's silence.
         let route = scope.spawn(|| {
             // SAFETY: the callbacks match the header and the flags outlive it.
             unsafe {
                 spotifast_soloist_audio(
-                    std::process::id(),
+                    own,
+                    helper.commands(),
+                    helper.frames(),
                     (&raw const flags).cast_mut().cast(),
                     control,
                     process,
@@ -110,7 +118,7 @@ fn a_paused_route_does_not_capture() {
         });
         let stop = Stop(&flags);
         thread::sleep(Duration::from_millis(700));
-        assert!(!capturing(), "an idle route captured");
+        assert!(!runs(helper.id(), b"piri"), "an idle route captured");
         for _ in 0..2 {
             flags.store(PLAYING, Ordering::Release);
             wait_for(true);

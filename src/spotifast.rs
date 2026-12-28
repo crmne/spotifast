@@ -5,5 +5,8 @@
 mod entrypoint;
 
 fn main() -> eframe::Result<()> {
+    if spotifast::soloist::captured() {
+        return Ok(());
+    }
     entrypoint::run()
 }
