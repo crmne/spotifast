@@ -734,14 +734,9 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
                             field.request_focus();
                         }
                         super::widgets::picker_separator(ui, &palette);
-                        let done = ui
-                            .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                theme::pill_button(ui, &palette, &gettext(app.locale, "Done"), true)
-                            })
-                            .inner
-                            .clicked();
+                        let done = super::widgets::picker_done(ui, app);
                         if done {
-                            if !checks.liked {
+                            if checks.liked == Some(false) {
                                 app.actions.push(Action::ToggleSaved(now.uri.clone()));
                             }
                             let changes = checks.changes(app, item);

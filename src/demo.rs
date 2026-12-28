@@ -6854,6 +6854,106 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// With several songs picked, Add to playlist checks playlists and adds
+    /// every song to each of them on Done; dropping the menu adds nothing
+    /// (#1618).
+    #[test]
+    fn a_selection_is_added_to_every_checked_playlist_on_done() {
+        use egui::accesskit::{Action as AccessibleAction, Role, Toggled};
+        let (ctx, mut app) = accessible_app("playlist-submenu-several");
+        app.backend.set_offline(true);
+        let songs: Vec<_> = (0..2).map(|i| PlayableItem::Track(track(i))).collect();
+        let draw = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 620.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::ui::widgets::open_menu(ui, |ui| {
+                        crate::ui::widgets::picked_menu(ui, app, &songs, &[], None)
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let click = |app: &mut App, label: &str, role: Role| {
+            let tree = draw(app, vec![]);
+            let node = accessible_node(&tree, label, role);
+            draw(
+                app,
+                vec![accessible_action(node, AccessibleAction::Click, None)],
+            );
+            // A menu's first frame only measures it.
+            draw(app, vec![]);
+        };
+        let check_both = |app: &mut App| {
+            draw(app, vec![]);
+            click(app, "Add to playlist", Role::Button);
+            click(app, "Late night focus", Role::CheckBox);
+            click(app, "Sunday morning", Role::CheckBox);
+        };
+
+        check_both(&mut app);
+        let tree = draw(&mut app, vec![]);
+        let row = accessible_node(&tree, "Sunday morning", Role::CheckBox);
+        let row = &tree.nodes.iter().find(|(id, _)| *id == row).unwrap().1;
+        assert_eq!(row.toggled(), Some(Toggled::True));
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Liked Songs")),
+            "the menu has its own entry for Liked Songs"
+        );
+        assert!(app.actions.is_empty(), "nothing is added before Done");
+
+        // Out of the filter, the submenu, then the menu.
+        for _ in 0..3 {
+            draw(
+                &mut app,
+                vec![keyboard(egui::Key::Escape, egui::Modifiers::NONE)],
+            );
+        }
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert!(app.actions.is_empty(), "leaving the menu adds nothing");
+
+        // Kept checks would be unchecked here, and Done would add nothing.
+        egui::Popup::open_id(&ctx, egui::Id::unique("spotifast-test-menu"));
+        check_both(&mut app);
+        click(&mut app, "Done", Role::Button);
+        assert!(!egui::Popup::is_any_open(&ctx), "Done closes the menu");
+        let added: Vec<_> = app
+            .actions
+            .iter()
+            .map(|action| match action {
+                crate::model::Action::AddToPlaylist {
+                    playlist_name,
+                    items,
+                    ..
+                } => {
+                    assert_eq!(items, &songs, "every song, in order");
+                    playlist_name.as_str()
+                }
+                other => panic!("expected an addition, got {other:?}"),
+            })
+            .collect();
+        let library: Vec<_> = app
+            .editable_playlists()
+            .into_iter()
+            .map(|(_, name)| name)
+            .filter(|name| ["Late night focus", "Sunday morning"].contains(&name.as_str()))
+            .collect();
+        assert_eq!(library.len(), 2);
+        assert_eq!(added, library, "one addition each, in library order");
+        app.backend.shutdown();
+    }
+
     #[test]
     fn playlist_submenu_stays_open_for_a_click_in_its_filter_and_grows_back_when_cleared() {
         use egui::accesskit::{Action, Role};

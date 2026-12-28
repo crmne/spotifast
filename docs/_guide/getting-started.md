@@ -115,7 +115,10 @@ You can rename it in Settings.
   and **Delete**. Opening a menu does not start playback.
   In **Add to playlist**, type a playlist name to find it, or choose
   **New playlist**. Typing chooses the first match, so `Enter` adds to it;
-  the up and down arrows choose another. You can add one song or a selection.
+  the up and down arrows choose another. With several songs selected, the list
+  is a checklist: a click or `Enter` checks a playlist, and **Done** adds all
+  the songs to each one checked. Closing the menu, or choosing **New
+  playlist**, drops the checks.
   If the playlist already contains any selected songs, Spotifast asks whether
   to add duplicates, skip them, or cancel. Skipping duplicates adds only the
   selected songs the playlist does not already contain. If the duplicate check
