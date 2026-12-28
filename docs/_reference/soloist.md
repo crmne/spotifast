@@ -358,7 +358,10 @@ restarts it.
 
 On Mac the capture runs in a second Spotifast process, `spotifast-capture`,
 while Soloist is on. macOS treats an app that captures and plays at once like a
-call, which would keep AirPods from switching to your phone.
+call, which would keep AirPods from switching to your phone. For the first
+8 seconds after playback starts, Spotifast does both on purpose: Spotify's app
+on a phone takes the AirPods back in that time without being asked. Play on the
+phone after that to move them there.
 
 On Windows, WASAPI captures only the owned Soloist process and its children
 for the spectrum, oscilloscope and MilkDrop. It does not change the audio

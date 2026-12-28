@@ -11,6 +11,8 @@ using Event = void (*)(void *, uint32_t); // 1: routed, 2: reset, 3: failure
 extern "C" int spotifast_soloist_step(bool running, bool wanted, int64_t idle_ms);
 #ifdef __APPLE__
 // The app's side, given the helper's stdin and stdout, and the helper's own.
+// Whether the Mac app should hold AirPods this long after its output started.
+extern "C" bool spotifast_soloist_hold(bool running, int64_t started_ms);
 extern "C" int spotifast_soloist_audio(uint32_t, int commands, int frames, void *, Control, Process, Event);
 extern "C" void spotifast_soloist_capture(uint32_t, int commands, int frames);
 #else

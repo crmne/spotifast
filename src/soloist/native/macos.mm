@@ -19,6 +19,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstring>
+#include <memory>
 #include <poll.h>
 #include <thread>
 #include <unistd.h>
@@ -254,6 +255,27 @@ struct API_AVAILABLE(macos(14.2)) Capture {
         }
     }
 };
+// Holds AirPods here while playback starts. Spotify's own app on a phone shows
+// this computer's song as playing there, and iOS then takes the AirPods back
+// within seconds. An app that captures as well as plays outranks that, so the
+// app captures its own output, unheard and unused, until the phone has tried.
+struct API_AVAILABLE(macos(14.2)) Hold {
+    std::unique_ptr<Capture> own;
+    bool failed = false;
+    // Playback goes on without it when anything here fails.
+    void set(bool wanted) {
+        if (failed || wanted == (own && own->running)) return;
+        try {
+            if (!wanted) { own->stop(); return; }
+            if (!own) {
+                auto capture = std::make_unique<Capture>();
+                if (!capture->open(getpid())) return; // Not known to Core Audio yet.
+                own = std::move(capture);
+            }
+            own->start();
+        } catch (OSStatus) { own.reset(); failed = true; }
+    }
+};
 // The app's side: DSP and the output.
 struct API_AVAILABLE(macos(14.2)) Route {
     void *context; Control control; int commands, frames;
@@ -268,6 +290,8 @@ struct API_AVAILABLE(macos(14.2)) Route {
     std::atomic<bool> queueing{false};
     bool muted = false, asked = false, running = false, playing = false, overflow = false, gone = false;
     std::vector<char> received;
+    std::chrono::steady_clock::time_point started;
+    Hold hold;
     Route(void *ctx, Control ctl, int commands, int frames)
         : context(ctx), control(ctl), commands(commands), frames(frames) {}
     ~Route() {
@@ -310,8 +334,10 @@ struct API_AVAILABLE(macos(14.2)) Route {
         for (auto buffer : buffers) render(this, queue, buffer);
         check(AudioQueueStart(queue, nullptr));
         running = true;
+        started = std::chrono::steady_clock::now();
     }
     void stop() {
+        hold.set(false);
         ask(Stop);
         queueing.store(false);
         check(AudioQueueStop(queue, true));
@@ -374,6 +400,8 @@ struct API_AVAILABLE(macos(14.2)) Route {
             const int step = queue ? spotifast_soloist_step(running, wanted, idle.count()) : 0;
             if (step > 0) start();
             else if (step < 0) stop();
+            const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - started);
+            hold.set(spotifast_soloist_hold(running, std::max<int64_t>(since.count(), 0)));
             receive(process, event);
         }
     }
@@ -418,6 +446,10 @@ extern "C" int spotifast_soloist_step(bool running, bool wanted, int64_t idle_ms
     if (wanted) return running ? 0 : 1;
     // Not at once: Soloist reports a pause between songs too.
     return running && idle_ms >= 1000 ? -1 : 0;
+}
+extern "C" bool spotifast_soloist_hold(bool running, int64_t started_ms) {
+    // Phones were measured trying up to 7.1 s after playback started here.
+    return running && started_ms < 8000;
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
