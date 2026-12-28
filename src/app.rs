@@ -7099,13 +7099,12 @@ impl App {
 
     /// One line for the control channel's `nowplaying` verb: tab-separated
     /// `state, title, artists, album, position_ms, duration_ms, volume,
-    /// shuffle, repeat, art_url, saved, device`, or
+    /// shuffle, repeat, art_url, saved, device, uri`, or
     /// [`crate::single_instance::NOTHING_PLAYING`].
     ///
-    /// The last three are what a Stream Deck key needs and a media key does
-    /// not: something to draw, whether the heart is filled, and where the
-    /// sound is coming out. They are appended rather than woven in, so a
-    /// script written against the older nine fields still reads correctly.
+    /// Newer fields (`art_url`, `saved`, `device`, `uri`) are appended rather
+    /// than woven in, so scripts written against earlier field counts still
+    /// read correctly.
     fn control_snapshot(&self) -> String {
         let Some(now) = self.now_playing() else {
             return crate::single_instance::NOTHING_PLAYING.to_owned();
@@ -7136,7 +7135,7 @@ impl App {
             }
         }
         format!(
-            "{state}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{saved}\t{}",
+            "{state}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{saved}\t{}\t{}",
             clean(&now.title),
             clean(&now.subtitle),
             clean(&now.album_name),
@@ -7147,6 +7146,7 @@ impl App {
             now.repeat.api_name(),
             clean(now.art_url.as_deref().unwrap_or_default()),
             clean(device),
+            clean(&now.uri),
         )
     }
 
@@ -47994,6 +47994,8 @@ mod tests {
                 // Local playback is this computer, which Spotify has not
                 // named because it is not a remote device.
                 "Spotifast",
+                // The playing item's Spotify URI, appended after device.
+                "spotify:track:t1",
             ]
         );
         // No devices seen yet is an empty array, not an empty string, so a
@@ -48002,6 +48004,43 @@ mod tests {
             app.control_devices_snapshot(),
             crate::single_instance::NO_DEVICES
         );
+    }
+
+    /// `now-playing --raw` appends the playing item's Spotify URI as the
+    /// thirteenth field so scripts can identify the exact track without
+    /// shifting earlier fields.
+    #[test]
+    fn the_snapshot_appends_the_playing_track_uri() {
+        // #given
+        let mut app = headless_app();
+        app.handle_local(LocalState {
+            playback: Playback::Playing,
+            track: Some(crate::player::LocalTrack {
+                uri: "spotify:track:4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+                title: "Never Gonna Give You Up".to_owned(),
+                artists: vec![ArtistRef {
+                    name: "Rick Astley".to_owned(),
+                    ..ArtistRef::default()
+                }],
+                album: "Whenever You Need Somebody".to_owned(),
+                art_url: Some("https://i.scdn.co/image/abc".to_owned()),
+                duration_ms: 213_573,
+                ..Default::default()
+            }),
+            position_ms: 10_000,
+            volume: percent_to_volume(50),
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            ..LocalState::default()
+        });
+
+        // #when
+        let snapshot = app.control_snapshot();
+        let fields: Vec<&str> = snapshot.split('\t').collect();
+
+        // #then
+        assert_eq!(fields.len(), 13);
+        assert_eq!(fields[12], "spotify:track:4uLU6hMCjMI75M1A2tKUQC");
     }
 
     #[test]
