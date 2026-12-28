@@ -196,8 +196,10 @@ It supplies Spotify's own playback implementation on Linux, Apple Silicon
 macOS and x86_64 Windows. Each listener supplies a personal Soloist key and
 pairs once in the official Spotify app. Spotifast renews expiring builds
 from Spotify's download server and retains its existing library connections.
-Basic controls and state use Soloist's loopback API; collection offsets use
-the existing Spotify playback requests. Full queue editing and audio access
+Basic controls and state use Soloist's loopback API, which from Soloist 2.1
+also reports the quality of the delivered stream; collection offsets use the
+existing Spotify playback requests. Older builds report the format only in
+their log. Full queue editing and audio access
 remain unavailable through Soloist's documented API. On Linux with PipeWire,
 Spotifast processes its owned Soloist output through the operating system for
 EQ and visualizers; it does not capture the system mix.

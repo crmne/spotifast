@@ -523,7 +523,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
             palette.secondary
         };
         let detail = stream_detail(app.locale, stream, app.settings.soloist_normalize);
-        (stream.label(), colour, detail)
+        (stream.label(app.locale), colour, detail)
     });
     let format_font = theme::medium(12.0);
     let displayed_text_width: f32 = {
@@ -1223,46 +1223,60 @@ fn stream_detail(
     stream: &crate::soloist::quality::Stream,
     normalize: bool,
 ) -> String {
-    let mut lines = vec![format!(
-        "{}: {}",
-        gettext(locale, "Format"),
-        if stream.lossless() {
-            format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
-        } else {
-            stream.codec_name()
-        }
-    )];
-    if let Some(bits) = stream.bit_depth() {
-        lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
-    }
-    lines.push(format!(
-        "{}: {} kHz",
-        gettext(locale, "Sample rate"),
-        stream.khz()
-    ));
-    if stream.average_bitrate > 0 {
-        lines.push(format!(
-            "{}: {} kbps",
-            gettext(locale, "Bitrate"),
-            stream.kbps()
-        ));
-    }
-    if stream.bitrate > 0 {
-        lines.push(format!(
-            "{}: {} kbps",
-            gettext(locale, "Quality tier"),
-            stream.bitrate / 1000
-        ));
-    }
-    if !stream.sample_format.is_empty() {
+    let mut lines = Vec::new();
+    if let Some(tier) = stream.tier {
+        // Soloist 2.1's API states the quality tier and, for lossless, the
+        // source bit depth, and nothing else about the stream.
         lines.push(format!(
             "{}: {}",
-            gettext(locale, "Decoded as"),
-            stream.sample_format
+            gettext(locale, "Quality tier"),
+            tier.name(locale)
         ));
-    }
-    if !stream.output.is_empty() {
-        lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
+        if let Some(bits) = stream.bit_depth() {
+            lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
+        }
+    } else {
+        lines.push(format!(
+            "{}: {}",
+            gettext(locale, "Format"),
+            if stream.lossless() {
+                format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
+            } else {
+                stream.codec_name()
+            }
+        ));
+        if let Some(bits) = stream.bit_depth() {
+            lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
+        }
+        lines.push(format!(
+            "{}: {} kHz",
+            gettext(locale, "Sample rate"),
+            stream.khz()
+        ));
+        if stream.average_bitrate > 0 {
+            lines.push(format!(
+                "{}: {} kbps",
+                gettext(locale, "Bitrate"),
+                stream.kbps()
+            ));
+        }
+        if stream.bitrate > 0 {
+            lines.push(format!(
+                "{}: {} kbps",
+                gettext(locale, "Quality tier"),
+                stream.bitrate / 1000
+            ));
+        }
+        if !stream.sample_format.is_empty() {
+            lines.push(format!(
+                "{}: {}",
+                gettext(locale, "Decoded as"),
+                stream.sample_format
+            ));
+        }
+        if !stream.output.is_empty() {
+            lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
+        }
     }
     let normalization = match stream.gain_db {
         _ if !normalize => gettext(locale, "Off").into_owned(),
@@ -1465,5 +1479,59 @@ mod player_bar_tint_tests {
         assert_eq!(window_buttons_that_fit(400.0), 2);
         assert_eq!(window_buttons_that_fit(300.0), 1);
         assert_eq!(window_buttons_that_fit(200.0), 0);
+    }
+}
+
+#[cfg(test)]
+mod stream_detail_tests {
+    use super::*;
+    use crate::i18n::Locale;
+    use crate::soloist::quality::{Stream, Tier};
+
+    /// Soloist 2.1's API names the tier and, for lossless, the source bit
+    /// depth, and nothing else: the detail lists only what Spotify stated.
+    #[test]
+    fn an_api_report_lists_only_what_soloist_named() {
+        let high = Stream {
+            uri: "spotify:track:a".into(),
+            tier: Some(Tier::VeryHigh),
+            ..Stream::default()
+        };
+        assert_eq!(
+            stream_detail(Locale::English, &high, true),
+            "Quality tier: Very high\nNormalization: On"
+        );
+        let lossless = Stream {
+            uri: "spotify:track:a".into(),
+            tier: Some(Tier::Lossless),
+            source_bit_depth: Some(24),
+            ..Stream::default()
+        };
+        assert_eq!(
+            stream_detail(Locale::English, &lossless, true),
+            "Quality tier: Lossless\nBit depth: 24-bit\nNormalization: On"
+        );
+        assert!(
+            stream_detail(Locale::English, &lossless, false).ends_with("Normalization: Off"),
+            "the normalization setting still shows"
+        );
+    }
+
+    /// The log path keeps naming what its richer report holds.
+    #[test]
+    fn a_logged_format_keeps_its_detail() {
+        let logged = Stream {
+            uri: "spotify:track:a".into(),
+            codec: "vorbis".into(),
+            bitrate: 160_000,
+            average_bitrate: 150_000,
+            sample_rate: 44_100,
+            ..Stream::default()
+        };
+        let detail = stream_detail(Locale::English, &logged, true);
+        assert_eq!(
+            detail,
+            "Format: Vorbis\nSample rate: 44.1 kHz\nBitrate: 150 kbps\nQuality tier: 160 kbps\nNormalization: On"
+        );
     }
 }

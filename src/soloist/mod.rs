@@ -162,7 +162,9 @@ pub enum Update {
     UpdateFailed,
     /// A new build kept crashing, and Soloist went back to the one before.
     RolledBack,
-    /// The format Soloist logged for a file it opened, or `None` once it stops.
+    /// The stream Soloist reported for a file it opened: the format from its
+    /// log, or the quality from the API of Soloist 2.1 and newer. `None`
+    /// once it stops.
     Stream(Option<quality::Stream>),
     /// Soloist logged its first Connect cluster message: it has registered
     /// with Spotify, so the device list can name it now.
@@ -658,6 +660,9 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
     let started = Instant::now();
     let listening = Arc::new(tokio::sync::Notify::new());
+    // Soloist 2.1 and newer report the delivered stream's quality on their
+    // API snapshots; older builds report a format only in their verbose log.
+    let api_quality = quality::reports_quality(&build.version);
     let mut outputs: Vec<Output> = Vec::new();
     #[cfg(target_os = "linux")]
     outputs.extend(terminal.map(terminal::reader));
@@ -668,6 +673,7 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
         redact::Redaction::new(&key.value, &key.account),
         notify,
         &listening,
+        !api_quality,
         outputs,
     )
     .await;
@@ -846,6 +852,16 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                             reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command":"get_state"})).await?;
                         }
                         let kind = message["type"].as_str().unwrap_or_default();
+                        // The delivered quality, on the API where Soloist
+                        // states it: snapshots arrive on connect, on a change
+                        // of track, status, speed or quality, and on the
+                        // polls below.
+                        if api_quality
+                            && kind == "playback_state"
+                            && let Some(stream) = quality::from_playback_state(&message)
+                        {
+                            notify(Update::Stream(Some(stream)));
+                        }
                         if let Some(value) = message["is_active"].as_bool() { active = value; client.active(active); }
                         if kind == "auth_state" {
                             let authenticated = message["logged_in"].as_bool().unwrap_or(false);
@@ -1003,6 +1019,7 @@ async fn keep_output(
     redaction: redact::Redaction,
     notify: &Notify,
     listening: &Arc<tokio::sync::Notify>,
+    formats_from_log: bool,
     outputs: Vec<Output>,
 ) {
     let _ = tokio::fs::rename(path, path.with_extension("previous.log")).await;
@@ -1014,6 +1031,7 @@ async fn keep_output(
     let watch = Watch {
         notify: notify.clone(),
         listening: listening.clone(),
+        formats_from_log,
     };
     for output in outputs {
         tokio::spawn(copy_output(
@@ -1093,6 +1111,9 @@ fn plain(line: &str) -> Cow<'_, str> {
 struct Watch {
     notify: Notify,
     listening: Arc<tokio::sync::Notify>,
+    /// Whether the log carries the stream formats: Soloist 2.1 and newer
+    /// report quality on the API instead, where the message loop reads it.
+    formats_from_log: bool,
 }
 
 const OUTPUT_LIMIT: usize = 1 << 20;
@@ -1127,7 +1148,9 @@ async fn copy_output(
             registered = true;
             (watch.notify)(Update::Registered);
         }
-        if let Some(stream) = reader.line(&line) {
+        if watch.formats_from_log
+            && let Some(stream) = reader.line(&line)
+        {
             (watch.notify)(Update::Stream(Some(stream)));
         }
         let line = format!("{}\n", redaction.line(&line));
@@ -1325,6 +1348,7 @@ mod tests {
             Watch {
                 notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
                 listening: listening.clone(),
+                formats_from_log: true,
             },
             Arc::new(tokio::sync::Mutex::new((file, 0))),
         ));
@@ -1361,6 +1385,49 @@ mod tests {
             update,
             Update::Stream(Some(stream)) if stream.uri == "spotify:track:a" && stream.codec == "flac"
         )));
+    }
+
+    /// Soloist 2.1 reports stream quality on its API: its log lines stay
+    /// diagnostics, and must not reach the player bar a second time.
+    #[tokio::test]
+    async fn the_log_names_no_format_once_the_api_reports_quality() {
+        use tokio::io::AsyncWriteExt;
+        let path = std::env::temp_dir().join(format!("soloist-output-{}", rand::random::<u64>()));
+        let file = tokio::fs::File::create(&path).await.unwrap();
+        let (mut child, stream) = tokio::io::duplex(4096);
+        let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = updates.clone();
+        let listening = Arc::new(tokio::sync::Notify::new());
+        let copy = tokio::spawn(copy_output(
+            stream,
+            Arc::new(redact::Redaction::new("secret", "listener")),
+            Watch {
+                notify: Arc::new(move |update| seen.lock().unwrap().push(update)),
+                listening,
+                formats_from_log: false,
+            },
+            Arc::new(tokio::sync::Mutex::new((file, 0))),
+        ));
+        child
+            .write_all(
+                b"\ttrack_uri: spotify:track:a\n\
+                  \tcodec: flac\n\
+                  \tbitrate: 1400000 bits/s\n\
+                  \tsample rate: 44100 Hz\n",
+            )
+            .await
+            .unwrap();
+        drop(child);
+        copy.await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert!(
+            updates
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|update| !matches!(update, Update::Stream(_))),
+            "the log reported a format the API already names"
+        );
     }
     /// `run` wraps its failures in context; the interface has to see through it.
     #[test]
