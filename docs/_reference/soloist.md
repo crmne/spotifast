@@ -154,9 +154,12 @@ before it.
 
 Downloads come directly from `soloist-builds.spotifycdn.com` over HTTPS.
 Spotifast does not bundle or mirror Spotify's executable. Archive extraction
-is bounded and rejects links and unsafe paths. A local SHA-256 digest detects
-changes to an installed build; it is not a Spotify signature. Spotify does
-not currently publish a checksum manifest for independent verification.
+is bounded and rejects links and unsafe paths. On macOS, Spotifast runs a
+download only if it carries Spotify's Developer ID signature, and deletes it
+otherwise. Windows and Linux downloads are not signature-checked. A local
+SHA-256 digest detects changes to an installed build; it is not a Spotify
+signature. Spotify does not currently publish a checksum manifest for
+independent verification.
 
 ## Playback and current limits
 

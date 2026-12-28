@@ -824,7 +824,10 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
                                     install::remember(root, "current.json", &same).await?;
                                 }
                             }
-                            Err(_) => notify(Update::UpdateFailed),
+                            Err(error) => {
+                                log::warn!("Updating Soloist failed: {error:#}");
+                                notify(Update::UpdateFailed);
+                            }
                         }
                     }
                 }
