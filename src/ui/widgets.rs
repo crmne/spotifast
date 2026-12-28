@@ -886,31 +886,58 @@ fn add_to_playlist_menu(ui: &mut MenuUi<'_>, app: &mut App, items: &[PlayableIte
         |ui| {
             let frame = ui.ctx().cumulative_frame_nr();
             let previous = ui
-                .data(|data| data.get_temp::<(u64, String)>(query_id))
-                .filter(|(last_frame, _)| frame.saturating_sub(*last_frame) <= 1);
+                .data(|data| data.get_temp::<(u64, String, PlaylistChecks)>(query_id))
+                .filter(|(last_frame, _, _)| frame.saturating_sub(*last_frame) <= 1);
             let fresh = previous.is_none();
-            let mut query = previous.map(|(_, query)| query).unwrap_or_default();
-            let field = playlist_picker(ui, app, items, &mut query, None);
+            let (mut query, mut checks) = previous
+                .map(|(_, query, checks)| (query, checks))
+                .unwrap_or_default();
+            // Several songs are often filed in several playlists, so theirs
+            // is a checklist that adds on Done (#1618). One song still goes
+            // to the playlist clicked.
+            let several = items.len() > 1;
+            let field = playlist_picker(ui, app, items, &mut query, several.then_some(&mut checks));
             if fresh {
                 field.request_focus();
             }
-            ui.data_mut(|data| data.insert_temp(query_id, (frame, query)));
+            if several {
+                picker_separator(ui, &palette);
+                if picker_done(ui, app) {
+                    let additions = checks.additions(app, items);
+                    app.actions.extend(additions);
+                    ui.close();
+                }
+            }
+            ui.data_mut(|data| data.insert_temp(query_id, (frame, query, checks)));
         },
     );
     if opened.is_none() {
         ui.ui()
-            .data_mut(|data| data.remove::<(u64, String)>(query_id));
+            .data_mut(|data| data.remove::<(u64, String, PlaylistChecks)>(query_id));
     }
 }
 
-/// The heart's choices while its menu is open: whether the playing song
-/// stays in Liked Songs and which playlists should hold it. Nothing changes
-/// until Done.
-#[derive(Clone)]
+/// The checklist's Done button, at its right edge. Returns whether it was
+/// clicked.
+pub(crate) fn picker_done(ui: &mut Ui, app: &App) -> bool {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        theme::pill_button(ui, &app.palette, &gettext(app.locale, "Done"), true)
+    })
+    .inner
+    .clicked()
+}
+
+/// A playlist checklist's choices while its menu is open: for the heart,
+/// whether the playing song stays in Liked Songs and which playlists should
+/// hold it; for a selection, the default, which playlists to add it to.
+/// Nothing changes until Done.
+#[derive(Clone, Default)]
 pub(crate) struct PlaylistChecks {
     /// The song the menu opened for.
     pub uri: String,
-    pub liked: bool,
+    /// None leaves Liked Songs out of the list: a selection's menu has its
+    /// own entry for it.
+    pub liked: Option<bool>,
     /// The playlists known to hold the song when the menu opened.
     holding: std::collections::BTreeSet<String>,
     /// The playlists not read far enough to tell. Done never takes the song
@@ -946,7 +973,7 @@ impl PlaylistChecks {
         }
         Self {
             uri: item.uri().to_string(),
-            liked: true,
+            liked: Some(true),
             chosen: holding.clone(),
             holding,
             unread,
@@ -1014,12 +1041,26 @@ impl PlaylistChecks {
             remove,
         })
     }
+
+    /// What Done asks for a selection: `items` added to each checked
+    /// playlist, in library order.
+    fn additions(&self, app: &App, items: &[PlayableItem]) -> Vec<Action> {
+        app.editable_playlists()
+            .into_iter()
+            .filter(|(id, _)| self.chosen.contains(id))
+            .map(|(playlist_id, playlist_name)| Action::AddToPlaylist {
+                playlist_id,
+                playlist_name,
+                items: items.to_vec(),
+            })
+            .collect()
+    }
 }
 
 /// Shared by single-item and selection menus. Filtering is local and keeps
 /// the existing playlist edit permissions and library order. With `checks`,
-/// as the heart's menu, Liked Songs leads the list and a click or Enter
-/// checks a playlist instead of adding to it.
+/// a click or Enter checks a playlist instead of adding to it, and Liked
+/// Songs leads the heart's list.
 pub(crate) fn playlist_picker(
     ui: &mut Ui,
     app: &mut App,
@@ -1123,21 +1164,24 @@ pub(crate) fn playlist_picker(
             ui.close();
         }
     }
-    if let Some(checks) = checks.as_deref_mut() {
+    if let Some(liked) = checks
+        .as_deref_mut()
+        .and_then(|checks| checks.liked.as_mut())
+    {
         let (_, clicked) = picker_row(
             ui,
             &palette,
             |ui, rect| super::sidebar::liked_cover(ui, rect, 4.0),
             &gettext(locale, "Liked Songs"),
             false,
-            Some(if checks.liked {
+            Some(if *liked {
                 Mark::Checked
             } else {
                 Mark::Unchecked
             }),
         );
         if clicked {
-            checks.liked = !checks.liked;
+            *liked = !*liked;
         }
     }
     if matches.is_empty() {
