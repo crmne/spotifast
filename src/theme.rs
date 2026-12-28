@@ -36,6 +36,12 @@ pub struct Palette {
     /// it; its alpha is the strength. Transparent leaves the plain window.
     #[serde(default)]
     pub tint: Color32,
+    /// Optional fill for selected soft/filter pill buttons; defaults to `text`.
+    #[serde(default)]
+    pub pill_active: Option<Color32>,
+    /// Optional label/icon colour for selected soft/filter pill buttons; defaults to `window`.
+    #[serde(default)]
+    pub on_pill_active: Option<Color32>,
 }
 
 impl Palette {
@@ -59,6 +65,8 @@ impl Palette {
             overlay: Color32::from_rgb(0x22, 0x27, 0x2e),
             shadow: Color32::from_black_alpha(140),
             tint: Color32::TRANSPARENT,
+            pill_active: None,
+            on_pill_active: None,
         }
     }
 
@@ -82,6 +90,8 @@ impl Palette {
             overlay: Color32::from_rgb(0xff, 0xff, 0xff),
             shadow: Color32::from_black_alpha(50),
             tint: Color32::TRANSPARENT,
+            pill_active: None,
+            on_pill_active: None,
         }
     }
 
@@ -154,6 +164,8 @@ impl fastframe_theme::Palette for Palette {
             "overlay" => self.overlay = color,
             "shadow" => self.shadow = color,
             "tint" => self.tint = color,
+            "pill_active" => self.pill_active = Some(color),
+            "on_pill_active" => self.on_pill_active = Some(color),
             _ => return false,
         }
         true
@@ -2004,5 +2016,27 @@ pub(crate) mod tests {
 
         // #then the next wait starts with an invisible arc again
         assert_eq!(spinner_alpha(&ctx, 10.7, true), Some(0));
+    }
+
+    #[test]
+    fn custom_themes_can_override_selected_pill_colors() {
+        let default_palette: Palette =
+            fastframe_theme::parse_palette(r##"{"colors":{"text":"#d3c6aa","window":"#2d353b"}}"##)
+                .unwrap();
+        assert_eq!(default_palette.pill_active, None);
+        assert_eq!(default_palette.on_pill_active, None);
+
+        let custom: Palette = fastframe_theme::parse_palette(
+            r##"{"colors":{"text":"#d3c6aa","window":"#2d353b","pill_active":"#a6e3a1","on_pill_active":"#11111b"}}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            custom.pill_active,
+            Some(Color32::from_rgb(0xa6, 0xe3, 0xa1))
+        );
+        assert_eq!(
+            custom.on_pill_active,
+            Some(Color32::from_rgb(0x11, 0x11, 0x1b))
+        );
     }
 }
