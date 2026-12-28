@@ -23,6 +23,12 @@ struct Audio {
     tap: Arc<crate::vis::AudioTap>,
     limiter: crate::limiter::Limiter,
     resampler: Option<crate::resample::Resampler>,
+    // Scratch space owned by the worker. Keep capacity between packets,
+    // including when the resampler returns a different number of frames.
+    output: Vec<f64>,
+    narrow: Vec<f32>,
+    resampled: Vec<f32>,
+    tapped: Vec<f64>,
     rate: u32,
     process_output: bool,
 }
@@ -38,6 +44,10 @@ impl Audio {
             tap,
             limiter: crate::limiter::Limiter::new(44_100.0),
             resampler: None,
+            output: Vec::new(),
+            narrow: Vec::new(),
+            resampled: Vec::new(),
+            tapped: Vec::new(),
             rate: 44_100,
             process_output,
         }
@@ -57,12 +67,21 @@ impl Audio {
         if self.rate != rate {
             self.reset(rate);
         }
-        let mut output: Vec<f64> = samples
-            .iter()
-            .map(|v| if v.is_finite() { f64::from(*v) } else { 0.0 })
-            .collect();
-        if self.process_output {
-            self.eq.process(&mut output);
+        let clean = samples.iter().map(|&v| if v.is_finite() { v } else { 0.0 });
+        let output = &mut self.output;
+        self.narrow.clear();
+        if !self.process_output && self.resampler.is_some() {
+            // Windows already supplies f32 and has no EQ before resampling.
+            self.narrow.extend(clean);
+        } else {
+            output.clear();
+            output.extend(clean.map(f64::from));
+            if self.process_output {
+                self.eq.process(output);
+                if self.resampler.is_some() {
+                    self.narrow.extend(output.iter().map(|v| *v as f32));
+                }
+            }
         }
         // Windows captures after Soloist's volume, so the tap undoes it and
         // the visualizers see the same pre-volume signal as on Mac.
@@ -77,22 +96,21 @@ impl Audio {
         // Only the visualization copy is resampled. The Mac output stays at
         // the tap's native rate. Windows never modifies the audible signal.
         if let Some(resampler) = &mut self.resampler {
-            let copy: Vec<f32> = output.iter().map(|v| *v as f32).collect();
-            let copy: Vec<f64> = resampler
-                .process(&copy)
-                .into_iter()
-                .map(f64::from)
-                .collect();
-            self.tap.push(&copy, tap_gain);
+            self.resampled.clear();
+            resampler.process_into(&self.narrow, &mut self.resampled);
+            self.tapped.clear();
+            self.tapped
+                .extend(self.resampled.iter().copied().map(f64::from));
+            self.tap.push(&self.tapped, tap_gain);
         } else {
-            self.tap.push(&output, tap_gain);
+            self.tap.push(output, tap_gain);
         }
         if self.process_output {
-            self.limiter.process(&mut output, 1.0);
+            self.limiter.process(output, 1.0);
             // Apply volume after the tap and limiter, including held audio.
             // Cubic gain matches the built-in player and PipeWire route.
             let gain = (f64::from(volume.min(100)) / 100.0).powi(3);
-            for (sample, output) in samples.iter_mut().zip(output) {
+            for (sample, output) in samples.iter_mut().zip(output.iter()) {
                 *sample = (output * gain) as f32;
             }
         }
@@ -209,6 +227,34 @@ pub(super) use adapter::open;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uneven_packets_give_the_same_output_and_visuals_as_one_block() {
+        for processing in [false, true] {
+            for rate in [44_100, 48_000] {
+                let tap = crate::vis::AudioTap::new();
+                let mut audio = Audio::new(crate::eq::shared(), tap.clone(), processing);
+                let mut whole: Vec<f32> = (0..4096).map(|i| (i % 53) as f32 / 64.0).collect();
+                let mut split = whole.clone();
+                audio.process(&mut whole, rate, 75);
+                let expected = tap.window(2048, 0);
+                assert!(expected.iter().any(|&v| v > 0.0));
+                if !processing {
+                    assert_eq!(whole, split);
+                }
+
+                audio.reset(rate);
+                let mut rest = split.as_mut_slice();
+                for frames in [1, 1024, 7, 480, 536] {
+                    let (packet, tail) = rest.split_at_mut(frames * 2);
+                    audio.process(packet, rate, 75);
+                    rest = tail;
+                }
+                assert!(rest.is_empty());
+                assert_eq!(split, whole);
+                assert_eq!(tap.window(2048, 0), expected);
+            }
+        }
+    }
     #[test]
     fn mac_eq_shapes_the_tap_and_output_but_windows_only_observes() {
         for processing in [false, true] {
