@@ -32888,6 +32888,110 @@ mod tests {
         }
     }
 
+    fn playing_on_phone(song: &str, is_playing: bool) -> RemoteSnapshot {
+        RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    ..Default::default()
+                }),
+                is_playing,
+                progress_ms: Some(42_000),
+                item: Some(PlayableItem::Track(Track {
+                    uri: song.into(),
+                    duration_ms: 200_000,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        }
+    }
+
+    fn refuse_switch_to_soloist(app: &mut App) {
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error.".into(),
+            }),
+        });
+    }
+
+    /// Soloist cannot load a plain list playing on a phone (#1621): the song
+    /// starts there instead, from where it had got to, with the songs after
+    /// it. A paused one waits for Play.
+    #[test]
+    fn a_phone_s_list_soloist_cannot_take_over_is_started_there() {
+        for playing in [true, false] {
+            let (ctx, mut app) = listening_on_soloist("soloist-refused-switch");
+            app.selected_device = Some("phone".into());
+            // An older song remembered here must not play instead.
+            app.resume_track = Some("spotify:track:old".into());
+            app.remote = Some(playing_on_phone("spotify:track:a", playing));
+            app.queue = loaded_queue("spotify:track:a", &["spotify:track:b"]);
+            app.apply(Action::Transfer("own".into()), &ctx);
+            assert_eq!(app.backend.take_transfer_requests().len(), 1);
+            refuse_switch_to_soloist(&mut app);
+            assert!(app.toasts.is_empty(), "nothing went wrong to hear of");
+            if !playing {
+                assert!(app.backend.take_remote_play_requests().is_empty());
+                app.apply(Action::TogglePlay, &ctx);
+            }
+            let sent = app.backend.take_remote_play_requests();
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            let play = sent_play(&sent[0]);
+            assert_eq!(play.uris, ["spotify:track:a", "spotify:track:b"]);
+            assert_eq!(play.offset_uri.as_deref(), Some("spotify:track:a"));
+            assert!(play.position_ms >= 42_000);
+            app.backend.shutdown();
+        }
+    }
+
+    /// The phone's song may be reported only after the switch was asked for,
+    /// or even after Spotify refused it.
+    #[test]
+    fn a_refused_switch_starts_a_song_reported_late() {
+        for before_refusal in [true, false] {
+            let (ctx, mut app) = listening_on_soloist("soloist-refused-unknown");
+            app.apply(Action::Transfer("own".into()), &ctx);
+            if before_refusal {
+                app.remote = Some(playing_on_phone("spotify:track:a", true));
+                refuse_switch_to_soloist(&mut app);
+            } else {
+                refuse_switch_to_soloist(&mut app);
+                assert!(app.backend.take_remote_play_requests().is_empty());
+                app.remote = Some(playing_on_phone("spotify:track:a", false));
+                app.apply(Action::TogglePlay, &ctx);
+            }
+            let sent = app.backend.take_remote_play_requests();
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            let play = sent_play(&sent[0]);
+            assert_eq!(play.offset_uri.as_deref(), Some("spotify:track:a"));
+            app.backend.shutdown();
+        }
+    }
+
+    /// A song chosen after a switch replaces it, so its failure stays quiet.
+    #[test]
+    fn a_switch_replaced_by_a_play_fails_silently() {
+        let (ctx, mut app) = listening_on_soloist("soloist-replaced-switch");
+        app.remote = Some(playing_on_phone("spotify:track:a", true));
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.apply(
+            Action::PlayUris {
+                uris: vec!["spotify:track:b".into()],
+                index: 0,
+            },
+            &ctx,
+        );
+        app.backend.take_remote_play_requests();
+        refuse_switch_to_soloist(&mut app);
+        assert!(app.toasts.is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.backend.shutdown();
+    }
+
     /// Pressing Try again after the retries ran out still picks the song up.
     #[test]
     fn try_again_resumes_what_soloist_was_playing() {
