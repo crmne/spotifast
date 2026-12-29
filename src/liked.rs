@@ -1084,20 +1084,24 @@ mod tests {
     #[test]
     fn songs_liked_in_the_same_instant_show_the_last_one_first() {
         let mut songs = loaded(50, 50);
-        for n in 1000..3000 {
+        // Ahead of the clock, so only the last like can date the next one.
+        let last = jiff::Timestamp::now() + std::time::Duration::from_secs(3600);
+        songs.last_like = last;
+        for n in [102, 100, 101] {
             songs.change(item(n).track.uri, true, item(n).track);
         }
         let mut view = PagedList::default();
         songs.sync_view(&mut view);
-        assert!(
-            view.items[..2000]
-                .iter()
-                .map(|song| &song.track.uri)
-                .eq((1000..3000)
-                    .rev()
-                    .map(|n| item(n).track.uri)
-                    .collect::<Vec<_>>()
-                    .iter())
+        let shown: Vec<_> = view.items[..3]
+            .iter()
+            .map(|item| (item.track.uri.clone(), track_timestamp(item)))
+            .collect();
+        assert_eq!(
+            shown,
+            [(101, 3), (100, 2), (102, 1)].map(|(n, later)| (
+                item(n).track.uri,
+                Some(last + std::time::Duration::from_nanos(later))
+            ))
         );
     }
 
