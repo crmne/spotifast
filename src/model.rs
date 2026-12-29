@@ -1576,6 +1576,10 @@ pub enum Action {
     ToggleSidebar,
     /// Collapse the sidebar to its strip of covers, or open it again.
     SetSidebarStrip(bool),
+    /// The sidebar's edge was dragged to a new width.
+    SetSidebarWidth(f32),
+    /// Keep the open sidebar's width for when the strip opens again.
+    RememberSidebarWidth,
     ToggleQueuePanel,
     ToggleLyricsPanel,
     /// Show or hide what friends are listening to, in the right panel.

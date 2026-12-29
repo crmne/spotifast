@@ -561,11 +561,6 @@ fn permute<T>(entries: &mut [T], order: &[usize]) {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let strip = super::sidebar_is_strip(app.settings.sidebar_width);
-    // Opening the strip returns to the width the sidebar last rested at,
-    // not one it passed through while being dragged narrow.
-    if !strip && !super::panel_dragged(ui, "sidebar") {
-        app.sidebar_full_width = Some(app.settings.sidebar_width);
-    }
     let expanded_art = !strip && has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
     // The traffic lights float over the top-left of the sidebar now, so the
@@ -618,12 +613,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    // Opening the strip returns to the width the sidebar rested at before
+    // this drag, not one it passes through on the way.
+    if super::panel_drag_started(ui, "sidebar") {
+        app.actions.push(Action::RememberSidebarWidth);
+    }
     // Dragging the edge far enough swaps between the sidebar and the strip.
     if let Some(snapped) = super::panel_drag_width(ui, "sidebar", response.response.rect.left())
         .and_then(|reach| super::snapped_sidebar_width(app.settings.sidebar_width, reach))
     {
-        app.settings.sidebar_width = snapped;
-        app.actions.push(Action::SettingsChanged);
+        app.actions.push(Action::SetSidebarWidth(snapped));
         ui.ctx().request_repaint();
         return;
     }
@@ -632,8 +631,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
     {
-        app.settings.sidebar_width = width;
-        app.actions.push(Action::SettingsChanged);
+        app.actions.push(Action::SetSidebarWidth(width));
     }
 }
 

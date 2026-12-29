@@ -15672,6 +15672,12 @@ impl App {
 
     // ---- actions -----------------------------------------------------------------
 
+    fn remember_sidebar_width(&mut self) {
+        if !crate::ui::sidebar_is_strip(self.settings.sidebar_width) {
+            self.sidebar_full_width = Some(self.settings.sidebar_width);
+        }
+    }
+
     fn apply_actions(&mut self, ctx: &egui::Context) {
         for cover in self.uploaded_covers.values() {
             ctx.include_bytes(cover.cover.uri.clone(), cover.cover.jpeg.clone());
@@ -16770,13 +16776,16 @@ impl App {
                         .sidebar_full_width
                         .unwrap_or_else(|| Settings::default().sidebar_width);
                 } else {
-                    if !crate::ui::sidebar_is_strip(self.settings.sidebar_width) {
-                        self.sidebar_full_width = Some(self.settings.sidebar_width);
-                    }
+                    self.remember_sidebar_width();
                     self.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
                 }
                 self.settings_dirty = true;
             }
+            Action::SetSidebarWidth(width) => {
+                self.settings.sidebar_width = width;
+                self.settings_dirty = true;
+            }
+            Action::RememberSidebarWidth => self.remember_sidebar_width(),
             Action::ToggleQueuePanel => {
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {

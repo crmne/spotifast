@@ -134,8 +134,11 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
             if let Some(error) = &listing.error {
                 let message = super::widgets::sanitize_error_message(error, app.locale);
                 ui.vertical_centered(|ui| {
-                    theme::icon(ui, Icon::CircleAlert, 16.0, palette.danger)
-                        .on_hover_text(message.as_ref());
+                    let response = theme::icon(ui, Icon::CircleAlert, 16.0, palette.danger);
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Label, true, message.as_ref())
+                    });
+                    response.on_hover_text(message.as_ref());
                 });
             }
             if entries.is_empty() && !listing.loading && listing.error.is_none() {

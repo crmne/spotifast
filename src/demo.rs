@@ -1817,7 +1817,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
             }
             "focus" => app.settings.sidebar_visible = false,
-            "library-strip" => app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH,
+            "library-strip" => {
+                app.settings.sidebar_visible = true;
+                app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+            }
             // A cold start: no device is playing anything, and all the app
             // has is the song the last session ended on.
             "resume" => {
@@ -4649,6 +4652,82 @@ mod tests {
                     || node.value() == Some("Nothing here yet.")
             }),
             "the empty shelf has no name"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A drag that ends in the frame that collapses the sidebar still opens
+    /// to the width it rested at, not one passed through on the way.
+    #[test]
+    fn releasing_on_the_collapse_keeps_the_resting_width() {
+        let (ctx, mut app) = accessible_app("library-strip-release");
+        app.settings.sidebar_width = 300.0;
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let at = |x: f32| egui::pos2(x, 400.0);
+        let button = |x: f32, pressed: bool| egui::Event::PointerButton {
+            pos: at(x),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at(300.0))]);
+        accessible_frame(&ctx, &mut app, vec![button(300.0, true)]);
+        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at(150.0))]);
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(app.settings.sidebar_width, crate::ui::SIDEBAR_MIN_WIDTH);
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(at(100.0)), button(100.0, false)],
+        );
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(app.settings.sidebar_width, crate::ui::SIDEBAR_STRIP_WIDTH);
+        app.apply(Action::SetSidebarStrip(false), &ctx);
+        assert_eq!(app.settings.sidebar_width, 300.0);
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_library_strip_surface_shows_a_hidden_sidebar() {
+        let (_ctx, mut app) = accessible_app("library-strip-surface");
+        app.settings.sidebar_visible = false;
+        apply_flags(&mut app, None, Some("library-strip"));
+        assert!(app.settings.sidebar_visible);
+        assert!(crate::ui::sidebar_is_strip(app.settings.sidebar_width));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_failed_shelf_names_its_error_in_the_strip() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("library-strip-error");
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let button = accessible_node(&tree, "Albums", Role::Button);
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(button, AccessibleAction::Click, None)],
+        );
+        app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+        app.library.albums.items.clear();
+        app.library.albums.loading = false;
+        app.library.albums.error = Some("Albums did not load.".into());
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == Role::Label
+                    && (node.label() == Some("Albums did not load.")
+                        || node.value() == Some("Albums did not load."))
+            }),
+            "the error is not read as text"
         );
         app.backend.shutdown();
     }

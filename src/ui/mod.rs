@@ -294,6 +294,14 @@ pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
         .is_being_dragged(ui.make_persistent_id(id).with("__resize"))
 }
 
+/// Whether the person started dragging the resize handle of the panel `id`
+/// shown in `ui` this frame.
+pub(crate) fn panel_drag_started(ui: &egui::Ui, id: &str) -> bool {
+    ui.ctx()
+        .read_response(ui.make_persistent_id(id).with("__resize"))
+        .is_some_and(|response| response.drag_started())
+}
+
 /// How far from its left edge the person's drag on the resize handle of
 /// panel `id` has reached, while they hold or release it.
 pub(crate) fn panel_drag_width(ui: &egui::Ui, id: &str, left: f32) -> Option<f32> {
