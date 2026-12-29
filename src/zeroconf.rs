@@ -10,8 +10,9 @@
 //! The transferred librespot credential is encrypted to the receiver's key,
 //! never written, and never logged.
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use aes::cipher::{BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use anyhow::{Context, Result, anyhow, bail};
@@ -172,6 +173,45 @@ pub fn discover_with_updates(
     timeout: Duration,
     on_cast_update: impl Fn(Vec<Receiver>) + Send + Sync,
 ) -> Result<Vec<Receiver>> {
+    browse(timeout, on_cast_update, None)
+}
+
+/// As each Connect service appears, start its information request alongside
+/// the two browses. Only confirmed receivers and Cast rows reach the picker.
+pub fn discover_resolved(
+    timeout: Duration,
+    publish: impl Fn(Vec<Receiver>) + Sync,
+) -> Result<Vec<Receiver>> {
+    let http = match crate::http::plain_blocking_builder().no_proxy().build() {
+        Ok(http) => http,
+        Err(error) => {
+            log::debug!("cannot check Spotify receivers: {error}");
+            return browse(timeout, publish, None).map(cast_only);
+        }
+    };
+    let deadline = Instant::now() + timeout + HTTP_TIMEOUT;
+    probe_during(
+        deadline,
+        |receiver, timeout| get_info_with_timeout(&http, receiver, timeout),
+        |probes| {
+            browse(timeout, |cast| probes.cast(cast, &publish), Some(probes))?;
+            Ok(())
+        },
+        &publish,
+    )
+}
+
+// Even if the HTTP client could not start, reconcile Cast rows at scan end.
+fn cast_only(mut rows: Vec<Receiver>) -> Vec<Receiver> {
+    rows.retain(|row| row.cast);
+    rows
+}
+
+fn browse(
+    timeout: Duration,
+    on_cast_update: impl Fn(Vec<Receiver>) + Sync,
+    probes: Option<&Probes>,
+) -> Result<Vec<Receiver>> {
     let daemon = mdns_sd::ServiceDaemon::new().context("cannot browse the local network")?;
     let connect = daemon
         .browse(SERVICE)
@@ -184,11 +224,11 @@ pub fn discover_with_updates(
     let deadline = std::time::Instant::now() + timeout;
     // Each browse blocks on its own channel until the deadline.
     let mut receivers = std::thread::scope(|scope| {
-        let cast = scope.spawn(move || {
-            cast.map(|events| collect(&events, deadline, true, &on_cast_update))
+        let cast = scope.spawn(|| {
+            cast.map(|events| collect(&events, deadline, true, None, &on_cast_update))
                 .unwrap_or_default()
         });
-        let mut receivers = collect(&connect, deadline, false, |_| {});
+        let mut receivers = collect(&connect, deadline, false, probes, |_| {});
         receivers.extend(cast.join().unwrap());
         receivers
     });
@@ -202,11 +242,13 @@ fn collect(
     events: &mdns_sd::Receiver<mdns_sd::ServiceEvent>,
     deadline: std::time::Instant,
     cast: bool,
+    probes: Option<&Probes>,
     publish: impl FnMut(Vec<Receiver>),
 ) -> Vec<Receiver> {
     collect_events(
         deadline,
         cast,
+        probes,
         |wait| events.recv_timeout(wait).ok(),
         publish,
     )
@@ -216,6 +258,7 @@ fn collect(
 fn collect_events(
     deadline: std::time::Instant,
     cast: bool,
+    probes: Option<&Probes>,
     mut receive: impl FnMut(Duration) -> Option<mdns_sd::ServiceEvent>,
     mut publish: impl FnMut(Vec<Receiver>),
 ) -> Vec<Receiver> {
@@ -278,11 +321,19 @@ fn collect_events(
                 if found.get(fullname) == Some(&receiver) {
                     continue;
                 }
+                if let Some(probes) = probes {
+                    probes.change(fullname, Some(receiver.clone()));
+                }
                 found.insert(fullname.to_string(), receiver);
                 changed = true;
             }
             Some(mdns_sd::ServiceEvent::ServiceRemoved(_, fullname)) => {
-                changed |= found.remove(&fullname).is_some();
+                if found.remove(&fullname).is_some() {
+                    if let Some(probes) = probes {
+                        probes.change(&fullname, None);
+                    }
+                    changed = true;
+                }
             }
             Some(_) => {}
             None => {
@@ -312,17 +363,25 @@ fn cast_snapshot(found: &HashMap<String, Receiver>) -> Vec<Receiver> {
 /// A known Connect endpoint keeps precedence over its Cast advertisement.
 pub fn merge_discovered(current: &mut Vec<Receiver>, discovered: Vec<Receiver>) {
     for receiver in discovered {
-        if receiver.cast
-            && current.iter().any(|known| {
-                !known.cast && known.address == receiver.address && known.name == receiver.name
-            })
-        {
-            continue;
+        let same_speaker =
+            |known: &Receiver| known.address == receiver.address && known.name == receiver.name;
+        if receiver.cast {
+            if current
+                .iter()
+                .any(|known| !known.cast && same_speaker(known))
+            {
+                continue;
+            }
+        } else {
+            // Cast can arrive before the same speaker answers getInfo.
+            current.retain(|known| !known.cast || !same_speaker(known));
         }
         if let Some(known) = current.iter_mut().find(|known| {
-            known.cast == receiver.cast
-                && known.address == receiver.address
-                && known.port == receiver.port
+            if receiver.cast {
+                known.cast && known.address == receiver.address && known.port == receiver.port
+            } else {
+                !known.cast && known.device_id == receiver.device_id
+            }
         }) {
             *known = receiver;
         } else if !receiver.cast
@@ -354,68 +413,142 @@ fn get_info_with_timeout(
     response.json().context("receiver sent an unreadable reply")
 }
 
-/// Resolve advertisements before offering them as playback targets. This
-/// only reads device information; account credentials are sent on selection.
-/// Four probes run at a time, with two seconds per probe and six overall.
-pub fn resolve_receivers(receivers: Vec<Receiver>) -> Result<Vec<Receiver>> {
-    // Cast devices answer no HTTP probe: asking one about itself means
-    // launching Spotify on it, which waits until the user picks it.
-    let (cast, receivers): (Vec<_>, Vec<_>) = receivers.into_iter().partition(|r| r.cast);
-    let http = crate::http::plain_blocking_builder().no_proxy().build()?;
-    let pending = std::sync::Mutex::new(receivers.into_iter());
-    let found = std::sync::Mutex::new(HashMap::new());
-    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+/// One entry per live service. A new advertisement for the same service
+/// cancels the old job, including an answer still on the way.
+#[derive(Default)]
+struct Scan {
+    serial: usize,
+    live: HashMap<String, usize>,
+    pending: BTreeMap<usize, Receiver>,
+    ready: BTreeMap<usize, Receiver>,
+    cast: Vec<Receiver>,
+    finished: bool,
+}
+
+impl Scan {
+    // Each progress message replaces the previous one, so include both
+    // browses. A speaker on both protocols is offered once, over Connect.
+    fn rows(&self) -> Vec<Receiver> {
+        let mut ids = HashSet::new();
+        let mut rows: Vec<_> = self
+            .ready
+            .values()
+            .filter(|&row| ids.insert(&row.device_id))
+            .cloned()
+            .collect();
+        for cast in &self.cast {
+            if !rows
+                .iter()
+                .any(|row| !row.cast && row.address == cast.address && row.name == cast.name)
+            {
+                rows.push(cast.clone());
+            }
+        }
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        rows
+    }
+}
+
+#[derive(Default)]
+struct Probes {
+    scan: Mutex<Scan>,
+    work: Condvar,
+}
+
+impl Probes {
+    fn change(&self, name: &str, receiver: Option<Receiver>) {
+        let mut scan = self.scan.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = scan.live.remove(name) {
+            scan.pending.remove(&old);
+            scan.ready.remove(&old);
+        }
+        if let Some(receiver) = receiver {
+            scan.serial += 1;
+            let job = scan.serial;
+            scan.live.insert(name.to_string(), job);
+            scan.pending.insert(job, receiver);
+            self.work.notify_one();
+        }
+    }
+
+    fn cast(&self, rows: Vec<Receiver>, publish: impl Fn(Vec<Receiver>)) {
+        let mut scan = self.scan.lock().unwrap_or_else(|p| p.into_inner());
+        scan.cast = rows;
+        publish(scan.rows());
+    }
+
+    fn next(&self, deadline: Instant) -> Option<(usize, Receiver)> {
+        let scan = self.scan.lock().unwrap_or_else(|p| p.into_inner());
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let (mut scan, _) = self
+            .work
+            .wait_timeout_while(scan, remaining, |s| s.pending.is_empty() && !s.finished)
+            .unwrap_or_else(|p| p.into_inner());
+        scan.pending.pop_first()
+    }
+}
+
+/// Four concurrent checks, each with a two-second limit. Only the short
+/// publication is serialized with Cast updates, never a network request.
+fn probe_during(
+    deadline: Instant,
+    probe: impl Fn(&Receiver, Duration) -> Result<Info> + Sync,
+    browse: impl FnOnce(&Probes) -> Result<()>,
+    publish: impl Fn(Vec<Receiver>) + Sync,
+) -> Result<Vec<Receiver>> {
+    let probes = Probes::default();
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                while let Some(remaining) =
-                    deadline.checked_duration_since(std::time::Instant::now())
-                {
-                    let Some(mut receiver) =
-                        pending.lock().unwrap_or_else(|p| p.into_inner()).next()
-                    else {
+                while let Some((job, mut receiver)) = probes.next(deadline) {
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                         break;
                     };
-                    let Ok(info) = get_info_with_timeout(
-                        &http,
-                        &receiver,
-                        remaining.min(Duration::from_secs(2)),
-                    ) else {
+                    let Ok(info) = probe(&receiver, left.min(Duration::from_secs(2))) else {
                         continue;
                     };
                     if info.device_id.trim().is_empty() || info.remote_name.trim().is_empty() {
                         continue;
                     }
                     receiver.name = info.remote_name;
-                    receiver.device_id = Some(info.device_id.clone());
-                    found
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .entry(info.device_id)
-                        .or_insert(receiver);
+                    receiver.device_id = Some(info.device_id);
+                    let mut scan = probes.scan.lock().unwrap_or_else(|p| p.into_inner());
+                    if scan.live.values().any(|&current| current == job) {
+                        scan.ready.insert(job, receiver);
+                        publish(scan.rows());
+                    }
                 }
             });
         }
-    });
-    let mut receivers: Vec<_> = found
-        .into_inner()
-        .unwrap_or_else(|p| p.into_inner())
-        .into_values()
-        .collect();
-    // A speaker that announces both Connect and Cast is offered once, over
-    // Connect. It is the same address and name; a group hosted there has
-    // its own name, and a speaker elsewhere its own address.
-    let cast: Vec<_> = cast
-        .into_iter()
-        .filter(|device| {
-            !receivers
-                .iter()
-                .any(|r| r.address == device.address && r.name == device.name)
-        })
-        .collect();
-    receivers.extend(cast);
-    receivers.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(receivers)
+        let result = browse(&probes);
+        probes
+            .scan
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .finished = true;
+        probes.work.notify_all();
+        result
+    })?;
+    let scan = probes.scan.into_inner().unwrap_or_else(|p| p.into_inner());
+    Ok(scan.rows())
+}
+
+/// Resolve an already collected batch, with the same checks as a live scan.
+pub fn resolve_receivers(receivers: Vec<Receiver>) -> Result<Vec<Receiver>> {
+    let http = crate::http::plain_blocking_builder().no_proxy().build()?;
+    probe_during(
+        Instant::now() + HTTP_TIMEOUT,
+        |receiver, timeout| get_info_with_timeout(&http, receiver, timeout),
+        |probes| {
+            let (cast, connect): (Vec<_>, Vec<_>) = receivers.into_iter().partition(|r| r.cast);
+            probes.cast(cast, |_| {});
+            for (index, receiver) in connect.into_iter().enumerate() {
+                probes.change(&index.to_string(), Some(receiver));
+            }
+            Ok(())
+        },
+        |_| {},
+    )
 }
 
 /// Hands an account to a receiver so it logs in and joins Spotify Connect.
@@ -604,6 +737,179 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn failed_connect_resolution_keeps_only_current_cast_results() {
+        let cast = Receiver {
+            name: "Current Cast".into(),
+            device_id: Some("cast".into()),
+            address: "192.0.2.1".parse().unwrap(),
+            port: 8009,
+            path: "/".into(),
+            cast: true,
+        };
+        let connect = Receiver {
+            cast: false,
+            ..cast.clone()
+        };
+        assert_eq!(cast_only(vec![connect, cast.clone()]), [cast]);
+        // A service removed during the browse must not survive through progress.
+        assert!(cast_only(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn connect_rows_are_usable_before_a_slow_reply_or_the_end_of_the_browse() {
+        let advertisement = |name: &str, port| {
+            let service = mdns_sd::ServiceInfo::new(
+                SERVICE,
+                name,
+                "speaker.local.",
+                "192.0.2.1",
+                port,
+                [("CPath", "/spotifyzc")].as_slice(),
+            )
+            .unwrap()
+            .as_resolved_service();
+            mdns_sd::ServiceEvent::ServiceResolved(Box::new(service))
+        };
+        let mut events = [
+            advertisement("slow", 8000),
+            advertisement("move", 1400),
+            advertisement("move", 1400),
+        ]
+        .into_iter();
+        let wait = Duration::from_secs(3);
+        let deadline = Instant::now() + wait;
+        let (release, slow) = std::sync::mpsc::channel();
+        let slow = Mutex::new(slow);
+        let (send, ready) = std::sync::mpsc::channel();
+        let controller = crate::sonos::Controller::default();
+        let rows = probe_during(
+            deadline,
+            |receiver, timeout| {
+                assert!(timeout <= Duration::from_secs(2));
+                if receiver.port == 8000 {
+                    slow.lock().unwrap().recv_timeout(wait).unwrap();
+                    bail!("no answer");
+                }
+                Ok(serde_json::from_str(
+                    r#"{"deviceID":"id","remoteName":"Move"}"#,
+                )?)
+            },
+            |probes| {
+                collect_events(
+                    deadline,
+                    false,
+                    Some(probes),
+                    |_| {
+                        if let Some(event) = events.next() {
+                            return Some(event);
+                        }
+                        let rows: Vec<Receiver> = ready.recv_timeout(wait).unwrap();
+                        assert_eq!(rows.len(), 1);
+                        assert_eq!(rows[0].name, "Move");
+                        assert_eq!(controller.speaker("id").unwrap().address, rows[0].address);
+                        release.send(()).unwrap();
+                        None
+                    },
+                    |_| panic!("raw Connect advertisements must stay hidden"),
+                );
+                Ok(())
+            },
+            |rows| {
+                controller.remember_more(&rows);
+                send.send(rows).unwrap();
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(ready.try_recv().is_err(), "one check per advertisement");
+    }
+
+    #[test]
+    fn a_cast_update_keeps_a_verified_connect_receiver_in_the_pending_update() {
+        let updates = ReceiverUpdates::default();
+        let (sent, ready) = std::sync::mpsc::channel();
+        let wait = Duration::from_secs(3);
+        let mut receiver = Receiver {
+            name: "speaker".into(),
+            device_id: None,
+            address: "192.0.2.1".parse().unwrap(),
+            port: 1234,
+            path: "/zc".into(),
+            cast: false,
+        };
+        let publish = |rows| {
+            if updates.publish(rows) {
+                sent.send(()).unwrap();
+            }
+        };
+        let rows = probe_during(
+            Instant::now() + wait,
+            |_, _| {
+                Ok(serde_json::from_str(
+                    r#"{"deviceID":"amp","remoteName":"Amp"}"#,
+                )?)
+            },
+            |probes| {
+                probes.change("amp", Some(receiver.clone()));
+                ready.recv_timeout(wait).unwrap();
+                receiver.cast = true;
+                receiver.port = 8009;
+                receiver.name = "Group".into();
+                receiver.device_id = Some(crate::cast::device_id("Group"));
+                probes.cast(vec![receiver], publish);
+                Ok(())
+            },
+            publish,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(updates.take().unwrap(), rows);
+        assert!(ready.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_late_probe_cannot_restore_a_removed_or_replaced_service() {
+        let wait = Duration::from_secs(3);
+        let (started, running) = std::sync::mpsc::channel();
+        let (release, hold) = std::sync::mpsc::channel();
+        let hold = Mutex::new(hold);
+        let speaker = Receiver {
+            name: "speaker".into(),
+            device_id: None,
+            address: "192.0.2.1".parse().unwrap(),
+            port: 8000,
+            path: "/".into(),
+            cast: false,
+        };
+        let rows = probe_during(
+            Instant::now() + wait,
+            |receiver, _| {
+                if receiver.port == 8000 {
+                    started.send(()).unwrap();
+                    hold.lock().unwrap().recv_timeout(wait).unwrap();
+                }
+                Ok(serde_json::from_str(
+                    r#"{"deviceID":"new","remoteName":"Kitchen"}"#,
+                )?)
+            },
+            |probes| {
+                probes.change("room", Some(speaker.clone()));
+                running.recv_timeout(wait).unwrap();
+                probes.change("room", None);
+                let mut moved = speaker.clone();
+                moved.port = 8001;
+                probes.change("room", Some(moved));
+                release.send(()).unwrap();
+                Ok(())
+            },
+            |rows| assert!(rows.iter().all(|row| row.port == 8001)),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].port, 8001);
+    }
+
+    #[test]
     fn live_updates_keep_previous_rows_and_merge_connect_cast_duplicates() {
         use super::*;
         let connect = Receiver {
@@ -631,6 +937,9 @@ mod tests {
             port: 32000,
             ..cast.clone()
         };
+        let mut cast_first = vec![cast.clone(), group.clone()];
+        merge_discovered(&mut cast_first, vec![connect.clone()]);
+        assert_eq!(cast_first, [group.clone(), connect.clone()]);
         merge_discovered(&mut known, vec![cast, other.clone(), group.clone()]);
         assert_eq!(known, [connect, other.clone(), group]);
         let renamed = Receiver {
@@ -661,6 +970,7 @@ mod tests {
         let found = collect_events(
             std::time::Instant::now() + Duration::from_secs(30),
             true,
+            None,
             |_| {
                 if let Some(event) = next.take() {
                     return Some(event);
@@ -703,6 +1013,7 @@ mod tests {
         let found = collect_events(
             std::time::Instant::now() + Duration::from_secs(30),
             true,
+            None,
             |_| events.next(),
             |rows| snapshots.push(rows),
         );
@@ -730,6 +1041,7 @@ mod tests {
         let found = collect_events(
             std::time::Instant::now() + Duration::from_secs(30),
             true,
+            None,
             |wait| {
                 step += 1;
                 match step {
@@ -789,6 +1101,7 @@ mod tests {
         let found = collect_events(
             std::time::Instant::now() + Duration::from_secs(30),
             true,
+            None,
             |_| events.next(),
             |rows| {
                 assert!(rows.len() <= MAX_CAST_RECEIVERS);
@@ -820,6 +1133,7 @@ mod tests {
         collect_events(
             std::time::Instant::now() + Duration::from_secs(30),
             true,
+            None,
             |_| duplicate_events.next(),
             |_| publications += 1,
         );

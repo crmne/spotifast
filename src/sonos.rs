@@ -61,24 +61,30 @@ impl Controller {
         self.known.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Remembers the Sonos players among resolved receivers.
+    fn speakers(
+        receivers: &[crate::zeroconf::Receiver],
+    ) -> impl Iterator<Item = (String, Speaker)> {
+        receivers.iter().filter(|r| is_sonos(r)).filter_map(|r| {
+            let id = r.device_id.as_ref()?;
+            Some((
+                id.clone(),
+                Speaker {
+                    device_id: id.clone(),
+                    name: r.name.clone(),
+                    address: r.address,
+                },
+            ))
+        })
+    }
+
+    /// Keep a speaker that has not answered this browse yet controllable.
+    pub(crate) fn remember_more(&self, receivers: &[crate::zeroconf::Receiver]) {
+        self.known().speakers.extend(Self::speakers(receivers));
+    }
+
+    /// The complete browse drops speakers that have left.
     pub fn remember(&self, receivers: &[crate::zeroconf::Receiver]) {
-        let mut known = self.known();
-        known.speakers = receivers
-            .iter()
-            .filter(|receiver| is_sonos(receiver))
-            .filter_map(|receiver| {
-                let id = receiver.device_id.as_ref()?;
-                Some((
-                    id.clone(),
-                    Speaker {
-                        device_id: id.clone(),
-                        name: receiver.name.clone(),
-                        address: receiver.address,
-                    },
-                ))
-            })
-            .collect();
+        self.known().speakers = Self::speakers(receivers).collect();
     }
 
     /// The Sonos player behind a Connect device id, if it is one.
@@ -547,9 +553,15 @@ mod tests {
     fn discovery_updates_addresses_and_only_offers_resolved_identities() {
         let controller = Controller::default();
         let mut found = receiver(1400, "/spotifyzc");
-        controller.remember(std::slice::from_ref(&found));
+        let mut other = found.clone();
+        other.device_id = Some("previous".into());
+        controller.remember(&[other]);
+        controller.remember_more(std::slice::from_ref(&found));
+        assert!(controller.speaker("previous").is_some());
+        assert!(controller.speaker("d0c4").is_some());
         found.address = "192.168.2.48".parse().unwrap();
         controller.remember(std::slice::from_ref(&found));
+        assert!(controller.speaker("previous").is_none());
         assert_eq!(controller.speaker("d0c4").unwrap().address, found.address);
         assert_eq!(device_row(&found, false).unwrap().id, found.device_id);
         found.device_id = None;
