@@ -35,6 +35,8 @@ pub mod mac_menu;
 pub mod mac_notch;
 #[cfg(target_os = "macos")]
 pub mod mac_touchbar_crash_guard;
+#[cfg(target_os = "macos")]
+pub mod mac_widget;
 pub mod made_for_you;
 pub mod milkdrop;
 pub mod model;

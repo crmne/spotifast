@@ -6,6 +6,9 @@
 # Set CODESIGN_IDENTITY to sign with a Developer ID; the default is an ad-hoc
 # signature, which arm64 requires before the app will launch at all.
 #
+# The desktop widgets are added when the signing team is known, from
+# CODESIGN_IDENTITY or from APPLE_TEAM_ID for an app that is signed later.
+#
 # The .icns is generated here from the committed 1024px PNG, because iconutil
 # only exists on macOS. The Info.plist template lives next to this script.
 set -euo pipefail
@@ -43,13 +46,22 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/spotifast.icns"
 
-# arm64 refuses to launch an unsigned bundle, so sign one way or another.
+team="${APPLE_TEAM_ID:-}"
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then
-    codesign --force --timestamp --options runtime \
-        --sign "$CODESIGN_IDENTITY" "$app"
-else
-    codesign --force --sign - "$app"
+    team="$(security find-certificate -c "$CODESIGN_IDENTITY" -p |
+        openssl x509 -noout -subject -nameopt multiline |
+        sed -n 's/^ *organizationalUnitName *= //p')"
 fi
-codesign --verify --strict "$app"
+
+# arm64 refuses to launch an unsigned bundle, so sign one way or another.
+sign=(codesign --force --sign "${CODESIGN_IDENTITY:--}")
+[ -z "${CODESIGN_IDENTITY:-}" ] || sign+=(--timestamp --options runtime)
+if [ -n "$team" ]; then
+    entitlements="$(mktemp -d)/app.entitlements"
+    "$here/widget/build.sh" "$app" "$team" "$entitlements"
+    sign+=(--entitlements "$entitlements")
+fi
+"${sign[@]}" "$app"
+codesign --verify --strict --deep "$app"
 
 echo "$app"

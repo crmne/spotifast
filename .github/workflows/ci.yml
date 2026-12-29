@@ -254,7 +254,8 @@ jobs:
           mbx build --locked
           version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
           app="$RUNNER_TEMP/spotifast-bundle-check/Spotifast.app"
-          bash packaging/macos/bundle.sh target/debug/spotifast "$app" "$version"
+          # Any team builds the desktop widgets, which this only compiles.
+          APPLE_TEAM_ID=SPOTIFAST1 bash packaging/macos/bundle.sh target/debug/spotifast "$app" "$version"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           "$app/Contents/MacOS/$executable" --version
           # The bundle promises macOS 11, so a symbol it lacks must be weak
