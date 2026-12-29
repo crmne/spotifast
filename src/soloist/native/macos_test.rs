@@ -8,6 +8,10 @@ use std::{
 
 const STOP: u32 = 1;
 const PLAYING: u32 = 2;
+/// Uses no audio device, which CI may lack.
+const DEVICELESS: u32 = 4;
+/// Set by the test below once the helper has opened its tap.
+const OPENED: u32 = 1 << 8;
 
 unsafe extern "C" {
     fn spotifast_soloist_step(running: bool, wanted: bool, idle_ms: i64) -> i32;
@@ -90,7 +94,13 @@ fn the_app_captures_only_while_playback_starts() {
         unsafe { &*flags.cast::<AtomicU32>() }.load(Ordering::Acquire)
     }
     extern "C" fn process(_: *mut c_void, _: *mut f32, _: usize, _: u32) {}
-    extern "C" fn event(_: *mut c_void, _: u32) {}
+    extern "C" fn event(flags: *mut c_void, event: u32) {
+        // The route resets when the helper says it has opened its tap.
+        if event == 2 {
+            // SAFETY: as in `control`.
+            unsafe { &*flags.cast::<AtomicU32>() }.fetch_or(OPENED, Ordering::AcqRel);
+        }
+    }
     /// Ends the route even when an assertion fails, so the scope can join.
     struct Stop<'a>(&'a AtomicU32);
     impl Drop for Stop<'_> {
@@ -137,7 +147,14 @@ fn the_app_captures_only_while_playback_starts() {
             }
         });
         let stop = Stop(&flags);
-        thread::sleep(Duration::from_millis(700));
+        // Core Audio only lets the helper tap a process it has heard from.
+        assert!(!runs(own, b"piro"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while flags.load(Ordering::Acquire) & OPENED == 0 {
+            assert!(Instant::now() < deadline, "the helper opened no tap");
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(300));
         assert!(!runs(helper.id(), b"piri"), "an idle route captured");
         flags.store(PLAYING, Ordering::Release);
         wait_for([true, true, true]);
@@ -179,11 +196,13 @@ impl FakeHelper {
             .write_all(&0.1_f32.to_ne_bytes().repeat(480))
             .unwrap();
     }
-    /// Waits for the app to ask for something.
+    /// Waits for the app to ask for something. The stream ends with the route.
     fn asked(&mut self) -> u8 {
         use std::io::Read;
         let mut command = [0];
-        self.commands.read_exact(&mut command).unwrap();
+        self.commands
+            .read_exact(&mut command)
+            .expect("the route ended early");
         command[0]
     }
 }
@@ -196,7 +215,11 @@ struct Heard {
 }
 
 /// Plays through the route, which has muted `soloist` by the time `then` runs.
-fn with_fake_helper(soloist: u32, then: impl FnOnce(FakeHelper, &Heard)) -> i32 {
+/// A helper that `then` returns outlives the route.
+fn with_fake_helper(
+    soloist: u32,
+    then: impl FnOnce(FakeHelper, &Heard) -> Option<FakeHelper>,
+) -> i32 {
     use std::os::fd::AsRawFd;
     extern "C" fn control(heard: *mut c_void) -> u32 {
         // SAFETY: `heard` outlives the route, which is joined below.
@@ -226,9 +249,12 @@ fn with_fake_helper(soloist: u32, then: impl FnOnce(FakeHelper, &Heard)) -> i32 
     let (hears, frames) = std::io::pipe().unwrap();
     let mut helper = FakeHelper { commands, frames };
     let heard = Heard::default();
-    heard.flags.store(PLAYING, Ordering::Release);
+    heard.flags.store(PLAYING | DEVICELESS, Ordering::Release);
     thread::scope(|scope| {
-        let route = scope.spawn(|| {
+        let heard = &heard;
+        let route = scope.spawn(move || {
+            // Closed with the route, so that `asked` never waits for one gone.
+            let asks = asks;
             // SAFETY: the callbacks match the header; the pipes and `heard`
             // outlive the call.
             unsafe {
@@ -236,22 +262,24 @@ fn with_fake_helper(soloist: u32, then: impl FnOnce(FakeHelper, &Heard)) -> i32 
                     soloist,
                     asks.as_raw_fd(),
                     hears.as_raw_fd(),
-                    (&raw const heard).cast_mut().cast(),
+                    std::ptr::from_ref(heard).cast_mut().cast(),
                     control,
                     process,
                     event,
                 )
             }
         });
-        let stop = Stop(&heard);
+        let stop = Stop(heard);
         helper.tell(FakeHelper::OPENED, 48_000);
         assert_eq!(helper.asked(), b'P');
         helper.play();
         assert_eq!(helper.asked(), b'M');
         helper.tell(FakeHelper::MUTED, 0);
-        then(helper, &heard);
+        let kept = then(helper, heard);
         drop(stop);
-        route.join().unwrap()
+        let status = route.join().unwrap();
+        drop(kept);
+        status
     })
 }
 
@@ -278,6 +306,7 @@ fn playback_goes_on_when_the_output_changes() {
                 heard.rate.load(Ordering::Acquire) == rate
             });
         }
+        Some(helper)
     });
     assert_eq!(status, 0);
 }
@@ -305,6 +334,7 @@ fn soloist_is_held_still_when_the_helper_dies() {
                 heard.failures.load(Ordering::Acquire) == 1
             });
             assert!(stopped());
+            None
         })
     });
     soloist.kill().unwrap();

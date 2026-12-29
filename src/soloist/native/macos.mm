@@ -21,6 +21,7 @@
 #include <cstring>
 #include <memory>
 #include <poll.h>
+#include <sys/sysctl.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -33,6 +34,13 @@ template<class T> T get(AudioObjectID object, AudioObjectPropertySelector select
     T value{}; UInt32 size = sizeof value; auto address = property(selector);
     check(AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value));
     return value;
+}
+// The process that started this one, or 0. Soloist and the helper are both
+// started by the app, and a number reused by another program is not.
+pid_t parent(pid_t pid) {
+    int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    kinfo_proc info{}; size_t size = sizeof info;
+    return sysctl(name, 4, &info, &size, nullptr, 0) || !size ? 0 : info.kp_eproc.e_ppid;
 }
 struct Ring {
     static constexpr size_t capacity = 16384;
@@ -280,7 +288,8 @@ struct API_AVAILABLE(macos(14.2)) Helper {
         while (true) {
             try {
                 if (!listen(pause) || !work()) return;
-                pause = !capture ? 100 : reopen ? 20 : 2;
+                // Paused, there is only the app to listen to, which wakes it.
+                pause = !capture ? 100 : reopen ? 20 : wanted ? 2 : 100;
             } catch (OSStatus error) {
                 // A device on its way in or out refuses for a moment.
                 const auto now = Clock::now();
@@ -351,6 +360,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
         OSStatus result = AudioQueueEnqueueBuffer(queue, buffer, 0, nullptr);
         if (result && self.queueing.load()) self.error.store(result);
     }
+    bool deviceless() { return (control(context) & 4) != 0; }
     void ask(Command command) { if (!put(commands, &command, 1)) lost(); }
     [[noreturn]] void lost() { gone = true; throw static_cast<OSStatus>(kAudioHardwareNotRunningError); }
     // The queue follows the default device. The helper reopens its tap for a
@@ -380,7 +390,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
         if (!running || queueRunning || !queue || now < nextTry) return;
         queueing.store(true);
         for (auto buffer : buffers) render(this, queue, buffer);
-        const OSStatus status = AudioQueueStart(queue, nullptr);
+        const OSStatus status = deviceless() ? noErr : AudioQueueStart(queue, nullptr);
         queueRunning = status == noErr;
         if (queueRunning) { failing = {}; return; }
         queueing.store(false); AudioQueueReset(queue);
@@ -407,7 +417,8 @@ struct API_AVAILABLE(macos(14.2)) Route {
         if (!playing) return;
         if (!muted) {
             // Silence is permission pending or denied, or a silent source.
-            if (!asked && std::any_of(samples, samples + count, [](float value) { return value != 0.f; })) {
+            // Soloist stays heard until the output that replaces it runs.
+            if (!asked && queueRunning && std::any_of(samples, samples + count, [](float value) { return value != 0.f; })) {
                 asked = true; ask(Mute);
             }
             return; // Already heard on the dry route.
@@ -462,7 +473,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
             else if (step < 0) stop();
             keepPlaying();
             const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - started);
-            hold.set(spotifast_soloist_hold(running, std::max<int64_t>(since.count(), 0)));
+            if (!deviceless()) hold.set(spotifast_soloist_hold(running, std::max<int64_t>(since.count(), 0)));
             receive(process, event);
         }
     }
@@ -479,7 +490,7 @@ int run(uint32_t pid, int commands, int frames, void *context, Control control, 
             // The helper keeps the dry source muted until the backend stops
             // its child. Without the helper nothing does, and Soloist plays at
             // full volume, so it is held still instead.
-            if (route.gone) kill(static_cast<pid_t>(pid), SIGSTOP);
+            if (route.gone && parent(static_cast<pid_t>(pid)) == getpid()) kill(static_cast<pid_t>(pid), SIGSTOP);
             event(context, 3);
             while (!(control(context) & 1)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
@@ -488,6 +499,9 @@ int run(uint32_t pid, int commands, int frames, void *context, Control control, 
 }
 void capture(uint32_t pid, int commands, int frames) API_AVAILABLE(macos(14.2));
 void capture(uint32_t pid, int commands, int frames) {
+    // Only for the app that started it, and only what that app started.
+    const pid_t app = getppid();
+    if (static_cast<pid_t>(pid) != app && parent(static_cast<pid_t>(pid)) != app) return;
     Helper helper{static_cast<pid_t>(pid), commands, frames};
     try {
         helper.run();
