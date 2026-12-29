@@ -325,6 +325,10 @@ msgstr "Lirik"
 msgid "Listening activity"
 msgstr "Aktivitas mendengarkan"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ: putar yang lain"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "Format"
@@ -2731,6 +2735,21 @@ msgstr "Kompilasi"
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
 msgstr "Muncul di"
+
+#: src/app/dj.rs:107
+msgid "DJ needs Soloist 2.1.1.13 or later, or another Spotify device"
+msgstr ""
+"DJ memerlukan Soloist 2.1.1.13 atau yang lebih baru, atau perangkat Spotify "
+"lain"
+
+#: src/app/dj.rs:260
+msgid "DJ didn't switch. Try again."
+msgstr "DJ tidak beralih. Coba lagi."
+
+#. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
+#: src/app/dj.rs:426
+msgid "Up next"
+msgstr "Berikutnya"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"

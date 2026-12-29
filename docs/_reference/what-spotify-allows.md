@@ -209,6 +209,18 @@ source is reset, so Spotify's indicator returns to 100%. Windows capture
 comes after source volume, which the visualizers undo, and cannot provide an
 audible EQ route.
 
+## Spotify DJ
+
+DJ plays on a device with a Spotify player of its own: Soloist 2.1.1.13 or
+later, Sonos speakers and other Spotify devices. Spotifast starts its playlist
+there like any other and shows what the device reports. The built-in player
+cannot play it.
+
+The **DJ** button, which asks for something else, sends the `jump` signal over
+Spotify Connect, for Soloist too. That signal is outside Soloist's documented
+API and Spotify can change it, so the button is on only while the playing
+device offers it.
+
 ## librespot playback
 
 librespot provides:
@@ -274,9 +286,12 @@ The Web API and librespot do not provide these features:
   generates these for its own clients. Spotifast only has plain shuffle.
   A Blend that a Spotify app already made opens like any playlist, with
   who added each song, but Spotifast cannot start or manage one.
-- **Spotify DJ.** Its special playlist context does not expose playable tracks
-  to librespot, so Spotifast leaves its card out of Made for you. See
+- **Spotify DJ on the built-in player.** Its special playlist context does not
+  expose playable tracks to librespot. See
   [librespot issue #1604](https://github.com/librespot-org/librespot/issues/1604).
+  It plays on [Soloist and other Spotify devices](#spotify-dj).
+- **Asking DJ for music by voice or text.** Neither the Web API nor librespot
+  offers a request for it.
 - **Lossless through librespot.** librespot does not receive lossless streams.
   The optional [Soloist player](/soloist/) uses Spotify's own implementation.
   Its API does not report the delivered format or expose raw audio for

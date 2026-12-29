@@ -201,6 +201,12 @@ Its
 include a cache-size limit and a PipeWire output on Linux; Spotifast does not
 yet expose those as Soloist preferences.
 
+Spotify DJ needs Soloist 2.1.1.13 or later. An older build shows a message
+instead of starting it. The **DJ** button, which asks for something else, uses a
+Spotify Connect signal, not Soloist's documented API, so it needs the playback
+session (**Spotify access** in Settings). See
+[Spotify DJ](/using-spotifast/#spotify-dj).
+
 Library browsing, search and playlist management keep using Spotifast's
 existing Spotify connections. Soloist's loopback API handles basic playback
 controls, state and queue reads. If its event connection drops while Soloist

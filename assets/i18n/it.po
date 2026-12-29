@@ -329,6 +329,10 @@ msgstr "Testo"
 msgid "Listening activity"
 msgstr "Attività di ascolto"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ: riproduci qualcos’altro"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "Formato"
@@ -2770,6 +2774,21 @@ msgstr "Compilation"
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
 msgstr "Appare in"
+
+#: src/app/dj.rs:107
+msgid "DJ needs Soloist 2.1.1.13 or later, or another Spotify device"
+msgstr ""
+"DJ richiede Soloist 2.1.1.13 o versioni successive, oppure un altro "
+"dispositivo Spotify"
+
+#: src/app/dj.rs:260
+msgid "DJ didn't switch. Try again."
+msgstr "DJ non ha cambiato musica. Riprova."
+
+#. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
+#: src/app/dj.rs:426
+msgid "Up next"
+msgstr "A seguire"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"

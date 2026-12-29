@@ -325,6 +325,10 @@ msgstr "가사"
 msgid "Listening activity"
 msgstr "청취 활동"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ: 다른 음악 재생"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "형식"
@@ -2710,6 +2714,20 @@ msgstr "컴필레이션"
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
 msgstr "참여 앨범"
+
+#: src/app/dj.rs:107
+msgid "DJ needs Soloist 2.1.1.13 or later, or another Spotify device"
+msgstr ""
+"DJ를 사용하려면 Soloist 2.1.1.13 이상 또는 다른 Spotify 기기가 필요합니다"
+
+#: src/app/dj.rs:260
+msgid "DJ didn't switch. Try again."
+msgstr "DJ가 음악을 바꾸지 못했습니다. 다시 시도하세요."
+
+#. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
+#: src/app/dj.rs:426
+msgid "Up next"
+msgstr "다음 재생"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"

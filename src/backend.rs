@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use librespot_core::authentication::Credentials;
@@ -802,6 +803,12 @@ pub fn autostart() -> fastframe_autostart::Autostart {
 }
 
 pub enum Command {
+    /// Ask the DJ on another device, the playing one without an id, for
+    /// another set.
+    DjJump {
+        device_id: Option<String>,
+        cancelled: Arc<AtomicBool>,
+    },
     Soloist {
         enabled: bool,
         key: Option<String>,
@@ -1168,6 +1175,13 @@ pub enum Event {
     Local(Box<LocalState>),
     /// Playback on another device changed; poll it now rather than later.
     RemoteChanged,
+    /// What the DJ playing on another device pushed, `None` once it left.
+    RemoteDj(Option<crate::player::DjView>),
+    /// Whether the DJ made the jump asked for with `cancelled`.
+    DjJump {
+        jumped: bool,
+        cancelled: Arc<AtomicBool>,
+    },
     RemoteTakeover {
         from: String,
         device: String,
@@ -1865,6 +1879,14 @@ impl Backend {
             self.queued_tracks.lock().unwrap().push(uri.clone());
         }
         self.send(Command::Player(command));
+    }
+
+    /// Asks the DJ playing elsewhere for another set, unless `cancelled`.
+    pub fn dj_jump(&self, device_id: Option<String>, cancelled: Arc<AtomicBool>) {
+        self.send(Command::DjJump {
+            device_id,
+            cancelled,
+        });
     }
 
     /// Whether the system says the internet can be reached. Without it the
@@ -3042,6 +3064,10 @@ impl Worker {
                     self.finish_playback_authorization(attempt)
                 }
                 Command::Reconnect => self.reconnect_engine(),
+                Command::DjJump {
+                    device_id,
+                    cancelled,
+                } => self.start_dj_jump(device_id, cancelled),
                 Command::PlaybackStalled => self.on_playback_stalled(),
                 Command::StalledSessionCheck { attempt } => self.check_stalled_session(attempt),
                 Command::RetryEngine { generation } => self.retry_engine(generation),
@@ -4003,6 +4029,27 @@ impl Worker {
         self.connect_engine(credentials);
     }
 
+    /// Asks the DJ for another set and tells whether it went there.
+    fn start_dj_jump(&self, device_id: Option<String>, cancelled: Arc<AtomicBool>) {
+        let Some(engine) = self.engine.clone() else {
+            self.emit(Event::DjJump {
+                jumped: false,
+                cancelled,
+            });
+            return;
+        };
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let jumped = match device_id.or_else(|| engine.active_device()) {
+                Some(device) => crate::dj::jump(&engine, &device, &cancelled).await,
+                None => false,
+            };
+            let _ = events.send(Event::DjJump { jumped, cancelled });
+            waker.wake();
+        });
+    }
+
     fn engine_notify(&self) -> crate::player::Notify {
         let events = self.events.clone();
         let commands = self.commands.clone();
@@ -4018,6 +4065,8 @@ impl Worker {
                     waker.wake();
                 }
                 EngineEvent::SessionEnded => {
+                    // Its pushes end with it.
+                    let _ = events.send(Event::RemoteDj(None));
                     let _ = commands.send(Command::Reconnect);
                 }
                 EngineEvent::Stalled => {
@@ -4036,6 +4085,10 @@ impl Worker {
                 }
                 EngineEvent::RemoteChanged => {
                     let _ = events.send(Event::RemoteChanged);
+                    waker.wake();
+                }
+                EngineEvent::RemoteDj(view) => {
+                    let _ = events.send(Event::RemoteDj(view));
                     waker.wake();
                 }
                 EngineEvent::RemoteVolume { device_id, volume } => {
@@ -4302,6 +4355,8 @@ impl Worker {
         self.playlist_header_lookup.requeue_active_for_new_engine();
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
+            // Its pushes end with it.
+            let _ = self.events.send(Event::RemoteDj(None));
             self.resume = engine.resume_point();
             engine.shutdown();
         }
@@ -4316,6 +4371,7 @@ impl Worker {
         self.playlist_header_lookup.requeue_active_for_new_engine();
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
+            let _ = self.events.send(Event::RemoteDj(None));
             // A replacement that dropped before picking the song up has no
             // playback of its own to give: the first pickup stands.
             if !engine.carrying() || self.resume.is_none() {
@@ -5815,7 +5871,6 @@ fn observe_playlists(api: &ApiGateway, response: &ApiResponse) {
 
 const SHARED_MADE_FOR_YOU_TERMS: [&str; 4] =
     ["Discover Weekly", "Release Radar", "Daily Mix", "daylist"];
-const UNSUPPORTED_DJ_URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
 
 /// Search is an approximation, used only when Spotify's personalized Home
 /// section cannot be read.
@@ -6012,7 +6067,7 @@ fn shared_made_for_you_match(playlist: &Playlist, term: &str) -> bool {
                 !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
             }));
     matches_name
-        && playlist.uri != UNSUPPORTED_DJ_URI
+        && playlist.uri != crate::dj::CONTEXT_URI
         && playlist.owner.id.as_deref() == Some("spotify")
 }
 
@@ -6898,7 +6953,7 @@ async fn over_connect(
         ApiRequest::ShufflePlay { device_id, play } => {
             let to = connect.command_target(device_id.as_deref(), playing.as_deref())?;
             let shuffle = crate::sonos::command_body(RemoteAction::Shuffle, None, 0, true, "")?;
-            let start = crate::sonos::command_body(RemoteAction::Play, Some(play), 0, false, "")?;
+            let start = crate::sonos::shuffled_play(play);
             let result = shuffle_then_play(shuffle, start, |body| {
                 let to = &to;
                 async move { crate::sonos::command(session, to, &body).await }
@@ -11146,7 +11201,7 @@ mod tests {
         playlist.owner.id = None;
         assert!(!shared_made_for_you_match(&playlist, "Daily Mix"));
         playlist.owner.id = Some("spotify".into());
-        playlist.uri = UNSUPPORTED_DJ_URI.into();
+        playlist.uri = crate::dj::CONTEXT_URI.into();
         assert!(!shared_made_for_you_match(&playlist, "Daily Mix"));
     }
 

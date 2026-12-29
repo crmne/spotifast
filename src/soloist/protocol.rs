@@ -385,6 +385,17 @@ fn item(entity: &Value) -> Option<PlayableItem> {
     let explicit = decorations["playback"]["content_ratings"]
         .as_array()
         .is_some_and(|ratings| ratings.iter().any(|rating| rating == "explicit"));
+    // One of the DJ's spoken lines, "Up next" by "N/A", is named after the
+    // song it introduces. It shows as the DJ speaking, with nothing of that
+    // song: no ID, artist, album or cover (see `crate::dj`).
+    if crate::dj::is_dj_line(&uri(entity)) {
+        return Some(PlayableItem::Track(Track {
+            uri: uri(entity),
+            name: crate::dj::TITLE.into(),
+            duration_ms,
+            ..Default::default()
+        }));
+    }
     match entity["entity_type"].as_str()? {
         "track" => {
             let parent = &decorations["parent"]["entity"];
@@ -493,6 +504,27 @@ mod tests {
         assert_eq!(position(0), Some(2300));
         assert_eq!(position(70), Some(2230));
         assert_eq!(position(9000), Some(0));
+    }
+
+    /// A DJ line, "Up next" by "N/A" and named after the song it
+    /// introduces, reads as the DJ speaking with its own progress, whatever
+    /// entity type Soloist gives it, and none of that song's details.
+    #[test]
+    fn a_dj_line_reads_as_the_dj_speaking() {
+        for entity_type in ["track", "unknown"] {
+            let line = json!({"uri":"spotify:media:4uLU6hMCjMI75M1A2tKUQC","entity_type":entity_type,"decorations":{"identity":{"name":"Up next"},"playback":{"duration_ms":3200},"creators":[{"entity":{"uri":"","decorations":{"identity":{"name":"N/A"}}}}]}});
+            let state = json!({"is_active":true,"status":"playing","position":{"position_ms":1200,"speed":0},"context":{"uri":"spotify:playlist:37i9dQZF1EYkqdzj48dyYq","entity_type":"playlist"},"item":line.clone()});
+            let got = playback(&state, Device::default(), 0).unwrap();
+            assert!(got.is_playing);
+            assert_eq!(got.progress_ms, Some(1200));
+            let item = got.item.expect("the line is what plays");
+            assert_eq!(item.uri(), "spotify:media:4uLU6hMCjMI75M1A2tKUQC");
+            assert_eq!(item.name(), "DJ");
+            assert_eq!(item.id(), None);
+            assert_eq!(item.subtitle(), "");
+            assert_eq!(item.duration_ms(), 3200);
+            assert_eq!(item.image(64), None);
+        }
     }
 
     #[test]

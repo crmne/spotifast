@@ -256,6 +256,15 @@ fn play_command(request: &PlayRequest) -> Value {
     })
 }
 
+/// The play of a Shuffle Play, which names shuffle itself. A device whose
+/// playing list forbids shuffle, as DJ does, drops the shuffle command sent
+/// before it, and the new list then played in order.
+pub fn shuffled_play(request: &PlayRequest) -> Value {
+    let mut command = play_command(request);
+    command["options"]["player_options_override"] = json!({ "shuffling_context": true });
+    json!({ "command": command })
+}
+
 fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
     crate::api::client::ApiError::Network(error.to_string())
 }
@@ -641,5 +650,24 @@ mod tests {
         assert_eq!(single.0, 1);
         single.1.unwrap();
         assert_eq!(*written.lock().unwrap(), ["a", "b", "a", "later"]);
+    }
+
+    /// A Shuffle Play started over DJ stays in order when only the command
+    /// before it asks for shuffle, which DJ forbids.
+    #[test]
+    fn a_shuffled_play_names_shuffle_itself() {
+        let request =
+            PlayRequest::context("spotify:playlist:a").starting_at_uri("spotify:track:t10");
+        let mut plain = command_body(RemoteAction::Play, Some(&request), 0, false, "").unwrap();
+        let shuffled = shuffled_play(&request);
+        let options = "/command/options/player_options_override";
+        assert_eq!(*plain.pointer(options).unwrap(), json!({}));
+        assert_eq!(
+            *shuffled.pointer(options).unwrap(),
+            json!({ "shuffling_context": true })
+        );
+        // Nothing else of the play differs.
+        *plain.pointer_mut(options).unwrap() = json!({ "shuffling_context": true });
+        assert_eq!(shuffled, plain);
     }
 }

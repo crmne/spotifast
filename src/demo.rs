@@ -790,6 +790,44 @@ pub fn populate(app: &mut App) {
     }
 }
 
+/// DJ playing on the kitchen speaker: a song of its set, with the jump to
+/// the next one offered, or the line it speaks before a song.
+#[cfg(feature = "demo")]
+fn play_dj(app: &mut App, talking: bool) {
+    let mut card = playlist(0);
+    card.id = "37i9dQZF1EYkqdzj48dyYq".into();
+    card.uri = crate::dj::CONTEXT_URI.into();
+    card.name = crate::dj::TITLE.into();
+    card.images = image(390);
+    if let Loadable::Loaded(cards) = &mut app.home.made_for_you {
+        cards.insert(0, card);
+    }
+    let Some(remote) = &mut app.remote else {
+        return;
+    };
+    remote.state.context = Some(Context {
+        uri: crate::dj::CONTEXT_URI.into(),
+        kind: "playlist".into(),
+    });
+    remote.state.shuffle_state = false;
+    if talking {
+        remote.state.item = Some(PlayableItem::Track(Track {
+            uri: "spotify:media:demo".into(),
+            name: crate::dj::TITLE.into(),
+            duration_ms: 9_000,
+            ..Track::default()
+        }));
+        remote.state.progress_ms = Some(2_000);
+    }
+    let playing = remote.state.item.as_ref();
+    app.remote_dj = Some(crate::player::DjView {
+        device: "remote1".into(),
+        track: playing.map_or_else(String::new, |item| item.uri().to_string()),
+        can_jump: !talking,
+        rows: Vec::new(),
+    });
+}
+
 #[cfg(feature = "demo")]
 fn cast_devices(app: &mut App, connecting: bool) {
     app.show_devices = true;
@@ -1231,6 +1269,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 };
                 app.friends = Loadable::Loaded(Vec::new());
             }
+            "dj" | "dj-talking" => play_dj(app, surface == "dj-talking"),
             "soloist-audio" => {
                 app.soloist_audio = true;
                 app.settings.player_bar_vis = crate::settings::PlayerBarVis::Spectrum;
@@ -11457,6 +11496,52 @@ mod tests {
                 ),
                 "double click must still open the page"
             );
+            app.backend.shutdown();
+        }
+    }
+
+    /// A double click on DJ in Your Library is one start: its clicks start
+    /// it already, so the double click adds no play of its own.
+    #[test]
+    fn double_clicking_dj_in_the_sidebar_starts_it_once() {
+        let (ctx, mut app) = accessible_app("sidebar-double-click-dj");
+        let playlists = app.library.playlists.get_mut().expect("playlists");
+        let dj = playlists
+            .iter_mut()
+            .find(|playlist| playlist.id == "pl2")
+            .expect("a playlist");
+        dj.uri = crate::dj::CONTEXT_URI.into();
+        dj.id = "37i9dQZF1EYkqdzj48dyYq".into();
+        let view = crate::ui::sidebar::show;
+        view_frame(&ctx, &mut app, vec![], view);
+        let painted = view_frame(&ctx, &mut app, vec![], view);
+        let name = sidebar_text(&painted, "Sunday morning").center();
+        app.actions.clear();
+        app.backend.take_remote_play_requests();
+        for click in double_click(name) {
+            view_frame(&ctx, &mut app, click, view);
+            for action in std::mem::take(&mut app.actions) {
+                app.apply(action, &ctx);
+            }
+        }
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        app.backend.shutdown();
+    }
+
+    /// The demo's DJ plays a song with its button on, or speaks.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_dj_demo_plays_a_song_or_speaks() {
+        for (surface, talking) in [("dj", false), ("dj-talking", true)] {
+            let (ctx, mut app) = accessible_app(surface);
+            apply_flags(&mut app, None, Some(surface));
+            let painted = view_frame(&ctx, &mut app, vec![], crate::ui::player_bar::show);
+            assert!(app.dj_playing());
+            assert_eq!(app.dj_line_playing(), talking);
+            assert_eq!(app.can_jump_dj(), !talking);
+            assert_eq!(painted.iter().any(|(text, _)| text == "DJ X"), talking);
+            let cards = app.home.made_for_you.get().expect("the Home shelf");
+            assert_eq!(cards[0].name, "DJ");
             app.backend.shutdown();
         }
     }

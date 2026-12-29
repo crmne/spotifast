@@ -56,8 +56,8 @@ Home grant for that playback account are available. If local playback is
 unavailable, the session read fails, or the grant check fails, the same shelf
 shows approximate matches found through a Web API playlist search, which can
 be rate-limited. If a refresh fails, cards already on screen remain available;
-**Retry** is shown when the first load fails. Spotify DJ is left out because
-Spotifast cannot play its special context.
+**Retry** is shown when the first load fails. Its card for Spotify DJ starts
+[DJ](#spotify-dj).
 
 **Your top mixes** follows Made for you with the artist, genre and decade
 mixes Spotify builds from your listening, in Spotify's order. It comes from
@@ -844,6 +844,28 @@ after the radio with the songs on the page.
 
 Radio comes from Spotify's playback service, so it needs playback on this
 computer to be set up; the page can then play on any device.
+
+## Spotify DJ
+
+Click **DJ** in Made for you, Your Library or search to start it, and click it
+again to pause or resume. It has no page to open: DJ picks the songs as it
+goes and talks between them. While it talks, the player bar shows **Up next**
+and **DJ X**.
+
+DJ plays on:
+
+- [Soloist](/soloist/) 2.1.1.13 or later on this computer.
+- Sonos speakers and other Spotify devices that offer DJ, such as a phone.
+  Choose one in the device picker first.
+
+With the built-in player or an older Soloist, clicking DJ shows a message and
+leaves your music as it is. DJ cannot be moved to one of those either.
+
+The **DJ** button beside Lyrics asks for something else, as the button in
+Spotify's own app does. It is off while DJ talks, and on a device that does not
+offer it. Shuffle and Repeat are hidden during DJ, and the queue lists only the
+songs you add yourself. Asking DJ for music by voice or text is not available
+in Spotifast.
 
 ## Play counts
 

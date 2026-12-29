@@ -1030,6 +1030,14 @@ changed since. The request is sent once, never retried, and has a 20-second
 deadline. A row that is no longer
 in the playlist removes nothing; the playlist reloads and shows the error.
 
+## Spotify DJ
+
+Starting DJ sends its playlist as an ordinary play request to Soloist or
+another Spotify device. While it plays, Spotifast reads the line DJ speaks, the
+songs it has lined up and whether it offers a change from the Connect state
+Spotify already sends the playback session. The **DJ** button sends one `jump`
+signal over that session's Connect service. Neither uses a Web API request.
+
 ## Optional Soloist player
 
 [Soloist setup](/soloist/) describes the optional Spotify-owned player.

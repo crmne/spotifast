@@ -372,6 +372,9 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     // Prefer the player's current track because the Web API can lag after a
     // skip.
     let current: Option<PlayableItem> = match &now {
+        // While the DJ speaks no song plays: the song it introduces shows
+        // once it starts.
+        Some(now) if crate::dj::is_dj_line(&now.uri) => None,
         Some(now) => app
             .queue
             .get()
@@ -382,7 +385,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
             .queue
             .get()
             .and_then(|queue| queue.currently_playing.clone()),
-    };
+    }
+    .filter(|item| !crate::dj::is_dj_line(item.uri()));
     // Where the songs come from, above the song itself. A radio has no
     // page, so its name is plain text.
     if let Some(from) = app.playing_from().filter(|_| current.is_some()) {
@@ -455,13 +459,17 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
                 position: 0,
             });
         }
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::ListVideo,
-            &gettext(app.locale, "Nothing queued"),
-            &gettext(app.locale, "Queued songs appear here."),
-        );
+        // The DJ lines up its own songs out of sight, so nothing says that
+        // none are queued.
+        if !app.hides_dj_rows() {
+            widgets::empty_state(
+                ui,
+                &palette,
+                Icon::ListVideo,
+                &gettext(app.locale, "Nothing queued"),
+                &gettext(app.locale, "Queued songs appear here."),
+            );
+        }
         return;
     }
     let row_height = if compact {
@@ -469,7 +477,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool) {
     } else {
         theme::ROW_HEIGHT
     };
-    let queue_len = app.queue.get().map(|queue| queue.queue.len()).unwrap_or(0);
+    let queue_len = app.shown_queue_len();
     // The user's own songs get their own section on top; the playing
     // context's rows follow under the usual heading. One numbering runs
     // through both, because that is the order things play.

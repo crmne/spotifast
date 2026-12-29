@@ -44,11 +44,14 @@ pub struct History {
 impl History {
     /// Reads the history, or returns an empty history if the file is unreadable.
     pub fn load(path: &Path) -> Self {
-        let plays = std::fs::read_to_string(path)
+        let mut plays = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<PlayHistory>>(&text).ok())
             .unwrap_or_default();
+        let read = plays.len();
+        plays.retain(|play| !crate::dj::is_dj_line(&play.track.uri));
         Self {
+            dirty: plays.len() != read,
             plays,
             ..Self::default()
         }
@@ -97,6 +100,9 @@ impl History {
 
     /// Writes down that `track` was played at `at`, newest first.
     pub fn record(&mut self, track: Track, at: jiff::Timestamp) {
+        if crate::dj::is_dj_line(&track.uri) {
+            return;
+        }
         self.plays.insert(
             0,
             PlayHistory {
@@ -376,6 +382,48 @@ mod tests {
             format!("spotify:track:{}", KEPT + 9),
             "the newest is first"
         );
+    }
+
+    /// The DJ speaking between songs is never written down, and lines an
+    /// earlier build wrote down leave the history when it is read.
+    #[test]
+    fn a_dj_line_is_no_play() {
+        let dir =
+            std::env::temp_dir().join(format!("spotifast-history-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        let written = vec![
+            play("spotify:track:b", "2026-09-01T09:10:00Z"),
+            play("spotify:media:b", "2026-09-01T09:09:00Z"),
+            play("spotify:track:a", "2026-09-01T09:05:00Z"),
+        ];
+        std::fs::write(&path, serde_json::to_string(&written).unwrap()).unwrap();
+
+        // #when the history is read
+        let mut history = History::load(&path);
+
+        // #then only the songs are left, and the file is to be written again
+        let uris = |history: &History| -> Vec<String> {
+            history
+                .plays()
+                .iter()
+                .map(|play| play.track.uri.clone())
+                .collect()
+        };
+        assert_eq!(uris(&history), ["spotify:track:b", "spotify:track:a"]);
+        assert!(history.needs_save());
+
+        // #and a line the DJ speaks now is not written down either
+        let at: jiff::Timestamp = "2026-09-01T09:20:00Z".parse().unwrap();
+        history.record(
+            Track {
+                uri: "spotify:media:c".into(),
+                ..Track::default()
+            },
+            at,
+        );
+        assert_eq!(uris(&history), ["spotify:track:b", "spotify:track:a"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A save replaces the whole file and leaves no temporary behind, and a

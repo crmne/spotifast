@@ -495,7 +495,7 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `collection-loading`, `album-discs`, `shuffle-selected`, `shuffle-started`, `library-list`,
 `library-list-narrow`, `library-list-wide`, `library-grid`, `library-grid-narrow`,
 `library-grid-wide`, `eq-user-presets`, `start-in-tray`, `rtl`, `player-bar-spectrum`, `player-bar-waveform`,
-`player-bar-playing-pending`,
+`player-bar-playing-pending`, `dj`, `dj-talking`,
 `lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
 `sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, and `own-app`. The Library variants show the list or cover grid with
@@ -529,6 +529,8 @@ explicit `--demo-data` directory, its `config/settings.json` and
 sound on this computer with that player bar visualizer on.
 `player-bar-playing-pending` plays a song on this computer while another play
 waits for the engine, as at launch while a restored song resumes.
+`dj` plays a Spotify DJ song on the sample speaker, with the DJ button on, and
+`dj-talking` shows the DJ speaking; both put the DJ card on Home.
 `lyrics-fullscreen-view` and `lyrics-fullscreen-instrumental` draw full-screen
 lyrics, with words or without, at the window's own size.
 `eq-user-presets` saves a sample equalizer preset and puts it in use.
