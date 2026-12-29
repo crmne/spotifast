@@ -4409,7 +4409,6 @@ fn update_resume_from_interrupted(
 }
 
 impl Worker {
-
     /// Set up playback on this computer. A saved playback grant for this
     /// account is tried first; the browser opens only when there is none or
     /// Spotify rejects it (#818, #824).
@@ -11430,7 +11429,10 @@ mod tests {
         let Some((PlaybackResume::Track(retry), attempts)) = resume_verify else {
             panic!("resume_verify should remain a track spec");
         };
-        assert_eq!((retry.position_ms, retry.play, attempts), (47_500, false, 1));
+        assert_eq!(
+            (retry.position_ms, retry.play, attempts),
+            (47_500, false, 1)
+        );
     }
 
     #[test]
