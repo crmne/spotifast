@@ -33437,6 +33437,56 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Paused before Soloist restarted, a song stays paused when the switch
+    /// to it is refused, and Play starts it.
+    #[test]
+    fn a_paused_song_waits_for_play_after_a_soloist_restart() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-restart-paused");
+        app.remote = Some(playing_on_phone("spotify:track:a", false));
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.on_soloist(Update::Status(Status::Starting));
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices = vec![Device {
+            id: Some("own".into()),
+            name: "owned".into(),
+            ..Default::default()
+        }];
+        app.bind_soloist_device();
+        refuse_switch_to_soloist(&mut app);
+        assert!(app.toasts.is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        app.apply(Action::TogglePlay, &ctx);
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            sent_play(&sent[0]).offset_uri.as_deref(),
+            Some("spotify:track:a")
+        );
+        app.backend.shutdown();
+    }
+
+    /// A song that plays on while Spotify takes its time to refuse starts
+    /// from where it has got to by then.
+    #[test]
+    fn a_slow_refusal_counts_the_time_it_took() {
+        let (ctx, mut app) = listening_on_soloist("soloist-slow-refusal");
+        app.remote = Some(playing_on_phone("spotify:track:a", true));
+        app.apply(Action::Transfer("own".into()), &ctx);
+        let asked = app.transfer_started.as_mut().unwrap();
+        *asked -= Duration::from_secs(5);
+        app.remote = None;
+        refuse_switch_to_soloist(&mut app);
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent_play(&sent[0]).position_ms >= 47_000);
+        app.backend.shutdown();
+    }
+
     /// A song from a plain list asked for here, and the play that stands in
     /// for a refused switch once the phone has `song`, followed by `next`.
     fn list_after_a_refused_switch(
@@ -33560,6 +33610,35 @@ mod tests {
         assert!(app.backend.take_remote_play_requests().is_empty());
         refuse_switch_to_soloist(&mut app);
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        app.backend.shutdown();
+    }
+
+    /// Soloist restarting in the middle of a switch is still switched to.
+    #[test]
+    fn a_switch_outlives_a_soloist_restart() {
+        use crate::soloist::{Status, Update};
+        let (ctx, mut app) = listening_on_soloist("soloist-restart-switch");
+        app.remote = Some(playing_on_phone("spotify:track:a", true));
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.on_soloist(Update::Status(Status::Starting));
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices = vec![Device {
+            id: Some("own".into()),
+            name: "owned".into(),
+            ..Default::default()
+        }];
+        app.backend.take_transfer_requests();
+        app.bind_soloist_device();
+        assert_eq!(app.backend.take_transfer_requests().len(), 1);
+        refuse_switch_to_soloist(&mut app);
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let play = sent_play(&sent[0]);
+        assert_eq!(play.offset_uri.as_deref(), Some("spotify:track:a"));
         app.backend.shutdown();
     }
 
