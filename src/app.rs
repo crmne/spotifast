@@ -4324,7 +4324,6 @@ impl App {
                 }
                 if became_ready {
                     self.reread_playlists_over_session();
-                    self.reread_playlist_chips();
                     let artists: Vec<_> = self
                         .artist_pages
                         .iter()
@@ -4420,8 +4419,9 @@ impl App {
     /// A playlist page asked for before the playback session was up was
     /// read by the Web API, and a personal app cannot read Spotify's own
     /// playlists, such as Discover Weekly. Once the session is ready, the
-    /// part that failed is asked for again over it, once. What was read, or
-    /// is still on its way, is left alone (#1643).
+    /// part that failed is asked for again over it, once. A Spotify mix's
+    /// successful Web API header is also retried for its session-only chips.
+    /// Other successful reads and requests still on their way stay alone (#1643).
     fn retry_playlist_over_session(&mut self, id: &str) {
         if !self.local_ready || !self.network_reachable {
             return;
@@ -4429,13 +4429,23 @@ impl App {
         let Some(page) = self.playlist_pages.get_mut(id) else {
             return;
         };
-        if page.pending_writes > 0 {
+        if page.pending_writes > 0 || page.chip_sending {
             // The header is read again when the write is done.
             return;
         }
-        if page.header_without_session && matches!(page.playlist, Loadable::Failed(_)) {
+        let failed_header =
+            page.header_without_session && matches!(page.playlist, Loadable::Failed(_));
+        let needs_chips = page.chips_asked != Some(page.generation)
+            && page
+                .playlist
+                .get()
+                .is_some_and(|playlist| playlist.owned_by_spotify() && !playlist.chips_read);
+        if failed_header || needs_chips {
             page.header_without_session = false;
-            page.playlist = Loadable::Loading;
+            page.chips_asked = Some(page.generation);
+            if failed_header {
+                page.playlist = Loadable::Loading;
+            }
             self.backend.api(ApiRequest::Playlist {
                 id: id.to_owned(),
                 generation: page.generation,
@@ -4466,31 +4476,6 @@ impl App {
         let playlists: Vec<_> = self.playlist_pages.keys().cloned().collect();
         for id in playlists {
             self.retry_playlist_over_session(&id);
-        }
-    }
-
-    /// Spotify's mixes name their filter chips only to a header read over
-    /// the session. A mix opened before the session came up, as the page a
-    /// run starts on, has its header read again once it is up.
-    fn reread_playlist_chips(&mut self) {
-        let mixes: Vec<(String, u64)> = self
-            .playlist_pages
-            .iter()
-            .filter(|(_, page)| {
-                page.pending_writes == 0 && page.chips_asked != Some(page.generation)
-            })
-            .filter(|(_, page)| {
-                page.playlist.get().is_some_and(|playlist| {
-                    !playlist.chips_read && playlist.owner.id.as_deref() == Some("spotify")
-                })
-            })
-            .map(|(id, page)| (id.clone(), page.generation))
-            .collect();
-        for (id, generation) in mixes {
-            if let Some(page) = self.playlist_pages.get_mut(&id) {
-                page.chips_asked = Some(generation);
-            }
-            self.backend.api(ApiRequest::Playlist { id, generation });
         }
     }
 
@@ -7611,7 +7596,10 @@ impl App {
             Page::MadeForYou => {
                 // Read once, and again only to replace the search fallback
                 // with the session's own shelves; Retry and Refresh read anew.
-                let fallback = self.local_ready && !self.home.made_for_you_personalized;
+                let fallback = self.local_ready
+                    && !self.home.made_for_you_personalized
+                    && !self.home.made_for_you_session_requested
+                    && self.home.made_for_you.get().is_some();
                 if self.network_reachable
                     && !self.home.made_for_you_loading
                     && (matches!(self.home.made_for_you, Loadable::NotLoaded) || fallback)
@@ -10528,7 +10516,6 @@ impl App {
                 {
                     return;
                 }
-                let local_ready = self.local_ready;
                 let stale_write_snapshot = self.playlist_pages.get_mut(&id).is_some_and(|page| {
                     let Some(expected) = page.optimistic_snapshot.as_deref() else {
                         return false;
@@ -10668,24 +10655,7 @@ impl App {
                         header.chips = shown.chips.clone();
                         header.chips_read = shown.chips_read;
                     }
-                    // A Spotify mix's header without chips may have come from
-                    // the Web API, which never carries them, while the session
-                    // was still coming up: ask the session once more.
-                    let ask_chips = local_ready
-                        && page.chips_asked != Some(generation)
-                        && result.as_ref().is_ok_and(|playlist| {
-                            !playlist.chips_read && playlist.owner.id.as_deref() == Some("spotify")
-                        });
-                    if ask_chips {
-                        page.chips_asked = Some(generation);
-                    }
                     page.playlist.refresh(result);
-                    if ask_chips {
-                        self.backend.api(ApiRequest::Playlist {
-                            id: id.clone(),
-                            generation,
-                        });
-                    }
                 }
                 self.try_adopt_playlist_cache(&id);
                 self.checkpoint_playlist_cache(&id);
@@ -41726,7 +41696,7 @@ mod tests {
         assert!(app.backend.take_playlist_header_requests().is_empty());
         // The session comes up and reads what Spotify kept.
         app.local_ready = true;
-        app.reread_playlist_chips();
+        app.retry_playlists_over_session();
         assert_eq!(
             app.backend.take_playlist_header_requests(),
             [("radar".into(), generation)]
@@ -41752,12 +41722,17 @@ mod tests {
 
     #[test]
     fn a_failed_made_for_you_page_waits_for_retry() {
-        let mut app = headless_app();
-        app.local_ready = false;
-        app.home.made_for_you = Loadable::Failed("quota".into());
-        app.ensure_loaded(Page::MadeForYou);
-        assert!(!app.home.made_for_you_loading);
-        assert!(matches!(app.home.made_for_you, Loadable::Failed(_)));
+        for local_ready in [false, true] {
+            let mut app = connected_listener();
+            app.network_reachable = true;
+            app.local_ready = local_ready;
+            app.home.made_for_you = Loadable::Failed("quota".into());
+            app.ensure_loaded(Page::MadeForYou);
+            assert!(!app.home.made_for_you_loading);
+            assert!(matches!(app.home.made_for_you, Loadable::Failed(_)));
+            app.reload(Page::MadeForYou);
+            assert!(app.home.made_for_you_loading);
+        }
     }
 
     #[test]
@@ -41793,12 +41768,12 @@ mod tests {
                 ..Default::default()
             },
         );
-        app.reread_playlist_chips();
+        app.retry_playlists_over_session();
         assert_eq!(
             app.backend.take_playlist_header_requests(),
             [("radar".into(), 7)]
         );
-        app.reread_playlist_chips();
+        app.retry_playlists_over_session();
         assert!(app.backend.take_playlist_header_requests().is_empty());
     }
 
