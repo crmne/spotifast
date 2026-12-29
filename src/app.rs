@@ -1174,6 +1174,8 @@ pub struct App {
     /// A local seek position set here that the engine has not confirmed yet.
     pending_local_position: Option<(u32, Instant)>,
     optimistic_playing: Option<(bool, Instant)>,
+    /// When a play was sent to our own Soloist before a fresh snapshot names it.
+    optimistic_soloist_play: Option<Instant>,
     /// Track shown immediately after a play or skip, until playback reports.
     intent_track: Option<TrackIntent>,
     /// The row the current song was started from, while it still plays.
@@ -1938,6 +1940,7 @@ impl App {
             pending_local_volume: None,
             pending_local_position: None,
             optimistic_playing: None,
+            optimistic_soloist_play: None,
             intent_track: None,
             played_row: None,
             local_files: None,
@@ -12984,6 +12987,7 @@ impl App {
                     self.backend.player(PlayerCommand::Shuffle(true));
                 }
                 self.optimistic_playing = Some((true, Instant::now()));
+                self.optimistic_soloist_play = None;
             }
             // Wait for this computer's connecting player. With no remote
             // device the play goes to it, and a device the Web API reports
@@ -13037,6 +13041,7 @@ impl App {
                     return;
                 }
                 self.remember_remote_play(device_id.as_deref(), Some(&request));
+                let to_own_soloist = self.targets_own_soloist();
                 if shuffle {
                     self.backend.api(ApiRequest::ShufflePlay {
                         device_id,
@@ -13053,7 +13058,9 @@ impl App {
                         repeat: String::new(),
                     });
                 }
-                self.optimistic_playing = Some((true, Instant::now()));
+                let now = Instant::now();
+                self.optimistic_playing = Some((true, now));
+                self.optimistic_soloist_play = to_own_soloist.then_some(now);
             }
         }
     }
@@ -13533,17 +13540,20 @@ impl App {
                     }
                     return;
                 }
+                let to_own_soloist = self.targets_own_soloist();
                 if playing == Some(true) {
                     // A pause cancels a play still waiting for the engine,
                     // so the engine connecting afterwards must not start it.
                     self.cancel_queued_play();
                     self.set_play_pending(vec!["::toggle".into()]);
+                    self.optimistic_soloist_play = None;
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
                     self.set_play_pending(vec!["::toggle".into()]);
                     if device_id.is_some() || self.remote_fresh().is_some() {
                         self.remember_remote_play(device_id.as_deref(), None);
                     }
+                    self.optimistic_soloist_play = to_own_soloist.then(Instant::now);
                     self.remote(RemoteAction::Play, device_id);
                 }
             }
@@ -18112,14 +18122,20 @@ impl App {
             && self
                 .optimistic_playing
                 .is_some_and(|(playing, at)| playing && at.elapsed() < PLAYBACK_HOLD);
+        let pending_soloist_play = self.soloist_device_id.is_some()
+            && self
+                .optimistic_soloist_play
+                .is_some_and(|at| at.elapsed() < PLAYBACK_HOLD);
         if matches!(self.local.playback, Playback::Playing | Playback::Loading)
             || pending_local_play
         {
             self.backend.player(PlayerCommand::Pause);
             self.optimistic_playing = Some((false, Instant::now()));
-        } else if self.own_soloist_plays() {
+            self.optimistic_soloist_play = None;
+        } else if self.own_soloist_plays() || pending_soloist_play {
             self.remote(RemoteAction::Pause, self.soloist_device_id.clone());
             self.optimistic_playing = Some((false, Instant::now()));
+            self.optimistic_soloist_play = None;
         }
     }
 
