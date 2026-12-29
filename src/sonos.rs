@@ -256,6 +256,19 @@ fn play_command(request: &PlayRequest) -> Value {
     })
 }
 
+pub(crate) fn carried_play(carried: &crate::player::Carried) -> Value {
+    let mut command = play_command(&carried.play);
+    command["options"]["player_options_override"] = json!({
+        "shuffling_context": carried.shuffle,
+        "repeating_context": carried.repeat_context,
+        "repeating_track": carried.repeat_track,
+    });
+    if carried.paused {
+        command["options"]["initially_paused"] = json!(true);
+    }
+    json!({ "command": command })
+}
+
 fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
     crate::api::client::ApiError::Network(error.to_string())
 }
@@ -326,6 +339,35 @@ impl Controller {
                     .map(drop)
                     .map_err(failure)
             }
+        }
+    }
+
+    pub(crate) async fn carry(
+        &self,
+        session: &Session,
+        to: &str,
+        carried: &crate::player::Carried,
+    ) -> Result<(), crate::api::client::ApiError> {
+        command(session, to, &carried_play(carried)).await?;
+        if carried.paused {
+            self.pause_moved(session, to).await;
+        }
+        let (added, result) = self.add_to_queue(session, to, &carried.queued).await;
+        if let Err(error) = result {
+            log::warn!(
+                "{added} of {} queued songs moved with playback: {error}",
+                carried.queued.len()
+            );
+        }
+        Ok(())
+    }
+
+    /// Pauses the device a paused song moved to, for one that starts
+    /// playing all the same.
+    async fn pause_moved(&self, session: &Session, to: &str) {
+        let pause = json!({ "command": { "endpoint": "pause" } });
+        if let Err(error) = command(session, to, &pause).await {
+            log::debug!("pausing the device playback moved to failed: {error}");
         }
     }
 

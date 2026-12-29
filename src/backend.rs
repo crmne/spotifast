@@ -5573,6 +5573,19 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
+                    if let ApiRequest::Transfer { device_id, .. } = &request
+                        && soloist.as_ref().is_some_and(|client| client.is_bound_to(device_id))
+                        && let Some(engine) = engine.as_deref()
+                        && same_account(&engine.session().username(), api.account().as_ref())
+                        && let Some(list) = engine.list_for_soloist(device_id)
+                    {
+                        let result = connect.carry(engine.session(), device_id, &list).await;
+                        let response = ApiResponse::Transferred {
+                            device_id: device_id.clone(),
+                            result,
+                        };
+                        return (response, Vec::new());
+                    }
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is

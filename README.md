@@ -69,6 +69,10 @@ again** if that does not work. **Settings → Spotify Soloist → Spotify access
 connects the separate Spotify session for Made for you, listening activity and
 Spotify lyrics without changing players.
 
+When you move a list of songs back to Soloist from a phone or speaker,
+Spotifast can use the songs the device reports over Spotify Connect to
+continue where you left off, even when the list has no playlist link.
+
 ## Your music, on your desktop
 
 | Feature | What you can do |
