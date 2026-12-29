@@ -523,8 +523,10 @@ impl LikedSongs {
             .find(|item| item.track.uri == uri)
             .map(|item| (item.clone(), true))
             .or_else(|| {
+                // A song liked again is a new like, with a date of its own.
                 self.changes
                     .get(&uri)
+                    .filter(|change| change.saved || !saved)
                     .map(|change| (change.item.clone(), change.server_origin))
             })
             .unwrap_or_else(|| {
@@ -1106,6 +1108,20 @@ mod tests {
                 Some(last + std::time::Duration::from_nanos(later))
             ))
         );
+    }
+
+    #[test]
+    fn a_song_liked_again_shows_above_those_liked_before_it() {
+        for liked_first in [false, true] {
+            let mut songs = loaded(50, 500);
+            for (n, saved) in [(900, liked_first), (901, true), (900, false), (900, true)] {
+                songs.change(item(n).track.uri, saved, item(n).track);
+            }
+            let mut view = PagedList::default();
+            songs.sync_view(&mut view);
+            assert_eq!(view.items[0].track.uri, item(900).track.uri);
+            assert_eq!(view.items[1].track.uri, item(901).track.uri);
+        }
     }
 
     #[test]
