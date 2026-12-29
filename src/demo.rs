@@ -3419,6 +3419,8 @@ mod tests {
         for &locale in Locale::value_variants() {
             let (ctx, mut app) = accessible_app(&format!("translated-panel-states-{locale:?}"));
             app.locale = locale;
+            // Each state is in place at once, without the cover's way to it.
+            app.motion.set(true);
             app.show_lyrics_panel = true;
             app.lyrics_uri = app.now_playing().map(|now| now.uri);
             for fullscreen in [false, true] {
@@ -10124,6 +10126,329 @@ mod tests {
             }
             app.backend.shutdown();
         }
+    }
+
+    /// A frame of full screen lyrics at `time`: where the cover's middle
+    /// is, the opacity of the text `title` if it is drawn, and the output.
+    #[cfg(feature = "demo")]
+    fn full_screen_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        time: f64,
+        title: &str,
+        events: Vec<egui::Event>,
+    ) -> (f32, Option<u8>, egui::FullOutput) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                app.background_frame(ui.ctx());
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        // The cover's shadow is the one wide blurred shape.
+        let cover = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(shape) if shape.blur_width == 48.0 => Some(shape.rect.center().x),
+            _ => None,
+        });
+        let opacity = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == title && text.pos.y < 780.0 => {
+                let row = text.galley.rows.first()?;
+                Some(row.visuals.mesh.vertices.first()?.color.a())
+            }
+            _ => None,
+        });
+        (cover.expect("the cover is drawn"), opacity, output)
+    }
+
+    /// Full screen lyrics at rest beside their cover, paused, and the time.
+    #[cfg(feature = "demo")]
+    fn settled_full_screen(name: &str, reduced: bool) -> (egui::Context, App, f64) {
+        let (ctx, mut app) = accessible_app(name);
+        app.motion.pin(reduced);
+        app.backend.set_offline(true);
+        app.settings.player_bar_vis = crate::settings::PlayerBarVis::Off;
+        apply_flags(&mut app, None, Some("lyrics-fullscreen-view"));
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        for frame in 0..20 {
+            full_screen_frame(&ctx, &mut app, f64::from(frame) / 20.0, "", vec![]);
+        }
+        (ctx, app, 1.0)
+    }
+
+    /// Plays the demo's song `index`, its lyrics in `lyrics`' state.
+    #[cfg(feature = "demo")]
+    fn change_song(
+        app: &mut App,
+        index: usize,
+        lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
+    ) -> String {
+        let track = track(index);
+        let title = track.name.clone();
+        app.lyrics_uri = Some(track.uri.clone());
+        app.lyrics = lyrics;
+        app.lyrics_line_shown = None;
+        app.remote.as_mut().unwrap().state.item = Some(PlayableItem::Track(track));
+        title
+    }
+
+    /// The cover stays beside the words while the next song's load, and
+    /// glides to the middle only once that song turns out to have none.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_keep_the_covers_place_between_songs() {
+        let (ctx, mut app, mut time) = settled_full_screen("lyrics-kept-place", false);
+        let (beside, ..) = full_screen_frame(&ctx, &mut app, time, "", vec![]);
+        assert!(beside < 700.0, "beside the words: {beside}");
+        for lyrics in [
+            Loadable::Loading,
+            Loadable::Loaded(Some(sample_lyrics())),
+            Loadable::Loading,
+        ] {
+            change_song(&mut app, 1, lyrics);
+            for _ in 0..20 {
+                time += 0.05;
+                let (cover, ..) = full_screen_frame(&ctx, &mut app, time, "", vec![]);
+                assert_eq!(cover, beside, "the cover keeps its place");
+            }
+        }
+
+        let title = change_song(&mut app, 1, Loadable::Loaded(None));
+        let mut last = beside;
+        for step in 0..12 {
+            let (cover, ..) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
+            assert!(cover >= last, "one way only: {last} then {cover}");
+            if step == 2 {
+                assert!(cover > beside && cover < 800.0, "on its way: {cover}");
+            }
+            last = cover;
+            time += 0.05;
+        }
+        assert!((last - 800.0).abs() < 0.1, "in the middle: {last}");
+        let (.., opacity, _) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
+        assert_eq!(opacity, Some(255), "the title is whole again");
+        app.backend.shutdown();
+    }
+
+    /// Words that move the cover aside wait until it has left their place,
+    /// and a song's details arriving late do not fade it in again.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_wait_for_the_cover_to_make_room() {
+        let (ctx, mut app, mut time) = settled_full_screen("lyrics-room", false);
+        let words = "Somewhere past the county line";
+        change_song(&mut app, 1, Loadable::Loaded(None));
+        for _ in 0..20 {
+            time += 0.05;
+            full_screen_frame(&ctx, &mut app, time, "", vec![]);
+        }
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        for (step, shows) in [(0.0, false), (0.05, false), (1.0, true)] {
+            let (_, opacity, _) = full_screen_frame(&ctx, &mut app, time + step, words, vec![]);
+            assert_eq!(opacity.is_some(), shows, "after {step} s");
+        }
+
+        let late = "The same song under its full name";
+        if let Some(PlayableItem::Track(track)) = &mut app.remote.as_mut().unwrap().state.item {
+            track.name = late.into();
+        }
+        let (_, opacity, _) = full_screen_frame(&ctx, &mut app, time + 1.05, late, vec![]);
+        assert_eq!(opacity, Some(255), "the same song");
+        app.backend.shutdown();
+    }
+
+    /// A new song's title fades in, and is a link from its first frame.
+    /// Once everything is in place the view asks for no more frames.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_fade_the_new_title_in_as_a_link() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+
+        let (ctx, mut app, time) = settled_full_screen("lyrics-title-fade", false);
+        let title = change_song(&mut app, 1, Loadable::Loaded(Some(sample_lyrics())));
+        let (_, first, output) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
+        assert_eq!(first, None, "nothing of it shows yet");
+        let link = output
+            .platform_output
+            .accesskit_update
+            .expect("screen-reader tree")
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Link
+                    && node.label() == Some(title.as_str())
+                    && node.bounds().is_some_and(|rect| rect.y1 < 780.0)
+            })
+            .map(|(id, _)| *id)
+            .expect("the new title is a link already");
+
+        let delay = |output: &egui::FullOutput| {
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        let (_, halfway, output) = full_screen_frame(&ctx, &mut app, time + 0.1, &title, vec![]);
+        assert!(
+            halfway.is_some_and(|alpha| (1..255).contains(&alpha)),
+            "it fades in: {halfway:?}"
+        );
+        assert_eq!(delay(&output), std::time::Duration::ZERO);
+
+        // Artwork that fails to load may wake the view once, but nothing
+        // may keep it awake.
+        let mut resting = false;
+        for frame in 0..20 {
+            let time = time + 1.0 + f64::from(frame) / 20.0;
+            let (_, whole, output) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
+            assert_eq!(whole, Some(255));
+            resting |= delay(&output) > std::time::Duration::from_millis(100);
+        }
+        assert!(resting, "no frames are asked for at rest");
+
+        let click = accessible_action(link, AccessibleAction::Click, None);
+        full_screen_frame(&ctx, &mut app, time + 3.0, &title, vec![click]);
+        assert_eq!(app.page(), &Page::Album("alb1".into()));
+        app.backend.shutdown();
+    }
+
+    /// A new song's title comes from the right, or from the left after
+    /// Previous, uncut by its column, and ends where the last one was.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_drift_from_the_side_of_travel() {
+        let (ctx, mut app, mut time) = settled_full_screen("lyrics-drift", false);
+        // The title's left edge, and that of the clip it is drawn in.
+        let edge = |app: &mut App, time: f64, title: &str| {
+            let (.., output) = full_screen_frame(&ctx, app, time, title, vec![]);
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text)
+                        if text.galley.job.text == title && text.pos.y < 780.0 =>
+                    {
+                        Some((text.pos.x, shape.clip_rect.left()))
+                    }
+                    _ => None,
+                })
+                .expect("the title is drawn")
+        };
+        let first = app.now_playing().unwrap().title;
+        let (place, _) = edge(&mut app, time, &first);
+        for (index, back) in [(1, false), (2, true), (3, false)] {
+            // Ahead of now, so a slow machine cannot outlast it.
+            app.went_back = back.then(|| Instant::now() + std::time::Duration::from_secs(60));
+            let title = change_song(&mut app, index, Loadable::Loaded(Some(sample_lyrics())));
+            full_screen_frame(&ctx, &mut app, time, &title, vec![]);
+            // The side is settled by now.
+            app.went_back = None;
+            let (left, clip) = edge(&mut app, time + 0.1, &title);
+            let off = if back { place - left } else { left - place };
+            assert!(off > 1.0 && off < 24.0, "back {back}: {left} to {place}");
+            assert!(clip <= left, "uncut: {clip} and {left}");
+            time += 1.0;
+            assert_eq!(edge(&mut app, time, &title).0, place, "at rest");
+            time += 0.1;
+        }
+
+        app.apply(Action::Previous, &ctx);
+        assert!(app.went_back.is_some());
+        app.apply(Action::Next, &ctx);
+        assert!(app.went_back.is_none(), "forward again");
+        app.backend.shutdown();
+    }
+
+    /// The heading of a narrow window drifts a little way too, and nothing
+    /// around it moves: the words below keep their place.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_heading_drifts_without_moving_the_words() {
+        let (ctx, mut app) = accessible_app("lyrics-heading-drift");
+        app.motion.pin(false);
+        apply_flags(&mut app, None, Some("lyrics-fullscreen-view"));
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        let place = |app: &mut App, time: f64, wanted: &str| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.background_frame(ui.ctx());
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                // The player bar at the bottom names the song too.
+                egui::Shape::Text(text) if text.galley.job.text == wanted && text.pos.y < 780.0 => {
+                    Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                _ => None,
+            })
+        };
+        let words = "Somewhere past the county line";
+        let first = app.now_playing().unwrap().title;
+        for frame in 0..40 {
+            place(&mut app, f64::from(frame) / 20.0, words);
+        }
+        let title_at = place(&mut app, 2.0, &first)
+            .expect("the title is drawn")
+            .min;
+        let words_at = place(&mut app, 2.0, words).expect("the words are drawn");
+
+        let title = change_song(&mut app, 1, Loadable::Loaded(Some(sample_lyrics())));
+        place(&mut app, 2.1, &title);
+        let drifting = place(&mut app, 2.2, &title)
+            .expect("the title is drawn")
+            .min;
+        let off = drifting.x - title_at.x;
+        assert!(off > 0.0 && off < 6.0, "a little way: {off}");
+        assert_eq!(drifting.y, title_at.y);
+        for frame in 0..40 {
+            place(&mut app, 2.3 + f64::from(frame) / 20.0, &title);
+        }
+        let at_rest = place(&mut app, 4.4, &title).map(|rect| rect.min);
+        assert_eq!(at_rest, Some(title_at), "at rest");
+        assert_eq!(place(&mut app, 4.4, words), Some(words_at));
+
+        // A title as wide as its column does not push the words about.
+        change_song(&mut app, 2, Loadable::Loaded(Some(sample_lyrics())));
+        if let Some(PlayableItem::Track(track)) = &mut app.remote.as_mut().unwrap().state.item {
+            track.name = "A title much too long for one line ".repeat(6);
+        }
+        // Not on their way to the sung line, which would move them as well.
+        app.lyrics_following = false;
+        let words = "Streetlights blinking down the river road";
+        place(&mut app, 4.5, words);
+        let drifting = place(&mut app, 4.6, words).expect("the words are drawn");
+        for frame in 0..40 {
+            place(&mut app, 4.7 + f64::from(frame) / 20.0, words);
+        }
+        assert_eq!(place(&mut app, 6.8, words), Some(drifting));
+        app.backend.shutdown();
+    }
+
+    /// With less motion asked for, the next song is in place at once.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_change_songs_at_once_with_less_motion() {
+        let (ctx, mut app, time) = settled_full_screen("lyrics-less-motion", true);
+        let title = change_song(&mut app, 1, Loadable::Loaded(None));
+        let (cover, opacity, _) = full_screen_frame(&ctx, &mut app, time, &title, vec![]);
+        assert!((cover - 800.0).abs() < 0.1, "in the middle: {cover}");
+        assert_eq!(opacity, Some(255));
+        app.backend.shutdown();
     }
 
     #[test]

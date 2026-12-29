@@ -1059,6 +1059,9 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
+    /// When Previous was last used, until something else picks the song: the
+    /// next one then comes into full screen lyrics from the other side.
+    pub went_back: Option<Instant>,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -1879,6 +1882,7 @@ impl App {
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
             lyrics_line_shown: None,
+            went_back: None,
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -15804,6 +15808,11 @@ impl App {
                 self.keep_skin = matches!(action, Action::ToggleWinampWindow);
             }
             self.leave_lyrics_fullscreen(ctx);
+        }
+        if matches!(&action, Action::Previous) {
+            self.went_back = Some(Instant::now());
+        } else if self.changes_song_by_hand(&action) {
+            self.went_back = None;
         }
         if self.changes_song_by_hand(&action) {
             self.leave_repeat_one();

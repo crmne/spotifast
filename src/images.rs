@@ -916,7 +916,17 @@ pub struct LyricsBackdrop {
     texture: Option<egui::TextureHandle>,
     /// Whether `texture` has no see-through pixel.
     opaque: bool,
+    /// The picture `texture` fades in over, and when that began.
+    fading: Option<(egui::TextureHandle, Instant)>,
+    /// The frame `texture` was last called on.
+    drawn: u64,
+    /// Whether the awaited picture swaps at once: its song came on while
+    /// the backdrop was not drawn, so nobody saw the change.
+    unseen: bool,
 }
+
+/// How long a new song's backdrop takes to cover the previous one, in seconds.
+const BACKDROP_FADE: f32 = 0.5;
 
 /// How long a backdrop whose artwork failed to download waits to ask again.
 const BACKDROP_RETRY: Duration = Duration::from_secs(3);
@@ -930,21 +940,36 @@ impl LyricsBackdrop {
     /// texture exists, and a backdrop waiting on them could wait forever.
     /// Until the new song's backdrop is ready the previous one stays, so a
     /// change of song never flashes black.
+    ///
+    /// It then fades in over the previous one, see `fading_from`. A picture
+    /// that arrives during a fade waits for its end, so a skip never jumps.
     pub fn texture(
         &mut self,
         ctx: &egui::Context,
         loader: &ArtLoader,
         uri: Option<&str>,
     ) -> Option<&egui::TextureHandle> {
+        let frame = ctx.cumulative_frame_nr();
+        let away = self.drawn + 1 < frame;
+        self.drawn = frame;
+        if away {
+            self.fading = None;
+        }
         if self.uri.as_deref() != uri {
             *self = Self {
                 uri: uri.map(str::to_owned),
                 texture: self.texture.take().filter(|_| uri.is_some()),
                 opaque: self.opaque,
+                fading: self.fading.take().filter(|_| uri.is_some()),
+                drawn: frame,
+                unseen: away,
                 ..Default::default()
             };
         }
         let uri = uri?;
+        if self.fade_progress(ctx).is_none() {
+            self.fading = None;
+        }
         let due = self.retry_at.is_none_or(|at| Instant::now() >= at);
         if !self.requested && due && is_art(uri) {
             self.requested = true;
@@ -967,15 +992,24 @@ impl LyricsBackdrop {
                 ctx.request_repaint();
             });
         }
-        if let Some(receiver) = &self.pending {
+        if self.fading.is_none()
+            && let Some(receiver) = &self.pending
+        {
             match receiver.try_recv() {
                 Ok(Ok(image)) => {
+                    let previous = self.texture.take().filter(|_| self.opaque);
                     self.opaque = image
                         .as_ref()
                         .is_some_and(|image| image.pixels().iter().all(|pixel| pixel.a() == 255));
                     self.texture = image.map(|image| {
                         ctx.load_texture("lyrics-backdrop", image, egui::TextureOptions::LINEAR)
                     });
+                    // A see-through picture on either side swaps at once:
+                    // the black over it cannot fade without a flash.
+                    let fades = self.opaque && !self.unseen;
+                    if fades && crate::motion::seconds(ctx, BACKDROP_FADE) > 0.0 {
+                        self.fading = previous.map(|previous| (previous, Instant::now()));
+                    }
                     self.pending = None;
                 }
                 Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -987,7 +1021,26 @@ impl LyricsBackdrop {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
+        if self.fading.is_some() {
+            ctx.request_repaint();
+        }
         self.texture.as_ref()
+    }
+
+    /// The previous song's backdrop while the newest one fades in over it,
+    /// and how far that has come, eased, from 0 to 1. `None` at rest.
+    pub fn fading_from(&self, ctx: &egui::Context) -> Option<(&egui::TextureHandle, f32)> {
+        let progress = self.fade_progress(ctx)?;
+        let (previous, _) = self.fading.as_ref()?;
+        Some((previous, 1.0 - (1.0 - progress).powi(3)))
+    }
+
+    /// How much of the running fade's time has passed, `None` once it ended.
+    fn fade_progress(&self, ctx: &egui::Context) -> Option<f32> {
+        let (_, started) = self.fading.as_ref()?;
+        let elapsed = started.elapsed().as_secs_f32();
+        let length = crate::motion::seconds(ctx, BACKDROP_FADE);
+        (elapsed < length).then(|| elapsed / length)
     }
 
     /// Whether the backdrop last handed out fills its whole picture. A
@@ -1797,6 +1850,202 @@ mod tests {
         assert_eq!(held, Some(shown), "the old backdrop stays");
         assert!(backdrop.is_opaque(), "and it is still whole");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const FIRST: &str = "https://i.scdn.co/image/fade-first";
+    const SECOND: &str = "https://i.scdn.co/image/fade-second";
+    const THIRD: &str = "https://i.scdn.co/image/fade-third";
+
+    /// Three songs' artwork in the disk cache, to change between.
+    struct Fades {
+        runtime: tokio::runtime::Runtime,
+        dir: PathBuf,
+        loader: ArtLoader,
+        ctx: egui::Context,
+        backdrop: LyricsBackdrop,
+    }
+
+    impl Fades {
+        fn new(name: &str) -> Self {
+            let runtime = artwork_test_runtime();
+            let dir = std::env::temp_dir()
+                .join(format!("spotifast-backdrop-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let loader = artwork_test_loader(&runtime, dir.clone());
+            cached_png(&loader, FIRST, [200, 40, 40]);
+            cached_png(&loader, SECOND, [40, 40, 200]);
+            cached_png(&loader, THIRD, [40, 200, 40]);
+            Self {
+                runtime,
+                dir,
+                loader,
+                ctx: egui::Context::default(),
+                backdrop: LyricsBackdrop::default(),
+            }
+        }
+
+        /// Draws `uri` until a picture other than the one shown takes over.
+        fn change_to(&mut self, uri: &str) -> egui::TextureId {
+            let shown = self.backdrop.texture.as_ref().map(|t| t.id());
+            backdrop_frames(
+                &self.runtime,
+                &mut self.backdrop,
+                &self.ctx,
+                &self.loader,
+                Some(uri),
+                || {},
+                |t| t.is_some_and(|t| Some(t.id()) != shown),
+            );
+            self.backdrop.texture.as_ref().unwrap().id()
+        }
+
+        fn draw(&mut self, uri: Option<&str>) -> Option<egui::TextureId> {
+            self.backdrop
+                .texture(&self.ctx, &self.loader, uri)
+                .map(|t| t.id())
+        }
+
+        /// Whether every frame asks for another. A few are drawn, since the
+        /// artwork's own wake-up may still arrive in the first ones.
+        fn repaints(&mut self, uri: &str) -> bool {
+            let ctx = self.ctx.clone();
+            (0..200).all(|_| {
+                std::thread::sleep(Duration::from_millis(1));
+                let mut output = ctx.run_ui(Default::default(), |_ui| {
+                    self.draw(Some(uri));
+                });
+                output.textures_delta.clear();
+                output.viewport_output[&egui::ViewportId::ROOT].repaint_delay == Duration::ZERO
+            })
+        }
+
+        /// Moves the start of the running fade. One that begins in the
+        /// future stays at its start however slow the machine is.
+        fn fade_began(&mut self, began: Instant) {
+            self.backdrop.fading.as_mut().expect("a fade runs").1 = began;
+        }
+
+        fn end_fade(&mut self) {
+            self.fade_began(Instant::now() - Duration::from_secs(1));
+        }
+
+        fn hold_fade(&mut self) {
+            self.fade_began(Instant::now() + Duration::from_secs(60));
+        }
+
+        fn fading_from(&self) -> Option<(egui::TextureId, f32)> {
+            self.backdrop
+                .fading_from(&self.ctx)
+                .map(|(texture, progress)| (texture.id(), progress))
+        }
+    }
+
+    impl Drop for Fades {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The previous picture is held for the fade only, and the app repaints
+    /// for the fade only.
+    #[test]
+    fn lyrics_backdrop_fades_from_the_previous_song_and_then_drops_it() {
+        let mut fades = Fades::new("fade");
+        let first = fades.change_to(FIRST);
+        assert!(fades.backdrop.fading.is_none(), "the first does not fade");
+
+        let second = fades.change_to(SECOND);
+        fades.hold_fade();
+        assert_eq!(fades.fading_from(), Some((first, 0.0)));
+        assert!(fades.repaints(SECOND), "a fade keeps drawing");
+
+        fades.end_fade();
+        assert_eq!(fades.fading_from(), None);
+        assert!(!fades.repaints(SECOND), "nothing moves any more");
+        assert_eq!(fades.draw(Some(SECOND)), Some(second));
+        assert!(
+            fades.backdrop.fading.is_none(),
+            "the old picture is dropped"
+        );
+        let textures = fades.ctx.tex_manager();
+        assert!(
+            textures.read().meta(first).is_none(),
+            "and its memory freed"
+        );
+    }
+
+    /// A skip during a fade leaves it running, and the next picture waits
+    /// for its end before it fades in itself.
+    #[test]
+    fn lyrics_backdrop_finishes_a_fade_before_the_next_song() {
+        let mut fades = Fades::new("fade-skip");
+        let first = fades.change_to(FIRST);
+        let second = fades.change_to(SECOND);
+        fades.hold_fade();
+
+        assert_eq!(fades.draw(Some(THIRD)), Some(second));
+        // Put the finished picture in the channel, so it is surely there.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let image = egui::ColorImage::filled([4, 4], egui::Color32::GREEN);
+        tx.send(Ok(Some(image))).unwrap();
+        fades.backdrop.pending = Some(rx);
+        assert_eq!(fades.draw(Some(THIRD)), Some(second), "it waits");
+        assert_eq!(fades.fading_from(), Some((first, 0.0)), "the fade goes on");
+
+        fades.end_fade();
+        let third = fades.draw(Some(THIRD)).unwrap();
+        assert_ne!(third, second);
+        fades.hold_fade();
+        assert_eq!(fades.fading_from(), Some((second, 0.0)));
+
+        assert_eq!(fades.draw(None), None);
+        assert!(fades.backdrop.fading.is_none(), "no song clears the fade");
+    }
+
+    /// A song that came on while full screen was closed does not fade in
+    /// over the one from before, but the next one does.
+    #[test]
+    fn lyrics_backdrop_swaps_at_once_when_opened_on_another_song() {
+        let mut fades = Fades::new("opened");
+        fades.change_to(FIRST);
+        for _ in 0..3 {
+            let mut output = fades.ctx.run_ui(Default::default(), |_ui| {});
+            output.textures_delta.clear();
+        }
+        fades.change_to(SECOND);
+        assert_eq!(fades.fading_from(), None, "nobody saw it change");
+        fades.change_to(THIRD);
+        assert!(fades.fading_from().is_some());
+    }
+
+    #[test]
+    fn lyrics_backdrop_swaps_at_once_with_reduced_motion() {
+        let mut fades = Fades::new("fade-reduced");
+        crate::motion::apply(&fades.ctx, true);
+        fades.change_to(FIRST);
+        fades.change_to(SECOND);
+        assert!(fades.backdrop.fading.is_none());
+        assert_eq!(fades.fading_from(), None);
+    }
+
+    /// The black over a see-through picture cannot fade without a flash, so
+    /// a change to one or from one is a swap.
+    #[test]
+    fn lyrics_backdrop_swaps_at_once_around_a_see_through_cover() {
+        let mut fades = Fades::new("fade-holes");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([40, 40, 200, 100]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(fades.loader.inner.cache_path(SECOND), bytes.into_inner()).unwrap();
+
+        fades.change_to(FIRST);
+        fades.change_to(SECOND);
+        assert!(!fades.backdrop.is_opaque());
+        assert!(fades.backdrop.fading.is_none(), "whole to see-through");
+        fades.change_to(THIRD);
+        assert!(fades.backdrop.is_opaque());
+        assert!(fades.backdrop.fading.is_none(), "see-through to whole");
     }
 
     #[test]

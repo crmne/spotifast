@@ -169,25 +169,33 @@ fn cover_copy_pixels(ui: &Ui, rect: Rect) -> u32 {
 /// loader's bytes may be on their way back from the disk for another size
 /// meanwhile; the copy is the texture egui already holds.
 fn paint_nearest_copy(ui: &Ui, cover: CoverAt<'_>, art: Option<&crate::images::ArtLoader>) -> bool {
-    let Some(art) = art else {
-        return false;
-    };
-    let Some(uri) = art.nearest_copy(cover.url, cover_copy_pixels(ui, cover.rect)) else {
-        return false;
-    };
-    let image = egui::Image::new(uri.as_str())
-        .texture_options(crate::images::COVER_TEXTURE)
-        .show_loading_spinner(false);
-    let Ok(egui::load::TexturePoll::Ready { texture }) =
-        image.load_for_size(ui.ctx(), cover.rect.size())
+    let Some(texture) = art.and_then(|art| nearest_copy(ui, cover.url, cover.rect.size(), art))
     else {
         return false;
     };
-    art.touch(cover.url);
-    let [width, height] = [texture.size.x, texture.size.y].map(|side| side.round() as usize);
-    art.note_texture(cover.url, &uri, width, height);
     paint_cover_texture(ui, texture, cover.rect, cover.corner, false);
     true
+}
+
+/// The copy [`paint_nearest_copy`] paints for a cover `size` points wide.
+fn nearest_copy(
+    ui: &Ui,
+    url: &str,
+    size: Vec2,
+    art: &crate::images::ArtLoader,
+) -> Option<egui::load::SizedTexture> {
+    let rect = Rect::from_min_size(pos2(0.0, 0.0), size);
+    let uri = art.nearest_copy(url, cover_copy_pixels(ui, rect))?;
+    let image = egui::Image::new(uri.as_str())
+        .texture_options(crate::images::COVER_TEXTURE)
+        .show_loading_spinner(false);
+    let Ok(egui::load::TexturePoll::Ready { texture }) = image.load_for_size(ui.ctx(), size) else {
+        return None;
+    };
+    art.touch(url);
+    let [width, height] = [texture.size.x, texture.size.y].map(|side| side.round() as usize);
+    art.note_texture(url, &uri, width, height);
+    Some(texture)
 }
 
 /// How long after it was last the playing song's the last song's cover may
@@ -258,6 +266,175 @@ pub fn playing_cover(
     }
 }
 
+/// What the place `id` kept on the last frame it drew, `None` once a frame
+/// has passed without it: a view opened again starts afresh.
+pub(super) fn kept<T: Clone + Send + Sync + 'static>(ui: &Ui, id: egui::Id) -> Option<T> {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx()
+        .data(|data| data.get_temp::<(u64, T)>(id))
+        .filter(|(seen, _)| seen + 1 >= frame)
+        .map(|(_, value)| value)
+}
+
+/// Keeps `value` for the place `id` until its next frame.
+pub(super) fn keep<T: Clone + Send + Sync + 'static>(ui: &Ui, id: egui::Id, value: T) {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(id, (frame, value)));
+}
+
+/// How far a change that began at the input time `since` has come after
+/// `seconds` at most, from 0 to 1 and slowing towards its end. Asks for the
+/// next frame until it is over.
+pub(super) fn eased_since(ui: &Ui, since: f64, seconds: f32) -> f32 {
+    let elapsed = (ui.input(|input| input.time) - since) as f32;
+    let seconds = crate::motion::seconds(ui.ctx(), seconds);
+    if elapsed >= seconds {
+        return 1.0;
+    }
+    ui.ctx().request_repaint();
+    egui::emath::easing::cubic_out((elapsed / seconds).clamp(0.0, 1.0))
+}
+
+/// How long a new song's cover takes to fade in over the last one in full
+/// screen, in seconds.
+const COVER_FADE: f32 = 0.5;
+
+/// The cover on top in one place in full screen, and the one it fades in
+/// over since `since`, if it still does, from `drift` points to the right.
+#[derive(Clone)]
+struct CoverFade {
+    shown: ShownCover,
+    song: egui::Id,
+    from: Option<std::sync::Arc<str>>,
+    since: f64,
+    drift: f32,
+}
+
+/// Where a cover in full screen goes. `key` tells the places apart.
+pub(super) struct FullscreenCover<'a> {
+    pub key: &'a str,
+    /// The song it belongs to: another size of its cover does not fade in.
+    pub song: egui::Id,
+    /// Where it is now, perhaps on its way to another place and size.
+    pub rect: Rect,
+    /// The size it ends at, whose copy it is drawn from all along, so none
+    /// is made for a size between.
+    pub resting: Vec2,
+    pub radius: f32,
+    /// How far to the right a new song's cover sets out, negative for the
+    /// left. Taken when it does, so it cannot change sides on the way.
+    pub drift: f32,
+}
+
+/// Paints the playing song's cover in full screen, as [`playing_cover`]
+/// does, but a new song's cover drifts and fades in over the last one once
+/// it has a copy. Another song in the middle of a fade waits for its end.
+pub(super) fn fullscreen_cover(
+    ui: &Ui,
+    art: &crate::images::ArtLoader,
+    url: Option<&str>,
+    place: FullscreenCover<'_>,
+) {
+    let FullscreenCover {
+        key,
+        song,
+        rect,
+        resting,
+        radius,
+        drift,
+    } = place;
+    let id = egui::Id::unique(("fullscreen-cover", key));
+    let now = ui.input(|input| input.time);
+    let corner = CornerRadius::same(radius.min(127.0) as u8);
+    let nearest = |url: &str| nearest_copy(ui, url, resting, art);
+    // Asked for on every frame, so it loads while another fade still runs.
+    let requested =
+        url.and_then(|url| cover_copy(ui, url, resting, Some(art)).or_else(|| nearest(url)));
+    // A cover no longer asked for is painted only from what is already here.
+    // One that is not from the network has no scaled copies to look among.
+    let ready = |url: &str| {
+        (art.is_ready(url) || !url.starts_with("http"))
+            .then(|| cover_copy(ui, url, resting, Some(art)))
+            .flatten()
+            .or_else(|| nearest(url))
+    };
+
+    let mut fade = url.and_then(|_| kept::<CoverFade>(ui, id));
+    if let Some(fade) = &mut fade
+        && eased_since(ui, fade.since, COVER_FADE) >= 1.0
+    {
+        fade.from = None;
+    }
+    if let Some(url) = url
+        && requested.is_some()
+    {
+        match &mut fade {
+            Some(fade) if *fade.shown.url == *url => {
+                fade.shown.seen = now;
+                fade.song = song;
+            }
+            Some(fade) if fade.from.is_some() => {}
+            _ => {
+                let last = fade.as_ref().filter(|fade| fade.song != song);
+                let from = stand_in(last.map(|fade| &fade.shown), Some(url), now);
+                fade = Some(CoverFade {
+                    song,
+                    shown: ShownCover {
+                        url: std::sync::Arc::from(url),
+                        seen: now,
+                    },
+                    since: if from.is_some() {
+                        now
+                    } else {
+                        f64::NEG_INFINITY
+                    },
+                    from,
+                    drift,
+                });
+            }
+        }
+    }
+
+    let mut painted = false;
+    if let Some(fade) = &fade {
+        let progress = eased_since(ui, fade.since, COVER_FADE);
+        let under = fade.from.as_deref().filter(|_| progress < 1.0);
+        if let Some(texture) = under.and_then(ready) {
+            paint_cover_texture(ui, texture, rect, corner, false);
+            painted = true;
+        }
+        let top = if url == Some(&*fade.shown.url) {
+            requested
+        } else if under.is_some() || stand_in(Some(&fade.shown), url, now).is_some() {
+            ready(&fade.shown.url)
+        } else {
+            None
+        };
+        if let Some(texture) = top {
+            let offset = vec2(fade.drift * (1.0 - progress), 0.0);
+            fitted_cover(texture, rect, corner, false)
+                .tint(Color32::WHITE.gamma_multiply(progress))
+                .paint_at(ui, rect.translate(offset));
+            painted = true;
+        }
+    }
+    if !painted {
+        paint_cover_with_thumbnail(
+            ui,
+            &Palette::dark(),
+            CoverSources::default(),
+            rect,
+            radius,
+            Icon::Music,
+            Some(art),
+        );
+    }
+    if let Some(fade) = fade {
+        keep(ui, id, fade);
+    }
+}
+
 /// Paints `cover`'s artwork from a copy scaled on the CPU to the pixels it
 /// covers, so the GPU holds no more than the screen shows and fine detail
 /// survives. Artwork that is not fetched over the network is drawn as it is.
@@ -324,6 +501,16 @@ fn paint_cover_texture(
     corner: CornerRadius,
     shift_thumbnail: bool,
 ) {
+    fitted_cover(texture, rect, corner, shift_thumbnail).paint_at(ui, rect);
+}
+
+/// `texture` cropped to the shape of `rect`, its corners rounded.
+fn fitted_cover(
+    texture: egui::load::SizedTexture,
+    rect: Rect,
+    corner: CornerRadius,
+    shift_thumbnail: bool,
+) -> egui::Image<'static> {
     let image_aspect = texture.size.x / texture.size.y;
     let rect_aspect = rect.width() / rect.height();
     let mut uv = if image_aspect > rect_aspect {
@@ -341,10 +528,7 @@ fn paint_cover_texture(
         // that same position and holds still when the full cover replaces it.
         uv.max -= uv.size() / 64.0;
     }
-    egui::Image::new(texture)
-        .uv(uv)
-        .corner_radius(corner)
-        .paint_at(ui, rect);
+    egui::Image::new(texture).uv(uv).corner_radius(corner)
 }
 
 /// A soft drop shadow under a cover or card.
@@ -4377,6 +4561,148 @@ mod playing_cover_tests {
             "too late"
         );
         assert_eq!(stand_in(None, next, 10.5), None);
+    }
+
+    /// Hands out a plain picture for the covers whose copies are made.
+    #[derive(Default)]
+    struct Copies(std::sync::Mutex<Vec<String>>);
+
+    impl egui::load::ImageLoader for Copies {
+        fn id(&self) -> &str {
+            "spotifast-test-copies"
+        }
+
+        fn load(
+            &self,
+            _: &egui::Context,
+            uri: &str,
+            _: egui::load::SizeHint,
+        ) -> egui::load::ImageLoadResult {
+            if self.0.lock().unwrap().iter().any(|made| made == uri) {
+                let image = egui::ColorImage::filled([8, 8], Color32::RED);
+                Ok(egui::load::ImagePoll::Ready {
+                    image: std::sync::Arc::new(image),
+                })
+            } else {
+                Ok(egui::load::ImagePoll::Pending { size: None })
+            }
+        }
+
+        fn forget(&self, _: &str) {}
+
+        fn forget_all(&self) {}
+
+        fn byte_size(&self) -> usize {
+            0
+        }
+    }
+
+    /// Full screen keeps the last cover whole while the next one loads and
+    /// then drifts and fades in over it. A song skipped to meanwhile waits
+    /// for that fade, and nothing is painted twice once it is over.
+    #[test]
+    fn full_screen_covers_fade_over_the_last_one_in_turn() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let art = crate::images::ArtLoader::new(
+            crate::http::plain_builder().build().unwrap(),
+            runtime.handle().clone(),
+            std::env::temp_dir().join(format!("spotifast-cover-fade-{}", std::process::id())),
+        );
+        let [a, b, c] = [
+            "https://i.scdn.co/image/a",
+            "https://i.scdn.co/image/b",
+            "https://i.scdn.co/image/c",
+        ];
+        let copy = |url: &str| crate::images::scaled_uri(url, crate::images::cover_pixels(200.0));
+        let copies = std::sync::Arc::new(Copies::default());
+        let rect = Rect::from_min_size(pos2(100.0, 100.0), Vec2::splat(200.0));
+        let ctx = egui::Context::default();
+        ctx.add_image_loader(copies.clone());
+        // The song playing, one for each cover unless it is set.
+        let song = std::cell::Cell::new(None);
+        // Each cover painted: its copy, its left edge and its opacity.
+        let drifting = |time: f64, url: Option<&str>, drift: f32| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let place = FullscreenCover {
+                    key: "test",
+                    song: egui::Id::unique(song.get().or(url)),
+                    rect,
+                    resting: rect.size(),
+                    radius: 4.0,
+                    drift,
+                };
+                fullscreen_cover(ui, &art, url, place);
+            });
+            output.textures_delta.clear();
+            let textures = ctx.tex_manager();
+            let painted: Vec<(String, f32, u8)> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(shape) => {
+                        let id = shape.brush.as_ref()?.fill_texture_id;
+                        let name = textures.read().meta(id)?.name.clone();
+                        Some((name, shape.rect.left(), shape.fill.a()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            (painted, delay)
+        };
+        let frame = |time: f64, url: Option<&str>| drifting(time, url, 24.0);
+        let whole = |url: &str| vec![(copy(url), 100.0, 255)];
+
+        copies.0.lock().unwrap().push(copy(a));
+        frame(0.0, Some(a));
+        assert_eq!(frame(0.1, Some(a)).0, whole(a), "the first does not fade");
+
+        assert_eq!(frame(0.2, Some(b)).0, whole(a), "the last one stays");
+        copies.0.lock().unwrap().extend([copy(b), copy(c)]);
+        frame(1.0, Some(b));
+        // The side it comes from is the one it set out from.
+        let (painted, delay) = drifting(1.1, Some(b), -24.0);
+        assert_eq!(painted[0], whole(a)[0], "the last one is whole beneath");
+        let (name, left, alpha) = &painted[1];
+        assert_eq!(*name, copy(b));
+        assert!(*left > 100.0 && *left < 124.0, "from the right: {left}");
+        assert!((1..255).contains(alpha), "it fades in: {alpha}");
+        assert_eq!(delay, std::time::Duration::ZERO);
+
+        let (painted, _) = frame(1.2, Some(c));
+        assert_eq!(painted[1].0, copy(b), "a further song waits");
+        assert!(painted[1].1 < *left, "it nears its place");
+        assert!(painted[1].2 > *alpha, "the fade goes on");
+        drifting(1.5, Some(c), -24.0);
+        let (painted, _) = frame(1.6, Some(c));
+        assert_eq!(
+            painted[0],
+            whole(b)[0],
+            "its turn begins over the whole one"
+        );
+        assert_eq!(painted[1].0, copy(c));
+        let left = painted[1].1;
+        assert!(left > 76.0 && left < 100.0, "from the left: {left}");
+        frame(2.0, Some(c));
+        for time in [2.1, 2.2] {
+            let (painted, delay) = frame(time, Some(c));
+            assert_eq!(painted, whole(c), "one cover at rest");
+            assert!(delay > std::time::Duration::ZERO, "no frames at rest");
+        }
+
+        song.set(Some(c));
+        assert_eq!(frame(2.25, Some(b)).0, whole(b), "one song's other size");
+        song.set(None);
+
+        assert!(frame(2.3, None).0.is_empty(), "no art, no stand-in");
+
+        frame(2.4, Some(a));
+        crate::motion::apply(&ctx, true);
+        assert_eq!(frame(2.5, Some(b)).0, whole(b), "less motion swaps at once");
     }
 }
 
