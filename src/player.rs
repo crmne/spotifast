@@ -594,9 +594,7 @@ impl KeptPlayer {
     pub fn toggle(&self) -> Option<LocalState> {
         let (snapshot, play) = {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            if state.track.is_none() {
-                return None;
-            }
+            state.track.as_ref()?;
             // Shown at once, and a second toggle before the player answers
             // undoes the first instead of repeating it.
             let play = match state.playback {
