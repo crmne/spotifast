@@ -56,6 +56,27 @@ pub struct Controller {
     queue_writes: tokio::sync::Mutex<()>,
 }
 
+/// Playback moved, but the queue write stopped at the first refusal.
+#[derive(Debug)]
+pub struct QueueShortfall {
+    pub missing: usize,
+    pub error: crate::api::ApiError,
+}
+
+impl QueueShortfall {
+    pub(crate) fn after(
+        total: usize,
+        (added, result): (usize, Result<(), crate::api::ApiError>),
+    ) -> Option<Self> {
+        let error = result.err()?;
+        log::warn!("{added} of {total} queued songs moved with playback: {error}");
+        Some(Self {
+            missing: total - added,
+            error,
+        })
+    }
+}
+
 impl Controller {
     fn known(&self) -> std::sync::MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(|p| p.into_inner())
@@ -347,19 +368,13 @@ impl Controller {
         session: &Session,
         to: &str,
         carried: &crate::player::Carried,
-    ) -> Result<(), crate::api::client::ApiError> {
+    ) -> Result<Option<QueueShortfall>, crate::api::client::ApiError> {
         command(session, to, &carried_play(carried)).await?;
         if carried.paused {
             self.pause_moved(session, to).await;
         }
-        let (added, result) = self.add_to_queue(session, to, &carried.queued).await;
-        if let Err(error) = result {
-            log::warn!(
-                "{added} of {} queued songs moved with playback: {error}",
-                carried.queued.len()
-            );
-        }
-        Ok(())
+        let batch = self.add_to_queue(session, to, &carried.queued).await;
+        Ok(QueueShortfall::after(carried.queued.len(), batch))
     }
 
     /// Pauses the device a paused song moved to, for one that starts
@@ -641,6 +656,8 @@ mod tests {
                 .await;
             assert_eq!(added, if fail { 1 } else { 3 });
             assert_eq!(result.is_err(), fail);
+            let shortfall = super::QueueShortfall::after(uris.len(), (added, result));
+            assert_eq!(shortfall.map(|s| s.missing), fail.then_some(2));
             assert_eq!(
                 written,
                 if fail {

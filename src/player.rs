@@ -455,6 +455,12 @@ pub struct Carried {
 }
 
 impl Carried {
+    /// An explicit resume takes precedence over a paused snapshot.
+    pub(crate) fn with_play(mut self, play: bool) -> Self {
+        self.paused &= !play;
+        self
+    }
+
     fn for_soloist(state: &PlayerState, now_ms: i64) -> Option<Self> {
         let playing = state.track.as_ref()?;
         // A manual song has no position in the list to start at.
@@ -504,13 +510,26 @@ impl Carried {
     }
 }
 
+fn playback_rate(state: &PlayerState) -> f64 {
+    if !state.is_playing || state.is_paused {
+        0.0
+    } else if state.playback_speed > 0.0 {
+        state.playback_speed
+    } else {
+        // A device that names no speed plays at the usual one.
+        1.0
+    }
+}
+
 /// Where a device playing elsewhere has got to in its song, `now_ms` by
 /// Spotify's clock: it tells its position as of a moment, not as it plays.
 fn position_elsewhere(state: &PlayerState, now_ms: i64) -> u32 {
-    let mut position = state.position_as_of_timestamp.max(0);
-    if state.is_playing && !state.is_paused {
-        position += (now_ms - state.timestamp).max(0);
-    }
+    let elapsed = now_ms.saturating_sub(state.timestamp).max(0);
+    let advance = (elapsed as f64 * playback_rate(state)) as i64;
+    let mut position = state
+        .position_as_of_timestamp
+        .max(0)
+        .saturating_add(advance);
     if state.duration > 0 {
         position = position.min(state.duration);
     }
@@ -594,18 +613,10 @@ impl ClusterPosition {
     /// playback speed while it plays, not at all while it is paused.
     fn of(cluster: &Cluster) -> Self {
         let state = &cluster.player_state;
-        let rate = if !state.is_playing || state.is_paused {
-            0.0
-        } else if state.playback_speed > 0.0 {
-            state.playback_speed
-        } else {
-            // A device that names no speed plays at the usual one.
-            1.0
-        };
         Self {
             at_ms: state.timestamp as f64,
             position_ms: state.position_as_of_timestamp as f64,
-            rate,
+            rate: playback_rate(state),
         }
     }
 
@@ -3334,6 +3345,40 @@ mod tests {
         };
         *state.track.mut_or_insert_default() = playing;
         state
+    }
+
+    #[test]
+    fn soloist_picks_up_an_episode_at_its_playback_speed() {
+        let episode = provided("spotify:episode:e", "", "context");
+        let mut state = carried_state("spotify:webapi:list", episode);
+        state.is_playing = true;
+        state.timestamp = 10_000;
+        state.position_as_of_timestamp = 30_000;
+        state.duration = 60_000;
+        state.playback_speed = 1.5;
+        let list = super::Carried::for_soloist(&state, 20_000).unwrap();
+        let body = crate::sonos::carried_play(&list.with_play(false));
+        assert_eq!(body["command"]["options"]["seek_to"], 45_000);
+        assert!(body["command"]["options"]["initially_paused"].is_null());
+        assert_eq!(super::position_elsewhere(&state, 40_000), 60_000);
+        assert_eq!(super::position_elsewhere(&state, 9_000), 30_000);
+        state.playback_speed = 0.75;
+        assert_eq!(super::position_elsewhere(&state, 20_000), 37_500);
+    }
+
+    #[test]
+    fn only_an_explicit_resume_starts_a_paused_list_on_soloist() {
+        let mut state = carried_state("-", provided("spotify:track:now", "", "context"));
+        state.is_playing = true;
+        state.is_paused = true;
+        state.position_as_of_timestamp = 12_000;
+        let list = super::Carried::for_soloist(&state, 20_000).unwrap();
+        assert!(list.clone().with_play(false).paused);
+        let resumed = list.with_play(true);
+        assert!(!resumed.paused);
+        let body = crate::sonos::carried_play(&resumed);
+        assert!(body["command"]["options"]["initially_paused"].is_null());
+        assert_eq!(body["command"]["options"]["seek_to"], 12_000);
     }
 
     fn check_list_to_soloist(uri: &str) {

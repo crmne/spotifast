@@ -72,6 +72,7 @@ Spotify lyrics without changing players.
 When you move a list of songs back to Soloist from a phone or speaker,
 Spotifast can use the songs the device reports over Spotify Connect to
 continue where you left off, even when the list has no playlist link.
+If some queued songs fail to move, Spotifast tells you how many were left behind.
 
 ## Your music, on your desktop
 
