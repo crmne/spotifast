@@ -392,6 +392,8 @@ pub struct PageMetadata {
     /// so it never says.
     pub unplayable: HashSet<String>,
     pub upcoming: Option<crate::prerelease::UpcomingRelease>,
+    /// An artist's biography as plain text, when the overview carries one.
+    pub biography: Option<String>,
 }
 
 /// Read song play counts and, for albums, which songs cannot play, and for
@@ -407,6 +409,7 @@ pub async fn page_metadata(
     let mut counts = HashMap::new();
     let mut unplayable = HashSet::new();
     let mut upcoming = None;
+    let mut about = None;
     match crate::util::uri_kind(uri) {
         Some("album") => {
             let mut offset = 0;
@@ -466,6 +469,7 @@ pub async fn page_metadata(
             if let Some(listeners) = monthly_listeners(&body) {
                 counts.insert(uri.to_string(), listeners);
             }
+            about = biography(&body);
         }
         _ => anyhow::bail!("Spotify counts plays only for album and artist songs"),
     }
@@ -473,7 +477,102 @@ pub async fn page_metadata(
         play_counts: counts,
         unplayable,
         upcoming,
+        biography: about,
     })
+}
+
+/// An artist's biography in its `queryArtistOverview` answer, as plain
+/// text. Spotify may leave it out, which is no error.
+fn biography(body: &serde_json::Value) -> Option<String> {
+    body.pointer("/data/artistUnion/profile/biography/text")
+        .and_then(|text| text.as_str())
+        .and_then(plain_text)
+}
+
+/// `html` without its markup: tags dropped, common entities decoded and
+/// whitespace collapsed. `None` when no words are left. Links are never
+/// kept, so there is nothing to draw or open from them.
+fn plain_text(html: &str) -> Option<String> {
+    let mut stripped = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        stripped.push_str(&rest[..open]);
+        let tag = &rest[open + 1..];
+        // A lone "<", as in "a < b", is text.
+        let markup = tag.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        match tag.find('>').filter(|_| markup) {
+            Some(close) => {
+                let name = tag[..close]
+                    .trim_start_matches('/')
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                // Only a break between blocks separates words.
+                if matches!(name.as_str(), "br" | "p" | "div" | "li" | "ul" | "ol") {
+                    stripped.push(' ');
+                }
+                rest = &tag[close + 1..];
+            }
+            None => {
+                stripped.push('<');
+                rest = tag;
+            }
+        }
+    }
+    stripped.push_str(rest);
+
+    let mut decoded = String::with_capacity(stripped.len());
+    let mut rest = stripped.as_str();
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let entity = rest
+            .find(';')
+            .filter(|end| *end <= 10)
+            .and_then(|end| Some((entity(&rest[1..end])?, end)));
+        match entity {
+            Some((character, end)) => {
+                decoded.push(character);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                decoded.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    decoded.push_str(rest);
+
+    let text = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// The character an entity names, without its `&` and `;`.
+fn entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        "ndash" => Some('\u{2013}'),
+        "mdash" => Some('\u{2014}'),
+        "hellip" => Some('\u{2026}'),
+        "lsquo" => Some('\u{2018}'),
+        "rsquo" => Some('\u{2019}'),
+        "ldquo" => Some('\u{201c}'),
+        "rdquo" => Some('\u{201d}'),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        }
+    }
 }
 
 /// An artist's upcoming release. One this app cannot read is logged and left
@@ -2623,6 +2722,33 @@ mod tests {
         assert!(bare(&bare_track));
         assert!(bare(&bare_episode));
         assert!(!bare(&named));
+    }
+
+    #[test]
+    fn an_artist_biography_reads_as_plain_text() {
+        let body = |text: serde_json::Value| {
+            serde_json::json!({
+                "data": {"artistUnion": {"profile": {"biography": {"text": text}}}}
+            })
+        };
+        let read = |text: &str| super::biography(&body(text.into()));
+        assert_eq!(
+            read(
+                "<p>Born in <a href=\"spotify:artist:x\">Leeds</a>,\n  1976.</p><p>R&amp;B \
+                 &#39;and&#x27; soul<br/>since&nbsp;then.</p>"
+            )
+            .as_deref(),
+            Some("Born in Leeds, 1976. R&B 'and' soul since then.")
+        );
+        // Text that only looks like markup or an entity stays as written.
+        assert_eq!(
+            read("1 < 2 > 0 &amp;lt; AT&T &unknown;").as_deref(),
+            Some("1 < 2 > 0 &lt; AT&T &unknown;")
+        );
+        assert_eq!(read(" <p> </p> "), None);
+        assert_eq!(read(""), None);
+        assert_eq!(super::biography(&body(serde_json::Value::Null)), None);
+        assert_eq!(super::biography(&serde_json::json!({})), None);
     }
 
     /// Pathfinder's counts arrive as strings of digits; rows without a

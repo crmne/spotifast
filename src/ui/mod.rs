@@ -8,6 +8,7 @@ pub(crate) mod devices;
 mod dialogs;
 pub(crate) mod friends;
 pub mod home;
+mod info;
 mod keys;
 pub mod library;
 mod line;
@@ -195,6 +196,14 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
         )));
     }
 }
+
+/// The widths the queue panel can be dragged to.
+pub(crate) const QUEUE_PANEL_WIDTHS: std::ops::RangeInclusive<f32> =
+    theme::SIDE_PANEL_MIN_WIDTH..=560.0;
+
+/// The widths the Lyrics and Info panel can be dragged to.
+pub(crate) const SONG_PANEL_WIDTHS: std::ops::RangeInclusive<f32> =
+    theme::SIDE_PANEL_MIN_WIDTH..=640.0;
 
 /// How a resizable side panel fits beside the page.
 pub(crate) struct PanelFit {

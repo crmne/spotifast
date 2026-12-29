@@ -79,7 +79,8 @@ Spotifast uses separate credentials for Web API access and local playback:
    per run; artist overviews are revalidated after ten minutes while viewed. A
    failed first read leaves the column out; an artist refresh keeps previously
    received counts visible. The artist query also carries the monthly listeners
-   shown on the artist page. The album query also says which of its songs this
+   shown on the artist page and in the Info tab, and the biography the Info
+   tab shows as plain text, without its links. The album query also says which of its songs this
    account cannot play, and the album page greys them out: the Web API's album
    songs, asked for without a market, never say.
 
@@ -316,7 +317,7 @@ song whose audio does not arrive is skipped as before.
   prefixes refresh through the existing Web API grant, one page at a time,
   while the saved rows remain visible. Manual refresh starts immediately.
   Like and Unlike are kept over lagging reads until Spotify confirms them.
-- Spotifast has no telemetry, analytics, or hosted service. When the lyrics
+- Spotifast has no telemetry, analytics, or hosted service. When the lyrics or Info
   panel is open and neither Spotify nor a local file has lyrics, it sends
   the track's artist, title, album, and length to
   [lrclib.net](https://lrclib.net). It also checks

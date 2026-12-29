@@ -736,8 +736,8 @@ radio has no page, so its name is plain text.
 
 ## Recent
 
-The queue panel's second tab combines Spotify's history with tracks played
-through Spotifast, which Spotify does not record.
+The **Recent** tab of the panel on the right combines Spotify's history with
+tracks played through Spotifast, which Spotify does not record.
 
 Since 0.8.0, choosing any Recent row starts that song on its own,
 and the player bar shows the selection immediately while playback starts.
@@ -929,6 +929,13 @@ use your own Client ID, authorize it again in Settings as well.
 ## Lyrics
 
 Choose the microphone button in the player bar, or press **L**, to open lyrics.
+The tabs at the top of the panel on the right are **Lyrics**,
+[**Info**](#song-info), **Queue** and [**Recent**](#recent). Choose one to see
+it, and use the close button to close the panel. The panel keeps its width as
+you change tabs, within each tab's limits: Lyrics and Info can be dragged a
+little wider than Queue and Recent, and keep that extra width through a visit
+to either unless you narrow the panel there. When the tabs do not fit on one
+row, in a narrow panel or a longer language, they continue on a second one.
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
@@ -976,3 +983,21 @@ the next launch stuck in full screen: the window returns to its previous size.
 | Dark theme | Light theme |
 | --- | --- |
 | ![Full-screen lyrics with the dark player bar](/assets/images/lyrics-fullscreen-dark.png) | ![Full-screen lyrics with the light player bar](/assets/images/lyrics-fullscreen-light.png) |
+
+## Song info
+
+Choose the **i** button in the player bar to open **Info**, about the song that
+is playing. It shows:
+
+- the cover, which opens the album or show, with the title, the artists and the
+  Like button;
+- a few lines of the lyrics, following the song when they are timed. Choose
+  them to see all the lyrics;
+- **About the artist**, for the first artist of the song: their picture, name,
+  monthly listeners, a **Follow** button and their biography, with **See more**
+  for a long one;
+- **Next in queue**, the song that plays next, with **Open queue**.
+
+Anything Spotify does not give is left out. Monthly listeners and the biography
+need the same connection as [play counts](#play-counts). A podcast episode
+shows its cover, title, show and what is next.

@@ -863,6 +863,19 @@ fn sonos_devices(app: &mut App, active: bool) {
     }
 }
 
+/// An invented biography for the demo artist at `index`.
+#[cfg(feature = "demo")]
+fn demo_biography(index: usize) -> String {
+    format!(
+        "{} began as a late-night radio experiment in a shared flat, where borrowed \
+         synthesizers and a reel of street recordings became the first songs. Their records \
+         since then keep that habit: slow drums, warm tape and voices close to the ear. The \
+         live show grew from two people at a table into a five-piece band that still likes to \
+         play with the lights low.",
+        ARTISTS[index % ARTISTS.len()]
+    )
+}
+
 /// Words to go with the sample track, timed so that the one being sung
 /// sits mid-panel at the demo's playback position. Each word carries a stamp
 /// of its own, so the demo fills the sung line the way timed lyrics do.
@@ -1991,11 +2004,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     },
                 );
             }
+            "info" => {
+                app.lyrics_uri = app.now_playing().map(|now| now.uri);
+                app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+                app.show_lyrics_panel = true;
+                app.show_queue_panel = false;
+                app.song_tab = SongTab::Info;
+                for index in 0..8 {
+                    let uri = artist(index).uri;
+                    app.play_counts
+                        .insert(uri.clone(), 2_418_305 - index as u64 * 173_219);
+                    app.artist_biographies.insert(uri, demo_biography(index));
+                }
+            }
             "lyrics" | "lyrics-fullscreen" => {
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
                 app.lyrics_following = true;
                 app.show_lyrics_panel = true;
+                app.song_tab = SongTab::Lyrics;
                 if surface == "lyrics-fullscreen" {
                     app.actions.push(Action::SetLyricsFullscreen(true));
                 }
@@ -9751,9 +9778,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Rule: side-panel headers stay on one line at their narrowest width.
+    /// Rule: at their narrowest, side panels wrap their four tabs rather than
+    /// draw one over another.
     #[test]
-    fn the_narrowest_panels_keep_their_headers_on_one_row() {
+    fn the_narrowest_panels_keep_their_headers_clear() {
         let root = std::env::temp_dir().join(format!(
             "spotifast-queue-header-test-{}",
             std::process::id()
@@ -9815,7 +9843,10 @@ mod tests {
             }
             placed
         };
-        let assert_same_row = |placed: &[(String, egui::Rect)], left: &str, right: &str| {
+        for (queue, lyrics) in [(true, false), (false, true)] {
+            app.show_queue_panel = queue;
+            app.show_lyrics_panel = lyrics;
+            let placed = drawn(&mut app);
             let at = |label: &str| {
                 placed
                     .iter()
@@ -9823,24 +9854,195 @@ mod tests {
                     .unwrap_or_else(|| panic!("{label} was never drawn: {placed:?}"))
                     .1
             };
-            let (left_rect, right_rect) = (at(left), at(right));
-            assert!(
-                (left_rect.center().y - right_rect.center().y).abs() < 10.0
-                    && (left_rect.right() <= right_rect.left()
-                        || right_rect.right() <= left_rect.left()),
-                "{left} and {right} should share a clear row at minimum width: {left_rect:?} vs {right_rect:?}"
-            );
-        };
-
-        for (queue, lyrics) in [(false, false), (true, false), (false, true), (true, true)] {
-            app.show_queue_panel = queue;
-            app.show_lyrics_panel = lyrics;
-            let placed = drawn(&mut app);
-            if queue {
-                assert_same_row(&placed, "Queue", "Recent");
+            let tabs = ["Lyrics", "Info", "Queue", "Recent"].map(at);
+            for (index, tab) in tabs.iter().enumerate() {
+                for other in &tabs[index + 1..] {
+                    assert!(!tab.intersects(*other), "{placed:?}");
+                }
             }
             if lyrics {
-                assert_same_row(&placed, "Lyrics", "Follow");
+                // The tabs leave Follow no room beside them this narrow, so
+                // it takes its own row, under them and clear of them.
+                assert!(
+                    tabs.iter().all(|tab| at("Follow").top() >= tab.bottom()),
+                    "{placed:?}"
+                );
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    /// The Info tab draws each part under a name a screen reader can use, its
+    /// lyrics card leads to Lyrics, and a new song never keeps the last
+    /// artist's words.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_info_tab_shows_the_playing_song_and_its_artist() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("song-info");
+        apply_flags(&mut app, None, Some("info"));
+        accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        let named = |tree: &egui::accesskit::TreeUpdate, start: &str| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label().is_some_and(|label| label.starts_with(start)))
+        };
+        for button in ["Lyrics", "Info", "Close", "Following", "See more"] {
+            accessible_node(&tree, button, Role::Button);
+        }
+        accessible_node(&tree, "Open queue", Role::Link);
+        for text in ["About the artist", "Next in queue", "Bonobo began"] {
+            assert!(
+                named(&tree, text)
+                    || tree
+                        .nodes
+                        .iter()
+                        .any(|(_, node)| node.value().is_some_and(|v| v.starts_with(text))),
+                "{text}"
+            );
+        }
+        let card = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node
+                        .label()
+                        .is_some_and(|label| label.starts_with("Lyrics\n"))
+            })
+            .expect("the lyrics card")
+            .0;
+
+        // Another artist's song: nothing of Bonobo's stays in the panel.
+        let remote = app.remote.as_mut().unwrap();
+        let Some(PlayableItem::Track(track)) = &mut remote.state.item else {
+            panic!("a song plays");
+        };
+        track.artists = vec![ArtistRef {
+            id: Some("nobody".into()),
+            name: "Somebody Else".into(),
+            ..Default::default()
+        }];
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        accessible_node(&tree, "Somebody Else", Role::Link);
+        let bonobo = |node: &egui::accesskit::Node| {
+            [node.label(), node.value()]
+                .into_iter()
+                .flatten()
+                .any(|text| text.starts_with("Bonobo began") || text.contains("2,418,305"))
+        };
+        assert!(!tree.nodes.iter().any(|(_, node)| bonobo(node)));
+
+        accessible_frame_height(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                card,
+                egui::accesskit::Action::Click,
+                None,
+            )],
+            1600.0,
+        );
+        assert!(app.show_lyrics_panel);
+        assert_eq!(app.song_tab, SongTab::Lyrics);
+        app.backend.shutdown();
+    }
+
+    /// Nothing playing says so; a podcast episode has no lyrics card and no
+    /// artist, only the show and what is next.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_info_tab_handles_episodes_and_silence() {
+        let (ctx, mut app) = accessible_app("song-info-empty");
+        apply_flags(&mut app, None, Some("info"));
+        let has = |tree: &egui::accesskit::TreeUpdate, text: &str| {
+            tree.nodes.iter().any(|(_, node)| {
+                [node.label(), node.value()]
+                    .into_iter()
+                    .flatten()
+                    .any(|found| found.contains(text))
+            })
+        };
+        let remote = app.remote.as_mut().unwrap();
+        let episode = episode(1, 0);
+        let title = episode.name.clone();
+        remote.state.item = Some(PlayableItem::Episode(episode));
+        remote.state.currently_playing_type = Some("episode".into());
+        accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        assert!(has(&tree, &title), "{title}");
+        assert!(has(&tree, "Next in queue"));
+        assert!(!has(&tree, "About the artist"));
+        assert!(!has(&tree, "Lyrics\n"));
+
+        app.remote = None;
+        app.resume_track = None;
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        assert!(has(&tree, "Play something to see details about it."));
+        app.backend.shutdown();
+    }
+
+    /// The panel's tabs and buttons never cover one another at its narrowest,
+    /// in long languages too.
+    #[test]
+    fn the_song_panel_header_fits_at_its_narrowest() {
+        use crate::i18n::{Locale, gettext, pgettext};
+        let (ctx, mut app) = accessible_app("song-header");
+        app.settings.lyrics_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
+        app.show_lyrics_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        for language in [Locale::English, Locale::German, Locale::Russian] {
+            app.settings.language = crate::settings::LanguageChoice::Locale(language);
+            app.locale = language;
+            for tab in [SongTab::Lyrics, SongTab::Info] {
+                app.song_tab = tab;
+                app.lyrics_following = false;
+                accessible_frame(&ctx, &mut app, Vec::new());
+                let tree = accessible_frame(&ctx, &mut app, Vec::new());
+                let close = gettext(language, "Close");
+                let mut names = vec![
+                    gettext(language, "Lyrics").into_owned(),
+                    gettext(language, "Info").into_owned(),
+                    close.into_owned(),
+                ];
+                if tab == SongTab::Lyrics {
+                    names.push(gettext(language, "Full screen lyrics").into_owned());
+                    names.push(pgettext(language, "lyrics", "Follow").into_owned());
+                }
+                // The header's buttons: the topmost of each name in the
+                // panel, which is at the window's right edge.
+                let rects: Vec<_> = names
+                    .iter()
+                    .map(|name| {
+                        tree.nodes
+                            .iter()
+                            .filter(|(_, node)| node.label() == Some(name))
+                            .filter_map(|(_, node)| node.bounds())
+                            .filter(|rect| {
+                                rect.x0 >= 1280.0 - f64::from(crate::theme::SIDE_PANEL_MIN_WIDTH)
+                                    && rect.y0 < 140.0
+                            })
+                            .min_by(|a, b| a.y0.total_cmp(&b.y0))
+                            .unwrap_or_else(|| panic!("{name} is missing from the header"))
+                    })
+                    .collect();
+                for (index, a) in rects.iter().enumerate() {
+                    assert!(
+                        a.x1 <= 1280.0 - 8.0,
+                        "{language:?} {} clipped",
+                        names[index]
+                    );
+                    for (other, b) in rects.iter().enumerate().skip(index + 1) {
+                        assert!(
+                            a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0,
+                            "{language:?}: {} covers {}",
+                            names[index],
+                            names[other]
+                        );
+                    }
+                }
             }
         }
         app.backend.shutdown();
@@ -15306,5 +15508,398 @@ mod tests {
             );
             app.backend.shutdown();
         }
+    }
+
+    /// The four tab names of the side panels, in their order.
+    fn panel_tab_names(locale: crate::i18n::Locale) -> [(PanelTab, String); 4] {
+        use crate::i18n::gettext;
+        [
+            (PanelTab::Lyrics, gettext(locale, "Lyrics").into_owned()),
+            (PanelTab::Info, gettext(locale, "Info").into_owned()),
+            (PanelTab::Queue, gettext(locale, "Queue").into_owned()),
+            (PanelTab::Recents, gettext(locale, "Recent").into_owned()),
+        ]
+    }
+
+    /// The button called `name` at the top of the right panel, `width` points
+    /// wide: the player bar has buttons of the same names at the bottom.
+    fn panel_header_button(
+        tree: &egui::accesskit::TreeUpdate,
+        name: &str,
+        width: f32,
+    ) -> Option<(egui::accesskit::NodeId, egui::accesskit::Rect)> {
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.label() == Some(name))
+            .filter_map(|(id, node)| Some((*id, node.bounds()?)))
+            .filter(|(_, at)| at.x0 >= f64::from(1280.0 - width) && at.y0 < 140.0)
+            .min_by(|a, b| a.1.y0.total_cmp(&b.1.y0))
+    }
+
+    /// The right panel on show, as its tab.
+    fn shown_panel_tab(app: &App) -> Option<PanelTab> {
+        match (app.show_queue_panel, app.show_lyrics_panel) {
+            (true, false) => Some(app.queue_tab.into()),
+            (false, true) => Some(app.song_tab.into()),
+            (false, false) => None,
+            (true, true) => panic!("both side panels are open"),
+        }
+    }
+
+    fn drawn_panel_width(ctx: &egui::Context, id: &str) -> f32 {
+        egui::containers::panel::PanelState::load(ctx, crate::ui::root_panel_id(id))
+            .expect("the panel was drawn")
+            .size()
+            .x
+    }
+
+    /// Every tab of the side panels leads to every other in one click, leaving
+    /// one panel open on it.
+    #[test]
+    fn every_side_panel_tab_leads_to_every_other() {
+        let (ctx, mut app) = accessible_app("panel-tab-moves");
+        let names = panel_tab_names(app.locale);
+        for (from, _) in &names {
+            for (to, to_name) in &names {
+                app.show_queue_panel = false;
+                app.show_lyrics_panel = false;
+                app.apply(Action::ShowPanelTab(*from), &ctx);
+                assert_eq!(shown_panel_tab(&app), Some(*from));
+                accessible_frame(&ctx, &mut app, Vec::new());
+                let tree = accessible_frame(&ctx, &mut app, Vec::new());
+                for (_, name) in &names {
+                    assert!(panel_header_button(&tree, name, 360.0).is_some(), "{name}");
+                }
+                let chip = panel_header_button(&tree, to_name, 360.0).unwrap().0;
+                accessible_frame(
+                    &ctx,
+                    &mut app,
+                    vec![accessible_action(
+                        chip,
+                        egui::accesskit::Action::Click,
+                        None,
+                    )],
+                );
+                assert_eq!(shown_panel_tab(&app), Some(*to), "{from:?} to {to:?}");
+                assert!(!app.show_friends_panel);
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    /// Clicking a tab of the other panel keeps the width on show, within that
+    /// panel's limits, and never saves the width a narrow window squeezed it
+    /// to. The player bar's buttons keep each panel's own width.
+    #[test]
+    fn a_tab_click_carries_the_chosen_panel_width() {
+        fn draw(ctx: &egui::Context, app: &mut App, width: f32) {
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+            }
+        }
+        let (ctx, mut app) = accessible_app("panel-tab-width");
+        app.settings.queue_width = 500.0;
+        app.settings.lyrics_width = 320.0;
+
+        // The buttons keep today's widths.
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        draw(&ctx, &mut app, 1800.0);
+        assert_eq!(drawn_panel_width(&ctx, "lyrics-panel"), 320.0);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        draw(&ctx, &mut app, 1800.0);
+        assert_eq!(drawn_panel_width(&ctx, "queue-panel"), 500.0);
+        assert_eq!(
+            (app.settings.queue_width, app.settings.lyrics_width),
+            (500.0, 320.0)
+        );
+
+        // A tab carries the width to the other panel, which egui last drew
+        // narrower.
+        app.apply(Action::ShowPanelTab(PanelTab::Lyrics), &ctx);
+        draw(&ctx, &mut app, 1800.0);
+        assert_eq!(drawn_panel_width(&ctx, "lyrics-panel"), 500.0);
+        assert_eq!(app.settings.lyrics_width, 500.0);
+
+        // The queue panel does not go as wide as the lyrics one.
+        app.settings.lyrics_width = 640.0;
+        draw(&ctx, &mut app, 1800.0);
+        app.apply(Action::ShowPanelTab(PanelTab::Recents), &ctx);
+        draw(&ctx, &mut app, 1800.0);
+        assert_eq!(drawn_panel_width(&ctx, "queue-panel"), 560.0);
+        assert_eq!(app.settings.queue_width, 560.0);
+
+        // Going back to the wider panel does not cost it that width.
+        app.apply(Action::ShowPanelTab(PanelTab::Lyrics), &ctx);
+        draw(&ctx, &mut app, 1800.0);
+        assert_eq!(drawn_panel_width(&ctx, "lyrics-panel"), 640.0);
+        assert_eq!(app.settings.lyrics_width, 640.0);
+
+        // A queue panel narrowed from its widest passes its width on again.
+        app.apply(Action::ShowPanelTab(PanelTab::Queue), &ctx);
+        app.settings.queue_width = 540.0;
+        draw(&ctx, &mut app, 1800.0);
+        app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
+        draw(&ctx, &mut app, 1800.0);
+        assert_eq!(drawn_panel_width(&ctx, "lyrics-panel"), 540.0);
+        assert_eq!(app.settings.lyrics_width, 540.0);
+
+        // A squeezed panel passes on the chosen width, not the drawn one, at
+        // usual size and zoomed in.
+        for zoom in [1.0, 1.5] {
+            ctx.set_zoom_factor(zoom);
+            app.settings.sidebar_width = 400.0;
+            app.settings.queue_width = 500.0;
+            app.settings.lyrics_width = 320.0;
+            app.show_queue_panel = true;
+            app.show_lyrics_panel = false;
+            draw(&ctx, &mut app, 1000.0);
+            assert!(drawn_panel_width(&ctx, "queue-panel") < 500.0);
+            app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
+            draw(&ctx, &mut app, 1000.0);
+            assert!(drawn_panel_width(&ctx, "lyrics-panel") < 500.0);
+            assert_eq!(app.settings.lyrics_width, 500.0, "zoom {zoom}");
+            app.apply(Action::ShowPanelTab(PanelTab::Queue), &ctx);
+            draw(&ctx, &mut app, 1000.0);
+            assert_eq!(app.settings.queue_width, 500.0, "zoom {zoom}");
+            draw(&ctx, &mut app, 1800.0);
+            assert_eq!(drawn_panel_width(&ctx, "queue-panel"), 500.0);
+        }
+        app.backend.shutdown();
+    }
+
+    /// All four tabs and the buttons of the one on show stay inside the panel
+    /// without covering one another, on one row at the usual width in English.
+    #[test]
+    fn the_side_panel_tabs_fit_in_every_width_and_language() {
+        use crate::i18n::{Locale, gettext, pgettext};
+        let (ctx, mut app) = accessible_app("panel-tab-fit");
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        for width in [crate::theme::SIDE_PANEL_MIN_WIDTH, 360.0] {
+            for language in [
+                Locale::English,
+                Locale::Spanish,
+                Locale::French,
+                Locale::Russian,
+            ] {
+                app.settings.language = crate::settings::LanguageChoice::Locale(language);
+                app.locale = language;
+                let names = panel_tab_names(language);
+                let mut tops = Vec::new();
+                for (tab, _) in &names {
+                    app.settings.queue_width = width;
+                    app.settings.lyrics_width = width;
+                    app.show_queue_panel = false;
+                    app.show_lyrics_panel = false;
+                    app.apply(Action::ShowPanelTab(*tab), &ctx);
+                    app.lyrics_following = false;
+                    accessible_frame(&ctx, &mut app, Vec::new());
+                    let tree = accessible_frame(&ctx, &mut app, Vec::new());
+                    let mut buttons: Vec<String> =
+                        names.iter().map(|(_, name)| name.clone()).collect();
+                    buttons.push(gettext(language, "Close").into_owned());
+                    match tab {
+                        PanelTab::Lyrics => {
+                            buttons.push(gettext(language, "Full screen lyrics").into_owned());
+                            buttons.push(pgettext(language, "lyrics", "Follow").into_owned());
+                        }
+                        PanelTab::Queue => {
+                            buttons.push(gettext(language, "Save as a playlist").into_owned());
+                        }
+                        PanelTab::Info | PanelTab::Recents => {}
+                    }
+                    let rects: Vec<_> = buttons
+                        .iter()
+                        .map(|name| {
+                            panel_header_button(&tree, name, width)
+                                .unwrap_or_else(|| panic!("{language:?} {tab:?} {width}: {name}"))
+                                .1
+                        })
+                        .collect();
+                    for (index, a) in rects.iter().enumerate() {
+                        assert!(
+                            a.x1 <= 1280.0 - 6.0,
+                            "{language:?} {width}: {} is clipped",
+                            buttons[index]
+                        );
+                        for (other, b) in rects.iter().enumerate().skip(index + 1) {
+                            assert!(
+                                a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0,
+                                "{language:?} {width}: {} covers {}",
+                                buttons[index],
+                                buttons[other]
+                            );
+                        }
+                    }
+                    if language == Locale::English && width == 360.0 {
+                        for rect in &rects[1..4] {
+                            assert_eq!(rect.y0, rects[0].y0, "{tab:?} tabs share a row: {rects:?}");
+                        }
+                    }
+                    tops.push(rects[0].y0);
+                }
+                assert!(
+                    tops.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 0.5),
+                    "{language:?} {width}: the row moves between tabs: {tops:?}"
+                );
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    /// A tab chosen by keyboard stays focused in the panel it leads to.
+    #[test]
+    fn a_tab_chosen_by_keyboard_keeps_the_focus() {
+        let (ctx, mut app) = accessible_app("panel-tab-focus");
+        app.apply(Action::ShowPanelTab(PanelTab::Lyrics), &ctx);
+        accessible_frame(&ctx, &mut app, Vec::new());
+        let tree = accessible_frame(&ctx, &mut app, Vec::new());
+        let name = |tab| {
+            panel_tab_names(crate::i18n::Locale::English)
+                .into_iter()
+                .find(|(found, _)| *found == tab)
+                .unwrap()
+                .1
+        };
+        let queue = panel_header_button(&tree, &name(PanelTab::Queue), 360.0)
+            .unwrap()
+            .0;
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                queue,
+                egui::accesskit::Action::Focus,
+                None,
+            )],
+        );
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        assert_eq!(shown_panel_tab(&app), Some(PanelTab::Queue));
+        accessible_frame(&ctx, &mut app, Vec::new());
+        let tree = accessible_frame(&ctx, &mut app, Vec::new());
+        let queue = panel_header_button(&tree, &name(PanelTab::Queue), 360.0)
+            .unwrap()
+            .0;
+        assert_eq!(tree.focus, queue);
+        app.backend.shutdown();
+    }
+
+    /// Choosing the tab already on show asks for it afresh: Lyrics follows the
+    /// song again and Info asks once more for an artist that failed. The panel
+    /// stays as it was.
+    #[test]
+    fn choosing_the_shown_tab_again_refreshes_it() {
+        let (ctx, mut app) = accessible_app("panel-tab-again");
+        app.network_reachable = true;
+        let artist = app
+            .now_playing()
+            .and_then(|now| now.artists.first().and_then(|artist| artist.id.clone()))
+            .expect("the demo song has an artist");
+        let click = |app: &mut App, tab: PanelTab| {
+            let name = panel_tab_names(app.locale)
+                .into_iter()
+                .find(|(found, _)| *found == tab)
+                .unwrap()
+                .1;
+            let tree = accessible_frame(&ctx, app, Vec::new());
+            let chip = panel_header_button(&tree, &name, 360.0).unwrap().0;
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(
+                    chip,
+                    egui::accesskit::Action::Click,
+                    None,
+                )],
+            );
+            assert_eq!(shown_panel_tab(app), Some(tab));
+        };
+        let widths = (app.settings.queue_width, app.settings.lyrics_width);
+
+        app.apply(Action::ShowPanelTab(PanelTab::Lyrics), &ctx);
+        accessible_frame(&ctx, &mut app, Vec::new());
+        app.lyrics_following = false;
+        click(&mut app, PanelTab::Lyrics);
+        assert!(app.lyrics_following);
+
+        app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
+        accessible_frame(&ctx, &mut app, Vec::new());
+        app.info_artists
+            .insert(artist.clone(), Loadable::Failed("offline".into()));
+        click(&mut app, PanelTab::Info);
+        assert!(!matches!(
+            app.info_artists.get(&artist),
+            Some(Loadable::Failed(_))
+        ));
+
+        assert_eq!(
+            (app.settings.queue_width, app.settings.lyrics_width),
+            widths
+        );
+        app.backend.shutdown();
+    }
+
+    /// Info's link to the queue does what the Queue tab does, so the panel
+    /// keeps its width.
+    #[test]
+    fn the_open_queue_link_keeps_the_panel_width() {
+        use crate::i18n::gettext;
+        let (ctx, mut app) = accessible_app("panel-open-queue");
+        app.settings.lyrics_width = 500.0;
+        app.settings.queue_width = 320.0;
+        app.apply(Action::ShowPanelTab(PanelTab::Info), &ctx);
+        accessible_frame(&ctx, &mut app, Vec::new());
+        let tree = accessible_frame(&ctx, &mut app, Vec::new());
+        let name = gettext(app.locale, "Open queue");
+        let link = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(&*name))
+            .expect("Info links to the queue")
+            .0;
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                link,
+                egui::accesskit::Action::Click,
+                None,
+            )],
+        );
+        assert_eq!(shown_panel_tab(&app), Some(PanelTab::Queue));
+        assert_eq!(app.settings.queue_width, 500.0);
+        app.backend.shutdown();
+    }
+
+    /// The history is read when its tab is chosen, not while another tab shows.
+    #[test]
+    fn only_the_recent_tab_reads_the_history() {
+        let (ctx, mut app) = accessible_app("panel-tab-recents");
+        app.recents.reset();
+        app.network_reachable = true;
+        for tab in [PanelTab::Lyrics, PanelTab::Info, PanelTab::Queue] {
+            app.apply(Action::ShowPanelTab(tab), &ctx);
+            accessible_frame(&ctx, &mut app, Vec::new());
+            accessible_frame(&ctx, &mut app, Vec::new());
+            assert!(!app.recents.loading, "{tab:?}");
+        }
+        app.apply(Action::ShowPanelTab(PanelTab::Recents), &ctx);
+        assert!(app.recents.loading);
+        app.backend.shutdown();
     }
 }
