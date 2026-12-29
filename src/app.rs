@@ -11419,10 +11419,15 @@ impl App {
                     }
                 }
                 if let Some(page) = self.artist_pages.get_mut(&id) {
-                    page.artist = match result {
-                        Ok(artist) => Loadable::Loaded(artist),
-                        Err(error) => Loadable::Failed(friendly_api_error(self.locale, &error)),
-                    };
+                    match result {
+                        Ok(artist) => page.artist = Loadable::Loaded(artist),
+                        // Info and the page can both have a request out: a late
+                        // failure keeps the artist already shown.
+                        Err(error) if page.artist.get().is_none() => {
+                            page.artist = Loadable::Failed(friendly_api_error(self.locale, &error));
+                        }
+                        Err(_) => {}
+                    }
                 }
             }
             ApiResponse::ArtistTopTracks {
@@ -15832,6 +15837,15 @@ impl App {
             // Coming back to it asks once more for an artist that failed.
             self.info_artists
                 .retain(|_, artist| !matches!(artist, Loadable::Failed(_)));
+            // And for a follow state that could not be read the first time.
+            if self.is_connected() && self.network_reachable {
+                let uris = self
+                    .info_artists
+                    .keys()
+                    .map(|id| format!("spotify:artist:{id}"))
+                    .collect();
+                self.request_contains(uris);
+            }
             self.refresh_queue(true);
         }
     }
@@ -33402,6 +33416,80 @@ mod tests {
         assert!(page.artist.is_loading());
         assert!(page.albums.values().any(|albums| albums.loading));
         assert!(page.related.is_loading());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_late_artist_failure_keeps_the_loaded_artist_page() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let loaded = || ApiResponse::Artist {
+            id: "a".into(),
+            result: Ok(Artist {
+                id: "a".into(),
+                name: "Artist".into(),
+                ..Default::default()
+            }),
+        };
+        let failed = || ApiResponse::Artist {
+            id: "a".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error".into(),
+            }),
+        };
+        // Info asks, then the artist page asks while that request is out.
+        app.apply(Action::RequestArtistInfo("a".into()), &ctx);
+        app.ensure_loaded(Page::Artist("a".into()));
+        app.handle_api(loaded());
+        app.handle_api(failed());
+        assert!(matches!(app.artist_pages["a"].artist, Loadable::Loaded(_)));
+
+        app.artist_pages.get_mut("a").unwrap().artist = Loadable::Loading;
+        app.handle_api(failed());
+        assert!(matches!(app.artist_pages["a"].artist, Loadable::Failed(_)));
+        app.handle_api(loaded());
+        assert!(matches!(app.artist_pages["a"].artist, Loadable::Loaded(_)));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn opening_info_again_reads_a_failed_follow_state_again() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let uri = "spotify:artist:a";
+        let ask = |app: &mut App| app.apply(Action::RequestArtistInfo("a".into()), &ctx);
+        ask(&mut app);
+        assert!(app.saved_pending.contains(uri));
+        app.handle_api(ApiResponse::Contains {
+            uris: vec![uri.into()],
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error".into(),
+            }),
+        });
+        app.handle_api(ApiResponse::Artist {
+            id: "a".into(),
+            result: Ok(Artist {
+                id: "a".into(),
+                name: "Artist".into(),
+                ..Default::default()
+            }),
+        });
+        // A drawn frame asks for the artist again, not for the follow state.
+        ask(&mut app);
+        assert!(!app.saved_pending.contains(uri));
+        app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
+        app.apply(Action::SetSongTab(SongTab::Info), &ctx);
+        assert!(app.saved_pending.contains(uri));
         app.backend.shutdown();
     }
 
