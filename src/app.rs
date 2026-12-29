@@ -33095,6 +33095,30 @@ mod tests {
         }
     }
 
+    /// Of two switches to the same device, only the later one's answer
+    /// counts.
+    #[test]
+    fn an_answer_to_an_earlier_switch_is_ignored() {
+        let (ctx, mut app) = listening_on_soloist("soloist-earlier-switch");
+        app.remote = Some(playing_on_phone("spotify:track:a", true));
+        app.apply(Action::Transfer("own".into()), &ctx);
+        let earlier = app.transfer_serial;
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.handle_api(ApiResponse::Transferred {
+            serial: earlier,
+            device_id: "own".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 500,
+                message: "Server error.".into(),
+            }),
+        });
+        assert!(app.toasts.is_empty());
+        assert!(app.backend.take_remote_play_requests().is_empty());
+        refuse_switch_to_soloist(&mut app);
+        assert_eq!(app.backend.take_remote_play_requests().len(), 1);
+        app.backend.shutdown();
+    }
+
     /// A song chosen after a switch replaces it, so its failure stays quiet.
     #[test]
     fn a_switch_replaced_by_a_play_fails_silently() {
