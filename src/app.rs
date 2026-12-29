@@ -33164,6 +33164,41 @@ mod tests {
         }
     }
 
+    /// A list started here and moved to a phone and back before Spotify
+    /// reports it comes back whole, though Spotify never names it.
+    #[test]
+    fn a_list_moved_back_before_it_is_reported_starts_whole() {
+        let (ctx, mut app) = listening_on_soloist("soloist-list-back");
+        let uris = ["spotify:track:a", "spotify:track:b", "spotify:track:c"];
+        // The clicked row's song is known, so it shows at once.
+        app.track_cache.insert(
+            "b".into(),
+            Track {
+                id: Some("b".into()),
+                uri: uris[1].into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            },
+        );
+        app.apply(
+            Action::PlayUris {
+                uris: uris.map(str::to_owned).to_vec(),
+                index: 1,
+            },
+            &ctx,
+        );
+        app.apply(Action::Transfer("phone".into()), &ctx);
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.backend.take_remote_play_requests();
+        refuse_switch_to_soloist(&mut app);
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let play = sent_play(&sent[0]);
+        assert_eq!(play.uris, uris);
+        assert_eq!(play.offset_uri.as_deref(), Some("spotify:track:b"));
+        app.backend.shutdown();
+    }
+
     /// Of two switches to the same device, only the later one's answer
     /// counts.
     #[test]
