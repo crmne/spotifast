@@ -808,6 +808,8 @@ pub struct App {
     /// When Soloist last got a song, and the one another device had then, if
     /// known. Reports still name that device for a moment.
     soloist_took_over: Option<(Instant, Option<String>)>,
+    /// The last play asked for here, whose list Spotify does not name.
+    last_play: Option<PlayRequest>,
     /// The latest switch asked for. An answer to an earlier one is old news.
     transfer_serial: u64,
     /// Local playback is authorized and the engine is connected.
@@ -1736,6 +1738,7 @@ impl App {
             soloist_unsure: false,
             soloist_empty_after: 0,
             soloist_took_over: None,
+            last_play: None,
             transfer_serial: 0,
             local_ready: false,
             local_history: Default::default(),
@@ -12962,6 +12965,7 @@ impl App {
                 (request.offset_uri, request.offset_position) = self.playlist_start(id);
             }
         }
+        self.last_play = Some(request.clone());
         let mut keys: Vec<String> = Vec::new();
         if let Some(context) = &request.context_uri {
             keys.push(context.clone());
@@ -13515,36 +13519,61 @@ impl App {
         Some(request)
     }
 
-    /// A play that stands in for a switch to Soloist: the song in Spotify's
-    /// last state, from where it has got to. Spotify names no context for a
-    /// plain list, so the songs known to follow go along.
+    /// A play that stands in for a switch to Soloist: the song shown, from
+    /// where it has got to. Spotify names no context for a plain list, so
+    /// the list asked for here goes along, or else the songs known to follow.
     fn switch_request(&self) -> Option<PlayRequest> {
-        let mut request = self.snapshot_request()?;
-        let uri = request
-            .offset_uri
-            .take()
-            .or_else(|| request.uris.first().cloned())?;
-        if let Some(now) = self.now_playing().filter(|now| now.uri == uri) {
+        let start = |request: &PlayRequest| {
+            let index = request.offset_position.unwrap_or(0) as usize;
+            let listed = || request.uris.get(index).cloned();
+            request.offset_uri.clone().or_else(listed)
+        };
+        let now = self.now_playing();
+        let shown = now.as_ref().map(|now| now.uri.as_str());
+        let asked = self.last_play.as_ref();
+        // A song just asked for shows before Spotify reports it.
+        let mut request = self
+            .snapshot_request()
+            .filter(|request| shown.is_none() || start(request).as_deref() == shown)
+            .or_else(|| {
+                asked
+                    .filter(|asked| shown.is_some() && start(asked).as_deref() == shown)
+                    .cloned()
+            })
+            .or_else(|| self.snapshot_request())?;
+        let uri = start(&request)?;
+        if let Some(now) = now.filter(|now| now.uri == uri) {
             request.position_ms = now.position_ms;
         }
         let liked = &self.library.liked.items;
+        // Soloist gets Liked Songs as the rows loaded here; a song not among
+        // them still plays, with the songs known to follow.
         if plays_liked_songs(&request) && !liked.iter().any(|row| row.track.uri == uri) {
-            // Soloist gets Liked Songs as the rows loaded here. A song not
-            // among them still plays, with the songs known to follow.
             request.context_uri = None;
             request.uris = vec![uri.clone()];
         }
-        if request.context_uri.is_none()
-            && let Some(queue) = self.queue.get()
-            && let Some(current) = &queue.currently_playing
-            && current.uri() == uri
-        {
-            let next = queue.queue.iter().map(|item| item.uri().to_string());
-            let playable = |uri: &String| !uri.is_empty() && !uri.starts_with(LOCAL_URI_PREFIX);
-            request.uris.extend(next.filter(playable));
+        if request.context_uri.is_none() {
+            if let Some(asked) = asked.filter(|asked| {
+                asked.uris.contains(&uri)
+                    || plays_liked_songs(asked) && liked.iter().any(|row| row.track.uri == uri)
+            }) {
+                request.context_uri = asked.context_uri.clone();
+                request.uris = asked.uris.clone();
+            } else if let Some(queue) = self.queue.get()
+                && queue
+                    .currently_playing
+                    .as_ref()
+                    .is_some_and(|item| item.uri() == uri)
+            {
+                let next = queue.queue.iter().map(|item| item.uri().to_string());
+                request.uris.extend(
+                    next.filter(|uri| !uri.is_empty() && !uri.starts_with(LOCAL_URI_PREFIX)),
+                );
+            }
         }
         // Named, or shuffle would start on any of them.
         request.offset_uri = Some(uri);
+        request.offset_position = None;
         Some(request)
     }
 
