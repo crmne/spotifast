@@ -1232,6 +1232,35 @@ fn a_session_saved_during_dj_restores_only_the_songs_queued_by_hand() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// DJ resumed on Soloist opens with a line or a new pick, never the song it
+/// left, and still brings back what was queued by hand. Another list there
+/// does not.
+#[test]
+fn a_resumed_dj_brings_back_the_songs_queued_by_hand() {
+    let song = queued_song("spotify:track:new");
+    for (context, first, expected) in [
+        (DJ_PLAYLIST, dj_line(LINE), &["spotify:track:queued"][..]),
+        (DJ_PLAYLIST, song.clone(), &["spotify:track:queued"]),
+        (OTHER, song, &[]),
+    ] {
+        let (_ctx, mut app) = on_soloist_version("dj-saved-queue", "2.1.1.13");
+        app.selected_device = None;
+        app.remote = None;
+        app.resume_context = Some(DJ_PLAYLIST.into());
+        app.resume_track = Some("spotify:track:left".into());
+        app.resume_queue = vec!["spotify:track:queued".into()];
+        app.toggle_play();
+        app.backend.take_queue_requests();
+        app.assumed_context = None;
+        app.remote = Some(plays(Some("own"), context, Some(first)));
+        app.refresh_frame_now();
+        app.on_now_playing_changed();
+        assert_eq!(app.manual_queue, expected, "{context}");
+        assert_eq!(app.backend.take_queue_requests().len(), expected.len());
+        app.backend.shutdown();
+    }
+}
+
 /// Play on a line the device cannot resume starts DJ again instead of
 /// telling that it failed. A Play that fails on anything else still does.
 #[test]

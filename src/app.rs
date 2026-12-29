@@ -5429,7 +5429,8 @@ impl App {
         let queue_already_updated =
             self.queue_start_pending.take().as_ref() == Some(&self.target());
         let repeating = same_uri && new_occurrence && now.repeat == RepeatMode::Track;
-        // Restore the saved queue only when the remembered track resumes.
+        // Restore the saved queue only when the remembered track resumes. DJ
+        // resumes with a line or a new pick instead.
         if !self.resume_queue.is_empty() {
             let queued = std::mem::take(&mut self.resume_queue);
             self.session_dirty = true;
@@ -5439,7 +5440,15 @@ impl App {
             } else {
                 self.local_device_id.clone()
             };
-            if (now.local || soloist) && self.resume_track.as_deref() == Some(now.uri.as_str()) {
+            let dj_resumed = soloist
+                && self.dj_playing()
+                && self
+                    .resume_context
+                    .as_deref()
+                    .is_some_and(crate::dj::is_dj_context);
+            if dj_resumed
+                || (now.local || soloist) && self.resume_track.as_deref() == Some(now.uri.as_str())
+            {
                 for uri in queued {
                     if soloist && uri.starts_with(LOCAL_URI_PREFIX) {
                         // Soloist cannot play local files.
