@@ -798,8 +798,17 @@ pub struct App {
     soloist_handback: bool,
     /// The song a switch to Soloist moves, should Spotify refuse it.
     soloist_switch: Option<PlayRequest>,
-    /// A refused switch left Soloist without a song that a plain Play could
-    /// resume. Play names the song then.
+    /// Whether that song should play once it is there. Unknown when the
+    /// switch was asked for before any song was known.
+    soloist_switch_play: Option<bool>,
+    /// Whether that is only carried over from an earlier switch, so that a
+    /// report since then knows better.
+    soloist_switch_guess: bool,
+    /// The song Soloist had, or was to take over, when it stopped, and
+    /// whether it was playing.
+    soloist_resume_song: Option<(PlayRequest, Option<bool>)>,
+    /// Soloist holds no song that a plain Play could resume: it has just
+    /// started, or could not take one over. Play names the song then.
     soloist_empty: bool,
     /// An earlier switch's late failure may have left it without one too.
     soloist_unsure: bool,
@@ -1734,7 +1743,10 @@ impl App {
             switch_retry: None,
             soloist_handback: false,
             soloist_switch: None,
-            soloist_empty: false,
+            soloist_switch_play: None,
+            soloist_switch_guess: false,
+            soloist_resume_song: None,
+            soloist_empty: true,
             soloist_unsure: false,
             soloist_empty_after: 0,
             soloist_took_over: None,
@@ -4019,10 +4031,8 @@ impl App {
     }
 
     fn clear_soloist_target(&mut self) {
-        self.soloist_handback = false;
-        self.soloist_switch = None;
-        self.soloist_empty = false;
-        self.soloist_unsure = false;
+        self.forget_soloist_switch();
+        self.note_soloist_empty();
         self.soloist_took_over = None;
         let Some(id) = self.soloist_device_id.take() else {
             return;
@@ -4058,9 +4068,22 @@ impl App {
                 if !ready {
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
+                    // Chosen just before it went, it is still the choice
+                    // when it is back.
+                    let coming = self.transferring_to.is_some()
+                        && self.transferring_to == self.soloist_device_id;
+                    let shown = self.shows_playing();
+                    let plays = match self.soloist_switch_play.filter(|_| coming) {
+                        Some(known) if !self.soloist_switch_guess => Some(known),
+                        guess => shown.or(guess),
+                    };
+                    self.soloist_select |= coming;
+                    if coming || plays.is_some() && self.targets_own_soloist() {
+                        self.soloist_resume_song = self.soloist_song().map(|song| (song, plays));
+                    }
                     if self.soloist_device_id.is_some()
                         && self.targets_own_soloist()
-                        && self.now_playing().is_some_and(|now| now.playing)
+                        && plays == Some(true)
                     {
                         self.soloist_resume = true;
                         // Where the song has got to, should it have to be
@@ -4243,6 +4266,7 @@ impl App {
             let built_in_has_it =
                 built_in_playing || (self.local.is_active() && self.remote_elsewhere().is_none());
             let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
+            let song = self.soloist_resume_song.take();
             if self.queued_play.is_some() {
                 // A song chosen while the player was away outranks what it
                 // was playing before.
@@ -4250,16 +4274,31 @@ impl App {
                 self.selected_device = Some(id);
                 self.replay_queued_play();
             } else if std::mem::take(&mut self.soloist_select) {
-                let play = resume || self.now_playing().is_some_and(|now| now.playing);
-                self.transfer_remote(id, play);
+                let shown = self.shows_playing();
+                self.transfer_remote(id, resume || shown == Some(true));
                 self.soloist_handback = resume;
+                // What shows now knows better than what was kept.
+                if let Some((song, plays)) = song.filter(|_| resume || shown.is_none()) {
+                    self.soloist_switch = Some(song);
+                    if !resume {
+                        self.soloist_switch_play = plays;
+                        self.soloist_switch_guess = true;
+                    }
+                }
             } else if resume {
                 self.transfer_remote(id, true);
                 self.soloist_handback = true;
+                self.soloist_switch = song.map(|(song, _)| song).or(self.soloist_switch.take());
             } else if built_in_has_it && self.selected_device.is_none() {
                 let play = built_in_playing || self.now_playing().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
             } else if !self.local.is_active() && self.selected_device.is_none() && !elsewhere {
+                // A paused song waits for Play.
+                if let Some((song, plays)) = song {
+                    self.soloist_switch = Some(song);
+                    self.soloist_switch_play = plays;
+                    self.soloist_switch_guess = true;
+                }
                 self.selected_device = Some(id);
             }
             self.poll_remote_soon();
@@ -9970,9 +10009,12 @@ impl App {
                             self.check_takeover(state.as_ref());
                         }
                         if seq > self.soloist_empty_after
-                            && self.soloist_device_id.is_some()
-                            && state.as_ref().and_then(playing_device)
-                                == self.soloist_device_id.as_deref()
+                            && state
+                                .as_ref()
+                                .and_then(playing_device)
+                                .is_some_and(|device| {
+                                    Some(device) == self.soloist_device_id.as_deref()
+                                })
                         {
                             self.soloist_empty = false;
                             self.soloist_unsure = false;
@@ -11723,6 +11765,9 @@ impl App {
                     if result.is_err() {
                         // Another device's song is not old news after all.
                         self.soloist_took_over = None;
+                        if self.targets_own_soloist() {
+                            self.note_soloist_empty();
+                        }
                     }
                     if let Err(error) = &result
                         && error.status() == Some(404)
@@ -11830,32 +11875,25 @@ impl App {
             ApiResponse::Transferred {
                 device_id, result, ..
             } => match result {
-                // Soloist cannot carry on a plain list it no longer knows:
+                // Soloist cannot carry on a plain list it does not know:
                 // Spotify answers with a server error. The song and what it
-                // plays from are remembered here, so start those (#1585).
-                Err(crate::api::ApiError::Status { .. })
-                    if std::mem::take(&mut self.soloist_handback)
-                        && self.transferring_to.as_ref() == Some(&device_id)
-                        && self.targets_own_soloist()
-                        && self.resume_last() =>
-                {
-                    self.transferring_to = None;
-                }
-                // Nor can it take such a list over from another device (#1621).
+                // plays from are known here, so start those (#1585, #1621).
                 Err(crate::api::ApiError::Status { status, .. })
-                    if status >= 500
+                    if (status >= 500 || self.soloist_handback)
                         && self.transferring_to.as_ref() == Some(&device_id)
                         && self.start_refused_switch() => {}
                 Ok(()) => {
-                    self.soloist_handback = false;
-                    // With no song known, there may be none it took over.
-                    if self.transferring_to.as_ref() == Some(&device_id)
-                        && let Some(song) = self.soloist_switch.take()
-                    {
-                        self.soloist_empty = false;
-                        self.soloist_unsure = false;
-                        let song = self.first_song(&song);
-                        self.soloist_took_over = Some((Instant::now(), song));
+                    if self.transferring_to.as_ref() == Some(&device_id) {
+                        // With no song known, there may be none to take over.
+                        if self.soloist_device_id.as_ref() == Some(&device_id)
+                            && let Some(song) = self.soloist_switch.take()
+                        {
+                            self.soloist_empty = false;
+                            self.soloist_unsure = false;
+                            let song = self.first_song(&song);
+                            self.soloist_took_over = Some((Instant::now(), song));
+                        }
+                        self.forget_soloist_switch();
                     }
                     if self
                         .waking_device
@@ -11877,7 +11915,12 @@ impl App {
                 }
                 // The listener has chosen another device since: this failure
                 // is not news.
-                Err(_) if self.transferring_to.as_ref() != Some(&device_id) => {}
+                Err(_) if self.transferring_to.as_ref() != Some(&device_id) => {
+                    if self.soloist_device_id.as_ref() == Some(&device_id) {
+                        // It may have stopped what Soloist was playing.
+                        self.note_soloist_empty();
+                    }
+                }
                 Err(error) => self.switch_refused(device_id, error),
             },
             ApiResponse::QueueAdded { label: _, result } => match result {
@@ -12442,7 +12485,9 @@ impl App {
     /// 404 left waiting: a play, or a switch to a device yet to wake.
     fn drop_held_requests(&mut self) {
         self.drop_held_play();
-        self.waking_device = None;
+        if self.waking_device.take().is_some() {
+            self.transferring_to = None;
+        }
         self.switch_retry = None;
     }
 
@@ -12934,9 +12979,9 @@ impl App {
     }
 
     fn start_play(&mut self, request: PlayRequest, shuffle_first: bool) {
-        self.soloist_handback = false;
+        self.forget_soloist_switch();
+        self.soloist_select = false;
         // How a switch asked for before this ends is not news any more.
-        self.soloist_switch = None;
         self.transferring_to = None;
         // Whatever starts now replaces a play still waiting for Liked Songs,
         // or for the device list after a 404.
@@ -13677,17 +13722,48 @@ impl App {
         following.any(|listed| next.contains(listed))
     }
 
-    /// What to start on Soloist when it has no song to go on with: the one
-    /// on another device now, or the one it was asked to take over.
-    fn soloist_song(&self) -> Option<PlayRequest> {
-        let newest = self.switch_request();
-        if self.song_elsewhere() {
-            return newest;
-        }
-        self.soloist_switch.clone().or(newest)
+    /// Whether the song shown plays, unless it is only the one remembered
+    /// from before.
+    fn shows_playing(&self) -> Option<bool> {
+        let now = self.now_playing().filter(|now| !now.resuming)?;
+        Some(now.playing)
     }
 
-    /// Whether Spotify's last state has its song on a device other than
+    /// The song a switch was asked to move, which went on playing where it
+    /// was while Spotify took its time.
+    fn kept_switch(&self) -> Option<PlayRequest> {
+        let mut song = self.soloist_switch.clone()?;
+        if self.soloist_switch_play != Some(false)
+            && !self.soloist_handback
+            && let Some(asked) = self.transfer_started
+        {
+            song.position_ms += asked.elapsed().as_millis() as u32;
+        }
+        Some(song)
+    }
+
+    /// What to start on Soloist when it cannot take a song over or resume
+    /// one: the song on the other device now, or the one it was asked to
+    /// take.
+    fn soloist_song(&self) -> Option<PlayRequest> {
+        // A report from before the switch says less than what showed then.
+        let since = self.soloist_switch.is_none()
+            || self.remote_fresh().is_some_and(|remote| {
+                self.transfer_started
+                    .is_none_or(|asked| remote.received_at > asked)
+            });
+        let playing = self
+            .remote_fresh()
+            .is_some_and(|remote| remote.state.is_playing);
+        let newest = since && (playing || self.song_elsewhere()) && !self.soloist_handback;
+        newest
+            .then(|| self.switch_request())
+            .flatten()
+            .or_else(|| self.kept_switch())
+            .or_else(|| self.switch_request())
+    }
+
+    /// Whether Spotify's last report has the song on a device other than
     /// Soloist, which then has nothing of it to resume. Not one it has just
     /// taken over, as Spotify is slow to say so.
     fn song_elsewhere(&self) -> bool {
@@ -13730,40 +13806,58 @@ impl App {
             return false;
         }
         self.note_soloist_empty();
-        let Some(song) = self.soloist_song() else {
-            return false;
-        };
-        // A song first heard of after the switch was asked for says itself
-        // whether it plays.
-        let (starts, kept) = (
-            self.first_song(&song),
-            self.soloist_switch
-                .as_ref()
-                .and_then(|song| self.first_song(song)),
-        );
-        let reported = self
+        // Before any report, the last song asked for here is the one.
+        let song = self.soloist_song();
+        // Unknown when asked, a report since then tells. Without one, the
+        // song is one just asked for.
+        let asked = self.transfer_started;
+        let report = self
             .remote_fresh()
-            .and_then(|remote| remote.state.item.as_ref());
-        let another = kept.is_some()
-            && starts != kept
+            .filter(|remote| asked.is_none_or(|asked| remote.received_at > asked))
+            .map(|remote| remote.state.is_playing);
+        // What was wanted of one song says nothing of another started since.
+        let first = |song: Option<&PlayRequest>| song.and_then(|song| self.first_song(song));
+        let (starts, switched) = (first(song.as_ref()), first(self.soloist_switch.as_ref()));
+        let reported = self.remote_fresh().and_then(|now| now.state.item.as_ref());
+        let another = switched.is_some()
+            && starts != switched
             && starts.as_deref() == reported.map(|item| item.uri());
-        let play = self.switch_retry.is_some_and(|play| {
-            play && !another
-                || (another || self.soloist_switch.is_none())
-                    && self
-                        .remote_fresh()
-                        .is_some_and(|remote| remote.state.is_playing)
-        });
+        let play = match self.soloist_switch_play {
+            // A pause just pressed here still counts over that report.
+            Some(known) if another => report.map_or(known, |playing| {
+                playing && self.shows_playing() != Some(false)
+            }),
+            Some(guess) if self.soloist_switch_guess => report.unwrap_or(guess),
+            Some(known) => known,
+            None => self
+                .remote_fresh()
+                .is_none_or(|remote| remote.state.is_playing),
+        };
+        if song.is_none() && !self.soloist_handback {
+            return false;
+        }
+        if play {
+            match song {
+                Some(song) => self.play_resumed(song),
+                None => return self.resume_last(),
+            }
+        } else {
+            self.soloist_switch = song;
+            self.soloist_switch_play = Some(false);
+            self.soloist_switch_guess = false;
+        }
         self.transferring_to = None;
         self.waking_device = None;
         self.show_devices = false;
-        if play {
-            self.play_resumed(song);
-        } else {
-            self.soloist_switch = Some(song);
-            self.poll_remote_soon();
-        }
+        self.poll_remote_soon();
         true
+    }
+
+    fn forget_soloist_switch(&mut self) {
+        self.soloist_handback = false;
+        self.soloist_switch = None;
+        self.soloist_switch_play = None;
+        self.soloist_switch_guess = false;
     }
 
     /// The step an earlier Previous on this computer shows ahead of the
@@ -13807,11 +13901,17 @@ impl App {
         self.drop_held_requests();
         self.soloist_handback = false;
         let playing = self.now_playing().map(|now| now.playing);
+        if self.transferring_to.is_some() {
+            // The press decides how the song goes on after the switch.
+            self.soloist_switch_play = Some(playing != Some(true));
+            self.soloist_switch_guess = false;
+        }
         if playing != Some(true)
-            && self.targets_own_soloist()
             && self.soloist_needs_song()
+            && self.targets_own_soloist()
             && let Some(song) = self.soloist_song()
         {
+            self.resume_on_soloist = true;
             self.play_resumed(song);
             return;
         }
@@ -14445,6 +14545,9 @@ impl App {
         self.transfer_started = Some(Instant::now());
         self.drop_held_requests();
         self.soloist_handback = false;
+        if self.soloist_device_id.as_ref() != Some(&device_id) {
+            self.forget_soloist_switch();
+        }
         self.queued_remote_volume = None;
         if self
             .pending_remote_volume
@@ -14513,6 +14616,7 @@ impl App {
             || self.queued_play.is_some()
             || self.activating_receiver.is_some()
             || self.pending_transfer_to.is_some()
+            || (self.transferring_to.is_some() && self.transferring_to == self.soloist_device_id)
             || self.any_play_pending()
             || self
                 .transfer_started
@@ -14626,7 +14730,10 @@ impl App {
     fn switch_failed(&mut self, error: &crate::api::ApiError) {
         self.waking_device = None;
         // The answer to a try still on its way must not start over.
-        self.transferring_to = None;
+        let device = self.transferring_to.take();
+        if device.is_some() && device == self.soloist_device_id {
+            self.note_soloist_empty();
+        }
         self.toast_error(
             // Translators: {error} is an error message.
             gettext(self.locale, "Couldn't switch device: {error}")
@@ -14670,20 +14777,39 @@ impl App {
         }
         waking.retry_at = None;
         let (id, play) = (waking.id.clone(), waking.play);
+        let wanted = (self.soloist_switch_play, self.soloist_switch_guess);
         self.transfer_remote(id, play);
+        (self.soloist_switch_play, self.soloist_switch_guess) = wanted;
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
+        let kept = self.kept_switch();
+        let kept_play = self.soloist_switch_play.filter(|_| kept.is_some());
         self.note_playback_choice(Some(&device_id));
         self.transfer_started = Some(Instant::now());
         self.drop_held_play();
-        self.soloist_handback = false;
         self.soloist_took_over = None;
-        self.soloist_switch = if self.soloist_device_id.as_ref() == Some(&device_id) {
-            self.soloist_song()
+        let own = self.soloist_device_id.as_ref() == Some(&device_id);
+        // What shows now, unless Soloist already has it or nothing shows.
+        let playing = self.now_playing().is_some_and(|now| now.playing);
+        let song = if playing || self.song_elsewhere() {
+            self.switch_request().or(kept)
         } else {
-            None
-        };
+            kept.or_else(|| self.switch_request())
+        }
+        .or_else(|| {
+            // A play just asked for counts before anything reports it.
+            let (playing, at) = self.optimistic_playing?;
+            let recent = playing && at.elapsed() < PLAYBACK_HOLD;
+            self.last_play.clone().filter(|_| recent)
+        })
+        .filter(|_| own);
+        let wanted = play.then_some(true).or_else(|| self.shows_playing());
+        self.forget_soloist_switch();
+        self.soloist_switch = song;
+        self.soloist_switch_play = wanted.or(kept_play);
+        self.soloist_switch_guess = wanted.is_none();
+        self.transfer_serial += 1;
         self.selected_device = Some(device_id.clone());
         self.transferring_to = Some(device_id.clone());
         self.switch_retry = Some(play);
@@ -14694,7 +14820,6 @@ impl App {
         {
             self.waking_device = None;
         }
-        self.transfer_serial += 1;
         self.backend.api(ApiRequest::Transfer {
             device_id,
             play,
