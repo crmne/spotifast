@@ -301,7 +301,8 @@ pub(super) fn eased_since(ui: &Ui, since: f64, seconds: f32) -> f32 {
 const COVER_FADE: f32 = 0.5;
 
 /// How many covers fade over one another at once, when songs are skipped
-/// faster than that. The oldest goes first, all but hidden by then.
+/// faster than that. A further one waits until the lowest is covered, since
+/// taking a cover away before that would show.
 const COVER_LAYERS: usize = 4;
 
 /// A cover in one place in full screen, which fades in over the ones before
@@ -332,7 +333,8 @@ pub(super) struct FullscreenCover<'a> {
 
 /// Paints the playing song's cover in full screen, as [`playing_cover`]
 /// does, but a new song's cover drifts and fades in over the last one once
-/// it has a copy. A further song during a fade comes in over it at once.
+/// it has a copy. A further song during a fade comes in over it at once, up
+/// to [`COVER_LAYERS`].
 pub(super) fn fullscreen_cover(
     ui: &Ui,
     art: &crate::images::ArtLoader,
@@ -366,21 +368,29 @@ pub(super) fn fullscreen_cover(
     let mut layers = url
         .and_then(|_| kept::<Vec<CoverLayer>>(ui, id))
         .unwrap_or_default();
+    let progress = |layer: &CoverLayer| eased_since(ui, layer.since, COVER_FADE);
+    // Nothing shows from beneath a cover that is whole.
+    let drop_covered = |layers: &mut Vec<CoverLayer>| {
+        if let Some(whole) = layers.iter().rposition(|layer| progress(layer) >= 1.0) {
+            layers.drain(..whole);
+        }
+    };
+    drop_covered(&mut layers);
     if let Some(url) = url
         && requested.is_some()
     {
+        let full = layers.len() == COVER_LAYERS;
         match layers.last_mut() {
             Some(top) if *top.cover.url == *url => {
                 top.cover.seen = now;
                 top.song = song;
             }
+            Some(_) if full => {}
             top => {
                 let last = top.filter(|top| top.song != song);
                 let fades = stand_in(last.map(|top| &top.cover), Some(url), now).is_some();
                 if !fades {
                     layers.clear();
-                } else if layers.len() == COVER_LAYERS {
-                    layers.remove(0);
                 }
                 layers.push(CoverLayer {
                     cover: ShownCover {
@@ -395,11 +405,8 @@ pub(super) fn fullscreen_cover(
         }
     }
 
-    // Nothing shows from beneath a cover that is whole.
-    let progress = |layer: &CoverLayer| eased_since(ui, layer.since, COVER_FADE);
-    if let Some(whole) = layers.iter().rposition(|layer| progress(layer) >= 1.0) {
-        layers.drain(..whole);
-    }
+    // With less motion the new cover is whole already.
+    drop_covered(&mut layers);
 
     let mut painted = false;
     let current = |layer: &CoverLayer| url == Some(&*layer.cover.url);
@@ -4600,8 +4607,8 @@ mod playing_cover_tests {
     }
 
     /// Full screen keeps the last cover whole while the next one loads and
-    /// then drifts and fades in over it. A song skipped to meanwhile waits
-    /// for that fade, and nothing is painted twice once it is over.
+    /// then drifts and fades in over it. A song skipped to meanwhile does the
+    /// same over both, and nothing is painted twice once it is over.
     #[test]
     fn full_screen_covers_fade_over_the_last_one_in_turn() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -4610,10 +4617,12 @@ mod playing_cover_tests {
             runtime.handle().clone(),
             std::env::temp_dir().join(format!("spotifast-cover-fade-{}", std::process::id())),
         );
-        let [a, b, c] = [
+        let [a, b, c, d, e] = [
             "https://i.scdn.co/image/a",
             "https://i.scdn.co/image/b",
             "https://i.scdn.co/image/c",
+            "https://i.scdn.co/image/d",
+            "https://i.scdn.co/image/e",
         ];
         let copy = |url: &str| crate::images::scaled_uri(url, crate::images::cover_pixels(200.0));
         let copies = std::sync::Arc::new(Copies::default());
@@ -4702,9 +4711,27 @@ mod playing_cover_tests {
 
         assert!(frame(2.3, None).0.is_empty(), "no art, no stand-in");
 
-        frame(2.4, Some(a));
+        // One song too many waits, and what is there goes on as it was.
+        copies.0.lock().unwrap().extend([copy(d), copy(e)]);
+        for (time, url) in [(2.4, a), (2.45, b), (2.5, c), (2.55, d)] {
+            frame(time, Some(url));
+        }
+        let names = |painted: &[(String, f32, u8)]| -> Vec<String> {
+            painted.iter().map(|(name, ..)| name.clone()).collect()
+        };
+        for time in [2.6, 2.7] {
+            let (painted, _) = frame(time, Some(e));
+            assert_eq!(names(&painted), [a, b, c, d].map(copy));
+            assert!(painted[1].2 < 255, "the second does not jump");
+        }
+        frame(2.96, Some(e));
+        let (painted, _) = frame(2.98, Some(e));
+        assert_eq!(names(&painted), [b, c, d, e].map(copy), "its turn");
+        assert_eq!(painted[0], whole(b)[0]);
+
+        frame(4.0, Some(a));
         crate::motion::apply(&ctx, true);
-        assert_eq!(frame(2.5, Some(b)).0, whole(b), "less motion swaps at once");
+        assert_eq!(frame(4.1, Some(b)).0, whole(b), "less motion swaps at once");
     }
 }
 
