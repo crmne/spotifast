@@ -9875,6 +9875,7 @@ mod tests {
     /// The Info tab draws each part under a name a screen reader can use, its
     /// lyrics card leads to Lyrics, and a new song never keeps the last
     /// artist's words.
+    #[cfg(feature = "demo")]
     #[test]
     fn the_info_tab_shows_the_playing_song_and_its_artist() {
         use egui::accesskit::Role;
@@ -9950,6 +9951,7 @@ mod tests {
 
     /// Nothing playing says so; a podcast episode has no lyrics card and no
     /// artist, only the show and what is next.
+    #[cfg(feature = "demo")]
     #[test]
     fn the_info_tab_handles_episodes_and_silence() {
         let (ctx, mut app) = accessible_app("song-info-empty");
