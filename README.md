@@ -60,8 +60,8 @@ volume changes adjust that output level; Spotify’s indicator returns to 100%.
 Windows visuals keep their level as Soloist’s volume falls and stop only when it is muted.
 When enabled, Soloist appears as **This computer**; settings show the controls
 that apply to it. Turning it off restores the built-in player's preferences.
-If Spotify refuses to move a song there from another device, Spotifast starts it
-there from where it had got to.
+If moving a song there from another device fails with a Spotify server error,
+Spotifast starts it there from the same position. A paused song waits for Play.
 While Soloist starts and its account is verified, the Spotify loading screen shows
 **Verifying Soloist…** and waits to accept playback commands. Setup takes three
 steps, and ends with choosing the named device in Spotify, with the built-in
