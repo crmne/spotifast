@@ -17,7 +17,6 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstring>
 #include <memory>
 #include <poll.h>
@@ -348,12 +347,14 @@ struct API_AVAILABLE(macos(14.2)) Guard {
     }
     void open(pid_t pid) {
         const AudioObjectID process = processOf(pid);
-        if (device || !process) return;
+        if (device) return;
+        if (!process) throw static_cast<OSStatus>(kAudioHardwareBadObjectError);
         CATapDescription *description = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(process)]];
         description.name = @"Spotifast Soloist";
         description.privateTap = YES;
         description.muteBehavior = CATapMuted;
-        if (AudioHardwareCreateProcessTap(description, &tap) || carry(description, &device)) close();
+        check(AudioHardwareCreateProcessTap(description, &tap));
+        check(carry(description, &device));
     }
 };
 // The app's side: DSP and the output.
@@ -368,7 +369,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
     // Set while the queue runs: a stopping queue returns its buffers through
     // render(), which must not hand them back.
     std::atomic<bool> queueing{false};
-    bool muted = false, asked = false, running = false, playing = false, overflow = false, gone = false;
+    bool muted = false, asked = false, running = false, playing = false, overflow = false;
     std::vector<char> received;
     bool queueRunning = false;
     std::chrono::steady_clock::time_point started, nextTry, failing;
@@ -395,7 +396,7 @@ struct API_AVAILABLE(macos(14.2)) Route {
     }
     bool deviceless() { return (control(context) & 4) != 0; }
     void ask(Command command) { if (!put(commands, &command, 1)) lost(); }
-    [[noreturn]] void lost() { gone = true; throw static_cast<OSStatus>(kAudioHardwareNotRunningError); }
+    [[noreturn]] void lost() { throw static_cast<OSStatus>(kAudioHardwareNotRunningError); }
     // The queue follows the default device. The helper reopens its tap for a
     // new one, and says so again, as the format may differ.
     void open(uint32_t sampleRate) {
@@ -483,6 +484,8 @@ struct API_AVAILABLE(macos(14.2)) Route {
                 case Samples: play(samples.data(), frame.value, process); break;
                 case Muted:
                     // Before the app hears of it and raises Soloist's volume.
+                    // Without a guard it does not, and the route ends, which
+                    // brings back Soloist's ordinary output.
                     if (!deviceless()) guard.open(soloist);
                     muted = true; event(context, 2); event(context, 1); break;
                 case Gap: overflow = true; break;
@@ -523,10 +526,8 @@ int run(uint32_t pid, int commands, int frames, void *context, Control control, 
     } catch (OSStatus error) {
         route.audible.store(false);
         if (route.muted) {
-            // The helper and the guard keep the dry source muted until the
-            // backend stops its child. With neither, Soloist would play at
-            // full volume, so it is held still instead.
-            if (route.gone && !route.guard.device && parent(static_cast<pid_t>(pid)) == getpid()) kill(static_cast<pid_t>(pid), SIGSTOP);
+            // The guard keeps the dry source muted until the backend stops its
+            // child, whether or not the helper is still there.
             event(context, 3);
             while (!(control(context) & 1)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }

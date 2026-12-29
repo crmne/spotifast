@@ -87,6 +87,12 @@ fn airpods_are_held_only_while_playback_starts() {
     assert!(!hold(false, 0));
 }
 
+/// For tests that use real audio, whose state belongs to the whole process.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Whether macOS counts a process as recording (`piri`) or playing (`piro`).
 fn runs(pid: u32, selector: &[u8; 4]) -> bool {
     let process = property(1, b"id2p", Some(pid));
@@ -96,6 +102,7 @@ fn runs(pid: u32, selector: &[u8; 4]) -> bool {
 #[test]
 #[ignore = "requires an available playback device, macOS 14.2 and a built spotifast"]
 fn the_app_captures_only_while_playback_starts() {
+    let _alone = one_at_a_time();
     extern "C" fn control(flags: *mut c_void) -> u32 {
         // SAFETY: the flags outlive the route, which the test joins.
         unsafe { &*flags.cast::<AtomicU32>() }.load(Ordering::Acquire)
@@ -155,7 +162,7 @@ fn the_app_captures_only_while_playback_starts() {
         });
         let stop = Stop(&flags);
         // Core Audio only lets the helper tap a process it has heard from.
-        assert!(!runs(own, b"piro"));
+        wait_until("output from before", || !runs(own, b"piro"));
         let deadline = Instant::now() + Duration::from_secs(10);
         while flags.load(Ordering::Acquire) & OPENED == 0 {
             assert!(Instant::now() < deadline, "the helper opened no tap");
@@ -320,36 +327,17 @@ fn playback_goes_on_when_the_output_changes() {
     assert_eq!(status, 0);
 }
 
-/// Soloist runs at full volume under the mutes. With the helper's gone and no
-/// guard, as here without a device, it may not play on.
+/// The backend then stops Soloist, which the app keeps muted until it has.
 #[test]
-fn soloist_is_held_still_when_the_helper_dies() {
-    let mut soloist = std::process::Command::new("sleep")
-        .arg("60")
-        .spawn()
-        .unwrap();
-    let pid = soloist.id();
-    let stopped = || {
-        let state = std::process::Command::new("ps")
-            .args(["-o", "state=", "-p", &pid.to_string()])
-            .output()
-            .unwrap();
-        state.stdout.starts_with(b"T")
-    };
-    let result = std::panic::catch_unwind(|| {
-        with_fake_helper(pid, DEVICELESS, |helper, heard| {
-            assert!(!stopped());
-            drop(helper);
-            wait_until("the lost helper went unnoticed", || {
-                heard.failures.load(Ordering::Acquire) == 1
-            });
-            assert!(stopped());
-            None
-        })
+fn a_helper_that_dies_fails_the_route() {
+    let status = with_fake_helper(std::process::id(), DEVICELESS, |helper, heard| {
+        drop(helper);
+        wait_until("the lost helper went unnoticed", || {
+            heard.failures.load(Ordering::Acquire) == 1
+        });
+        None
     });
-    soloist.kill().unwrap();
-    soloist.wait().unwrap();
-    assert_ne!(result.unwrap(), 0);
+    assert_ne!(status, 0);
 }
 
 /// The app mutes Soloist as well, so that a helper that dies does not let it
@@ -357,6 +345,7 @@ fn soloist_is_held_still_when_the_helper_dies() {
 #[test]
 #[ignore = "requires an available playback device and macOS 14.2"]
 fn the_app_keeps_soloist_muted_when_the_helper_dies() {
+    let _alone = one_at_a_time();
     /// The process taps this process can see: its own, as they are private.
     fn taps() -> u32 {
         let address = [
@@ -372,19 +361,20 @@ fn the_app_keeps_soloist_muted_when_the_helper_dies() {
         size / 4
     }
     let own = std::process::id();
-    let before = taps();
+    // Core Audio may still be clearing up after an earlier test.
+    wait_until("taps from before", || taps() == 0);
     with_fake_helper(own, 0, |helper, heard| {
         // The hold on AirPods has a tap too, and stops capturing with it.
-        wait_until("no guard and hold", || taps() == before + 2);
+        wait_until("no guard and hold", || taps() == 2);
         heard.flags.store(0, Ordering::Release);
         wait_until("a paused app captured", || !runs(own, b"piri"));
-        assert_eq!(taps(), before + 2);
+        assert_eq!(taps(), 2);
         drop(helper);
         wait_until("the lost helper went unnoticed", || {
             heard.failures.load(Ordering::Acquire) == 1
         });
-        assert_eq!(taps(), before + 2, "the guard went with the helper");
+        assert_eq!(taps(), 2, "the guard went with the helper");
         None
     });
-    assert_eq!(taps(), before);
+    wait_until("taps left behind", || taps() == 0);
 }
