@@ -4430,6 +4430,26 @@ msgstr ""
 "sürücüsünü yükleyin veya sanal makine için GPU hızlandırmayı açın. Daha "
 "fazlasını okumak için {url} açılsın mı?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Bilgi"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Ayrıntılarını görmek için bir şey çalın."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Sanatçı hakkında"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Sırada"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Sırayı aç"
+
 #~ msgid "Go to anything"
 #~ msgstr "Herhangi bir yere git"
 

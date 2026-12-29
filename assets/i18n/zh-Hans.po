@@ -4268,6 +4268,26 @@ msgstr ""
 "有提供。请安装显卡驱动程序，或为虚拟机开启 GPU 加速。要打开 {url} 了解更多"
 "吗？"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "信息"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "播放内容即可查看详细信息。"
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "关于艺人"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "队列中的下一首"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "打开播放队列"
+
 #~ msgid "Go to anything"
 #~ msgstr "前往任意位置"
 

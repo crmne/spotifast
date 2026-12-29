@@ -4413,6 +4413,26 @@ msgstr ""
 "するか、仮想マシンの GPU アクセラレーションを有効にしてください。詳しくは "
 "{url} を開きますか？"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "情報"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "何か再生すると詳細が表示されます。"
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "アーティストについて"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "次に再生"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "キューを開く"
+
 #~ msgid "Go to anything"
 #~ msgstr "どこへでも移動"
 

@@ -4381,3 +4381,23 @@ msgstr ""
 "atau mesin virtual ini tidak menyediakannya. Pasang driver grafis, atau "
 "aktifkan akselerasi GPU untuk mesin virtual. Buka {url} untuk membaca lebih "
 "lanjut?"
+
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Putar sesuatu untuk melihat detailnya."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Tentang artis"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Berikutnya dalam antrean"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Buka antrean"

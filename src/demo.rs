@@ -863,6 +863,19 @@ fn sonos_devices(app: &mut App, active: bool) {
     }
 }
 
+/// An invented biography for the demo artist at `index`.
+#[cfg(feature = "demo")]
+fn demo_biography(index: usize) -> String {
+    format!(
+        "{} began as a late-night radio experiment in a shared flat, where borrowed \
+         synthesizers and a reel of street recordings became the first songs. Their records \
+         since then keep that habit: slow drums, warm tape and voices close to the ear. The \
+         live show grew from two people at a table into a five-piece band that still likes to \
+         play with the lights low.",
+        ARTISTS[index % ARTISTS.len()]
+    )
+}
+
 /// Words to go with the sample track, timed so that the one being sung
 /// sits mid-panel at the demo's playback position. Each word carries a stamp
 /// of its own, so the demo fills the sung line the way timed lyrics do.
@@ -1991,11 +2004,25 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     },
                 );
             }
+            "info" => {
+                app.lyrics_uri = app.now_playing().map(|now| now.uri);
+                app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+                app.show_lyrics_panel = true;
+                app.show_queue_panel = false;
+                app.song_tab = SongTab::Info;
+                for index in 0..8 {
+                    let uri = artist(index).uri;
+                    app.play_counts
+                        .insert(uri.clone(), 2_418_305 - index as u64 * 173_219);
+                    app.artist_biographies.insert(uri, demo_biography(index));
+                }
+            }
             "lyrics" | "lyrics-fullscreen" => {
                 app.lyrics_uri = app.now_playing().map(|now| now.uri);
                 app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
                 app.lyrics_following = true;
                 app.show_lyrics_panel = true;
+                app.song_tab = SongTab::Lyrics;
                 if surface == "lyrics-fullscreen" {
                     app.actions.push(Action::SetLyricsFullscreen(true));
                 }
@@ -9840,7 +9867,191 @@ mod tests {
                 assert_same_row(&placed, "Queue", "Recent");
             }
             if lyrics {
-                assert_same_row(&placed, "Lyrics", "Follow");
+                assert_same_row(&placed, "Lyrics", "Info");
+                // Both tabs leave Follow no room beside them this narrow, so
+                // it takes its own row, under them and clear of them.
+                let at = |label: &str| {
+                    placed
+                        .iter()
+                        .find(|(text, _)| text == label)
+                        .unwrap_or_else(|| panic!("{label} was never drawn: {placed:?}"))
+                        .1
+                };
+                assert!(at("Follow").top() >= at("Lyrics").bottom(), "{placed:?}");
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    /// The Info tab draws each part under a name a screen reader can use, its
+    /// lyrics card leads to Lyrics, and a new song never keeps the last
+    /// artist's words.
+    #[test]
+    fn the_info_tab_shows_the_playing_song_and_its_artist() {
+        use egui::accesskit::Role;
+        let (ctx, mut app) = accessible_app("song-info");
+        apply_flags(&mut app, None, Some("info"));
+        accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        let named = |tree: &egui::accesskit::TreeUpdate, start: &str| {
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label().is_some_and(|label| label.starts_with(start)))
+        };
+        for button in ["Lyrics", "Info", "Close", "Following", "See more"] {
+            accessible_node(&tree, button, Role::Button);
+        }
+        accessible_node(&tree, "Open queue", Role::Link);
+        for text in ["About the artist", "Next in queue", "Bonobo began"] {
+            assert!(
+                named(&tree, text)
+                    || tree
+                        .nodes
+                        .iter()
+                        .any(|(_, node)| node.value().is_some_and(|v| v.starts_with(text))),
+                "{text}"
+            );
+        }
+        let card = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node
+                        .label()
+                        .is_some_and(|label| label.starts_with("Lyrics\n"))
+            })
+            .expect("the lyrics card")
+            .0;
+
+        // Another artist's song: nothing of Bonobo's stays in the panel.
+        let remote = app.remote.as_mut().unwrap();
+        let Some(PlayableItem::Track(track)) = &mut remote.state.item else {
+            panic!("a song plays");
+        };
+        track.artists = vec![ArtistRef {
+            id: Some("nobody".into()),
+            name: "Somebody Else".into(),
+            ..Default::default()
+        }];
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        accessible_node(&tree, "Somebody Else", Role::Link);
+        let bonobo = |node: &egui::accesskit::Node| {
+            [node.label(), node.value()]
+                .into_iter()
+                .flatten()
+                .any(|text| text.starts_with("Bonobo began") || text.contains("2,418,305"))
+        };
+        assert!(!tree.nodes.iter().any(|(_, node)| bonobo(node)));
+
+        accessible_frame_height(
+            &ctx,
+            &mut app,
+            vec![accessible_action(
+                card,
+                egui::accesskit::Action::Click,
+                None,
+            )],
+            1600.0,
+        );
+        assert!(app.show_lyrics_panel);
+        assert_eq!(app.song_tab, SongTab::Lyrics);
+        app.backend.shutdown();
+    }
+
+    /// Nothing playing says so; a podcast episode has no lyrics card and no
+    /// artist, only the show and what is next.
+    #[test]
+    fn the_info_tab_handles_episodes_and_silence() {
+        let (ctx, mut app) = accessible_app("song-info-empty");
+        apply_flags(&mut app, None, Some("info"));
+        let has = |tree: &egui::accesskit::TreeUpdate, text: &str| {
+            tree.nodes.iter().any(|(_, node)| {
+                [node.label(), node.value()]
+                    .into_iter()
+                    .flatten()
+                    .any(|found| found.contains(text))
+            })
+        };
+        let remote = app.remote.as_mut().unwrap();
+        let episode = episode(1, 0);
+        let title = episode.name.clone();
+        remote.state.item = Some(PlayableItem::Episode(episode));
+        remote.state.currently_playing_type = Some("episode".into());
+        accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        assert!(has(&tree, &title), "{title}");
+        assert!(has(&tree, "Next in queue"));
+        assert!(!has(&tree, "About the artist"));
+        assert!(!has(&tree, "Lyrics\n"));
+
+        app.remote = None;
+        app.resume_track = None;
+        let tree = accessible_frame_height(&ctx, &mut app, Vec::new(), 1600.0);
+        assert!(has(&tree, "Play something to see details about it."));
+        app.backend.shutdown();
+    }
+
+    /// The panel's tabs and buttons never cover one another at its narrowest,
+    /// in long languages too.
+    #[test]
+    fn the_song_panel_header_fits_at_its_narrowest() {
+        use crate::i18n::{Locale, gettext, pgettext};
+        let (ctx, mut app) = accessible_app("song-header");
+        app.settings.lyrics_width = crate::theme::SIDE_PANEL_MIN_WIDTH;
+        app.show_lyrics_panel = true;
+        app.lyrics_uri = app.now_playing().map(|now| now.uri);
+        app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
+        for language in [Locale::English, Locale::German, Locale::Russian] {
+            app.settings.language = crate::settings::LanguageChoice::Locale(language);
+            app.locale = language;
+            for tab in [SongTab::Lyrics, SongTab::Info] {
+                app.song_tab = tab;
+                app.lyrics_following = false;
+                accessible_frame(&ctx, &mut app, Vec::new());
+                let tree = accessible_frame(&ctx, &mut app, Vec::new());
+                let close = gettext(language, "Close");
+                let mut names = vec![
+                    gettext(language, "Lyrics").into_owned(),
+                    gettext(language, "Info").into_owned(),
+                    close.into_owned(),
+                ];
+                if tab == SongTab::Lyrics {
+                    names.push(gettext(language, "Full screen lyrics").into_owned());
+                    names.push(pgettext(language, "lyrics", "Follow").into_owned());
+                }
+                // The header's buttons: the topmost of each name in the
+                // panel, which is at the window's right edge.
+                let rects: Vec<_> = names
+                    .iter()
+                    .map(|name| {
+                        tree.nodes
+                            .iter()
+                            .filter(|(_, node)| node.label() == Some(name))
+                            .filter_map(|(_, node)| node.bounds())
+                            .filter(|rect| {
+                                rect.x0 >= 1280.0 - f64::from(crate::theme::SIDE_PANEL_MIN_WIDTH)
+                                    && rect.y0 < 140.0
+                            })
+                            .min_by(|a, b| a.y0.total_cmp(&b.y0))
+                            .unwrap_or_else(|| panic!("{name} is missing from the header"))
+                    })
+                    .collect();
+                for (index, a) in rects.iter().enumerate() {
+                    assert!(
+                        a.x1 <= 1280.0 - 8.0,
+                        "{language:?} {} clipped",
+                        names[index]
+                    );
+                    for (other, b) in rects.iter().enumerate().skip(index + 1) {
+                        assert!(
+                            a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0,
+                            "{language:?}: {} covers {}",
+                            names[index],
+                            names[other]
+                        );
+                    }
+                }
             }
         }
         app.backend.shutdown();

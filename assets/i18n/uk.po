@@ -4471,6 +4471,26 @@ msgstr ""
 "драйвер або увімкніть GPU-прискорення для віртуальної машини. Відкрити "
 "{url}, щоб дізнатися більше?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Інфо"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Увімкніть щось, щоб побачити подробиці."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Про виконавця"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Далі в черзі"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Відкрити чергу"
+
 #~ msgid "Go to anything"
 #~ msgstr "Перейти будь-куди"
 

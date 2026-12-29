@@ -4403,6 +4403,26 @@ msgstr ""
 "eller slå på GPU-acceleration för den virtuella maskinen. Öppna {url} för "
 "att läsa mer?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Spela något för att se information om det."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Om artisten"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Nästa i kön"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Öppna kön"
+
 #~ msgid "Go to anything"
 #~ msgstr "Gå till vad som helst"
 

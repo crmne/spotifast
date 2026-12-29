@@ -4446,6 +4446,26 @@ msgstr ""
 "oppure attiva l’accelerazione GPU della macchina virtuale. Aprire {url} per "
 "saperne di più?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Riproduci qualcosa per vederne i dettagli."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Informazioni sull’artista"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Prossimo in coda"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Apri la coda"
+
 #~ msgid "Go to anything"
 #~ msgstr "Vai a qualsiasi cosa"
 

@@ -4,7 +4,7 @@ use egui::{Align, Color32, Frame, Layout, Margin, Rect, Sense, UiBuilder, pos2, 
 
 use crate::app::{App, NowPlaying};
 use crate::i18n::{gettext, pgettext};
-use crate::model::{Action, Loadable, LyricsPosition, Page};
+use crate::model::{Action, Loadable, LyricsPosition, Page, SongTab};
 use crate::theme::{self, Icon};
 
 use super::widgets;
@@ -385,57 +385,12 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
             ui.available_width(),
         );
         ui.add_space(window_controls.lyrics_top);
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            theme::text(
-                ui,
-                gettext(app.locale, "Lyrics"),
-                theme::bold(18.0),
-                palette.text,
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Close"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::ToggleLyricsPanel);
-                }
-                if theme::icon_button(
-                    ui,
-                    Icon::Expand,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(app.locale, "Full screen lyrics"),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::SetLyricsFullscreen(true));
-                }
-                let loaded = matches!(&app.lyrics, Loadable::Loaded(Some(_)));
-                if loaded
-                    && !app.lyrics_following
-                    && theme::pill_button(
-                        ui,
-                        &palette,
-                        &pgettext(app.locale, "lyrics", "Follow"),
-                        false,
-                    )
-                    .clicked()
-                {
-                    app.lyrics_following = true;
-                    app.lyrics_line_shown = None;
-                }
-            });
-        });
+        header(app, ui);
         ui.add_space(8.0);
-        contents(app, ui);
+        match app.song_tab {
+            SongTab::Lyrics => contents(app, ui),
+            SongTab::Info => super::info::contents(app, ui),
+        }
     });
     let current_width = response.response.rect.width();
     if (app.settings.lyrics_width - current_width).abs() > 1.0
@@ -443,6 +398,103 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     {
         app.settings.lyrics_width = current_width;
         app.actions.push(Action::SettingsChanged);
+    }
+}
+
+/// The panel's two tabs, and the buttons of the one on show. The buttons are
+/// measured first, so the tabs take what is left, as in the queue panel.
+fn header(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let tab = app.song_tab;
+    let lyrics = tab == SongTab::Lyrics;
+    let offer_follow =
+        lyrics && matches!(&app.lyrics, Loadable::Loaded(Some(_))) && !app.lyrics_following;
+    let tabs = [
+        (SongTab::Lyrics, &*gettext(locale, "Lyrics")),
+        (SongTab::Info, &*gettext(locale, "Info")),
+    ];
+    let follow_label = pgettext(locale, "lyrics", "Follow");
+    // In a narrow panel or a long language Follow would push a tab out of
+    // sight, so it takes a row of its own below.
+    let beside = offer_follow && {
+        let chips: f32 = tabs
+            .iter()
+            .map(|(_, label)| theme::soft_button_width(ui, label) + 8.0)
+            .sum();
+        let pill = crate::bidi::layout_line(
+            ui.painter(),
+            &*follow_label,
+            theme::medium(14.0),
+            Color32::WHITE,
+        )
+        .size()
+        .x + 40.0;
+        let icons = 2.0 * (18.0 + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x);
+        4.0 + chips + pill + icons + 8.0 <= ui.available_width()
+    };
+    let mut picked = None;
+    let mut close = false;
+    let mut expand = false;
+    let mut follow = false;
+    let mut follow_button = |ui: &mut egui::Ui| {
+        follow |= theme::pill_button(ui, &palette, &follow_label, false).clicked()
+    };
+    egui::Sides::new().shrink_left().show(
+        ui,
+        |ui| {
+            ui.add_space(4.0);
+            picked = widgets::chips(ui, &palette, &tabs, tab);
+        },
+        |ui| {
+            close = theme::icon_button(
+                ui,
+                Icon::X,
+                18.0,
+                palette.secondary,
+                palette.text,
+                &gettext(locale, "Close"),
+            )
+            .clicked();
+            if lyrics {
+                expand = theme::icon_button(
+                    ui,
+                    Icon::Expand,
+                    18.0,
+                    palette.secondary,
+                    palette.text,
+                    &gettext(locale, "Full screen lyrics"),
+                )
+                .clicked();
+            }
+            if beside {
+                follow_button(ui);
+            }
+        },
+    );
+    if offer_follow && !beside {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            follow_button(ui);
+        });
+    }
+    if let Some(tab) = picked {
+        app.actions.push(Action::SetSongTab(tab));
+    }
+    if close {
+        // Toggling the tab on show closes the panel.
+        app.actions.push(match tab {
+            SongTab::Lyrics => Action::ToggleLyricsPanel,
+            SongTab::Info => Action::ToggleInfoPanel,
+        });
+    }
+    if expand {
+        app.actions.push(Action::SetLyricsFullscreen(true));
+    }
+    if follow {
+        app.lyrics_following = true;
+        app.lyrics_line_shown = None;
     }
 }
 
@@ -901,6 +953,7 @@ fn big_cover(app: &mut App, ui: &mut egui::Ui, column: Rect, align: Align) {
         app,
         &mut text,
         &now,
+        (theme::semibold(22.0), Color32::WHITE),
         theme::regular(14.0),
         Color32::from_gray(225),
         align,
@@ -911,10 +964,11 @@ fn big_cover(app: &mut App, ui: &mut egui::Ui, column: Rect, align: Align) {
 /// the player bar: the title opens the album (or the show, for a podcast),
 /// an artist opens their page. The labels keep the sizes and colours the
 /// view already had; the hover underline is the only sign they are links.
-fn clickable_track_text(
+pub(super) fn clickable_track_text(
     app: &mut App,
     ui: &mut egui::Ui,
     now: &NowPlaying,
+    (title_font, title_color): (egui::FontId, Color32),
     subtitle_font: egui::FontId,
     subtitle_color: Color32,
     align: Align,
@@ -922,9 +976,9 @@ fn clickable_track_text(
     // A title with nowhere to go reads as plain text: only a real
     // destination earns the link's underline, as with the artists below.
     let title = if now.album_id.is_some() || now.show_id.is_some() {
-        theme::link(ui, &now.title, theme::semibold(22.0), Color32::WHITE)
+        theme::link(ui, &now.title, title_font, title_color)
     } else {
-        theme::text(ui, &now.title, theme::semibold(22.0), Color32::WHITE)
+        theme::text(ui, &now.title, title_font, title_color)
     };
     if title.clicked() {
         if let Some(id) = &now.album_id {
@@ -1004,6 +1058,7 @@ fn clickable_track_text(
                 app.actions.push(Action::Open(Page::Artist(id.clone())));
             }
         }
+        ui.advance_cursor_after_rect(row.min_rect());
     }
 }
 
@@ -1277,6 +1332,7 @@ fn track_heading(app: &mut App, ui: &mut egui::Ui) {
                     app,
                     ui,
                     &now,
+                    (theme::semibold(22.0), Color32::WHITE),
                     theme::regular(13.0),
                     Color32::from_gray(235),
                     Align::Min,

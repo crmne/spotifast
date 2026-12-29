@@ -4359,6 +4359,26 @@ msgstr ""
 "나 가상 머신의 GPU 가속을 켜세요. 자세한 내용을 보려면 {url}을(를) 여시겠습니"
 "까?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "정보"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "재생을 시작하면 세부 정보가 표시됩니다."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "아티스트 정보"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "대기열의 다음 곡"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "대기열 열기"
+
 #~ msgid "Go to anything"
 #~ msgstr "어디로든 이동"
 

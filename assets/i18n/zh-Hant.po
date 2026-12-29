@@ -4274,6 +4274,26 @@ msgstr ""
 "器沒有提供。請安裝顯示卡驅動程式，或為虛擬機器開啟 GPU 加速。要開啟 {url} 了"
 "解更多嗎？"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "資訊"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "播放內容即可查看詳細資訊。"
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "關於藝人"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "佇列中的下一首"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "開啟佇列"
+
 #~ msgid "Go to anything"
 #~ msgstr "前往任意位置"
 

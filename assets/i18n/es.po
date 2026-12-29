@@ -4446,6 +4446,26 @@ msgstr ""
 "PC o máquina virtual no lo ofrece. Instala el controlador gráfico o activa "
 "la aceleración por GPU de la máquina virtual. ¿Abrir {url} para saber más?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Información"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Reproduce algo para ver sus detalles."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Sobre el artista"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Siguiente en la cola"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Abrir la cola"
+
 #~ msgid "Go to anything"
 #~ msgstr "Ir a cualquier parte"
 

@@ -4467,6 +4467,26 @@ msgstr ""
 "Grafiktreiber oder schalte die GPU-Beschleunigung der virtuellen Maschine "
 "ein. {url} öffnen, um mehr zu erfahren?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Spiele etwas ab, um Details dazu zu sehen."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Über den Künstler"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Als Nächstes in der Warteschlange"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Warteschlange öffnen"
+
 #~ msgid "Go to anything"
 #~ msgstr "Zu allem springen"
 

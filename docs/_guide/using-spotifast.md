@@ -929,6 +929,8 @@ use your own Client ID, authorize it again in Settings as well.
 ## Lyrics
 
 Choose the microphone button in the player bar, or press **L**, to open lyrics.
+They share a panel with [Info](#song-info): the tabs at its top switch between
+the two, and the close button closes the panel from either one.
 A local file from a playlist shows the words in a `.lrc` file of the same name
 beside it, or in its own tags, and the cover in its tags; otherwise lyrics come
 from LRCLIB by its artist, title, album and length.
@@ -976,3 +978,21 @@ the next launch stuck in full screen: the window returns to its previous size.
 | Dark theme | Light theme |
 | --- | --- |
 | ![Full-screen lyrics with the dark player bar](/assets/images/lyrics-fullscreen-dark.png) | ![Full-screen lyrics with the light player bar](/assets/images/lyrics-fullscreen-light.png) |
+
+## Song info
+
+Choose the **i** button in the player bar to open **Info**, about the song that
+is playing. It shows:
+
+- the cover, which opens the album or show, with the title, the artists and the
+  Like button;
+- a few lines of the lyrics, following the song when they are timed. Choose
+  them to see all the lyrics;
+- **About the artist**, for the first artist of the song: their picture, name,
+  monthly listeners, a **Follow** button and their biography, with **See more**
+  for a long one;
+- **Next in queue**, the song that plays next, with **Open queue**.
+
+Anything Spotify does not give is left out. Monthly listeners and the biography
+need the same connection as [play counts](#play-counts). A podcast episode
+shows its cover, title, show and what is next.

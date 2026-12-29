@@ -17,8 +17,8 @@ use crate::backend::{
     PLAYLIST_PAGE_SIZE, PlaylistCacheRows, RecentsFor, RemoteAction, Waker,
 };
 use crate::i18n::{Locale, gettext, ngettext};
-use crate::model::QueueTab;
 use crate::model::*;
+use crate::model::{QueueTab, SongTab};
 use crate::paths::AppDirs;
 use crate::player::{EngineConfig, LoadSpec, LocalState, Playback, PlayerCommand, RepeatMode};
 use crate::settings::{CachedRootlist, SessionState, Settings, ThemeChoice};
@@ -1028,6 +1028,12 @@ pub struct App {
     uploaded_covers: std::collections::HashMap<String, crate::playlist_cover::PendingCover>,
     pub show_queue_panel: bool,
     pub show_lyrics_panel: bool,
+    /// The tab of the panel `show_lyrics_panel` opens.
+    pub song_tab: SongTab,
+    /// Artists the Info tab has asked about, by id, once each.
+    info_artists: HashMap<String, Loadable<Artist>>,
+    /// Biographies read with artists' monthly listeners, by artist URI.
+    pub artist_biographies: HashMap<String, String>,
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
@@ -1862,6 +1868,9 @@ impl App {
             uploaded_covers: Default::default(),
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
+            song_tab: SongTab::default(),
+            info_artists: HashMap::new(),
+            artist_biographies: HashMap::new(),
             show_friends_panel: false,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
@@ -4711,6 +4720,8 @@ impl App {
         self.artist_prereleases.clear();
         self.artist_metadata_reads.clear();
         self.play_counts.clear();
+        self.artist_biographies.clear();
+        self.info_artists.clear();
         self.album_unplayable.clear();
         self.play_count_reads.clear();
         self.play_count_generation = self.play_count_generation.wrapping_add(1);
@@ -5368,10 +5379,7 @@ impl App {
         if let Some(url) = now.art_small.or(now.art_url) {
             self.tint_for(Some(&url));
         }
-        if matches!(self.page(), Page::Queue)
-            || self.show_queue_panel
-            || (self.settings.winamp_window && self.settings.playlist_open)
-        {
+        if self.queue_on_show() {
             self.refresh_queue(true);
         }
         if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
@@ -5662,8 +5670,7 @@ impl App {
             {
                 self.refresh_devices();
             }
-            let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if self.queue_on_show()
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -5922,6 +5929,7 @@ impl App {
         self.milkdrop_backdrop = milkdrop;
         self.lyrics_fullscreen = Some(false);
         self.show_lyrics_panel = true;
+        self.song_tab = SongTab::Lyrics;
     }
 
     /// A first use has nothing to draw but the idle preset, which hardly
@@ -8661,6 +8669,15 @@ impl App {
         self.backend.api(ApiRequest::Devices);
     }
 
+    /// Whether anything on screen shows the queue: its page or panel, the
+    /// Info tab's next song, or the Winamp playlist.
+    fn queue_on_show(&self) -> bool {
+        matches!(self.page(), Page::Queue)
+            || self.show_queue_panel
+            || (self.show_lyrics_panel && self.song_tab == SongTab::Info)
+            || (self.settings.winamp_window && self.settings.playlist_open)
+    }
+
     fn refresh_queue(&mut self, force: bool) {
         if !self.is_connected() || !self.network_reachable {
             return;
@@ -9346,6 +9363,12 @@ impl App {
                     has_counts: songs,
                 },
             );
+            if let Some(biography) = &data.biography {
+                self.artist_biographies
+                    .insert(uri.clone(), biography.clone());
+            } else {
+                self.artist_biographies.remove(&uri);
+            }
             if let Some(upcoming) = &data.upcoming {
                 self.artist_prereleases
                     .insert(uri.clone(), upcoming.clone());
@@ -11382,6 +11405,7 @@ impl App {
                 }
             }
             ApiResponse::Artist { id, result } => {
+                self.receive_info_artist(&id, &result);
                 if let Ok(artist) = &result {
                     if let Some(image) = pick_image(&artist.images, 64) {
                         self.tint_for(Some(image));
@@ -15706,6 +15730,87 @@ impl App {
         }
     }
 
+    /// Closes the song panel when it is open on `tab`, and otherwise shows
+    /// `tab` in it, in the place of the queue and friends panels.
+    fn toggle_song_panel(&mut self, tab: SongTab, ctx: &egui::Context) {
+        self.leave_lyrics_fullscreen(ctx);
+        if self.show_lyrics_panel && self.song_tab == tab {
+            self.show_lyrics_panel = false;
+            return;
+        }
+        self.show_lyrics_panel = true;
+        self.show_queue_panel = false;
+        self.show_friends_panel = false;
+        self.show_song_tab(tab);
+    }
+
+    fn show_song_tab(&mut self, tab: SongTab) {
+        self.song_tab = tab;
+        // Lyrics pick the song back up; Info previews the same words.
+        self.lyrics_following = true;
+        self.lyrics_line_shown = None;
+        self.request_lyrics();
+        if tab == SongTab::Info {
+            // Coming back to it asks once more for an artist that failed.
+            self.info_artists
+                .retain(|_, artist| !matches!(artist, Loadable::Failed(_)));
+            self.refresh_queue(true);
+        }
+    }
+
+    /// Reads what the Info tab shows of the artist `id`. The answer is kept
+    /// apart from `artist_pages`: an entry there would keep the artist page
+    /// from loading the rest of itself.
+    fn request_artist_info(&mut self, id: &str) {
+        if !self.is_connected() || !self.network_reachable {
+            return;
+        }
+        let uri = format!("spotify:artist:{id}");
+        // Monthly listeners and the biography, as the artist page reads them.
+        self.request_play_counts(&uri);
+        let page = self.artist_pages.get(id).map(|page| &page.artist);
+        if self.info_artists.contains_key(id) || page.is_some_and(Loadable::is_loading) {
+            return;
+        }
+        let known = page
+            .and_then(Loadable::get)
+            .or_else(|| self.known_artist(id))
+            .filter(|artist| !artist.images.is_empty())
+            .cloned();
+        self.request_contains(vec![uri]);
+        let entry = match known {
+            Some(artist) => Loadable::Loaded(artist),
+            None => {
+                self.backend.api(ApiRequest::Artist { id: id.to_string() });
+                Loadable::Loading
+            }
+        };
+        self.info_artists.insert(id.to_string(), entry);
+    }
+
+    /// Fills the Info tab's question with whichever answer about the artist
+    /// comes first.
+    fn receive_info_artist(&mut self, id: &str, result: &Result<Artist, crate::api::ApiError>) {
+        let Some(entry) = self.info_artists.get_mut(id) else {
+            return;
+        };
+        if entry.is_loading() {
+            *entry = match result {
+                Ok(artist) => Loadable::Loaded(artist.clone()),
+                Err(error) => Loadable::Failed(error.to_string()),
+            };
+        }
+    }
+
+    /// The fullest artist held for `id`, with whatever pictures it has.
+    pub fn info_artist(&self, id: &str) -> Option<&Artist> {
+        self.artist_pages
+            .get(id)
+            .and_then(|page| page.artist.get())
+            .or_else(|| self.info_artists.get(id).and_then(Loadable::get))
+            .or_else(|| self.known_artist(id))
+    }
+
     /// Apply one queued UI action after drawing, updating optimistic local state
     /// and scheduling any backend work or preference persistence it requires.
     pub(crate) fn apply(&mut self, action: Action, ctx: &egui::Context) {
@@ -16769,17 +16874,10 @@ impl App {
                     self.refresh_queue(true);
                 }
             }
-            Action::ToggleLyricsPanel => {
-                self.leave_lyrics_fullscreen(ctx);
-                self.show_lyrics_panel = !self.show_lyrics_panel;
-                if self.show_lyrics_panel {
-                    self.show_queue_panel = false;
-                    self.show_friends_panel = false;
-                    self.lyrics_following = true;
-                    self.lyrics_line_shown = None;
-                    self.request_lyrics();
-                }
-            }
+            Action::ToggleLyricsPanel => self.toggle_song_panel(SongTab::Lyrics, ctx),
+            Action::ToggleInfoPanel => self.toggle_song_panel(SongTab::Info, ctx),
+            Action::SetSongTab(tab) => self.show_song_tab(tab),
+            Action::RequestArtistInfo(id) => self.request_artist_info(&id),
             Action::ToggleFriendsPanel => {
                 self.show_friends_panel = !self.show_friends_panel;
                 if self.show_friends_panel {
@@ -16813,6 +16911,8 @@ impl App {
                     if !self.show_queue_panel {
                         self.show_lyrics_panel = true;
                     }
+                    // The panel that comes back afterwards shows lyrics too.
+                    self.song_tab = SongTab::Lyrics;
                     self.show_friends_panel = false;
                     self.lyrics_following = true;
                     self.lyrics_line_shown = None;
@@ -33129,6 +33229,141 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// Lyrics and Info are two tabs of one panel: each button opens it on its
+    /// tab, switches to it, and closes it only from its own tab.
+    #[test]
+    fn the_lyrics_and_info_buttons_share_one_panel() {
+        let ctx = egui::Context::default();
+        let mut app = test_app("song-panel-tabs");
+        let shown = |app: &App| app.show_lyrics_panel.then_some(app.song_tab);
+        app.show_queue_panel = true;
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Info));
+        assert!(!app.show_queue_panel);
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Lyrics));
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Info));
+        // Close on Info is the Info toggle, on Lyrics the Lyrics one.
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert_eq!(shown(&app), None);
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert_eq!(shown(&app), Some(SongTab::Lyrics));
+        app.apply(Action::ToggleLyricsPanel, &ctx);
+        assert_eq!(shown(&app), None);
+
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.apply(Action::ToggleFriendsPanel, &ctx);
+        assert_eq!(shown(&app), None);
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert!(!app.show_friends_panel);
+        assert!(app.queue_on_show(), "Info shows the next song");
+        app.apply(Action::ToggleQueuePanel, &ctx);
+        assert_eq!(shown(&app), None);
+        app.apply(Action::ToggleQueuePanel, &ctx);
+
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        app.lyrics_following = false;
+        app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
+        assert!(app.lyrics_following, "back on Lyrics it follows the song");
+        assert!(!app.queue_on_show());
+
+        app.apply(Action::SetSongTab(SongTab::Info), &ctx);
+        app.apply(Action::SetLyricsFullscreen(true), &ctx);
+        assert_eq!(app.song_tab, SongTab::Lyrics);
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        assert!(app.lyrics_fullscreen.is_none());
+        assert_eq!(shown(&app), Some(SongTab::Info));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_info_tab_asks_once_and_leaves_the_artist_page_to_load() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.network_reachable = true;
+        let ask = |app: &mut App| app.apply(Action::RequestArtistInfo("a".into()), &ctx);
+        let answer = |result| ApiResponse::Artist {
+            id: "a".into(),
+            result,
+        };
+        ask(&mut app);
+        assert!(app.info_artists["a"].is_loading());
+        assert_eq!(
+            app.play_count_reads.get("spotify:artist:a"),
+            Some(&PlayCountRead::Asked)
+        );
+        app.handle_api(answer(Err(crate::api::ApiError::Status {
+            status: 500,
+            message: "Server error".into(),
+        })));
+        // Drawing the tab again does not ask again; opening it again does.
+        ask(&mut app);
+        assert!(matches!(app.info_artists["a"], Loadable::Failed(_)));
+        app.apply(Action::ToggleInfoPanel, &ctx);
+        ask(&mut app);
+        assert!(app.info_artists["a"].is_loading());
+        // So does coming back to it by its tab.
+        app.handle_api(answer(Err(crate::api::ApiError::Status {
+            status: 500,
+            message: "Server error".into(),
+        })));
+        app.apply(Action::SetSongTab(SongTab::Lyrics), &ctx);
+        app.apply(Action::SetSongTab(SongTab::Info), &ctx);
+        ask(&mut app);
+        assert!(app.info_artists["a"].is_loading());
+        app.handle_api(answer(Ok(Artist {
+            id: "a".into(),
+            name: "Artist".into(),
+            ..Default::default()
+        })));
+        assert_eq!(app.info_artist("a").unwrap().name, "Artist");
+        assert!(app.info_artist("b").is_none(), "another artist's answer");
+
+        assert!(
+            app.artist_pages.is_empty(),
+            "a half-filled page would stop the artist page loading"
+        );
+        app.ensure_loaded(Page::Artist("a".into()));
+        let page = &app.artist_pages["a"];
+        assert!(page.artist.is_loading());
+        assert!(page.albums.values().any(|albums| albums.loading));
+        assert!(page.related.is_loading());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_biography_is_kept_with_the_monthly_listeners() {
+        let mut app = headless_app();
+        let uri = "spotify:artist:a";
+        let data = |biography: Option<&str>| crate::session_reads::PageMetadata {
+            biography: biography.map(str::to_string),
+            ..Default::default()
+        };
+        // A biography with no counts at all is still an answered overview,
+        // read again no sooner than one with none.
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some("Words"))));
+        assert_eq!(app.artist_biographies[uri], "Words");
+        assert_eq!(app.play_count_reads.get(uri), Some(&PlayCountRead::Empty));
+        assert!(!app.has_play_counts(uri));
+        app.receive_play_counts(uri.into(), 0, Err("offline".into()));
+        assert_eq!(app.artist_biographies[uri], "Words");
+        app.receive_play_counts(uri.into(), 0, Ok(data(None)));
+        assert!(!app.artist_biographies.contains_key(uri));
+
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some("Words"))));
+        app.info_artists.insert("a".into(), Loadable::Loading);
+        app.reset_data();
+        assert!(app.artist_biographies.is_empty());
+        assert!(app.info_artists.is_empty());
+        app.receive_play_counts(uri.into(), 0, Ok(data(Some("Old account"))));
+        assert!(app.artist_biographies.is_empty());
+        app.backend.shutdown();
+    }
+
     /// The mini player and full screen buttons end the player bar, and give
     /// way in that order in a narrow window before the bar crowds Repeat.
     /// Listening activity sits in the top bar, however narrow the window.
@@ -33169,6 +33404,9 @@ mod tests {
             };
             let repeat = button("Repeat").expect("Repeat");
             let lyrics = button("Lyrics").expect("Lyrics");
+            let info = button("Info").expect("Info");
+            assert!(lyrics.x1 <= info.x0, "Info beside Lyrics at {width}");
+            assert!(lyrics.x0 - repeat.x1 >= 8.0, "clear of Repeat at {width}");
             // The full screen button is the last on the right, keeps clear
             // of Repeat, and outlasts the mini player's as it narrows.
             if let Some(full) = button("Full screen lyrics") {

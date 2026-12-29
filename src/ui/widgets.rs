@@ -2825,7 +2825,10 @@ fn heart_hidden(ui: &Ui, look: &RowLook, saved: Option<bool>, id: egui::Id) -> b
 }
 
 /// The Like button's icon, colour, hover colour and name.
-fn heart_look(app: &App, saved: Option<bool>) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
+pub(crate) fn heart_look(
+    app: &App,
+    saved: Option<bool>,
+) -> (Icon, Color32, Color32, std::rc::Rc<str>) {
     let palette = app.palette;
     // A liked heart stays green under the pointer.
     if saved == Some(true) {

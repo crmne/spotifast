@@ -207,6 +207,15 @@ impl Page {
     }
 }
 
+/// Which side of the song panel is on show. Not saved: it opens on Lyrics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SongTab {
+    #[default]
+    Lyrics,
+    /// What is known about the playing song and its artist.
+    Info,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum QueueTab {
     #[default]
@@ -1576,6 +1585,11 @@ pub enum Action {
     ToggleSidebar,
     ToggleQueuePanel,
     ToggleLyricsPanel,
+    /// Opens the song panel on Info, switches to it, or closes it.
+    ToggleInfoPanel,
+    SetSongTab(SongTab),
+    /// The Info tab is on show for this artist id: read what it lacks.
+    RequestArtistInfo(String),
     /// Show or hide what friends are listening to, in the right panel.
     ToggleFriendsPanel,
     SetLyricsFullscreen(bool),

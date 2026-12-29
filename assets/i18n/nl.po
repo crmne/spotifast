@@ -4442,6 +4442,26 @@ msgstr ""
 "stuurprogramma of zet GPU-versnelling aan voor de virtuele machine. {url} "
 "openen voor meer informatie?"
 
+#: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
+msgid "Info"
+msgstr "Info"
+
+#: src/ui/info.rs:34
+msgid "Play something to see details about it."
+msgstr "Speel iets af om de details te zien."
+
+#: src/ui/info.rs:300
+msgid "About the artist"
+msgstr "Over de artiest"
+
+#: src/ui/info.rs:391
+msgid "Next in queue"
+msgstr "Volgende in de wachtrij"
+
+#: src/ui/info.rs:399
+msgid "Open queue"
+msgstr "Wachtrij openen"
+
 #~ msgid "Go to anything"
 #~ msgstr "Ga naar alles"
 
