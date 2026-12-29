@@ -10342,12 +10342,14 @@ mod tests {
         let first = app.now_playing().unwrap().title;
         let (place, _) = edge(&mut app, time, &first);
         for (index, back) in [(1, false), (2, true), (3, false)] {
-            // Ahead of now, so a slow machine cannot outlast it.
-            app.went_back = back.then(|| Instant::now() + std::time::Duration::from_secs(60));
+            if back {
+                // Ahead of now, so a slow machine cannot outlast it, and
+                // still recent when the next song comes on by itself.
+                let ahead = std::time::Duration::from_secs(60);
+                app.travel.previous(Instant::now() + ahead);
+            }
             let title = change_song(&mut app, index, Loadable::Loaded(Some(sample_lyrics())));
             full_screen_frame(&ctx, &mut app, time, &title, vec![]);
-            // The side is settled by now.
-            app.went_back = None;
             let (left, clip) = edge(&mut app, time + 0.1, &title);
             let off = if back { place - left } else { left - place };
             assert!(off > 1.0 && off < 24.0, "back {back}: {left} to {place}");
@@ -10359,12 +10361,103 @@ mod tests {
 
         app.remote.as_mut().unwrap().state.progress_ms = Some(60_000);
         app.apply(Action::Previous, &ctx);
-        assert!(app.went_back.is_none(), "only the same song again");
+        assert_eq!(app.travel.steps, 0, "only the same song again");
         app.remote.as_mut().unwrap().state.progress_ms = Some(0);
         app.apply(Action::Previous, &ctx);
-        assert!(app.went_back.is_some());
+        assert_eq!(app.travel.steps, 1);
         app.apply(Action::Next, &ctx);
-        assert!(app.went_back.is_none(), "forward again");
+        assert_eq!(app.travel.steps, 0, "forward again");
+        app.backend.shutdown();
+    }
+
+    /// Answers for every cover's copy with a plain picture.
+    #[cfg(feature = "demo")]
+    struct PlainCovers;
+
+    #[cfg(feature = "demo")]
+    impl egui::load::ImageLoader for PlainCovers {
+        fn id(&self) -> &str {
+            "spotifast-test-plain-covers"
+        }
+
+        fn load(
+            &self,
+            _: &egui::Context,
+            uri: &str,
+            _: egui::load::SizeHint,
+        ) -> egui::load::ImageLoadResult {
+            if !uri.contains("#spotifast-px=") {
+                return Err(egui::load::LoadError::NotSupported);
+            }
+            let image = egui::ColorImage::filled([8, 8], egui::Color32::RED);
+            Ok(egui::load::ImagePoll::Ready {
+                image: std::sync::Arc::new(image),
+            })
+        }
+
+        fn forget(&self, _: &str) {}
+
+        fn forget_all(&self) {}
+
+        fn byte_size(&self) -> usize {
+            0
+        }
+    }
+
+    /// A song skipped to in the middle of a fade does not wait for its end:
+    /// its cover, title and words all start at once.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn full_screen_lyrics_start_a_second_skip_all_together() {
+        let (ctx, mut app, time) = settled_full_screen("lyrics-second-skip", false);
+        ctx.add_image_loader(std::sync::Arc::new(PlainCovers));
+        let line = "Somewhere past the county line";
+        // The opacity of each large cover from the lowest up, of the title,
+        // and of a line of the words.
+        let shown = |app: &mut App, time: f64, title: &str| {
+            let (_, title, output) = full_screen_frame(&ctx, app, time, title, vec![]);
+            let textures = ctx.tex_manager();
+            let covers: Vec<u8> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(shape) if shape.rect.width() > 200.0 => {
+                        let id = shape.brush.as_ref()?.fill_texture_id;
+                        let cover = textures.read().meta(id)?.name.contains("#spotifast-px=");
+                        cover.then_some(shape.fill.a())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let words = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == line => {
+                    let row = text.galley.rows.first()?;
+                    Some(row.visuals.mesh.vertices.first()?.color.a())
+                }
+                _ => None,
+            });
+            (covers, title.unwrap_or(0), words.unwrap_or(0))
+        };
+        let first = app.now_playing().unwrap().title;
+        let whole = shown(&mut app, time, &first);
+        assert_eq!((whole.0.as_slice(), whole.1), ([255].as_slice(), 255));
+        assert!(whole.2 > 0, "the words are drawn");
+
+        let lyrics = || Loadable::Loaded(Some(sample_lyrics()));
+        let second = change_song(&mut app, 1, lyrics());
+        shown(&mut app, time + 0.1, &second);
+        shown(&mut app, time + 0.2, &second);
+        let third = change_song(&mut app, 2, lyrics());
+        let (_, title, words) = shown(&mut app, time + 0.2, &third);
+        assert_eq!((title, words), (0, 0), "the text begins anew");
+        let (covers, title, words) = shown(&mut app, time + 0.3, &third);
+        assert_eq!(covers.len(), 3, "over both that were there: {covers:?}");
+        assert_eq!(covers[0], 255, "whole beneath");
+        assert!(covers[1] > covers[2], "the second is further: {covers:?}");
+        assert!((1..255).contains(&covers[2]), "the cover: {covers:?}");
+        assert!((1..255).contains(&title), "the title: {title}");
+        assert!((1..whole.2).contains(&words), "the words: {words}");
+        assert_eq!(shown(&mut app, time + 1.5, &third), whole, "at rest");
         app.backend.shutdown();
     }
 

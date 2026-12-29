@@ -1059,9 +1059,8 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
-    /// When Previous last changed the song, until something else does: the
-    /// next one then comes into full screen lyrics from the other side.
-    pub went_back: Option<Instant>,
+    /// Which side a new song comes into full screen lyrics from.
+    pub travel: Travel,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -1882,7 +1881,7 @@ impl App {
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
             lyrics_line_shown: None,
-            went_back: None,
+            travel: Travel::default(),
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -15812,7 +15811,11 @@ impl App {
         }
         if self.changes_song_by_hand(&action) {
             // Previous that only starts the song again goes nowhere.
-            self.went_back = matches!(&action, Action::Previous).then(Instant::now);
+            if matches!(&action, Action::Previous) {
+                self.travel.previous(Instant::now());
+            } else {
+                self.travel.forward();
+            }
             self.leave_repeat_one();
         }
         // Pausing or skipping while a play-search is in flight is a newer

@@ -683,12 +683,17 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
                 app.actions.push(Action::ToggleLyricsMilkdrop);
             }
             let top = theme::titlebar_inset(ui.ctx()) + 24.0;
+            let now = app.now_playing();
+            if let Some(now) = &now {
+                let at = std::time::Instant::now();
+                app.travel.arrive(&now.uri, &now.title, &now.subtitle, at);
+            }
             // Counted in every arrangement, so words that bring the lyrics'
             // column with them fade in too.
             let words = app.lyrics_uri.as_ref().filter(|_| has_words(app));
             let words = words.map(egui::Id::unique).map(|song| (song, song));
             let (words, _) = fade_in(ui, "words", words, WORDS_FADE, 0.0);
-            if app.now_playing().is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
+            if now.is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
                 with_cover(app, ui, rect, top, words);
                 return;
             }
@@ -718,17 +723,10 @@ const COVER_GLIDE: f32 = 0.5;
 const DRIFT: f32 = 24.0;
 const HEADING_DRIFT: f32 = 6.0;
 
-/// How long after Previous a song still counts as the one gone back to.
-const WENT_BACK: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// How far to the right a new song sets out, of `points`: from the left,
-/// so negative, right after Previous.
+/// so negative, when Previous brought it.
 fn drift(app: &App, points: f32) -> f32 {
-    if app.went_back.is_some_and(|at| at.elapsed() < WENT_BACK) {
-        -points
-    } else {
-        points
-    }
+    if app.travel.back { -points } else { points }
 }
 
 /// Whether there are words to follow.
