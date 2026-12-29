@@ -241,7 +241,8 @@ struct API_AVAILABLE(macos(14.2)) Helper {
     using Clock = std::chrono::steady_clock;
     pid_t pid; int commands, frames;
     std::unique_ptr<Capture> capture;
-    bool wanted = false, muted = false, reopen = false;
+    // `told` is whether the app knows that Soloist is muted.
+    bool wanted = false, muted = false, told = false, reopen = false;
     Clock::time_point failing, failed, nextCheck;
     bool tell(Kind kind, uint32_t value) {
         const Frame frame = {kind, value};
@@ -255,7 +256,8 @@ struct API_AVAILABLE(macos(14.2)) Helper {
         if (wanted) next->start();
         capture = std::move(next);
         reopen = false;
-        return true;
+        // The old tap may have refused to mute, which this one does.
+        return !muted || told || (told = tell(Muted, 0));
     }
     // Takes in what the app asks. False once it has closed the stream.
     bool listen(int milliseconds) {
@@ -270,7 +272,8 @@ struct API_AVAILABLE(macos(14.2)) Helper {
                 // Audio from before was already heard on the dry route.
                 muted = true;
                 if (capture) { capture->mute(CATapMuted); capture->input.discard(); }
-                if (!tell(Muted, 0)) return false;
+                // Without a tap yet, replace() opens a muted one and tells.
+                if (capture && !(told = tell(Muted, 0))) return false;
                 break;
             default: break;
         }

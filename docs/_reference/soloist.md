@@ -355,8 +355,8 @@ Until capture receives audio, Soloist's ordinary output continues. Denying
 permission leaves ordinary playback available. When the output device, its
 sample rate or the speaker configuration changes, as when AirPods connect,
 Spotifast moves the capture to the new output and Soloist plays on after a
-short gap. Only if that keeps failing for about six seconds does Spotifast
-restart the player.
+short gap. If the new output cannot be used, Spotifast restarts the player,
+after trying for a few seconds when the output only refuses to start.
 
 On Mac the capture runs in a second Spotifast process, `spotifast-capture`,
 while Soloist is on. macOS treats an app that captures and plays at once like a
