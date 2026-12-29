@@ -3458,12 +3458,12 @@ fn playlist_chips(
     if chips.is_empty() {
         return;
     }
-    let enabled = app.network_reachable;
+    let enabled = app.local_ready && app.network_reachable;
     let mut chosen = None;
     ui.add_space(4.0);
     widgets::chip_row(
         ui,
-        ui.id().with(("playlist-chips", id)),
+        ui.scope_id().with(("playlist-chips", id)),
         app.palette.window,
         |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;

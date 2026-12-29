@@ -1003,26 +1003,35 @@ fn chips_of(content: &SelectedListContent) -> Vec<PlaylistChip> {
 /// around it and keeps the choice for the account's other apps.
 ///
 /// `snapshot` is the revision the page shows, as its snapshot id; it saves
-/// reading the list first. Should Spotify turn it away, as when the list was
-/// rebuilt since, the current revision is read and the signal sent again.
+/// reading the list first. Only a revision conflict warrants a second write.
 pub async fn send_chip(
     session: &Session,
     id: &str,
     signal: &str,
     snapshot: Option<&str>,
 ) -> anyhow::Result<()> {
+    let id = SpotifyId::from_base62(id)?;
     if let Some(revision) = snapshot.and_then(revision_of) {
-        match post_signal(session, id, signal, revision).await {
+        match post_signal(session, &id, signal, revision).await {
             Ok(()) => return Ok(()),
-            Err(error) => log::debug!("chip signal on the shown revision failed: {error:#}"),
+            Err(error) if chip_revision_conflict(&error) => {}
+            Err(error) => return Err(error),
         }
     }
-    let header = session
-        .spclient()
-        .get_playlist_range(&SpotifyId::from_base62(id)?, 0, 0)
-        .await?;
+    let header = session.spclient().get_playlist_range(&id, 0, 0).await?;
     let header = SelectedListContent::parse_from_bytes(&header)?;
-    post_signal(session, id, signal, header.revision().to_vec()).await
+    anyhow::ensure!(
+        !header.revision().is_empty(),
+        "Spotify did not return a playlist revision"
+    );
+    post_signal(session, &id, signal, header.revision().to_vec()).await?;
+    Ok(())
+}
+
+fn chip_revision_conflict(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<librespot_core::Error>()
+        .is_some_and(|error| error.kind == ErrorKind::Aborted)
 }
 
 /// The revision a snapshot id names; see [`snapshot`].
@@ -1035,7 +1044,7 @@ fn revision_of(snapshot: &str) -> Option<Vec<u8>> {
 
 async fn post_signal(
     session: &Session,
-    id: &str,
+    id: &SpotifyId,
     signal: &str,
     revision: Vec<u8>,
 ) -> anyhow::Result<()> {
@@ -1048,7 +1057,7 @@ async fn post_signal(
         .spclient()
         .request(
             &reqwest::Method::POST,
-            &format!("/playlist/v2/playlist/{id}/signals"),
+            &format!("/playlist/v2/playlist/{}/signals", id.to_base62()),
             None,
             Some(&body.write_to_bytes()?),
         )
@@ -2927,6 +2936,16 @@ mod tests {
             ]
         );
         assert_eq!(chips[0].signal, "session_control_display$c2$highlife");
+    }
+
+    #[test]
+    fn a_refused_or_interrupted_chip_write_is_not_repeated() {
+        for error in [
+            librespot_core::Error::permission_denied("private"),
+            librespot_core::Error::unavailable("offline"),
+        ] {
+            assert!(!chip_revision_conflict(&error.into()));
+        }
     }
 
     #[test]

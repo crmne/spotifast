@@ -3146,11 +3146,11 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: src/ui/home.rs:348
+#: src/ui/sidebar.rs:1087 src/ui/home.rs:348 src/ui/made_for_you.rs:18
 msgid "Made for you"
 msgstr ""
 
-#: src/ui/home.rs:378
+#: src/ui/home.rs:378 src/ui/made_for_you.rs:70 src/ui/made_for_you.rs:80
 msgid "Your top mixes"
 msgstr ""
 
@@ -3399,6 +3399,20 @@ msgstr ""
 
 #: src/ui/library.rs:34
 msgid "Saved episodes appear here."
+msgstr ""
+
+#: src/ui/made_for_you.rs:27
+msgid ""
+"Your daily mixes, Discover Weekly, Release Radar and the other playlists "
+"Spotify made for you."
+msgstr ""
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr ""
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
 msgstr ""
 
 #: src/ui/new_releases.rs:34

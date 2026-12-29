@@ -6037,7 +6037,7 @@ fn playback_session<'a>(
         .map(Engine::session)
         .ok_or_else(|| ApiError::Status {
             status: 503,
-            message: "Hiding songs needs playback on this computer.".into(),
+            message: "This action needs a playback session on this computer.".into(),
         })
 }
 
