@@ -710,6 +710,8 @@ pub struct App {
     autostart_sent: Vec<crate::backend::AutostartRequest>,
     /// Whether the tray menu last offered Pause rather than Play.
     tray_playing: bool,
+    /// The desktop was last told that a song playing elsewhere is paused.
+    media_shown_paused: bool,
     /// The system's power and session state.
     power: crate::power::Power,
     /// Whether the system's word on reaching the internet goes to the
@@ -1681,6 +1683,7 @@ impl App {
             #[cfg(test)]
             autostart_sent: Vec::new(),
             tray_playing: false,
+            media_shown_paused: false,
             power,
             follows_reachability: cfg!(target_os = "macos"),
             reachable: true,
@@ -7060,8 +7063,10 @@ impl App {
 
     /// What the desktop's Play asks for. A song shown as paused while another
     /// device plays it makes the play/pause key arrive as Play and mean Pause.
+    /// What the desktop was told decides, as the song may have moved since.
     fn media_play(&self) -> Option<Action> {
-        (self.media_playback() != MediaPlayback::Playing).then_some(Action::TogglePlay)
+        let playing = self.now_playing().is_some_and(|now| now.playing);
+        (playing == self.media_shown_paused).then_some(Action::TogglePlay)
     }
 
     fn sync_media_controls(&mut self, ctx: &egui::Context) {
@@ -7107,10 +7112,11 @@ impl App {
                 ..MediaState::default()
             },
         };
+        let playing = self.now_playing().is_some_and(|now| now.playing);
+        self.media_shown_paused = playing && state.playback == MediaPlayback::Paused;
         if let Some(controls) = &mut self.media_controls {
             controls.update(state);
         }
-        let playing = self.now_playing().is_some_and(|now| now.playing);
         if let Some(tray) = &mut self.tray
             && self.tray_playing != playing
         {
@@ -48587,14 +48593,18 @@ mod tests {
             app.remote = playing_on(id);
             assert!(app.now_playing().is_some_and(|now| now.playing));
             assert_eq!(app.media_playback(), elsewhere, "{id:?}");
+            app.sync_media_controls(&egui::Context::default());
             assert_eq!(
                 matches!(app.media_play(), Some(Action::TogglePlay)),
                 cfg!(target_os = "macos"),
                 "{id:?}"
             );
         }
+        // The song moved here after the key was pressed: it still means Pause.
         app.remote = playing_on(Some("own"));
         assert_eq!(app.media_playback(), MediaPlayback::Playing);
+        assert_eq!(app.media_play().is_some(), cfg!(target_os = "macos"));
+        app.sync_media_controls(&egui::Context::default());
         assert!(app.media_play().is_none());
 
         app.remote = None;
