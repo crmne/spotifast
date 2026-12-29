@@ -16,6 +16,13 @@ const OPENED: u32 = 1 << 8;
 unsafe extern "C" {
     fn spotifast_soloist_step(running: bool, wanted: bool, idle_ms: i64) -> i32;
     fn spotifast_soloist_hold(running: bool, started_ms: i64) -> bool;
+    fn AudioObjectGetPropertyDataSize(
+        object: u32,
+        address: *const [u32; 3],
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
+    ) -> i32;
     fn AudioObjectGetPropertyData(
         object: u32,
         address: *const [u32; 3],
@@ -215,9 +222,11 @@ struct Heard {
 }
 
 /// Plays through the route, which has muted `soloist` by the time `then` runs.
+/// `extra` flags join PLAYING.
 /// A helper that `then` returns outlives the route.
 fn with_fake_helper(
     soloist: u32,
+    extra: u32,
     then: impl FnOnce(FakeHelper, &Heard) -> Option<FakeHelper>,
 ) -> i32 {
     use std::os::fd::AsRawFd;
@@ -249,7 +258,7 @@ fn with_fake_helper(
     let (hears, frames) = std::io::pipe().unwrap();
     let mut helper = FakeHelper { commands, frames };
     let heard = Heard::default();
-    heard.flags.store(PLAYING | DEVICELESS, Ordering::Release);
+    heard.flags.store(PLAYING | extra, Ordering::Release);
     thread::scope(|scope| {
         let heard = &heard;
         let route = scope.spawn(move || {
@@ -295,7 +304,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 /// and Soloist was restarted each time.
 #[test]
 fn playback_goes_on_when_the_output_changes() {
-    let status = with_fake_helper(std::process::id(), |helper, heard| {
+    let status = with_fake_helper(std::process::id(), DEVICELESS, |helper, heard| {
         for rate in [48_000, 44_100, 48_000] {
             helper.tell(FakeHelper::OPENED, rate);
             // The change resets what was held, so more than one packet.
@@ -311,7 +320,8 @@ fn playback_goes_on_when_the_output_changes() {
     assert_eq!(status, 0);
 }
 
-/// Only the helper mutes Soloist, which runs at full volume under it.
+/// Soloist runs at full volume under the mutes. With the helper's gone and no
+/// guard, as here without a device, it may not play on.
 #[test]
 fn soloist_is_held_still_when_the_helper_dies() {
     let mut soloist = std::process::Command::new("sleep")
@@ -327,7 +337,7 @@ fn soloist_is_held_still_when_the_helper_dies() {
         state.stdout.starts_with(b"T")
     };
     let result = std::panic::catch_unwind(|| {
-        with_fake_helper(pid, |helper, heard| {
+        with_fake_helper(pid, DEVICELESS, |helper, heard| {
             assert!(!stopped());
             drop(helper);
             wait_until("the lost helper went unnoticed", || {
@@ -340,4 +350,41 @@ fn soloist_is_held_still_when_the_helper_dies() {
     soloist.kill().unwrap();
     soloist.wait().unwrap();
     assert_ne!(result.unwrap(), 0);
+}
+
+/// The app mutes Soloist as well, so that a helper that dies does not let it
+/// be heard at full volume. That mute may not count as capturing.
+#[test]
+#[ignore = "requires an available playback device and macOS 14.2"]
+fn the_app_keeps_soloist_muted_when_the_helper_dies() {
+    /// The process taps this process can see: its own, as they are private.
+    fn taps() -> u32 {
+        let address = [
+            u32::from_be_bytes(*b"tps#"),
+            u32::from_be_bytes(*b"glob"),
+            0,
+        ];
+        let mut size = 0;
+        // SAFETY: every pointer outlives the call.
+        let status =
+            unsafe { AudioObjectGetPropertyDataSize(1, &address, 0, std::ptr::null(), &mut size) };
+        assert_eq!(status, 0);
+        size / 4
+    }
+    let own = std::process::id();
+    let before = taps();
+    with_fake_helper(own, 0, |helper, heard| {
+        // The hold on AirPods has a tap too, and stops capturing with it.
+        wait_until("no guard and hold", || taps() == before + 2);
+        heard.flags.store(0, Ordering::Release);
+        wait_until("a paused app captured", || !runs(own, b"piri"));
+        assert_eq!(taps(), before + 2);
+        drop(helper);
+        wait_until("the lost helper went unnoticed", || {
+            heard.failures.load(Ordering::Acquire) == 1
+        });
+        assert_eq!(taps(), before + 2, "the guard went with the helper");
+        None
+    });
+    assert_eq!(taps(), before);
 }

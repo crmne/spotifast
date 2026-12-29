@@ -115,6 +115,21 @@ bool readable(int fd, int milliseconds) {
     pollfd wait = {fd, POLLIN, 0};
     return poll(&wait, 1, milliseconds) > 0;
 }
+// A private device that carries only the tap, which mutes nothing without one.
+OSStatus carry(CATapDescription *tap, AudioObjectID *device) API_AVAILABLE(macos(14.2));
+OSStatus carry(CATapDescription *tap, AudioObjectID *device) {
+    NSDictionary *aggregate = @{@kAudioAggregateDeviceNameKey:@"Spotifast Soloist (private)",
+        @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString, @kAudioAggregateDeviceIsPrivateKey:@YES,
+        @kAudioAggregateDeviceTapAutoStartKey:@YES,
+        @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:tap.UUID.UUIDString,
+                                            @kAudioSubTapDriftCompensationKey:@YES}]};
+    return AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, device);
+}
+AudioObjectID processOf(pid_t pid) {
+    AudioObjectID process = 0; UInt32 size = sizeof process;
+    auto address = property(kAudioHardwarePropertyTranslatePIDToProcessObject);
+    return AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof pid, &pid, &size, &process) ? 0 : process;
+}
 // The helper's side: the tap, and its muting of Soloist.
 struct API_AVAILABLE(macos(14.2)) Capture {
     AudioObjectID tap = 0, device = 0, output = 0;
@@ -161,10 +176,8 @@ struct API_AVAILABLE(macos(14.2)) Capture {
         return noErr;
     }
     bool open(pid_t pid, CATapMuteBehavior behavior = CATapUnmuted) {
-        AudioObjectID process = 0; UInt32 size = sizeof process;
-        auto address = property(kAudioHardwarePropertyTranslatePIDToProcessObject);
-        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof pid, &pid, &size, &process) || !process)
-            return false; // Soloist has not opened its audio device yet.
+        const AudioObjectID process = processOf(pid);
+        if (!process) return false; // Soloist has not opened its audio device yet.
         output = get<AudioObjectID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice);
         NSString *uid = (__bridge_transfer NSString *)get<CFStringRef>(output, kAudioDevicePropertyDeviceUID);
         channels = layout(output);
@@ -187,12 +200,7 @@ struct API_AVAILABLE(macos(14.2)) Capture {
         format = tapFormat;
         format.mChannelsPerFrame = 2;
         format.mBytesPerFrame = format.mBytesPerPacket = 2 * sizeof(float);
-        NSDictionary *aggregate = @{@kAudioAggregateDeviceNameKey:@"Spotifast Soloist (private)",
-            @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString, @kAudioAggregateDeviceIsPrivateKey:@YES,
-            @kAudioAggregateDeviceTapAutoStartKey:@YES,
-            @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:description.UUID.UUIDString,
-                                                @kAudioSubTapDriftCompensationKey:@YES}]};
-        check(AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &device));
+        check(carry(description, &device));
         check(AudioDeviceCreateIOProcID(device, capture, this, &io));
         return true;
     }
@@ -324,9 +332,30 @@ struct API_AVAILABLE(macos(14.2)) Hold {
         } catch (OSStatus) { own.reset(); failed = true; }
     }
 };
+// Keeps Soloist, which plays at full volume under the route, muted should the
+// helper die and take its own mute along. It never runs, so macOS does not
+// count the app as capturing, and it covers every output.
+struct API_AVAILABLE(macos(14.2)) Guard {
+    AudioObjectID tap = 0, device = 0;
+    ~Guard() { close(); }
+    void close() {
+        if (device) AudioHardwareDestroyAggregateDevice(device);
+        if (tap) AudioHardwareDestroyProcessTap(tap);
+        device = tap = 0;
+    }
+    void open(pid_t pid) {
+        const AudioObjectID process = processOf(pid);
+        if (device || !process) return;
+        CATapDescription *description = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[@(process)]];
+        description.name = @"Spotifast Soloist";
+        description.privateTap = YES;
+        description.muteBehavior = CATapMuted;
+        if (AudioHardwareCreateProcessTap(description, &tap) || carry(description, &device)) close();
+    }
+};
 // The app's side: DSP and the output.
 struct API_AVAILABLE(macos(14.2)) Route {
-    void *context; Control control; int commands, frames;
+    pid_t soloist; void *context; Control control; int commands, frames;
     AudioQueueRef queue = nullptr;
     std::array<AudioQueueBufferRef, 3> buffers{};
     double rate = 0;
@@ -341,8 +370,9 @@ struct API_AVAILABLE(macos(14.2)) Route {
     bool queueRunning = false;
     std::chrono::steady_clock::time_point started, nextTry, failing;
     Hold hold;
-    Route(void *ctx, Control ctl, int commands, int frames)
-        : context(ctx), control(ctl), commands(commands), frames(frames) {}
+    Guard guard;
+    Route(pid_t soloist, void *ctx, Control ctl, int commands, int frames)
+        : soloist(soloist), context(ctx), control(ctl), commands(commands), frames(frames) {}
     ~Route() {
         close();
     }
@@ -448,7 +478,10 @@ struct API_AVAILABLE(macos(14.2)) Route {
             switch (frame.kind) {
                 case Opened: open(frame.value); break;
                 case Samples: play(samples.data(), frame.value, process); break;
-                case Muted: muted = true; event(context, 2); event(context, 1); break;
+                case Muted:
+                    // Before the app hears of it and raises Soloist's volume.
+                    if (!deviceless()) guard.open(soloist);
+                    muted = true; event(context, 2); event(context, 1); break;
                 case Gap: overflow = true; break;
                 case Failed: throw static_cast<OSStatus>(frame.value);
                 default: lost();
@@ -480,17 +513,17 @@ struct API_AVAILABLE(macos(14.2)) Route {
 };
 int run(uint32_t pid, int commands, int frames, void *context, Control control, Process process, Event event) API_AVAILABLE(macos(14.2));
 int run(uint32_t pid, int commands, int frames, void *context, Control control, Process process, Event event) {
-    Route route(context, control, commands, frames);
+    Route route(static_cast<pid_t>(pid), context, control, commands, frames);
     try {
         route.run(process, event);
         return 0;
     } catch (OSStatus error) {
         route.audible.store(false);
         if (route.muted) {
-            // The helper keeps the dry source muted until the backend stops
-            // its child. Without the helper nothing does, and Soloist plays at
+            // The helper and the guard keep the dry source muted until the
+            // backend stops its child. With neither, Soloist would play at
             // full volume, so it is held still instead.
-            if (route.gone && parent(static_cast<pid_t>(pid)) == getpid()) kill(static_cast<pid_t>(pid), SIGSTOP);
+            if (route.gone && !route.guard.device && parent(static_cast<pid_t>(pid)) == getpid()) kill(static_cast<pid_t>(pid), SIGSTOP);
             event(context, 3);
             while (!(control(context) & 1)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
