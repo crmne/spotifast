@@ -4434,7 +4434,7 @@ msgstr ""
 
 #: src/ui/player_bar.rs:1229 src/ui/lyrics.rs:415
 msgid "Info"
-msgstr "Informações"
+msgstr "Info"
 
 #: src/ui/info.rs:34
 msgid "Play something to see details about it."

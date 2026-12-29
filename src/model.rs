@@ -216,6 +216,34 @@ pub enum SongTab {
     Info,
 }
 
+/// A tab of the row both right panels show: two belong to the song panel,
+/// two to the queue panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelTab {
+    Lyrics,
+    Info,
+    Queue,
+    Recents,
+}
+
+impl From<SongTab> for PanelTab {
+    fn from(tab: SongTab) -> Self {
+        match tab {
+            SongTab::Lyrics => Self::Lyrics,
+            SongTab::Info => Self::Info,
+        }
+    }
+}
+
+impl From<QueueTab> for PanelTab {
+    fn from(tab: QueueTab) -> Self {
+        match tab {
+            QueueTab::Queue => Self::Queue,
+            QueueTab::Recents => Self::Recents,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum QueueTab {
     #[default]
@@ -1588,6 +1616,9 @@ pub enum Action {
     /// Opens the song panel on Info, switches to it, or closes it.
     ToggleInfoPanel,
     SetSongTab(SongTab),
+    /// A side panel's tab was chosen: show it, in the other panel if it
+    /// lives there.
+    ShowPanelTab(PanelTab),
     /// The Info tab is on show for this artist id: read what it lacks.
     RequestArtistInfo(String),
     /// Show or hide what friends are listening to, in the right panel.

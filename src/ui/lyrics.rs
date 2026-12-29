@@ -363,7 +363,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     let fit = super::yielding_panel(
         ui,
         "lyrics-panel",
-        theme::SIDE_PANEL_MIN_WIDTH..=640.0,
+        super::SONG_PANEL_WIDTHS,
         app.settings.lyrics_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()),
     );
@@ -401,8 +401,7 @@ pub fn side_panel(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// The panel's two tabs, and the buttons of the one on show. The buttons are
-/// measured first, so the tabs take what is left, as in the queue panel.
+/// The side panels' tab row, with the buttons of the tab on show.
 fn header(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
@@ -410,18 +409,10 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     let lyrics = tab == SongTab::Lyrics;
     let offer_follow =
         lyrics && matches!(&app.lyrics, Loadable::Loaded(Some(_))) && !app.lyrics_following;
-    let tabs = [
-        (SongTab::Lyrics, &*gettext(locale, "Lyrics")),
-        (SongTab::Info, &*gettext(locale, "Info")),
-    ];
     let follow_label = pgettext(locale, "lyrics", "Follow");
     // In a narrow panel or a long language Follow would push a tab out of
     // sight, so it takes a row of its own below.
     let beside = offer_follow && {
-        let chips: f32 = tabs
-            .iter()
-            .map(|(_, label)| theme::soft_button_width(ui, label) + 8.0)
-            .sum();
         let pill = crate::bidi::layout_line(
             ui.painter(),
             &*follow_label,
@@ -431,47 +422,40 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         .size()
         .x + 40.0;
         let icons = 2.0 * (18.0 + theme::ICON_BUTTON_PAD + ui.spacing().item_spacing.x);
-        4.0 + chips + pill + icons + 8.0 <= ui.available_width()
+        4.0 + super::queue::panel_tabs_width(ui, locale) + pill + icons + 8.0
+            <= ui.available_width()
     };
-    let mut picked = None;
     let mut close = false;
     let mut expand = false;
     let mut follow = false;
     let mut follow_button = |ui: &mut egui::Ui| {
         follow |= theme::pill_button(ui, &palette, &follow_label, false).clicked()
     };
-    egui::Sides::new().shrink_left().show(
-        ui,
-        |ui| {
-            ui.add_space(4.0);
-            picked = widgets::chips(ui, &palette, &tabs, tab);
-        },
-        |ui| {
-            close = theme::icon_button(
+    let picked = super::queue::panel_tabs(ui, &palette, locale, tab.into(), |ui| {
+        close = theme::icon_button(
+            ui,
+            Icon::X,
+            18.0,
+            palette.secondary,
+            palette.text,
+            &gettext(locale, "Close"),
+        )
+        .clicked();
+        if lyrics {
+            expand = theme::icon_button(
                 ui,
-                Icon::X,
+                Icon::Expand,
                 18.0,
                 palette.secondary,
                 palette.text,
-                &gettext(locale, "Close"),
+                &gettext(locale, "Full screen lyrics"),
             )
             .clicked();
-            if lyrics {
-                expand = theme::icon_button(
-                    ui,
-                    Icon::Expand,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    &gettext(locale, "Full screen lyrics"),
-                )
-                .clicked();
-            }
-            if beside {
-                follow_button(ui);
-            }
-        },
-    );
+        }
+        if beside {
+            follow_button(ui);
+        }
+    });
     if offer_follow && !beside {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -480,7 +464,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         });
     }
     if let Some(tab) = picked {
-        app.actions.push(Action::SetSongTab(tab));
+        app.actions.push(Action::ShowPanelTab(tab));
     }
     if close {
         // Toggling the tab on show closes the panel.

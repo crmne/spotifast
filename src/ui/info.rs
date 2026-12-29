@@ -10,7 +10,7 @@ use crate::api::models::pick_image;
 use crate::app::{App, NowPlaying};
 use crate::i18n::gettext;
 use crate::lyrics::Lyrics;
-use crate::model::{Action, Loadable, Page, QueueTab, SongTab};
+use crate::model::{Action, Loadable, Page, PanelTab, SongTab};
 use crate::theme::{self, Icon};
 
 use super::artist::{follow_label, monthly_listeners_label};
@@ -404,8 +404,7 @@ fn next_in_queue(app: &mut App, ui: &mut egui::Ui) {
         },
     );
     if open {
-        app.actions.push(Action::SetQueueTab(QueueTab::Queue));
-        app.actions.push(Action::ToggleQueuePanel);
+        app.actions.push(Action::ShowPanelTab(PanelTab::Queue));
     }
     ui.add_space(4.0);
     super::queue::queue_row(app, ui, 0, true, 0.0);

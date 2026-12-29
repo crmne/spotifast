@@ -1031,7 +1031,7 @@ pub struct App {
     /// The tab of the panel `show_lyrics_panel` opens.
     pub song_tab: SongTab,
     /// Artists the Info tab has asked about, by id, once each.
-    info_artists: HashMap<String, Loadable<Artist>>,
+    pub(crate) info_artists: HashMap<String, Loadable<Artist>>,
     /// Biographies read with artists' monthly listeners, by artist URI.
     pub artist_biographies: HashMap<String, String>,
     /// Friend activity takes the right panel's place, so at most one of the
@@ -15744,6 +15744,84 @@ impl App {
         self.show_song_tab(tab);
     }
 
+    fn set_queue_tab(&mut self, tab: QueueTab) {
+        self.queue_tab = tab;
+        self.session_dirty = true;
+        if tab == QueueTab::Recents && self.recents.items.is_empty() && !self.recents.loading {
+            self.load_recents(false);
+        }
+    }
+
+    /// Shows `tab`, chosen in a side panel's tab row. A tab of the other panel
+    /// takes this one's place, at the width chosen for this one, within the
+    /// other's limits. The chosen width is carried, never the drawn one, which
+    /// a narrow window may be holding back.
+    fn show_panel_tab(&mut self, tab: PanelTab) {
+        let song = match tab {
+            PanelTab::Lyrics => Some(SongTab::Lyrics),
+            PanelTab::Info => Some(SongTab::Info),
+            PanelTab::Queue | PanelTab::Recents => None,
+        };
+        if let Some(song) = song {
+            if !self.show_lyrics_panel {
+                if self.show_queue_panel {
+                    self.carry_panel_width(true);
+                }
+                self.show_lyrics_panel = true;
+                self.show_queue_panel = false;
+                self.show_friends_panel = false;
+                self.session_dirty = true;
+            }
+            self.show_song_tab(song);
+            return;
+        }
+        self.set_queue_tab(if tab == PanelTab::Recents {
+            QueueTab::Recents
+        } else {
+            QueueTab::Queue
+        });
+        if !self.show_queue_panel {
+            if self.show_lyrics_panel {
+                self.carry_panel_width(false);
+            }
+            self.show_queue_panel = true;
+            self.show_lyrics_panel = false;
+            self.show_friends_panel = false;
+            self.refresh_queue(true);
+        }
+    }
+
+    /// Gives one side panel the width chosen for the other. A song panel wider
+    /// than the queue panel can go keeps its width while the queue panel is at
+    /// its widest, so a visit to the queue does not narrow it.
+    fn carry_panel_width(&mut self, to_song_panel: bool) {
+        let widest_queue = *crate::ui::QUEUE_PANEL_WIDTHS.end();
+        if to_song_panel
+            && self.settings.queue_width >= widest_queue
+            && self.settings.lyrics_width > widest_queue
+        {
+            return;
+        }
+        let (from, range, to) = if to_song_panel {
+            (
+                self.settings.queue_width,
+                crate::ui::SONG_PANEL_WIDTHS,
+                &mut self.settings.lyrics_width,
+            )
+        } else {
+            (
+                self.settings.lyrics_width,
+                crate::ui::QUEUE_PANEL_WIDTHS,
+                &mut self.settings.queue_width,
+            )
+        };
+        let width = from.clamp(*range.start(), *range.end());
+        if *to != width {
+            *to = width;
+            self.settings_dirty = true;
+        }
+    }
+
     fn show_song_tab(&mut self, tab: SongTab) {
         self.song_tab = tab;
         // Lyrics pick the song back up; Info previews the same words.
@@ -16784,16 +16862,8 @@ impl App {
             Action::RetryWindow(page) => self.retry_window(page),
             Action::LoadMoreRecents => self.load_more_recents(),
             Action::ReloadRecents => self.reload_recents(),
-            Action::SetQueueTab(tab) => {
-                self.queue_tab = tab;
-                self.session_dirty = true;
-                if tab == QueueTab::Recents
-                    && self.recents.items.is_empty()
-                    && !self.recents.loading
-                {
-                    self.load_recents(false);
-                }
-            }
+            Action::SetQueueTab(tab) => self.set_queue_tab(tab),
+            Action::ShowPanelTab(tab) => self.show_panel_tab(tab),
             Action::LoadMoreArtistAlbums(id) => {
                 let Some(page) = self.artist_pages.get_mut(&id) else {
                     return;
