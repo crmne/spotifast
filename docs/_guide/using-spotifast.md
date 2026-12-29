@@ -432,8 +432,11 @@ a message instead when nothing matches.
 
 `now-playing` prints one readable line. `--raw` prints tab-separated fields:
 state, title, artists, album, position_ms, duration_ms, volume, shuffle,
-repeat, art_url, saved, and device. `saved` is `yes`, `no`, or `unknown` while
-loading. New fields are appended to keep older scripts working.
+repeat, art_url, saved, device, and uri. `saved` is `yes`, `no`, or `unknown`
+while loading. New fields are appended so positional parsers (such as `cut` or
+`awk`) keep their existing field indices; shell `read` scripts with a fixed
+variable list should add a trailing discard variable (for example, `_`) to
+ignore future fields.
 
 `devices` lists Spotify Connect devices with the ID first and the active one
 marked with `*`. `--raw` prints JSON. The command refreshes the device list,
