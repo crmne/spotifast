@@ -10169,6 +10169,25 @@ mod tests {
         (cover.expect("the cover is drawn"), opacity, output)
     }
 
+    /// The opacity of the brightest line of the words, if any is drawn.
+    #[cfg(feature = "demo")]
+    fn words_opacity(output: &egui::FullOutput) -> Option<u8> {
+        let lyrics = sample_lyrics();
+        let line = |text: &str| lyrics.lines.iter().any(|line| line.text == text);
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if line(&text.galley.job.text) => {
+                    let row = text.galley.rows.first()?;
+                    Some(row.visuals.mesh.vertices.first()?.color.a())
+                }
+                _ => None,
+            })
+            .max()
+            .filter(|opacity| *opacity > 0)
+    }
+
     /// Full screen lyrics at rest beside their cover, paused, and the time.
     #[cfg(feature = "demo")]
     fn settled_full_screen(name: &str, reduced: bool) -> (egui::Context, App, f64) {
@@ -10244,7 +10263,6 @@ mod tests {
     #[test]
     fn full_screen_lyrics_wait_for_the_cover_to_make_room() {
         let (ctx, mut app, mut time) = settled_full_screen("lyrics-room", false);
-        let words = "Somewhere past the county line";
         change_song(&mut app, 1, Loadable::Loaded(None));
         for _ in 0..20 {
             time += 0.05;
@@ -10252,8 +10270,8 @@ mod tests {
         }
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
         for (step, shows) in [(0.0, false), (0.05, false), (0.15, false), (1.0, true)] {
-            let (_, opacity, _) = full_screen_frame(&ctx, &mut app, time + step, words, vec![]);
-            assert_eq!(opacity.is_some(), shows, "after {step} s");
+            let (.., output) = full_screen_frame(&ctx, &mut app, time + step, "", vec![]);
+            assert_eq!(words_opacity(&output).is_some(), shows, "after {step} s");
         }
 
         let late = "The same song under its full name";
@@ -10365,6 +10383,10 @@ mod tests {
         app.remote.as_mut().unwrap().state.progress_ms = Some(0);
         app.apply(Action::Previous, &ctx);
         assert_eq!(app.travel.steps, 1);
+        app.apply(Action::Seek(170_000), &ctx);
+        assert_eq!(app.travel.steps, 0, "what follows its end comes forward");
+        app.remote.as_mut().unwrap().state.progress_ms = Some(0);
+        app.travel.previous(Instant::now());
         app.apply(Action::Next, &ctx);
         assert_eq!(app.travel.steps, 0, "forward again");
         app.backend.shutdown();
@@ -10411,9 +10433,8 @@ mod tests {
     fn full_screen_lyrics_start_a_second_skip_all_together() {
         let (ctx, mut app, time) = settled_full_screen("lyrics-second-skip", false);
         ctx.add_image_loader(std::sync::Arc::new(PlainCovers));
-        let line = "Somewhere past the county line";
         // The opacity of each large cover from the lowest up, of the title,
-        // and of a line of the words.
+        // and of the words.
         let shown = |app: &mut App, time: f64, title: &str| {
             let (_, title, output) = full_screen_frame(&ctx, app, time, title, vec![]);
             let textures = ctx.tex_manager();
@@ -10429,14 +10450,8 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            let words = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.job.text == line => {
-                    let row = text.galley.rows.first()?;
-                    Some(row.visuals.mesh.vertices.first()?.color.a())
-                }
-                _ => None,
-            });
-            (covers, title.unwrap_or(0), words.unwrap_or(0))
+            let words = words_opacity(&output).unwrap_or(0);
+            (covers, title.unwrap_or(0), words)
         };
         let first = app.now_playing().unwrap().title;
         let whole = shown(&mut app, time, &first);
@@ -10457,6 +10472,9 @@ mod tests {
         assert!((1..255).contains(&covers[2]), "the cover: {covers:?}");
         assert!((1..255).contains(&title), "the title: {title}");
         assert!((1..whole.2).contains(&words), "the words: {words}");
+        for frame in 0..20 {
+            shown(&mut app, time + 0.5 + f64::from(frame) / 20.0, &third);
+        }
         assert_eq!(shown(&mut app, time + 1.5, &third), whole, "at rest");
         app.backend.shutdown();
     }

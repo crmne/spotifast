@@ -683,17 +683,12 @@ pub fn fullscreen(app: &mut App, ui: &mut egui::Ui) {
                 app.actions.push(Action::ToggleLyricsMilkdrop);
             }
             let top = theme::titlebar_inset(ui.ctx()) + 24.0;
-            let now = app.now_playing();
-            if let Some(now) = &now {
-                let at = std::time::Instant::now();
-                app.travel.arrive(&now.uri, &now.title, &now.subtitle, at);
-            }
             // Counted in every arrangement, so words that bring the lyrics'
             // column with them fade in too.
             let words = app.lyrics_uri.as_ref().filter(|_| has_words(app));
             let words = words.map(egui::Id::unique).map(|song| (song, song));
             let (words, _) = fade_in(ui, "words", words, WORDS_FADE, 0.0);
-            if now.is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
+            if app.now_playing().is_some() && rect.width() >= COVER_BESIDE_MIN_WIDTH {
                 with_cover(app, ui, rect, top, words);
                 return;
             }

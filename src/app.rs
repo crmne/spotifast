@@ -15817,6 +15817,10 @@ impl App {
                 self.travel.forward();
             }
             self.leave_repeat_one();
+        } else if matches!(&action, Action::Seek(_) | Action::SeekBy(_)) {
+            // Only a seek ends a song this soon after Previous, and the next
+            // one is then no song gone back to.
+            self.travel.forward();
         }
         // Pausing or skipping while a play-search is in flight is a newer
         // choice; seeking and volume leave the search to play its match.
@@ -18434,6 +18438,12 @@ impl App {
             } else if self.lyrics_fullscreen_seen {
                 self.leave_lyrics_fullscreen(ctx);
             }
+        }
+        if self.lyrics_fullscreen.is_some()
+            && let Some(now) = self.now_playing()
+        {
+            self.travel
+                .arrive(&now.uri, &now.title, &now.subtitle, drawn_from);
         }
         // Switch to the main window when sign-in is required.
         let needs_sign_in = !(self.is_connected() && self.user.is_some())
