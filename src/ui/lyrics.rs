@@ -919,8 +919,14 @@ fn with_cover(app: &mut App, ui: &mut egui::Ui, rect: Rect, top: f32, words: f32
     big_cover(app, ui, column, resting.width(), align, opacity);
     if beside {
         let mut content = ui.new_child(UiBuilder::new().max_rect(lyrics));
-        // The words wait until the cover has left their place.
-        content.multiply_opacity(if share < 0.5 { 0.0 } else { words * opacity });
+        // The words wait until the cover, drift and all, has left their
+        // place, and are whole once it is in its own.
+        let clear = egui::remap_clamp(
+            lyrics.left() - column.right(),
+            DRIFT..=lyrics.left() - beside_words.right(),
+            0.0..=1.0,
+        );
+        content.multiply_opacity(words * clear);
         fullscreen_contents(app, &mut content);
     } else {
         // Nothing else draws here after this, so the rest of the view can
@@ -1271,6 +1277,7 @@ fn background(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
     theme::apply_local(ui, &theme::Palette::dark());
     #[cfg(feature = "milkdrop")]
     if milkdrop_backdrop(app, ui, rect) {
+        app.lyrics_backdrop.end_fade();
         return;
     }
     let art = app

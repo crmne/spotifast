@@ -10251,7 +10251,7 @@ mod tests {
             full_screen_frame(&ctx, &mut app, time, "", vec![]);
         }
         app.lyrics = Loadable::Loaded(Some(sample_lyrics()));
-        for (step, shows) in [(0.0, false), (0.05, false), (1.0, true)] {
+        for (step, shows) in [(0.0, false), (0.05, false), (0.15, false), (1.0, true)] {
             let (_, opacity, _) = full_screen_frame(&ctx, &mut app, time + step, words, vec![]);
             assert_eq!(opacity.is_some(), shows, "after {step} s");
         }
@@ -10357,6 +10357,10 @@ mod tests {
             time += 0.1;
         }
 
+        app.remote.as_mut().unwrap().state.progress_ms = Some(60_000);
+        app.apply(Action::Previous, &ctx);
+        assert!(app.went_back.is_none(), "only the same song again");
+        app.remote.as_mut().unwrap().state.progress_ms = Some(0);
         app.apply(Action::Previous, &ctx);
         assert!(app.went_back.is_some());
         app.apply(Action::Next, &ctx);

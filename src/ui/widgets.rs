@@ -300,13 +300,16 @@ pub(super) fn eased_since(ui: &Ui, since: f64, seconds: f32) -> f32 {
 /// screen, in seconds.
 const COVER_FADE: f32 = 0.5;
 
-/// The cover on top in one place in full screen, and the one it fades in
-/// over since `since`, if it still does, from `drift` points to the right.
+/// How many covers fade over one another at once, when songs are skipped
+/// faster than that. The oldest goes first, all but hidden by then.
+const COVER_LAYERS: usize = 4;
+
+/// A cover in one place in full screen, which fades in over the ones before
+/// it since `since`, from `drift` points to the right.
 #[derive(Clone)]
-struct CoverFade {
-    shown: ShownCover,
+struct CoverLayer {
+    cover: ShownCover,
     song: egui::Id,
-    from: Option<std::sync::Arc<str>>,
     since: f64,
     drift: f32,
 }
@@ -329,7 +332,7 @@ pub(super) struct FullscreenCover<'a> {
 
 /// Paints the playing song's cover in full screen, as [`playing_cover`]
 /// does, but a new song's cover drifts and fades in over the last one once
-/// it has a copy. Another song in the middle of a fade waits for its end.
+/// it has a copy. A further song during a fade comes in over it at once.
 pub(super) fn fullscreen_cover(
     ui: &Ui,
     art: &crate::images::ArtLoader,
@@ -360,64 +363,65 @@ pub(super) fn fullscreen_cover(
             .or_else(|| nearest(url))
     };
 
-    let mut fade = url.and_then(|_| kept::<CoverFade>(ui, id));
-    if let Some(fade) = &mut fade
-        && eased_since(ui, fade.since, COVER_FADE) >= 1.0
-    {
-        fade.from = None;
-    }
+    let mut layers = url
+        .and_then(|_| kept::<Vec<CoverLayer>>(ui, id))
+        .unwrap_or_default();
     if let Some(url) = url
         && requested.is_some()
     {
-        match &mut fade {
-            Some(fade) if *fade.shown.url == *url => {
-                fade.shown.seen = now;
-                fade.song = song;
+        match layers.last_mut() {
+            Some(top) if *top.cover.url == *url => {
+                top.cover.seen = now;
+                top.song = song;
             }
-            Some(fade) if fade.from.is_some() => {}
-            _ => {
-                let last = fade.as_ref().filter(|fade| fade.song != song);
-                let from = stand_in(last.map(|fade| &fade.shown), Some(url), now);
-                fade = Some(CoverFade {
-                    song,
-                    shown: ShownCover {
+            top => {
+                let last = top.filter(|top| top.song != song);
+                let fades = stand_in(last.map(|top| &top.cover), Some(url), now).is_some();
+                if !fades {
+                    layers.clear();
+                } else if layers.len() == COVER_LAYERS {
+                    layers.remove(0);
+                }
+                layers.push(CoverLayer {
+                    cover: ShownCover {
                         url: std::sync::Arc::from(url),
                         seen: now,
                     },
-                    since: if from.is_some() {
-                        now
-                    } else {
-                        f64::NEG_INFINITY
-                    },
-                    from,
+                    song,
+                    since: if fades { now } else { f64::NEG_INFINITY },
                     drift,
                 });
             }
         }
     }
 
+    // Nothing shows from beneath a cover that is whole.
+    let progress = |layer: &CoverLayer| eased_since(ui, layer.since, COVER_FADE);
+    if let Some(whole) = layers.iter().rposition(|layer| progress(layer) >= 1.0) {
+        layers.drain(..whole);
+    }
+
     let mut painted = false;
-    if let Some(fade) = &fade {
-        let progress = eased_since(ui, fade.since, COVER_FADE);
-        let under = fade.from.as_deref().filter(|_| progress < 1.0);
-        if let Some(texture) = under.and_then(ready) {
-            paint_cover_texture(ui, texture, rect, corner, false);
-            painted = true;
-        }
-        let top = if url == Some(&*fade.shown.url) {
+    let current = |layer: &CoverLayer| url == Some(&*layer.cover.url);
+    // The last cover holds its place while the next one loads, for a moment
+    // or until its own fade ends.
+    let holds = layers.last().is_some_and(|top| {
+        current(top) || layers.len() > 1 || stand_in(Some(&top.cover), url, now).is_some()
+    });
+    for (index, layer) in layers.iter().enumerate().filter(|_| holds) {
+        let texture = if current(layer) {
             requested
-        } else if under.is_some() || stand_in(Some(&fade.shown), url, now).is_some() {
-            ready(&fade.shown.url)
         } else {
-            None
+            ready(&layer.cover.url)
         };
-        if let Some(texture) = top {
-            let offset = vec2(fade.drift * (1.0 - progress), 0.0);
-            fitted_cover(texture, rect, corner, false)
-                .tint(Color32::WHITE.gamma_multiply(progress))
-                .paint_at(ui, rect.translate(offset));
-            painted = true;
-        }
+        let Some(texture) = texture else { continue };
+        // The lowest one is whole, so what is behind never shows through.
+        let progress = if index == 0 { 1.0 } else { progress(layer) };
+        let offset = vec2(layer.drift * (1.0 - progress), 0.0);
+        fitted_cover(texture, rect, corner, false)
+            .tint(Color32::WHITE.gamma_multiply(progress))
+            .paint_at(ui, rect.translate(offset));
+        painted = true;
     }
     if !painted {
         paint_cover_with_thumbnail(
@@ -430,9 +434,7 @@ pub(super) fn fullscreen_cover(
             Some(art),
         );
     }
-    if let Some(fade) = fade {
-        keep(ui, id, fade);
-    }
+    keep(ui, id, layers);
 }
 
 /// Paints `cover`'s artwork from a copy scaled on the CPU to the pixels it
@@ -4673,20 +4675,20 @@ mod playing_cover_tests {
         assert!((1..255).contains(alpha), "it fades in: {alpha}");
         assert_eq!(delay, std::time::Duration::ZERO);
 
-        let (painted, _) = frame(1.2, Some(c));
-        assert_eq!(painted[1].0, copy(b), "a further song waits");
+        // A further song does not wait, and what is there stays as it is.
+        drifting(1.2, Some(c), -24.0);
+        let (painted, _) = frame(1.3, Some(c));
+        assert_eq!(painted[0], whole(a)[0], "still whole beneath");
+        assert_eq!(painted[1].0, copy(b));
         assert!(painted[1].1 < *left, "it nears its place");
-        assert!(painted[1].2 > *alpha, "the fade goes on");
-        drifting(1.5, Some(c), -24.0);
-        let (painted, _) = frame(1.6, Some(c));
-        assert_eq!(
-            painted[0],
-            whole(b)[0],
-            "its turn begins over the whole one"
-        );
-        assert_eq!(painted[1].0, copy(c));
-        let left = painted[1].1;
+        assert!(painted[1].2 > *alpha, "its fade goes on");
+        assert_eq!(painted[2].0, copy(c), "over both of them");
+        let left = painted[2].1;
         assert!(left > 76.0 && left < 100.0, "from the left: {left}");
+        assert!((1..255).contains(&painted[2].2));
+        let (painted, _) = frame(1.55, Some(c));
+        assert_eq!(painted.len(), 2, "the first is gone once covered");
+        assert_eq!(painted[0], whole(b)[0]);
         frame(2.0, Some(c));
         for time in [2.1, 2.2] {
             let (painted, delay) = frame(time, Some(c));

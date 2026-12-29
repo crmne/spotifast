@@ -957,7 +957,8 @@ the full screen gives way to the page you chose. When the song changes, the
 new cover, its backdrop, the title and the words fade in, the cover and the
 title from the right, or from the left after Previous. The cover keeps its
 place until the next song's lyrics are known. When the system asks for less
-motion, all of it changes at once.
+motion, all of it changes at once, as a backdrop with see-through parts always
+does.
 
 Press **V** in full screen lyrics, or click anywhere that isn't a line of
 lyrics or a control, to put MilkDrop behind the words instead of the cover's

@@ -1035,6 +1035,12 @@ impl LyricsBackdrop {
         Some((previous, 1.0 - (1.0 - progress).powi(3)))
     }
 
+    /// Ends a running fade and lets the previous picture go, for when the
+    /// backdrop is no longer drawn.
+    pub fn end_fade(&mut self) {
+        self.fading = None;
+    }
+
     /// How much of the running fade's time has passed, `None` once it ended.
     fn fade_progress(&self, ctx: &egui::Context) -> Option<f32> {
         let (_, started) = self.fading.as_ref()?;
@@ -2000,6 +2006,22 @@ mod tests {
 
         assert_eq!(fades.draw(None), None);
         assert!(fades.backdrop.fading.is_none(), "no song clears the fade");
+    }
+
+    /// Leaving in the middle of a fade lets the previous picture go, and
+    /// keeps the newest.
+    #[test]
+    fn lyrics_backdrop_lets_the_previous_song_go_when_no_longer_drawn() {
+        let mut fades = Fades::new("left");
+        let first = fades.change_to(FIRST);
+        let second = fades.change_to(SECOND);
+        fades.hold_fade();
+        let textures = fades.ctx.tex_manager();
+        assert!(textures.read().meta(first).is_some());
+        fades.backdrop.end_fade();
+        assert!(textures.read().meta(first).is_none());
+        assert_eq!(fades.draw(Some(SECOND)), Some(second));
+        assert_eq!(fades.fading_from(), None);
     }
 
     /// A song that came on while full screen was closed does not fade in

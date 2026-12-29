@@ -1059,7 +1059,7 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
-    /// When Previous was last used, until something else picks the song: the
+    /// When Previous last changed the song, until something else does: the
     /// next one then comes into full screen lyrics from the other side.
     pub went_back: Option<Instant>,
     pub show_devices: bool,
@@ -15702,6 +15702,7 @@ impl App {
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
             self.lyrics_line_shown = None;
+            self.lyrics_backdrop.end_fade();
             if std::mem::take(&mut self.skin_return) {
                 self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
                 self.keep_skin = true;
@@ -15809,12 +15810,9 @@ impl App {
             }
             self.leave_lyrics_fullscreen(ctx);
         }
-        if matches!(&action, Action::Previous) {
-            self.went_back = Some(Instant::now());
-        } else if self.changes_song_by_hand(&action) {
-            self.went_back = None;
-        }
         if self.changes_song_by_hand(&action) {
+            // Previous that only starts the song again goes nowhere.
+            self.went_back = matches!(&action, Action::Previous).then(Instant::now);
             self.leave_repeat_one();
         }
         // Pausing or skipping while a play-search is in flight is a newer
