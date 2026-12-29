@@ -16052,7 +16052,7 @@ impl App {
                     context: RowContext::Queue,
                     ..
                 }
-        ) && (self.dj_start.is_some() || self.dj_jump.is_some())
+        ) && (self.dj_start.is_some() || self.dj_jump.is_some() || self.dj_line_resume.is_some())
         {
             self.cancel_dj_work();
         }

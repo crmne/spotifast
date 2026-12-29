@@ -1294,6 +1294,24 @@ fn play_on_a_dj_line_that_does_not_resume_starts_dj() {
     app.backend.shutdown();
 }
 
+/// Next takes the place of a Play still on its way to a line: that Play's
+/// refusal no longer starts DJ over it.
+#[test]
+fn next_ends_the_wait_for_a_resumed_dj_line() {
+    let mut app = on_a_speaker(DJ_PLAYLIST, dj_line(LINE), false);
+    app.note_dj_line_resume();
+    app.apply(Action::Next, &egui::Context::default());
+    app.actions.clear();
+    app.handle_api(ApiResponse::Remote {
+        action: RemoteAction::Play,
+        result: Err(crate::api::ApiError::Network(
+            "Unsupported uri kind: media".into(),
+        )),
+    });
+    assert!(app.actions.is_empty());
+    app.backend.shutdown();
+}
+
 /// A Sonos resumed on a line stays silent, so DJ goes on to the song the
 /// line introduces. Another device only resumes.
 #[test]

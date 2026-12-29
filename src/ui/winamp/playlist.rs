@@ -757,6 +757,12 @@ fn misc_menu(app: &mut App, ui: &mut egui::Ui, rows: &[Row]) {
     }
 }
 
+/// Whether the rows make a playlist. DJ picks its songs as it goes, so its
+/// queue is no list to save, and the line it speaks is no song.
+fn can_save(app: &App, rows: &[Row], queue_uris: &[String]) -> bool {
+    !app.dj_playing() && (!queue_uris.is_empty() || rows.iter().any(|row| row.current))
+}
+
 /// Your playlists to play, and the queue kept as a new one.
 fn list_menu(app: &mut App, ui: &mut egui::Ui, rows: &[Row], queue_uris: &[String]) {
     let playlists: Vec<(String, String)> = app
@@ -798,10 +804,9 @@ fn list_menu(app: &mut App, ui: &mut egui::Ui, rows: &[Row], queue_uris: &[Strin
             },
         );
     });
-    let saveable = !queue_uris.is_empty() || rows.iter().any(|row| row.current);
     if ui
         .add_enabled(
-            saveable,
+            can_save(app, rows, queue_uris),
             egui::Button::new(gettext(locale, "Save list").as_ref()),
         )
         .on_hover_text(gettext(locale, "Save the queue as a new playlist").as_ref())
@@ -855,7 +860,9 @@ mod tests {
         let queued = app.queue.get().expect("the demo queue").queue[0].clone();
         app.manual_queue = vec![queued.uri().to_string()];
         let now = app.now_playing();
-        assert!(rows(&app, now.as_ref()).0.len() > 2, "another list");
+        let (listed, uris) = rows(&app, now.as_ref());
+        assert!(listed.len() > 2, "another list");
+        assert!(can_save(&app, &listed, &uris));
         if let Some(remote) = &mut app.remote {
             remote.state.context = Some(crate::api::models::Context {
                 uri: crate::dj::CONTEXT_URI.into(),
@@ -865,6 +872,7 @@ mod tests {
         let (rows, uris) = rows(&app, app.now_playing().as_ref());
         assert_eq!(rows.len(), 2);
         assert_eq!(uris, [queued.uri()]);
+        assert!(!can_save(&app, &rows, &uris));
         app.backend.shutdown();
     }
 

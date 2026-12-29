@@ -215,9 +215,13 @@ pub(crate) async fn jump(
         log::warn!("DJ took no jump: {error}");
         return false;
     }
-    while sent.elapsed() < JUMP_WAIT && !cancelled.load(Ordering::SeqCst) {
+    // Looked at before the clock: a slow answer can come after the jump.
+    while !cancelled.load(Ordering::SeqCst) {
         if engine.dj_jumped(device, &jump, sent) {
             return true;
+        }
+        if sent.elapsed() >= JUMP_WAIT {
+            break;
         }
         tokio::time::sleep(JUMP_POLL).await;
     }

@@ -4355,6 +4355,8 @@ impl Worker {
         self.playlist_header_lookup.requeue_active_for_new_engine();
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
+            // Its pushes end with it.
+            let _ = self.events.send(Event::RemoteDj(None));
             self.resume = engine.resume_point();
             engine.shutdown();
         }
@@ -4369,6 +4371,7 @@ impl Worker {
         self.playlist_header_lookup.requeue_active_for_new_engine();
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
+            let _ = self.events.send(Event::RemoteDj(None));
             // A replacement that dropped before picking the song up has no
             // playback of its own to give: the first pickup stands.
             if !engine.carrying() || self.resume.is_none() {
