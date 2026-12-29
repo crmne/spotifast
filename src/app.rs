@@ -9958,14 +9958,15 @@ impl App {
                         let hold_expired = self
                             .shuffle_set_at
                             .is_none_or(|at| at.elapsed() > Duration::from_secs(5));
-                        if let (Some(previous), Some(current)) = (
-                            previous_shuffle,
-                            self.remote
-                                .as_ref()
-                                .map(|remote| remote.state.shuffle_state),
-                        ) && hold_expired
+                        if let Some(current) = self
+                            .remote
+                            .as_ref()
+                            .map(|remote| remote.state.shuffle_state)
+                            && hold_expired
                         {
-                            if previous != current {
+                            if let Some(previous) = previous_shuffle
+                                && previous != current
+                            {
                                 // Accept shuffle changes from another device.
                                 self.shuffle_wanted = current;
                                 self.shuffle_restore_unconfirmed = false;
@@ -32228,6 +32229,29 @@ mod tests {
         assert!(
             !app.shuffle_wanted && !app.shuffle_restore_unconfirmed,
             "first post-hold off-poll must clear an unconfirmed restore"
+        );
+
+        // Also clear an unconfirmed restore when an empty poll dropped
+        // `self.remote` before the post-hold off-poll arrived.
+        app.play_request(
+            PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                .starting_at_index(0),
+            true,
+        );
+        poll(&mut app, false);
+        app.handle_api(ApiResponse::ShufflePlay { result: Ok(()) });
+        assert!(app.shuffle_wanted && app.shuffle_restore_unconfirmed);
+        app.shuffle_set_at = Some(Instant::now() - Duration::from_secs(6));
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(None),
+        });
+        assert!(app.remote.is_none());
+        poll(&mut app, false);
+        assert!(
+            !app.shuffle_wanted && !app.shuffle_restore_unconfirmed,
+            "first non-empty post-hold off-poll after empty poll must clear unconfirmed restore"
         );
         app.backend.shutdown();
     }
