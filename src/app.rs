@@ -804,6 +804,8 @@ pub struct App {
     /// When Soloist last took a song over from another device, and which.
     /// Reports still name that device for a moment.
     soloist_took_over: Option<(Instant, Option<String>)>,
+    /// The latest switch asked for. An answer to an earlier one is old news.
+    transfer_serial: u64,
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
     local_history: crate::player::LocalHistory,
@@ -1728,6 +1730,7 @@ impl App {
             soloist_switch: None,
             soloist_empty: false,
             soloist_took_over: None,
+            transfer_serial: 0,
             local_ready: false,
             local_history: Default::default(),
             previous_step: None,
@@ -11770,7 +11773,23 @@ impl App {
                     self.poll_remote_soon();
                 }
             }
-            ApiResponse::Transferred { device_id, result } => match result {
+            // Another switch was asked for since. That one's answer counts.
+            ApiResponse::Transferred {
+                serial,
+                device_id,
+                result,
+            } if serial != self.transfer_serial => {
+                if result.is_ok() {
+                    self.poll_remote_soon();
+                    self.refresh_devices();
+                } else if self.soloist_device_id.as_ref() == Some(&device_id) {
+                    // It may have stopped what Soloist was playing.
+                    self.soloist_empty = true;
+                }
+            }
+            ApiResponse::Transferred {
+                device_id, result, ..
+            } => match result {
                 // Soloist cannot carry on a plain list it no longer knows:
                 // Spotify answers with a server error. The song and what it
                 // plays from are remembered here, so start those (#1585).
@@ -14493,7 +14512,12 @@ impl App {
         {
             self.waking_device = None;
         }
-        self.backend.api(ApiRequest::Transfer { device_id, play });
+        self.transfer_serial += 1;
+        self.backend.api(ApiRequest::Transfer {
+            device_id,
+            play,
+            serial: self.transfer_serial,
+        });
     }
 
     /// Adds a row to Next up immediately, before the context's upcoming rows.
@@ -31738,7 +31762,7 @@ mod tests {
             let transfers = app.backend.take_transfer_requests();
             if hands_over {
                 assert!(
-                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, play: true }] if device_id == "own"),
+                    matches!(transfers.as_slice(), [ApiRequest::Transfer { device_id, play: true, .. }] if device_id == "own"),
                     "{transfers:?}"
                 );
                 app.apply(
@@ -31807,6 +31831,7 @@ mod tests {
         app.local_device_id = Some("built-in".into());
         let answer = |app: &mut App| {
             app.handle_api(ApiResponse::Transferred {
+                serial: app.transfer_serial,
                 device_id: "own".into(),
                 result: Ok(()),
             });
@@ -31901,6 +31926,7 @@ mod tests {
             };
             app.transfer_remote("own".into(), true);
             app.handle_api(ApiResponse::Transferred {
+                serial: app.transfer_serial,
                 device_id: "own".into(),
                 result: Err(crate::api::ApiError::Status {
                     status: 502,
@@ -32889,6 +32915,7 @@ mod tests {
             }
             app.backend.take_remote_play_requests();
             app.handle_api(ApiResponse::Transferred {
+                serial: app.transfer_serial,
                 device_id: "own".into(),
                 result: Err(crate::api::ApiError::Status {
                     status: 500,
@@ -32932,6 +32959,7 @@ mod tests {
 
     fn refuse_switch_to_soloist(app: &mut App) {
         app.handle_api(ApiResponse::Transferred {
+            serial: app.transfer_serial,
             device_id: "own".into(),
             result: Err(crate::api::ApiError::Status {
                 status: 500,
@@ -32979,6 +33007,7 @@ mod tests {
         app.remote = Some(playing_on_phone("spotify:track:a", false));
         app.apply(Action::Transfer("own".into()), &ctx);
         app.handle_api(ApiResponse::Transferred {
+            serial: app.transfer_serial,
             device_id: "own".into(),
             result: Ok(()),
         });
@@ -33018,6 +33047,7 @@ mod tests {
         app.remote = Some(playing_on_phone("spotify:track:a", false));
         app.apply(Action::Transfer("own".into()), &ctx);
         app.handle_api(ApiResponse::Transferred {
+            serial: app.transfer_serial,
             device_id: "own".into(),
             result: Ok(()),
         });
@@ -39245,6 +39275,7 @@ mod tests {
             result: Err(crate::api::ApiError::RateLimited),
         });
         app.handle_api(ApiResponse::Transferred {
+            serial: app.transfer_serial,
             device_id: "phone".into(),
             result: Err(crate::api::ApiError::RateLimited),
         });
@@ -39267,6 +39298,7 @@ mod tests {
         assert!(!app.remote_poll_pending, "back to 15s once the window ends");
 
         app.handle_api(ApiResponse::Transferred {
+            serial: app.transfer_serial,
             device_id: "phone".into(),
             result: Ok(()),
         });
@@ -39282,8 +39314,9 @@ mod tests {
         }
     }
 
-    fn switch_answer(device: &str, status: Option<u16>) -> ApiResponse {
+    fn switch_answer(serial: u64, device: &str, status: Option<u16>) -> ApiResponse {
         ApiResponse::Transferred {
+            serial,
             device_id: device.into(),
             result: match status {
                 None => Ok(()),
@@ -39305,7 +39338,7 @@ mod tests {
         app.local_ready = false;
         app.transfer_remote("echo".into(), true);
         app.backend.take_transfer_requests();
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         assert!(app.waking_device.is_some());
         assert!(app.toasts.is_empty(), "nothing is reported yet");
         app
@@ -39332,16 +39365,16 @@ mod tests {
             assert!(
                 matches!(
                     app.backend.take_transfer_requests().as_slice(),
-                    [ApiRequest::Transfer { device_id, play: true }] if device_id == "echo"
+                    [ApiRequest::Transfer { device_id, play: true, .. }] if device_id == "echo"
                 ),
                 "one try at a time"
             );
-            app.handle_api(switch_answer("echo", Some(404)));
+            app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         }
         assert!(app.toasts.is_empty());
         assert_eq!(app.target(), Target::Remote(Some("echo".into())));
 
-        app.handle_api(switch_answer("echo", None));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", None));
         assert!(app.waking_device.is_none());
         assert_eq!(app.selected_device.as_deref(), Some("echo"));
         assert!(app.toasts.is_empty());
@@ -39361,7 +39394,7 @@ mod tests {
         assert!(app.waking_device.is_none());
         assert_eq!(app.selected_device, None);
         assert_eq!(app.toasts.len(), 1);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert_eq!(app.toasts.len(), 1, "the late answer is not reported");
     }
@@ -39371,13 +39404,13 @@ mod tests {
         let mut app = app_waking_an_echo();
         app.waking_device.as_mut().unwrap().since = Instant::now() - DEVICE_WAKE_TIMEOUT;
         retry_now(&mut app);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert_eq!(app.toasts.len(), 1);
 
         let mut app = app_waking_an_echo();
         retry_now(&mut app);
-        app.handle_api(switch_answer("echo", Some(500)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(500)));
         assert!(app.waking_device.is_none());
         assert_eq!(app.toasts.len(), 1);
 
@@ -39397,7 +39430,7 @@ mod tests {
         let mut app = app_waking_an_echo();
         app.transfer("phone".into());
         assert!(app.waking_device.is_none());
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert!(app.toasts.is_empty());
         assert_eq!(app.selected_device.as_deref(), Some("phone"));
@@ -39410,13 +39443,13 @@ mod tests {
         let mut app = app_waking_an_echo();
         app.transfer_remote("echo".into(), true);
         app.play_request(PlayRequest::context("spotify:playlist:pl0"), false);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         assert!(app.waking_device.is_none(), "the song itself goes there");
 
         let mut app = app_waking_an_echo();
         app.reset_data();
         assert!(app.waking_device.is_none());
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         assert!(app.waking_device.is_none());
         assert!(app.toasts.is_empty());
     }
@@ -39452,7 +39485,7 @@ mod tests {
                 received_at: Instant::now(),
             });
             app.transfer_remote("echo".into(), true);
-            app.handle_api(switch_answer("echo", Some(404)));
+            app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
             app.backend.take_transfer_requests();
             assert!(app.waking_device.is_some());
             app
@@ -39460,7 +39493,7 @@ mod tests {
         let ended = |app: &mut App| {
             assert!(app.waking_device.is_none());
             assert_eq!(app.selected_device.as_deref(), Some("phone"));
-            app.handle_api(switch_answer("echo", Some(404)));
+            app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
             app.retry_waking_device(&egui::Context::default());
             assert!(app.backend.take_transfer_requests().is_empty());
             assert!(app.toasts.is_empty());
@@ -39476,7 +39509,7 @@ mod tests {
         poll(&mut app, "tv");
         assert!(app.waking_device.is_some(), "it played there all along");
         retry_now(&mut app);
-        app.handle_api(switch_answer("echo", Some(404)));
+        app.handle_api(switch_answer(app.transfer_serial, "echo", Some(404)));
         app.backend.take_transfer_requests();
         poll(&mut app, "tv");
         assert!(app.waking_device.is_some(), "after another try too");
@@ -48731,7 +48764,7 @@ mod tests {
             assert!(
                 matches!(
                     transfers.as_slice(),
-                    [ApiRequest::Transfer { device_id, play: sent }]
+                    [ApiRequest::Transfer { device_id, play: sent, .. }]
                         if Some(device_id) == speaker.device_id.as_ref() && *sent == play
                 ),
                 "{at_click} {at_transfer}: {transfers:?}"
