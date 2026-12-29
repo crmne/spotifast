@@ -528,11 +528,14 @@ impl LikedSongs {
                     .map(|change| (change.item.clone(), change.server_origin))
             })
             .unwrap_or_else(|| {
-                self.last_like =
-                    jiff::Timestamp::now().max(self.last_like + std::time::Duration::from_nanos(1));
+                let mut added_at = jiff::Timestamp::now();
+                if saved {
+                    added_at = added_at.max(self.last_like + std::time::Duration::from_nanos(1));
+                    self.last_like = added_at;
+                }
                 (
                     SavedTrack {
-                        added_at: Some(self.last_like.to_string()),
+                        added_at: Some(added_at.to_string()),
                         track,
                     },
                     false,
@@ -1103,6 +1106,25 @@ mod tests {
                 Some(last + std::time::Duration::from_nanos(later))
             ))
         );
+    }
+
+    #[test]
+    fn an_unlike_after_the_clock_stepped_back_gives_way_to_a_later_like_elsewhere() {
+        let mut songs = loaded(50, 500);
+        let now = jiff::Timestamp::now();
+        songs.last_like = now + std::time::Duration::from_secs(3600);
+        songs.change(item(999).track.uri, false, item(999).track);
+        songs.confirm(&item(999).track.uri, false, true);
+
+        songs.start_refresh(2);
+        let mut answer = page(0, 50, 500);
+        let liked_elsewhere = now + std::time::Duration::from_secs(60);
+        answer.items[0] = item_with_date(999, &liked_elsewhere.to_string());
+        songs.absorb(0, answer, 20_000);
+
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        assert_eq!(view.items[0].track.uri, item(999).track.uri);
     }
 
     /// Syncs, then checks the view against a rebuild from scratch, so the
