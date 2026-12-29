@@ -352,9 +352,18 @@ stereo mixdown would fold every channel of a multichannel interface into two at
 a fraction of their level, about 22 dB down on a 24-output interface. A mono
 output, or a stereo pair split across two streams, still uses the mixdown.
 Until capture receives audio, Soloist's ordinary output continues. Denying
-permission leaves ordinary playback available. Once routed, an output-device,
-sample-rate or speaker-configuration change stops the player, and Spotifast
-restarts it.
+permission leaves ordinary playback available. When the output device, its
+sample rate or the speaker configuration changes, as when AirPods connect,
+Spotifast moves the capture to the new output and Soloist plays on after a
+short gap. If the new output cannot be used, Spotifast restarts the player,
+after trying for a few seconds when the output only refuses to start.
+
+On Mac the capture runs in a second Spotifast process, `spotifast-capture`,
+while Soloist is on. macOS treats an app that captures and plays at once like a
+call, which would keep AirPods from switching to your phone. For the first
+8 seconds after playback starts, Spotifast does both on purpose: Spotify's app
+on a phone takes the AirPods back in that time without being asked. Play on the
+phone after that to move them there.
 
 On Windows, WASAPI captures only the owned Soloist process and its children
 for the spectrum, oscilloscope and MilkDrop. It does not change the audio

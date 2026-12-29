@@ -210,6 +210,19 @@ impl State {
 #[path = "native.rs"]
 mod native;
 
+/// Whether this process was started only to capture Soloist's sound, which it
+/// has then finished doing.
+pub fn captured() -> bool {
+    #[cfg(all(feature = "soloist-native-audio", target_os = "macos"))]
+    {
+        native::capture::run_if_asked()
+    }
+    #[cfg(not(all(feature = "soloist-native-audio", target_os = "macos")))]
+    {
+        false
+    }
+}
+
 pub struct Bridge {
     #[cfg(target_os = "linux")]
     pub name: String,

@@ -668,6 +668,11 @@ while music plays), **Next**, and **Previous**, above the standard Dock items.
 They control the same playing device as the player bar and keep working while
 the window is closed to the menu bar.
 
+Control Centre and the media keys control that device too. While another
+device plays, such as your phone, Control Centre shows its song as paused:
+macOS would otherwise take this Mac for the one playing and move your AirPods
+to it. The play/pause key still pauses the other device.
+
 ### Menu bar only
 
 Turn off **Show in Dock** under **Settings > Playback on this computer** to

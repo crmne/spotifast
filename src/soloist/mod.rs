@@ -1,6 +1,7 @@
 //! Optional, user-installed Spotify Soloist. Spotifast owns only the child it
 //! started, and keeps its files and credentials separate from librespot.
 mod audio;
+pub use audio::captured;
 pub mod install;
 mod owned;
 #[cfg(target_os = "linux")]

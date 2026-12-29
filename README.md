@@ -57,6 +57,9 @@ including MilkDrop. Windows Soloist playback does not support audible EQ.
 The Mac route keeps Soloist at full volume after redirecting its output,
 then applies Spotifast’s volume after the visualizers, including mute. Phone
 volume changes adjust that output level; Spotify’s indicator returns to 100%.
+AirPods can switch between the Mac and your phone, except in the first 8 seconds
+after playback starts on the Mac. While another device plays, macOS shows its song
+as paused, and the media keys still control it.
 Windows visuals keep their level as Soloist’s volume falls and stop only when it is muted.
 When enabled, Soloist appears as **This computer**; settings show the controls
 that apply to it. Turning it off restores the built-in player's preferences.

@@ -99,6 +99,10 @@ impl Audio {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "native/capture.rs"]
+pub(super) mod capture;
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod adapter {
     use super::*;
@@ -112,11 +116,17 @@ mod adapter {
     unsafe extern "C" {
         fn spotifast_soloist_audio(
             pid: u32,
+            #[cfg(target_os = "macos")] commands: i32,
+            #[cfg(target_os = "macos")] frames: i32,
             context: *mut c_void,
             control: extern "C" fn(*mut c_void) -> u32,
             process: extern "C" fn(*mut c_void, *mut f32, usize, u32),
             event: extern "C" fn(*mut c_void, u32),
         ) -> i32;
+    }
+    #[cfg(all(test, target_os = "macos"))]
+    mod macos_test {
+        include!("native/macos_test.rs");
     }
     #[cfg(all(test, target_os = "windows"))]
     mod windows_test {
@@ -188,8 +198,22 @@ mod adapter {
                 state: worker.clone(),
             };
             // SAFETY: Context stays alive until every native callback ends.
+            #[cfg(not(target_os = "macos"))]
             let status = unsafe { spotifast_soloist_audio(worker.child.load(Ordering::Acquire),
                 (&mut context as *mut Context).cast(), control, process, event) };
+            #[cfg(target_os = "macos")]
+            let status = {
+                let pid = worker.child.load(Ordering::Acquire);
+                match super::capture::Helper::start(&super::capture::program(), pid) {
+                    // SAFETY: as above, and the helper's pipes outlive the call.
+                    Ok(helper) => unsafe { spotifast_soloist_audio(pid, helper.commands(), helper.frames(),
+                        (&mut context as *mut Context).cast(), control, process, event) },
+                    Err(error) => {
+                        log::warn!("Could not start Soloist's audio capture: {error}");
+                        -1
+                    }
+                }
+            };
             worker.routed.store(false, Ordering::Release);
             // Errors before the Mac source is muted, and all Windows capture
             // errors, leave ordinary Soloist playback alone. The muted Mac
