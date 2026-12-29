@@ -11762,7 +11762,7 @@ impl App {
                 {
                     self.transferring_to = None;
                 }
-                Ok(()) => {
+                Ok(shortfall) => {
                     self.soloist_handback = false;
                     if self
                         .waking_device
@@ -11775,6 +11775,14 @@ impl App {
                     // A late answer must not undo a choice made since.
                     if self.transferring_to.as_ref() == Some(&device_id) {
                         self.transferring_to = None;
+                        if let Some(shortfall) = shortfall {
+                            let missing = self.locale.song_count(shortfall.missing as u32);
+                            self.toast_error(
+                                gettext(self.locale, "Couldn't add {name} to queue: {error}")
+                                    .replace("{name}", &missing)
+                                    .replace("{error}", &shortfall.error.to_string()),
+                            );
+                        }
                         self.selected_device = Some(device_id);
                         self.show_devices = false;
                     }
@@ -31655,13 +31663,41 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_queue_move_warns_without_undoing_the_switch() {
+        let (_ctx, mut app) = listening_on_soloist("partial-queue-move");
+        let answer = || ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Ok(crate::sonos::QueueShortfall::after(
+                3,
+                (1, Err(crate::api::ApiError::Network("offline".into()))),
+            )),
+        };
+        app.transfer_remote("own".into(), true);
+        app.toasts.clear();
+        app.handle_api(answer());
+        assert_eq!(app.selected_device.as_deref(), Some("own"));
+        assert!(!app.show_devices);
+        assert_eq!(app.toasts.len(), 1);
+        assert!(app.toasts.iter().any(|t| t.message.contains("2 songs")));
+        assert_eq!(app.backend.take_transfer_requests().len(), 1);
+
+        app.transfer_remote("own".into(), true);
+        app.transfer_remote("phone".into(), true);
+        app.toasts.clear();
+        app.handle_api(answer());
+        assert_eq!(app.selected_device.as_deref(), Some("phone"));
+        assert!(app.toasts.is_empty());
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn a_late_transfer_answer_keeps_the_device_chosen_since() {
         let (_ctx, mut app) = listening_on_soloist("late-transfer-answer");
         app.local_device_id = Some("built-in".into());
         let answer = |app: &mut App| {
             app.handle_api(ApiResponse::Transferred {
                 device_id: "own".into(),
-                result: Ok(()),
+                result: Ok(None),
             });
         };
         app.transfer_remote("own".into(), true);
@@ -38946,7 +38982,7 @@ mod tests {
 
         app.handle_api(ApiResponse::Transferred {
             device_id: "phone".into(),
-            result: Ok(()),
+            result: Ok(None),
         });
         assert_eq!(app.remote_poll_interval(), (REMOTE_POLL_ACTIVE, false));
     }
@@ -38964,7 +39000,7 @@ mod tests {
         ApiResponse::Transferred {
             device_id: device.into(),
             result: match status {
-                None => Ok(()),
+                None => Ok(None),
                 Some(status) => Err(crate::api::ApiError::Status {
                     status,
                     message: "Device not found".into(),

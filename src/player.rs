@@ -37,9 +37,10 @@ use librespot_playback::{
     player::{Player, PlayerEvent},
 };
 use librespot_protocol::connect::{Cluster, ClusterUpdate};
-use librespot_protocol::player::PlayerState;
+use librespot_protocol::player::{PlayerState, ProvidedTrack};
 use sha1::{Digest, Sha1};
 
+use crate::api::client::PlayRequest;
 use crate::api::models::ArtistRef;
 use crate::sink::{AudioControl, DeviceHook, ErrorHook, RodioSink};
 use crate::vis::{AudioTap, Tapped};
@@ -401,6 +402,140 @@ async fn watch_local_history(
     }
 }
 
+#[derive(Default)]
+struct RemoteList {
+    device: String,
+    state: Option<PlayerState>,
+}
+
+impl RemoteList {
+    fn update(&mut self, cluster: Cluster) {
+        self.device = cluster.active_device_id;
+        self.state = cluster.player_state.into_option().filter(unnamed_list);
+    }
+
+    fn for_device(&self, source: &str, now_ms: i64) -> Option<Carried> {
+        if self.device != source {
+            return None;
+        }
+        Carried::for_soloist(self.state.as_ref()?, now_ms)
+    }
+}
+
+// Soloist tries to open these as playlist links. A list made through the
+// Web API can come back from a Sonos with just a dash for its address.
+fn unnamed_list(state: &PlayerState) -> bool {
+    let uri = state.context_uri.as_str();
+    (matches!(uri, "-" | "") || uri.starts_with("spotify:webapi:"))
+        && !state
+            .context_url
+            .starts_with("hm://lexicon-session-provider/")
+        && state.context_url != crate::made_for_you::UNSUPPORTED_DJ_URI
+}
+
+fn listed_song(row: &ProvidedTrack) -> bool {
+    !row.uid.starts_with("delimiter")
+        && row.provider != "unavailable"
+        && row
+            .metadata
+            .get("hidden")
+            .is_none_or(|value| value != "true")
+        && matches!(crate::util::uri_kind(&row.uri), Some("track" | "episode"))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carried {
+    pub play: PlayRequest,
+    /// The songs queued by hand, in play order.
+    pub queued: Vec<String>,
+    pub paused: bool,
+    pub shuffle: bool,
+    pub repeat_context: bool,
+    pub repeat_track: bool,
+}
+
+impl Carried {
+    /// An explicit resume takes precedence over a paused snapshot.
+    pub(crate) fn with_play(mut self, play: bool) -> Self {
+        self.paused &= !play;
+        self
+    }
+
+    fn for_soloist(state: &PlayerState, now_ms: i64) -> Option<Self> {
+        let playing = state.track.as_ref()?;
+        // A manual song has no position in the list to start at.
+        if !unnamed_list(state) || playing.provider == "queue" || !listed_song(playing) {
+            return None;
+        }
+        let options = &state.options;
+        let mut uris = Vec::new();
+        // A shuffled list is shuffled again. Leave played songs behind.
+        if !options.shuffling_context {
+            let start = state
+                .prev_tracks
+                .iter()
+                .rposition(|row| options.repeating_context && row.uri == "spotify:delimiter")
+                .map_or(0, |at| at + 1);
+            for row in &state.prev_tracks[start..] {
+                if listed_song(row) {
+                    uris.push(row.uri.clone());
+                }
+            }
+        }
+        let at = uris.len() as u32;
+        uris.push(playing.uri.clone());
+        let mut queued = Vec::new();
+        for row in &state.next_tracks {
+            if options.repeating_context && row.uri == "spotify:delimiter" {
+                break;
+            }
+            if listed_song(row) {
+                if row.provider == "queue" {
+                    queued.push(row.uri.clone());
+                } else {
+                    uris.push(row.uri.clone());
+                }
+            }
+        }
+        let mut play = PlayRequest::tracks(uris).starting_at_index(at);
+        play.position_ms = position_elsewhere(state, now_ms);
+        Some(Self {
+            play,
+            queued,
+            paused: state.is_paused || !state.is_playing,
+            shuffle: options.shuffling_context,
+            repeat_context: options.repeating_context,
+            repeat_track: options.repeating_track,
+        })
+    }
+}
+
+fn playback_rate(state: &PlayerState) -> f64 {
+    if !state.is_playing || state.is_paused {
+        0.0
+    } else if state.playback_speed > 0.0 {
+        state.playback_speed
+    } else {
+        // A device that names no speed plays at the usual one.
+        1.0
+    }
+}
+
+/// Where a device playing elsewhere has got to in its song, `now_ms` by
+/// Spotify's clock: it tells its position as of a moment, not as it plays.
+fn position_elsewhere(state: &PlayerState, now_ms: i64) -> u32 {
+    let elapsed = now_ms.saturating_sub(state.timestamp).max(0);
+    let advance = (elapsed as f64 * playback_rate(state)) as i64;
+    let mut position = state
+        .position_as_of_timestamp
+        .max(0)
+        .saturating_add(advance);
+    if state.duration > 0 {
+        position = position.min(state.duration);
+    }
+    u32::try_from(position).unwrap_or(0)
+}
+
 /// The parts of a Connect cluster push that the interface shows for
 /// another device. Spotify pushes the whole cluster on every change
 /// anywhere, including position heartbeats and this device's own updates,
@@ -478,18 +613,10 @@ impl ClusterPosition {
     /// playback speed while it plays, not at all while it is paused.
     fn of(cluster: &Cluster) -> Self {
         let state = &cluster.player_state;
-        let rate = if !state.is_playing || state.is_paused {
-            0.0
-        } else if state.playback_speed > 0.0 {
-            state.playback_speed
-        } else {
-            // A device that names no speed plays at the usual one.
-            1.0
-        };
         Self {
             at_ms: state.timestamp as f64,
             position_ms: state.position_as_of_timestamp as f64,
-            rate,
+            rate: playback_rate(state),
         }
     }
 
@@ -511,6 +638,7 @@ async fn watch_cluster(
     mut updates: BoxedStreamResult<ClusterUpdate>,
     own_device: String,
     notify: Notify,
+    remote: Arc<Mutex<RemoteList>>,
 ) {
     use futures_util::StreamExt as _;
     let mut shown = ClusterView::default();
@@ -527,6 +655,9 @@ async fn watch_cluster(
         let view = ClusterView::of(&cluster);
         let now = ClusterPosition::of(&cluster);
         // This device's own seek comes with the engine's events.
+        // Keep only the state needed for an unnamed list. A new push,
+        // including one without a player, replaces the old one.
+        lock(&remote).update(cluster);
         let sought = view.active_device != own_device
             && position.is_some_and(|before| before.jumped_to(&now));
         if shown.changed_elsewhere(&view, &own_device) || sought {
@@ -625,6 +756,7 @@ pub struct Engine {
     mixer: Arc<dyn Mixer>,
     device_id: String,
     state: Arc<Mutex<LocalState>>,
+    remote_list: Arc<Mutex<RemoteList>>,
     /// What was playing when the session ended on its own.
     interrupted: Arc<Mutex<Option<Interrupted>>>,
     shutting_down: Arc<std::sync::atomic::AtomicBool>,
@@ -724,6 +856,7 @@ impl Engine {
             Arc::clone(&notify),
         ));
 
+        let remote_list = Arc::default();
         // Subscribed before the Spirc task starts the dealer, while its
         // builder still takes subscriptions. Without it the interface still
         // polls; it only learns of other devices' changes later.
@@ -736,6 +869,7 @@ impl Engine {
                     updates,
                     config.device_id(),
                     Arc::clone(&notify),
+                    Arc::clone(&remote_list),
                 ));
             }
             Err(error) => log::warn!("cluster updates unavailable: {error}"),
@@ -794,6 +928,7 @@ impl Engine {
             device_id,
             state,
             interrupted,
+            remote_list,
             shutting_down,
             closing,
             audio,
@@ -1056,6 +1191,25 @@ impl Engine {
             .borrow()
             .active_device_id
             .clone()
+    }
+
+    pub(crate) fn list_for_soloist(&self, destination: &str) -> Option<Carried> {
+        let source = self.active_device()?;
+        if source.is_empty() || source == destination {
+            return None;
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64)
+            + 1000 * self.session.time_delta();
+        if source == self.device_id {
+            if !lock(&self.state).is_active() {
+                return None;
+            }
+            let state = self.spirc.watch_player_state();
+            return Carried::for_soloist(state.borrow().as_ref()?, now_ms);
+        }
+        lock(&self.remote_list).for_device(&source, now_ms)
     }
 
     pub fn shutdown(&self) {
@@ -3174,6 +3328,154 @@ mod tests {
         let set_here = 3276;
         assert_eq!(Heard::at(set_here).level(), set_here);
     }
+
+    fn provided(uri: &str, uid: &str, provider: &str) -> ProvidedTrack {
+        ProvidedTrack {
+            uri: uri.into(),
+            uid: uid.into(),
+            provider: provider.into(),
+            ..Default::default()
+        }
+    }
+
+    fn carried_state(context: &str, playing: ProvidedTrack) -> PlayerState {
+        let mut state = PlayerState {
+            context_uri: context.into(),
+            ..Default::default()
+        };
+        *state.track.mut_or_insert_default() = playing;
+        state
+    }
+
+    #[test]
+    fn soloist_picks_up_an_episode_at_its_playback_speed() {
+        let episode = provided("spotify:episode:e", "", "context");
+        let mut state = carried_state("spotify:webapi:list", episode);
+        state.is_playing = true;
+        state.timestamp = 10_000;
+        state.position_as_of_timestamp = 30_000;
+        state.duration = 60_000;
+        state.playback_speed = 1.5;
+        let list = super::Carried::for_soloist(&state, 20_000).unwrap();
+        let body = crate::sonos::carried_play(&list.with_play(false));
+        assert_eq!(body["command"]["options"]["seek_to"], 45_000);
+        assert!(body["command"]["options"]["initially_paused"].is_null());
+        assert_eq!(super::position_elsewhere(&state, 40_000), 60_000);
+        assert_eq!(super::position_elsewhere(&state, 9_000), 30_000);
+        state.playback_speed = 0.75;
+        assert_eq!(super::position_elsewhere(&state, 20_000), 37_500);
+    }
+
+    #[test]
+    fn only_an_explicit_resume_starts_a_paused_list_on_soloist() {
+        let mut state = carried_state("-", provided("spotify:track:now", "", "context"));
+        state.is_playing = true;
+        state.is_paused = true;
+        state.position_as_of_timestamp = 12_000;
+        let list = super::Carried::for_soloist(&state, 20_000).unwrap();
+        assert!(list.clone().with_play(false).paused);
+        let resumed = list.with_play(true);
+        assert!(!resumed.paused);
+        let body = crate::sonos::carried_play(&resumed);
+        assert!(body["command"]["options"]["initially_paused"].is_null());
+        assert_eq!(body["command"]["options"]["seek_to"], 12_000);
+    }
+
+    fn check_list_to_soloist(uri: &str) {
+        let mut state = carried_state(uri, provided("spotify:track:now", "", "context"));
+        state.is_playing = true;
+        state.timestamp = 10_000;
+        state.position_as_of_timestamp = 2_000;
+        state.prev_tracks = vec![provided("spotify:track:before", "", "context")];
+        state.next_tracks = vec![
+            provided("spotify:track:q", "q0", "queue"),
+            provided("spotify:track:next", "", "context"),
+        ];
+        let list = super::Carried::for_soloist(&state, 11_000).unwrap();
+        assert_eq!(list.play.context_uri, None);
+        assert_eq!(list.play.offset_position, Some(1));
+        assert_eq!(list.play.position_ms, 3_000);
+        assert_eq!(list.queued, ["spotify:track:q"]);
+        let body = crate::sonos::carried_play(&list);
+        let command = &body["command"];
+        assert_eq!(command["context"]["uri"], "");
+        let tracks = &command["context"]["pages"][0]["tracks"];
+        assert_eq!(tracks[0]["uri"], "spotify:track:before");
+        assert_eq!(tracks[1]["uri"], "spotify:track:now");
+        assert_eq!(tracks[2]["uri"], "spotify:track:next");
+        assert_eq!(command["options"]["skip_to"]["track_index"], 1);
+        assert_eq!(command["options"]["seek_to"], 3_000);
+        state.is_paused = true;
+        let paused = super::Carried::for_soloist(&state, 11_000).unwrap();
+        assert!(paused.paused);
+        assert_eq!(paused.play.position_ms, 2_000);
+        let body = crate::sonos::carried_play(&paused);
+        assert_eq!(body["command"]["options"]["initially_paused"], true);
+    }
+
+    #[test]
+    fn soloist_receives_web_api_rows_instead_of_a_temporary_playlist_link() {
+        check_list_to_soloist("spotify:webapi:temporary");
+        let state = carried_state(
+            "spotify:playlist:real",
+            provided("spotify:track:now", "", "context"),
+        );
+        assert!(super::Carried::for_soloist(&state, 11_000).is_none());
+    }
+
+    #[test]
+    fn a_list_moved_back_from_sonos_to_soloist_keeps_its_place_and_queue() {
+        check_list_to_soloist("-");
+        check_list_to_soloist("");
+    }
+
+    #[test]
+    fn a_shuffled_list_moves_once_with_manual_copies_in_order() {
+        let mut state = carried_state("-", provided("spotify:track:now", "", "context"));
+        let options = state.options.mut_or_insert_default();
+        options.shuffling_context = true;
+        options.repeating_context = true;
+        state.prev_tracks = vec![provided("spotify:track:before", "", "context")];
+        state.next_tracks = vec![
+            provided("spotify:track:q", "q1", "queue"),
+            provided("spotify:track:r", "q2", "queue"),
+            provided("spotify:track:q", "q3", "queue"),
+            provided("spotify:track:gone", "", "unavailable"),
+            provided("spotify:track:next", "", "context"),
+            provided("spotify:delimiter", "", ""),
+            provided("spotify:track:now", "", "context"),
+        ];
+        let list = Carried::for_soloist(&state, 0).unwrap();
+        let songs = ["spotify:track:now", "spotify:track:next"];
+        assert_eq!(list.play.uris, songs);
+        assert_eq!(list.play.offset_position, Some(0));
+        assert_eq!(
+            list.queued,
+            ["spotify:track:q", "spotify:track:r", "spotify:track:q"]
+        );
+        let body = crate::sonos::carried_play(&list);
+        let options = &body["command"]["options"]["player_options_override"];
+        assert_eq!(options["shuffling_context"], true);
+        assert_eq!(options["repeating_context"], true);
+    }
+
+    #[test]
+    fn only_the_current_devices_unnamed_list_goes_to_soloist() {
+        let mut list = RemoteList::default();
+        list.update(cluster("phone", "spotify:track:a", true, 0));
+        assert!(list.for_device("phone", 0).is_some());
+        assert!(list.for_device("speaker", 0).is_none());
+        let mut named = cluster("phone", "spotify:track:b", true, 0);
+        named.player_state.mut_or_insert_default().context_uri = "spotify:album:b".into();
+        list.update(named);
+        assert!(list.for_device("phone", 0).is_none());
+        let mut state = carried_state("-", provided("spotify:track:q", "", "queue"));
+        assert!(Carried::for_soloist(&state, 0).is_none());
+        state.track.mut_or_insert_default().provider = "context".into();
+        state.context_url = "hm://lexicon-session-provider/context-resolve".into();
+        assert!(Carried::for_soloist(&state, 0).is_none());
+    }
+
     fn cluster(active: &str, track: &str, playing: bool, volume: u32) -> Cluster {
         let mut cluster = Cluster::new();
         cluster.active_device_id = active.into();
@@ -3300,6 +3602,7 @@ mod tests {
             Box::pin(futures_util::stream::iter(updates)),
             "this".into(),
             notify,
+            Arc::default(),
         )
         .now_or_never()
         .expect("both pushes are there to read");
@@ -3338,6 +3641,7 @@ mod tests {
             Box::pin(futures_util::stream::iter(updates)),
             "this".into(),
             notify,
+            Arc::default(),
         )
         .now_or_never()
         .expect("every push is there to read");

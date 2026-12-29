@@ -56,6 +56,27 @@ pub struct Controller {
     queue_writes: tokio::sync::Mutex<()>,
 }
 
+/// Playback moved, but the queue write stopped at the first refusal.
+#[derive(Debug)]
+pub struct QueueShortfall {
+    pub missing: usize,
+    pub error: crate::api::ApiError,
+}
+
+impl QueueShortfall {
+    pub(crate) fn after(
+        total: usize,
+        (added, result): (usize, Result<(), crate::api::ApiError>),
+    ) -> Option<Self> {
+        let error = result.err()?;
+        log::warn!("{added} of {total} queued songs moved with playback: {error}");
+        Some(Self {
+            missing: total - added,
+            error,
+        })
+    }
+}
+
 impl Controller {
     fn known(&self) -> std::sync::MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(|p| p.into_inner())
@@ -256,6 +277,19 @@ fn play_command(request: &PlayRequest) -> Value {
     })
 }
 
+pub(crate) fn carried_play(carried: &crate::player::Carried) -> Value {
+    let mut command = play_command(&carried.play);
+    command["options"]["player_options_override"] = json!({
+        "shuffling_context": carried.shuffle,
+        "repeating_context": carried.repeat_context,
+        "repeating_track": carried.repeat_track,
+    });
+    if carried.paused {
+        command["options"]["initially_paused"] = json!(true);
+    }
+    json!({ "command": command })
+}
+
 fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
     crate::api::client::ApiError::Network(error.to_string())
 }
@@ -326,6 +360,29 @@ impl Controller {
                     .map(drop)
                     .map_err(failure)
             }
+        }
+    }
+
+    pub(crate) async fn carry(
+        &self,
+        session: &Session,
+        to: &str,
+        carried: &crate::player::Carried,
+    ) -> Result<Option<QueueShortfall>, crate::api::client::ApiError> {
+        command(session, to, &carried_play(carried)).await?;
+        if carried.paused {
+            self.pause_moved(session, to).await;
+        }
+        let batch = self.add_to_queue(session, to, &carried.queued).await;
+        Ok(QueueShortfall::after(carried.queued.len(), batch))
+    }
+
+    /// Pauses the device a paused song moved to, for one that starts
+    /// playing all the same.
+    async fn pause_moved(&self, session: &Session, to: &str) {
+        let pause = json!({ "command": { "endpoint": "pause" } });
+        if let Err(error) = command(session, to, &pause).await {
+            log::debug!("pausing the device playback moved to failed: {error}");
         }
     }
 
@@ -599,6 +656,8 @@ mod tests {
                 .await;
             assert_eq!(added, if fail { 1 } else { 3 });
             assert_eq!(result.is_err(), fail);
+            let shortfall = super::QueueShortfall::after(uris.len(), (added, result));
+            assert_eq!(shortfall.map(|s| s.missing), fail.then_some(2));
             assert_eq!(
                 written,
                 if fail {

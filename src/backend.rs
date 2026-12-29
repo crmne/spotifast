@@ -736,7 +736,7 @@ pub enum ApiResponse {
     },
     Transferred {
         device_id: String,
-        result: ApiResult<()>,
+        result: ApiResult<Option<crate::sonos::QueueShortfall>>,
     },
     QueueAdded {
         label: String,
@@ -5573,6 +5573,20 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
+                    if let ApiRequest::Transfer { device_id, play } = &request
+                        && soloist.as_ref().is_some_and(|client| client.is_bound_to(device_id))
+                        && let Some(engine) = engine.as_deref()
+                        && same_account(&engine.session().username(), api.account().as_ref())
+                        && let Some(list) = engine.list_for_soloist(device_id)
+                    {
+                        let list = list.with_play(*play);
+                        let result = connect.carry(engine.session(), device_id, &list).await;
+                        let response = ApiResponse::Transferred {
+                            device_id: device_id.clone(),
+                            result,
+                        };
+                        return (response, Vec::new());
+                    }
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
@@ -6771,7 +6785,7 @@ async fn handle(
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
         ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
-            result: routed!(transfer(&device_id, play)),
+            result: routed!(transfer(&device_id, play)).map(|()| None),
             device_id,
         },
         ApiRequest::AddToQueue {
@@ -6845,16 +6859,16 @@ fn refused_as_restricted(response: &ApiResponse) -> bool {
     if matches!(response, ApiResponse::QueueBatchAdded { added, .. } if *added > 0) {
         return false;
     }
-    let (ApiResponse::Remote { result, .. }
-    | ApiResponse::Transferred { result, .. }
-    | ApiResponse::QueueAdded { result, .. }
-    | ApiResponse::QueueBatchAdded { result, .. }) = response
-    else {
-        return false;
+    let error = match response {
+        ApiResponse::Remote { result, .. }
+        | ApiResponse::QueueAdded { result, .. }
+        | ApiResponse::QueueBatchAdded { result, .. } => result.as_ref().err(),
+        ApiResponse::Transferred { result, .. } => result.as_ref().err(),
+        _ => None,
     };
     matches!(
-        result,
-        Err(ApiError::Status { status: 403, message })
+        error,
+        Some(ApiError::Status { status: 403, message })
             if message.to_ascii_lowercase().contains("restricted device")
     )
 }
@@ -6912,7 +6926,7 @@ async fn over_connect(
         ApiRequest::Transfer { device_id, .. } => {
             connect.restricted_target(Some(device_id))?;
             ApiResponse::Transferred {
-                result: connect.transfer(session, device_id).await,
+                result: connect.transfer(session, device_id).await.map(|()| None),
                 device_id: device_id.clone(),
             }
         }

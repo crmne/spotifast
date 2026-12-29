@@ -1032,6 +1032,20 @@ in the playlist removes nothing; the playlist reloads and shows the error.
 
 ## Optional Soloist player
 
+A list of songs started through the Web API has a temporary
+`spotify:webapi:` address. After a move to a Sonos, that address can also
+be empty or a single dash. Soloist tries to open these as playlist links
+and refuses the transfer. When moving such a list to the paired Soloist,
+Spotifast uses the active device's songs from the same account's Connect
+session. It sends a play at the current song and position, with Shuffle
+and Repeat. The position accounts for the reported playback speed. A
+paused song stays paused unless the switch requests a resume. Songs queued
+by hand follow in order. Only the rows the device reports are available.
+A failed queue write stops the additions and reports how many songs stayed
+behind. Named playlists, DJ sessions, a song playing
+from the manual queue and moves without a matching list use Spotify's
+normal transfer.
+
 [Soloist setup](/soloist/) describes the optional Spotify-owned player.
 Spotifast downloads it directly from Spotify, stores its personal key in the
 system credential store, and starts one child with a loopback-only WebSocket.
