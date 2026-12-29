@@ -106,7 +106,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .max_rect(right_band)
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            let transport_right = center.center().x + transport_width() / 2.0;
+            let transport_right = center.center().x + transport_width(app.dj_playing()) / 2.0;
             extras(app, &mut right_ui, now.as_ref(), transport_right);
             // An open tooltip stays while the pointer is inside its widget's
             // rect, and this one spans the bar: offer it only while the empty
@@ -770,8 +770,15 @@ const TRANSPORT_WIDTHS: [f32; 5] = [29.0, 30.0, 36.0, 30.0, 29.0];
 const TRANSPORT_GAP: f32 = 10.0;
 
 /// The transport's buttons from Shuffle to Repeat, centred in the bar.
-fn transport_width() -> f32 {
-    TRANSPORT_WIDTHS.iter().sum::<f32>() + TRANSPORT_GAP * 4.0
+/// While the DJ plays only Previous, Play and Next stand: it picks its own
+/// order and plays on, so Shuffle and Repeat do nothing then.
+fn transport_width(dj: bool) -> f32 {
+    let widths = if dj {
+        &TRANSPORT_WIDTHS[1..4]
+    } else {
+        &TRANSPORT_WIDTHS[..]
+    };
+    widths.iter().sum::<f32>() + TRANSPORT_GAP * (widths.len() - 1) as f32
 }
 
 /// The id of the transport's `name` button, drawn in its cell without the
@@ -803,7 +810,16 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     // above the bar's midline and the progress row 23px below it. Measured
     // on screen this puts equal breathing room above and beneath the
     // cluster.
-    let cy = region.center().y - 8.0;
+    //
+    // The DJ speaking between songs is no song to follow or seek in: the
+    // bar shows no times and no seek bar until the next song comes on, and
+    // the buttons, alone, sit on the bar's midline.
+    let dj_line = now.is_some_and(|now| crate::dj::is_dj_line(&now.uri));
+    let cy = if dj_line {
+        region.center().y
+    } else {
+        region.center().y - 8.0
+    };
     let enabled = now.is_some_and(|now| now.can_control) || app.is_connected();
     let playing = now.is_some_and(|now| now.playing);
     let shuffle = now.map_or_else(|| app.playing_context_shuffle(), |now| now.shuffle);
@@ -815,7 +831,8 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
 
     let widths = TRANSPORT_WIDTHS;
-    let mut x = region.center().x - transport_width() / 2.0;
+    let dj = app.dj_playing();
+    let mut x = region.center().x - transport_width(dj) / 2.0;
     let mut slot = |width: f32| {
         let rect = Rect::from_center_size(pos2(x + width / 2.0, cy), vec2(width, 36.0));
         x += width + TRANSPORT_GAP;
@@ -830,33 +847,38 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     };
     let hidden = ui.opacity() == 0.0;
 
-    let shuffle_color = if shuffle { palette.accent } else { dim };
-    let id = transport_id(ui, "shuffle");
-    let shuffle_button = theme::icon_button_in_cell(
-        ui,
-        id,
-        slot(widths[0]),
-        Icon::Shuffle,
-        17.0,
-        shuffle_color,
-        if shuffle {
-            palette.accent_hover
-        } else {
-            palette.text
-        },
-        hidden,
-        &gettext(app.locale, "Shuffle"),
-    );
-    shuffle_button.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::CheckBox,
-            ui.is_enabled(),
-            shuffle,
-            gettext(app.locale, "Shuffle"),
-        )
-    });
-    if shuffle_button.clicked() {
-        app.actions.push(Action::ToggleShuffle);
+    if dj {
+        // The id Shuffle takes stays taken, so the bar's later ids keep.
+        ui.skip_ahead_auto_ids(1);
+    } else {
+        let shuffle_color = if shuffle { palette.accent } else { dim };
+        let id = transport_id(ui, "shuffle");
+        let shuffle_button = theme::icon_button_in_cell(
+            ui,
+            id,
+            slot(widths[0]),
+            Icon::Shuffle,
+            17.0,
+            shuffle_color,
+            if shuffle {
+                palette.accent_hover
+            } else {
+                palette.text
+            },
+            hidden,
+            &gettext(app.locale, "Shuffle"),
+        );
+        shuffle_button.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::CheckBox,
+                ui.is_enabled(),
+                shuffle,
+                gettext(app.locale, "Shuffle"),
+            )
+        });
+        if shuffle_button.clicked() {
+            app.actions.push(Action::ToggleShuffle);
+        }
     }
 
     let id = transport_id(ui, "previous");
@@ -932,38 +954,48 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         app.actions.push(Action::Next);
     }
 
-    let (repeat_icon, repeat_color, tooltip) = match repeat {
-        RepeatMode::Off => (Icon::Repeat, dim, gettext(app.locale, "Repeat")),
-        RepeatMode::Context => (
-            Icon::Repeat,
-            palette.accent,
-            gettext(app.locale, "Repeat one"),
-        ),
-        RepeatMode::Track => (
-            Icon::Repeat1,
-            palette.accent,
-            gettext(app.locale, "Repeat off"),
-        ),
-    };
-    let id = transport_id(ui, "repeat");
-    if theme::icon_button_in_cell(
-        ui,
-        id,
-        slot(widths[4]),
-        repeat_icon,
-        17.0,
-        repeat_color,
-        if repeat == RepeatMode::Off {
-            palette.text
-        } else {
-            palette.accent_hover
-        },
-        hidden,
-        &tooltip,
-    )
-    .clicked()
-    {
-        app.actions.push(Action::CycleRepeat);
+    if dj {
+        ui.skip_ahead_auto_ids(1);
+    } else {
+        let (repeat_icon, repeat_color, tooltip) = match repeat {
+            RepeatMode::Off => (Icon::Repeat, dim, gettext(app.locale, "Repeat")),
+            RepeatMode::Context => (
+                Icon::Repeat,
+                palette.accent,
+                gettext(app.locale, "Repeat one"),
+            ),
+            RepeatMode::Track => (
+                Icon::Repeat1,
+                palette.accent,
+                gettext(app.locale, "Repeat off"),
+            ),
+        };
+        let id = transport_id(ui, "repeat");
+        if theme::icon_button_in_cell(
+            ui,
+            id,
+            slot(widths[4]),
+            repeat_icon,
+            17.0,
+            repeat_color,
+            if repeat == RepeatMode::Off {
+                palette.text
+            } else {
+                palette.accent_hover
+            },
+            hidden,
+            &tooltip,
+        )
+        .clicked()
+        {
+            app.actions.push(Action::CycleRepeat);
+        }
+    }
+
+    if dj_line {
+        app.seek_preview = None;
+        ui.skip_ahead_auto_ids(1);
+        return;
     }
 
     // Progress row, just below the buttons (disc bottom + 6px gap + half of
@@ -1060,7 +1092,13 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     let adjustable = !app.soloist_waiting() && now.is_none_or(|now| now.can_set_volume);
     // The bar's last controls, right of the volume, like Spotify's. They give
     // way before anything else, the mini player first; their shortcuts stay.
-    let room = ui.max_rect().right() - transport_right;
+    let dj = app.dj_playing();
+    let dj_width = if dj {
+        18.0 + theme::ICON_BUTTON_PAD + 6.0
+    } else {
+        0.0
+    };
+    let room = ui.max_rect().right() - transport_right - dj_width;
     let window_buttons = window_buttons_that_fit(room);
     if window_buttons > 0 {
         let inside = app.lyrics_fullscreen.is_some();
@@ -1215,6 +1253,39 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     .clicked()
     {
         app.actions.push(Action::ToggleLyricsPanel);
+    }
+    if dj {
+        dj_button(app, ui);
+    }
+}
+
+/// Spotify's DJ button, left of Lyrics while the DJ plays: the DJ leaves the
+/// set it plays for its next. It lights up until the DJ answers. The device
+/// takes that only during a song, so while the DJ speaks the button is off.
+fn dj_button(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let asked = app.dj_jump_pending();
+    let usable = asked || app.can_jump_dj();
+    let tooltip = gettext(app.locale, "DJ: play something else");
+    let clicked = ui
+        .add_enabled_ui(usable, |ui| {
+            theme::icon_button(
+                ui,
+                Icon::Sparkles,
+                18.0,
+                if asked {
+                    palette.accent
+                } else {
+                    palette.secondary
+                },
+                if asked { palette.accent } else { palette.text },
+                &tooltip,
+            )
+            .clicked()
+        })
+        .inner;
+    if clicked && !asked {
+        app.actions.push(Action::DjJump);
     }
 }
 

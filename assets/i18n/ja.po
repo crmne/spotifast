@@ -325,6 +325,10 @@ msgstr "歌詞"
 msgid "Listening activity"
 msgstr "リスニングアクティビティ"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ：別の音楽を再生"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "フォーマット"
@@ -2750,6 +2754,19 @@ msgstr "コンピレーション"
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
 msgstr "参加作品"
+
+#: src/app/dj.rs:107
+msgid "DJ needs Soloist 2.1.1.13 or later, or another Spotify device"
+msgstr "DJ には Soloist 2.1.1.13 以降、または別の Spotify デバイスが必要です"
+
+#: src/app/dj.rs:260
+msgid "DJ didn't switch. Try again."
+msgstr "DJ が曲を切り替えられませんでした。もう一度お試しください。"
+
+#. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
+#: src/app/dj.rs:426
+msgid "Up next"
+msgstr "次に再生"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"

@@ -20,8 +20,12 @@ const KINDS: [&str; 7] = [
 /// The canonical form of a context URI Spotify reports as playing.
 /// Personalized playlists report their context with the owner embedded,
 /// `spotify:user:NAME:playlist:ID`, while the app's models hold the plain
-/// `spotify:playlist:ID`; strict comparisons need the one shape.
+/// `spotify:playlist:ID`; strict comparisons need the one shape. The DJ may
+/// report the session it runs instead of its playlist.
 pub fn canonical_context_uri(uri: &str) -> String {
+    if crate::dj::is_dj_context(uri) {
+        return crate::dj::CONTEXT_URI.to_owned();
+    }
     if let Some(rest) = uri.strip_prefix("spotify:user:") {
         // The collection context reports the account id raw, while the app compares
         // it against the encoded URI it plays. Return the encoded form so both match.
@@ -239,6 +243,10 @@ mod tests {
         assert_eq!(
             canonical_context_uri("spotify:user:carmine:playlist:37i9dQZF1DXcBWIGoYBM5M"),
             "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+        );
+        assert_eq!(
+            canonical_context_uri("hm://lexicon-session-provider/session/abc"),
+            crate::dj::CONTEXT_URI,
         );
     }
 

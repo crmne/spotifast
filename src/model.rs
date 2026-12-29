@@ -1371,6 +1371,8 @@ pub enum Action {
     SetSleepTimer(Option<u64>),
     SleepAtTrackEnd,
     TogglePlay,
+    /// Ask the DJ for another set of songs.
+    DjJump,
     Next,
     Previous,
     Seek(u32),

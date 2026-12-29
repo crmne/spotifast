@@ -336,6 +336,9 @@ pub enum EngineEvent {
     /// Spotify pushed a change to playback on another device: a switch,
     /// play or pause, a seek, another song or collection, shuffle or repeat.
     RemoteChanged,
+    /// What a device playing the DJ pushed of it, or `None` once no other
+    /// device plays the DJ.
+    RemoteDj(Option<DjView>),
     RemoteTakeover {
         from: String,
         device: String,
@@ -455,6 +458,52 @@ impl ClusterView {
     }
 }
 
+/// The DJ as another device pushes it. The Web API names no spoken line,
+/// leaves the DJ out of its queue answers and knows nothing of the jump.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DjView {
+    pub device: String,
+    /// The song or spoken line playing.
+    pub track: String,
+    /// Whether the device takes a jump to another set now.
+    pub can_jump: bool,
+    /// The items after the playing one, spoken lines included.
+    pub rows: Vec<String>,
+}
+
+impl DjView {
+    fn of(cluster: &Cluster, own_device: &str) -> Option<Self> {
+        let state = &cluster.player_state;
+        let device = &cluster.active_device_id;
+        if device.is_empty() || device == own_device {
+            return None;
+        }
+        let jump = crate::dj::Jump::of(state)?;
+        let rows = state
+            .next_tracks
+            .iter()
+            .filter(|track| {
+                !track.uri.is_empty()
+                    && track.uri != "spotify:delimiter"
+                    && track
+                        .metadata
+                        .get("hidden")
+                        .is_none_or(|hidden| hidden != "true")
+            })
+            .map(|track| track.uri.clone())
+            .collect();
+        Some(Self {
+            device: device.clone(),
+            track: state.track.uri.clone(),
+            can_jump: jump.offered(),
+            rows,
+        })
+    }
+}
+
+/// The last push of a device playing the DJ, and when it came.
+type DjPush = Arc<Mutex<Option<(String, Instant, PlayerState)>>>;
+
 /// How far another device's song may be from where the push before put it
 /// before that counts as a seek. A seek lands further off than this; a
 /// device that reports whole seconds, or a short stall, does not.
@@ -510,6 +559,7 @@ impl ClusterPosition {
 async fn watch_cluster(
     mut updates: BoxedStreamResult<ClusterUpdate>,
     own_device: String,
+    dj_push: DjPush,
     notify: Notify,
 ) {
     use futures_util::StreamExt as _;
@@ -520,12 +570,22 @@ async fn watch_cluster(
     let mut origin = String::new();
     // Nothing to measure a seek from until a push has said where the song is.
     let mut position: Option<ClusterPosition> = None;
+    let mut dj: Option<DjView> = None;
     while let Some(update) = updates.next().await {
         let Some(cluster) = update.ok().and_then(|update| update.cluster.into_option()) else {
             continue;
         };
         let view = ClusterView::of(&cluster);
         let now = ClusterPosition::of(&cluster);
+        let speaks = DjView::of(&cluster, &own_device);
+        *lock(&dj_push) = speaks.as_ref().map(|dj| {
+            let state = cluster.player_state.clone().unwrap_or_default();
+            (dj.device.clone(), Instant::now(), state)
+        });
+        if dj != speaks {
+            dj.clone_from(&speaks);
+            notify(EngineEvent::RemoteDj(speaks));
+        }
         // This device's own seek comes with the engine's events.
         let sought = view.active_device != own_device
             && position.is_some_and(|before| before.jumped_to(&now));
@@ -636,6 +696,7 @@ pub struct Engine {
     carrying: std::sync::atomic::AtomicBool,
     watch: Arc<Mutex<Watch>>,
     notify: Notify,
+    dj_push: DjPush,
     /// When a bulk playlist read last timed out on this session.
     bulk_stalled_at: Mutex<Option<Instant>>,
 }
@@ -724,6 +785,7 @@ impl Engine {
             Arc::clone(&notify),
         ));
 
+        let dj_push = DjPush::default();
         // Subscribed before the Spirc task starts the dealer, while its
         // builder still takes subscriptions. Without it the interface still
         // polls; it only learns of other devices' changes later.
@@ -735,6 +797,7 @@ impl Engine {
                 tokio::spawn(watch_cluster(
                     updates,
                     config.device_id(),
+                    Arc::clone(&dj_push),
                     Arc::clone(&notify),
                 ));
             }
@@ -800,6 +863,7 @@ impl Engine {
             carrying: std::sync::atomic::AtomicBool::new(carrying),
             watch,
             notify: held_notify,
+            dj_push,
             bulk_stalled_at: Mutex::new(None),
         })
     }
@@ -1056,6 +1120,22 @@ impl Engine {
             .borrow()
             .active_device_id
             .clone()
+    }
+
+    /// What `device`, playing the DJ, tells of a jump to its next set.
+    pub(crate) fn dj_jump(&self, device: &str) -> Option<crate::dj::Jump> {
+        let push = lock(&self.dj_push);
+        let (_, _, state) = push.as_ref().filter(|(playing, ..)| playing == device)?;
+        crate::dj::Jump::of(state)
+    }
+
+    /// Whether `device` has told since `since` that it made `jump`.
+    pub(crate) fn dj_jumped(&self, device: &str, jump: &crate::dj::Jump, since: Instant) -> bool {
+        lock(&self.dj_push)
+            .as_ref()
+            .is_some_and(|(playing, at, state)| {
+                playing == device && *at > since && jump.landed(state)
+            })
     }
 
     pub fn shutdown(&self) {
@@ -3299,6 +3379,7 @@ mod tests {
         watch_cluster(
             Box::pin(futures_util::stream::iter(updates)),
             "this".into(),
+            DjPush::default(),
             notify,
         )
         .now_or_never()
@@ -3337,12 +3418,91 @@ mod tests {
         watch_cluster(
             Box::pin(futures_util::stream::iter(updates)),
             "this".into(),
+            DjPush::default(),
             notify,
         )
         .now_or_never()
         .expect("every push is there to read");
         let takeover = ("phone".to_owned(), "sonos".to_owned());
         assert_eq!(*told.lock().unwrap(), vec![takeover]);
+    }
+
+    /// The Web API leaves out what the DJ says and lines up, so the push
+    /// that shows either is told as it is, and once.
+    #[test]
+    fn the_dj_elsewhere_is_told_with_its_lines_and_its_jump() {
+        use futures_util::FutureExt as _;
+        use librespot_protocol::player::ProvidedTrack;
+        let dj = |device: &str, track: &str, signals: &[&str]| {
+            let mut cluster = cluster(device, track, true, 30_000);
+            let state = cluster.player_state.mut_or_insert_default();
+            state.context_uri = crate::dj::CONTEXT_URI.into();
+            state.signals = signals.iter().map(|signal| signal.to_string()).collect();
+            let mut hidden = ProvidedTrack {
+                uri: "spotify:track:hidden".into(),
+                ..Default::default()
+            };
+            hidden.metadata.insert("hidden".into(), "true".into());
+            let row = |uri: &str| ProvidedTrack {
+                uri: uri.into(),
+                ..Default::default()
+            };
+            state.next_tracks = vec![
+                row("spotify:media:b"),
+                hidden,
+                row("spotify:track:b"),
+                row("spotify:delimiter"),
+            ];
+            cluster
+        };
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let notify: Notify = {
+            let told = told.clone();
+            Arc::new(move |event| {
+                if let EngineEvent::RemoteDj(view) = event {
+                    told.lock().unwrap().push(view);
+                }
+            })
+        };
+        let song = dj("sonos", "spotify:track:a", &["jump"]);
+        let updates = [
+            song.clone(),
+            song,
+            dj("sonos", "spotify:media:b", &[]),
+            dj("this", "spotify:track:b", &["jump"]),
+        ]
+        .into_iter()
+        .map(|cluster| {
+            let mut update = ClusterUpdate::new();
+            update.cluster = Some(cluster).into();
+            Ok::<_, librespot_core::Error>(update)
+        });
+        let push = DjPush::default();
+        watch_cluster(
+            Box::pin(futures_util::stream::iter(updates)),
+            "this".into(),
+            Arc::clone(&push),
+            notify,
+        )
+        .now_or_never()
+        .expect("every push is there to read");
+        let view = |track: &str, can_jump| {
+            Some(DjView {
+                device: "sonos".into(),
+                track: track.into(),
+                can_jump,
+                rows: vec!["spotify:media:b".into(), "spotify:track:b".into()],
+            })
+        };
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                view("spotify:track:a", true),
+                view("spotify:media:b", false),
+                None
+            ]
+        );
+        assert!(push.lock().unwrap().is_none(), "DJ left the speaker");
     }
 
     /// #1288: a seek on the phone is news. The song playing on, a stall

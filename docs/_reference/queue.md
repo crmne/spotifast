@@ -147,6 +147,9 @@ not consume a queue row or restore an older queue saved on this computer.
    queued album still follows. **Clear queue** removes those manual copies
    while keeping the playing album's remaining songs.
 
+   Spotify DJ keeps what it has lined up to itself: while it plays, the queue
+   shows only your songs, and closing the app saves only those.
+
 7. **Clear only removes your songs.** The trash button sits beside the
    *Playing next* heading and empties that section; the playlist's rows
    below stay. It only shows while this computer is the player, because

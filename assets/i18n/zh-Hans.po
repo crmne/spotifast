@@ -325,6 +325,10 @@ msgstr "歌词"
 msgid "Listening activity"
 msgstr "收听动态"
 
+#: src/ui/player_bar.rs:1269
+msgid "DJ: play something else"
+msgstr "DJ：换点别的音乐"
+
 #: src/ui/player_bar.rs:1238
 msgid "Format"
 msgstr "格式"
@@ -2645,6 +2649,19 @@ msgstr "合辑"
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
 msgstr "参与作品"
+
+#: src/app/dj.rs:107
+msgid "DJ needs Soloist 2.1.1.13 or later, or another Spotify device"
+msgstr "DJ 需要 Soloist 2.1.1.13 或更高版本，或其他 Spotify 设备"
+
+#: src/app/dj.rs:260
+msgid "DJ didn't switch. Try again."
+msgstr "DJ 未能切换音乐，请重试。"
+
+#. Translators: Title in the player bar, over "DJ X", while Spotify's DJ talks between songs.
+#: src/app/dj.rs:426
+msgid "Up next"
+msgstr "接下来"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"
