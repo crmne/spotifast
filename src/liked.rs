@@ -149,6 +149,8 @@ pub struct LikedSongs {
     windows_read: BTreeSet<u32>,
     moved: bool,
     standing: Standing,
+    /// Each new like is dated after this, so likes made together keep their order.
+    last_like: jiff::Timestamp,
 }
 
 impl LikedSongs {
@@ -526,9 +528,11 @@ impl LikedSongs {
                     .map(|change| (change.item.clone(), change.server_origin))
             })
             .unwrap_or_else(|| {
+                self.last_like =
+                    jiff::Timestamp::now().max(self.last_like + std::time::Duration::from_nanos(1));
                 (
                     SavedTrack {
-                        added_at: Some(jiff::Timestamp::now().to_string()),
+                        added_at: Some(self.last_like.to_string()),
                         track,
                     },
                     false,
@@ -656,7 +660,7 @@ impl LikedSongs {
             }
         }
         removed.sort_unstable();
-        additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        additions.sort_by_cached_key(|item| std::cmp::Reverse(track_timestamp(item)));
         let shift = Shift {
             added: additions.len() as u32,
             removed,
@@ -1050,6 +1054,51 @@ mod tests {
         assert_eq!(view.items[0].track.uri, item(888).track.uri);
         assert_eq!(view.items[1].track.uri, item(999).track.uri);
         assert_eq!(view.items[2].track.uri, item(0).track.uri);
+    }
+
+    #[test]
+    fn new_likes_compare_times_and_leave_unreadable_dates_last() {
+        let mut songs = loaded(50, 50);
+        for (n, added_at) in [
+            (100, None),
+            (101, Some("not-a-valid-date")),
+            (102, Some("2026-09-09T10:00:01.12Z")),
+            (103, Some("2026-09-09T10:00:01.123Z")),
+            (104, Some("2026-09-09T10:00:01Z")),
+        ] {
+            let uri = item(n).track.uri;
+            songs.change(uri.clone(), true, item(n).track);
+            songs.changes.get_mut(&uri).unwrap().item.added_at = added_at.map(Into::into);
+        }
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        assert_eq!(
+            view.items[..5]
+                .iter()
+                .map(|item| item.track.uri.as_str())
+                .collect::<Vec<_>>(),
+            [103, 102, 104, 100, 101].map(|n| format!("spotify:track:{n}"))
+        );
+    }
+
+    #[test]
+    fn songs_liked_in_the_same_instant_show_the_last_one_first() {
+        let mut songs = loaded(50, 50);
+        for n in 1000..3000 {
+            songs.change(item(n).track.uri, true, item(n).track);
+        }
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        assert!(
+            view.items[..2000]
+                .iter()
+                .map(|song| &song.track.uri)
+                .eq((1000..3000)
+                    .rev()
+                    .map(|n| item(n).track.uri)
+                    .collect::<Vec<_>>()
+                    .iter())
+        );
     }
 
     /// Syncs, then checks the view against a rebuild from scratch, so the
