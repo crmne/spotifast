@@ -352,9 +352,11 @@ stereo mixdown would fold every channel of a multichannel interface into two at
 a fraction of their level, about 22 dB down on a 24-output interface. A mono
 output, or a stereo pair split across two streams, still uses the mixdown.
 Until capture receives audio, Soloist's ordinary output continues. Denying
-permission leaves ordinary playback available. Once routed, an output-device,
-sample-rate or speaker-configuration change stops the player, and Spotifast
-restarts it.
+permission leaves ordinary playback available. When the output device, its
+sample rate or the speaker configuration changes, as when AirPods connect,
+Spotifast moves the capture to the new output and Soloist plays on after a
+short gap. Only if that keeps failing for about six seconds does Spotifast
+restart the player.
 
 On Mac the capture runs in a second Spotifast process, `spotifast-capture`,
 while Soloist is on. macOS treats an app that captures and plays at once like a
