@@ -88,12 +88,12 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
 msgstr ""
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
 msgstr ""
 
 #: src/ui/sidebar.rs:1123

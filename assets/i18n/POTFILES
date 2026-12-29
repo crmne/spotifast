@@ -1,4 +1,5 @@
 src/ui/sidebar.rs
+src/ui/sidebar_strip.rs
 src/i18n.rs
 src/ui/player_bar.rs
 src/ui/queue.rs

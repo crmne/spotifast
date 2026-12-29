@@ -85,13 +85,13 @@ msgstr "首页"
 msgid "Search"
 msgstr "搜索"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "隐藏侧边栏 (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
+msgstr "收起音乐库"
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "隐藏侧边栏 (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "展开音乐库"
 
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"

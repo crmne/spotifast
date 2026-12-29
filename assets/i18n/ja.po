@@ -85,13 +85,13 @@ msgstr "ホーム"
 msgid "Search"
 msgstr "検索"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "サイドバーを非表示 (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
+msgstr "ライブラリを折りたたむ"
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "サイドバーを非表示 (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "ライブラリを展開"
 
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"

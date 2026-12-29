@@ -85,13 +85,13 @@ msgstr "Hem"
 msgid "Search"
 msgstr "Sök"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Dölj sidofältet (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
+msgstr "Fäll ihop biblioteket"
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Dölj sidofältet (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Fäll ut biblioteket"
 
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"

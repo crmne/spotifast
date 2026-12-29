@@ -23,6 +23,7 @@ pub mod search;
 pub mod settings;
 pub mod show;
 pub mod sidebar;
+mod sidebar_strip;
 pub mod skin_cards;
 mod soloist;
 pub mod topbar;
@@ -139,8 +140,7 @@ pub(crate) fn modals(app: &mut App, ctx: &Context) {
 
 /// Prefer room for the panels and page without demanding a window wider
 /// than its monitor. Keep the base minimum on very small screens.
-fn main_min_width(page: f32, sidebar: bool, right_panel: bool, monitor: Option<f32>) -> f32 {
-    let sidebar = if sidebar { SIDEBAR_MIN_WIDTH } else { 0.0 };
+fn main_min_width(page: f32, sidebar: f32, right_panel: bool, monitor: Option<f32>) -> f32 {
     let right = if right_panel {
         theme::SIDE_PANEL_MIN_WIDTH
     } else {
@@ -157,6 +157,47 @@ fn main_min_width(page: f32, sidebar: bool, right_panel: bool, monitor: Option<f
 
 /// The sidebar's narrowest width.
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
+const SIDEBAR_MAX_WIDTH: f32 = 600.0;
+/// The collapsed sidebar: one cover and its margins.
+pub(crate) const SIDEBAR_STRIP_WIDTH: f32 = 68.0;
+/// Dragged narrower than this, the sidebar collapses to the strip.
+const SIDEBAR_SNAP_WIDTH: f32 = 140.0;
+/// The strip opens only past this, so a pointer resting on the line does
+/// not flicker between the two.
+const SIDEBAR_OPEN_WIDTH: f32 = 160.0;
+
+/// Whether a saved sidebar width stands for the collapsed strip. Versions
+/// without the strip read such a width as their narrowest sidebar.
+pub(crate) fn sidebar_is_strip(width: f32) -> bool {
+    width < SIDEBAR_SNAP_WIDTH
+}
+
+/// The width the sidebar jumps to when its edge is dragged `reach` points
+/// from the window's side, if that collapses or opens it.
+fn snapped_sidebar_width(current: f32, reach: f32) -> Option<f32> {
+    if sidebar_is_strip(current) {
+        (reach > SIDEBAR_OPEN_WIDTH).then(|| reach.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))
+    } else {
+        sidebar_is_strip(reach).then_some(SIDEBAR_STRIP_WIDTH)
+    }
+}
+
+/// The least room the sidebar takes as it is now.
+pub(super) fn sidebar_least_width(app: &App) -> f32 {
+    if !app.settings.sidebar_visible {
+        0.0
+    } else if sidebar_is_strip(app.settings.sidebar_width) {
+        SIDEBAR_STRIP_WIDTH
+    } else {
+        SIDEBAR_MIN_WIDTH
+    }
+}
+
+/// Whether the top bar has to start below window controls on the left: with
+/// no sidebar under them, or a strip they are wider than.
+fn topbar_clears_left_controls(sidebar: f32, controls: f32) -> bool {
+    sidebar == 0.0 || (sidebar == SIDEBAR_STRIP_WIDTH && controls > sidebar)
+}
 
 /// Raise the window's minimum width while the Queue or Lyrics panel is open,
 /// so even at its narrowest the page beside the panels keeps the room its
@@ -178,7 +219,11 @@ fn keep_room_for_panels(app: &App, ctx: &Context) {
         && app.soloist_view() == crate::app::SoloistView::App;
     let width = main_min_width(
         topbar::least_width(ctx),
-        panels && app.settings.sidebar_visible,
+        if panels {
+            sidebar_least_width(app)
+        } else {
+            0.0
+        },
         panels && (app.show_queue_panel || app.show_lyrics_panel || app.show_friends_panel),
         ctx.input(|input| input.viewport().monitor_size.map(|size| size.x)),
     )
@@ -247,6 +292,18 @@ pub(crate) fn yielding_panel(
 pub(crate) fn panel_dragged(ui: &egui::Ui, id: &str) -> bool {
     ui.ctx()
         .is_being_dragged(ui.make_persistent_id(id).with("__resize"))
+}
+
+/// How far from its left edge the person's drag on the resize handle of
+/// panel `id` has reached, while they hold or release it.
+pub(crate) fn panel_drag_width(ui: &egui::Ui, id: &str, left: f32) -> Option<f32> {
+    let response = ui
+        .ctx()
+        .read_response(ui.make_persistent_id(id).with("__resize"))?;
+    (response.dragged() || response.drag_stopped())
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .map(|pointer| pointer.x - left)
 }
 
 /// Whether a panel's new width is one the person chose: it moved while not
@@ -929,20 +986,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_sidebar_snaps_to_its_strip_with_room_to_spare_on_the_way_back() {
+        assert!(sidebar_is_strip(SIDEBAR_STRIP_WIDTH));
+        assert!(!sidebar_is_strip(SIDEBAR_MIN_WIDTH));
+        // Narrower than the minimum but not by much: the sidebar just stops.
+        assert_eq!(snapped_sidebar_width(250.0, 150.0), None);
+        assert_eq!(
+            snapped_sidebar_width(250.0, 139.0),
+            Some(SIDEBAR_STRIP_WIDTH)
+        );
+        // Back over the line it collapsed at is not enough to open it.
+        assert_eq!(snapped_sidebar_width(SIDEBAR_STRIP_WIDTH, 150.0), None);
+        assert_eq!(
+            snapped_sidebar_width(SIDEBAR_STRIP_WIDTH, 161.0),
+            Some(SIDEBAR_MIN_WIDTH)
+        );
+        assert_eq!(
+            snapped_sidebar_width(SIDEBAR_STRIP_WIDTH, 900.0),
+            Some(SIDEBAR_MAX_WIDTH)
+        );
+    }
+
+    /// The window's minimum asks only for the strip's own width, and the top
+    /// bar steps below window controls the strip cannot hold.
+    #[test]
+    fn a_collapsed_sidebar_takes_the_strips_room() {
+        let full = main_min_width(600.0, SIDEBAR_MIN_WIDTH, true, None);
+        let strip = main_min_width(600.0, SIDEBAR_STRIP_WIDTH, true, None);
+        assert_eq!(full - strip, SIDEBAR_MIN_WIDTH - SIDEBAR_STRIP_WIDTH);
+        assert!(topbar_clears_left_controls(0.0, 0.0));
+        assert!(topbar_clears_left_controls(SIDEBAR_STRIP_WIDTH, 120.0));
+        assert!(!topbar_clears_left_controls(SIDEBAR_STRIP_WIDTH, 0.0));
+        assert!(!topbar_clears_left_controls(SIDEBAR_MIN_WIDTH, 120.0));
+    }
+
+    #[test]
     fn panel_minimum_fits_a_portrait_monitor() {
-        let desired = main_min_width(600.0, true, true, None);
+        let desired = main_min_width(600.0, SIDEBAR_MIN_WIDTH, true, None);
         assert!(desired > 1080.0);
         for monitor in [1080.0, 864.0] {
-            let width = main_min_width(600.0, true, true, Some(monitor));
+            let width = main_min_width(600.0, SIDEBAR_MIN_WIDTH, true, Some(monitor));
             assert_eq!(width, desired.min(monitor - 16.0));
             assert!(width < monitor);
         }
-        assert_eq!(main_min_width(600.0, true, true, Some(2560.0)), desired);
+        assert_eq!(
+            main_min_width(600.0, SIDEBAR_MIN_WIDTH, true, Some(2560.0)),
+            desired
+        );
         for monitor in [0.0, f32::NAN, f32::INFINITY] {
-            assert_eq!(main_min_width(600.0, true, true, Some(monitor)), desired);
+            assert_eq!(
+                main_min_width(600.0, SIDEBAR_MIN_WIDTH, true, Some(monitor)),
+                desired
+            );
         }
-        assert_eq!(main_min_width(0.0, false, false, None), 760.0);
-        assert_eq!(main_min_width(600.0, true, true, Some(720.0)), 760.0);
+        assert_eq!(main_min_width(0.0, 0.0, false, None), 760.0);
+        assert_eq!(
+            main_min_width(600.0, SIDEBAR_MIN_WIDTH, true, Some(720.0)),
+            760.0
+        );
     }
 
     /// A page fades from its cover's colour while art tints the interface,

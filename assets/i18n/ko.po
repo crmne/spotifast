@@ -85,13 +85,13 @@ msgstr "홈"
 msgid "Search"
 msgstr "검색"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "사이드바 숨기기 (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
+msgstr "라이브러리 접기"
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "사이드바 숨기기 (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "라이브러리 펼치기"
 
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"

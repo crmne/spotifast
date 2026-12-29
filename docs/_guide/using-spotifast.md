@@ -261,6 +261,20 @@ podcast again instead of reusing the episodes loaded earlier, so new
 episodes appear without restarting Spotifast. The episodes already shown
 stay until the new list arrives.
 
+## Collapsing the Library
+
+The button at the right of the Library heading collapses the sidebar to a
+narrow strip of covers. Point at a cover, or hold a drag over it, to see its name. The strip lists what
+the open Library would, with the same section, By You, sort and pins, and its
+covers open, play, take dropped songs and albums, and drag to reorder as the
+rows do. A ring marks what is playing. Click a folder to open or close it; a
+line beside a cover marks a playlist inside one.
+
+Library search, the grid and compact rows wait for the full sidebar. Open it
+with the button at the top of the strip, or drag the strip's edge wider.
+Dragging the sidebar narrow collapses it too. `Ctrl+B` hides the sidebar
+altogether, strip and all, and brings it back as it was.
+
 ## Playing from the sidebar
 
 Double-click a playlist, Liked Songs, album, artist, or podcast row in the

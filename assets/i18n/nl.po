@@ -85,13 +85,13 @@ msgstr "Home"
 msgid "Search"
 msgstr "Zoeken"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Zijbalk verbergen (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
+msgstr "Bibliotheek inklappen"
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Zijbalk verbergen (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Bibliotheek uitklappen"
 
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"

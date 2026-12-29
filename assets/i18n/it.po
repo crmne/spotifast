@@ -85,13 +85,13 @@ msgstr "Home"
 msgid "Search"
 msgstr "Cerca"
 
-#: src/ui/sidebar.rs:1113
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "Nascondi barra laterale (Ctrl+B)"
+#: src/ui/sidebar.rs:1466
+msgid "Collapse Library"
+msgstr "Comprimi libreria"
 
-#: src/ui/sidebar.rs:1114
-msgid "Hide sidebar (Cmd+B)"
-msgstr "Nascondi barra laterale (Cmd+B)"
+#: src/ui/sidebar_strip.rs:30
+msgid "Expand Library"
+msgstr "Espandi libreria"
 
 #: src/ui/sidebar.rs:1123
 msgid "Show as list"

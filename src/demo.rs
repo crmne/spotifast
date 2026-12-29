@@ -1817,6 +1817,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
             }
             "focus" => app.settings.sidebar_visible = false,
+            "library-strip" => app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH,
             // A cold start: no device is playing anything, and all the app
             // has is the song the last session ended on.
             "resume" => {
@@ -4171,6 +4172,521 @@ mod tests {
         release(&mut app, visible);
         assert!(rearranged(&app), "a card dropped on a visible card stayed");
         egui::DragAndDrop::clear_payload(&ctx);
+        app.backend.shutdown();
+    }
+
+    /// The sidebar alone, so a test can see the actions it asks for.
+    fn sidebar_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> egui::accesskit::TreeUpdate {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 2200.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| crate::ui::sidebar::show(app, ui),
+        );
+        output.textures_delta.clear();
+        output.platform_output.accesskit_update.unwrap()
+    }
+
+    fn collapsed_app(name: &str) -> (egui::Context, App) {
+        let (ctx, mut app) = accessible_app(name);
+        app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        app.actions.clear();
+        (ctx, app)
+    }
+
+    fn button_center(tree: &egui::accesskit::TreeUpdate, label: &str) -> egui::Pos2 {
+        let id = accessible_node(tree, label, egui::accesskit::Role::Button);
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(node, _)| *node == id)
+            .and_then(|(_, node)| node.bounds())
+            .unwrap();
+        egui::pos2(
+            (bounds.x0 + bounds.x1) as f32 / 2.0,
+            (bounds.y0 + bounds.y1) as f32 / 2.0,
+        )
+    }
+
+    /// The names of the Library rows of one height, top to bottom.
+    fn rows_of_height(tree: &egui::accesskit::TreeUpdate, height: f64) -> Vec<String> {
+        let mut rows: Vec<(f64, String)> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| {
+                let bounds = node.bounds()?;
+                (node.role() == egui::accesskit::Role::Button
+                    && (bounds.y1 - bounds.y0 - height).abs() < 0.5)
+                    .then(|| Some((bounds.y0, node.label()?.to_string())))
+                    .flatten()
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// #298: the button collapses the Library to a strip and the strip's
+    /// button brings it back as wide as it was. Hiding the sidebar is still
+    /// its own command, and returns it in the form it left in.
+    #[test]
+    fn collapsing_the_library_leaves_a_strip_and_opens_to_the_same_width() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("library-collapse");
+        app.settings.sidebar_width = 320.0;
+        let press = |ctx: &egui::Context, app: &mut App, label: &str| {
+            accessible_frame(ctx, app, vec![]);
+            let tree = accessible_frame(ctx, app, vec![]);
+            let button = accessible_node(&tree, label, Role::Button);
+            accessible_frame(
+                ctx,
+                app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+            accessible_frame(ctx, app, vec![])
+        };
+        let width = |ctx: &egui::Context| {
+            egui::containers::panel::PanelState::load(ctx, crate::ui::root_panel_id("sidebar"))
+                .unwrap()
+                .size()
+                .x
+        };
+
+        let tree = press(&ctx, &mut app, "Collapse Library");
+        assert_eq!(app.settings.sidebar_width, crate::ui::SIDEBAR_STRIP_WIDTH);
+        assert_eq!(width(&ctx), crate::ui::SIDEBAR_STRIP_WIDTH);
+        accessible_node(&tree, "Home", Role::Button);
+        accessible_node(&tree, "Search", Role::Button);
+        accessible_node(&tree, "Liked Songs", Role::Button);
+
+        app.apply(Action::ToggleSidebar, &ctx);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert!(!app.settings.sidebar_visible);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Expand Library"))
+        );
+        app.apply(Action::ToggleSidebar, &ctx);
+        assert_eq!(app.settings.sidebar_width, crate::ui::SIDEBAR_STRIP_WIDTH);
+
+        press(&ctx, &mut app, "Expand Library");
+        assert_eq!(app.settings.sidebar_width, 320.0);
+        assert_eq!(width(&ctx), 320.0);
+
+        // After a restart nothing remembers the width, so the default serves.
+        app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+        app.sidebar_full_width = None;
+        press(&ctx, &mut app, "Expand Library");
+        assert_eq!(
+            app.settings.sidebar_width,
+            Settings::default().sidebar_width
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn dragging_the_sidebars_edge_snaps_to_the_strip_and_back() {
+        let (ctx, mut app) = accessible_app("library-strip-drag");
+        app.settings.sidebar_width = 300.0;
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        let at = |x: f32| egui::pos2(x, 400.0);
+        let button = |x: f32, pressed: bool| egui::Event::PointerButton {
+            pos: at(x),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at(300.0))]);
+        accessible_frame(&ctx, &mut app, vec![button(300.0, true)]);
+        let strip = crate::ui::SIDEBAR_STRIP_WIDTH;
+        let least = crate::ui::SIDEBAR_MIN_WIDTH;
+        for (x, expected) in [
+            (260.0, 260.0),
+            (150.0, least),
+            (130.0, strip),
+            (150.0, strip),
+            (60.0, strip),
+            (170.0, least),
+            (150.0, least),
+            (100.0, strip),
+        ] {
+            accessible_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at(x))]);
+            accessible_frame(&ctx, &mut app, vec![]);
+            // A pointer at rest must not flip it back and forth.
+            for _ in 0..3 {
+                accessible_frame(&ctx, &mut app, vec![]);
+                assert_eq!(app.settings.sidebar_width, expected, "pointer at {x}");
+            }
+        }
+        accessible_frame(&ctx, &mut app, vec![button(100.0, false)]);
+        for _ in 0..3 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(app.settings.sidebar_width, strip);
+        assert_eq!(
+            app.sidebar_full_width,
+            Some(300.0),
+            "opening returns to the width before the drag"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_strip_lists_what_the_open_library_lists() {
+        use crate::settings::{LibraryShelf, LibrarySort};
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("library-strip-order");
+        app.settings
+            .library_sort
+            .insert(LibraryShelf::Playlists, LibrarySort::Name);
+        app.settings.pinned_contexts = vec!["spotify:playlist:pl4".into()];
+        for shelf in ["Playlists", "Albums"] {
+            app.settings.sidebar_width = 250.0;
+            app.settings.sidebar_grid = false;
+            app.settings.sidebar_compact = false;
+            app.library.filter.clear();
+            let tree = sidebar_frame(&ctx, &mut app, vec![]);
+            let button = accessible_node(&tree, shelf, Role::Button);
+            sidebar_frame(
+                &ctx,
+                &mut app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+            sidebar_frame(&ctx, &mut app, vec![]);
+            let tree = sidebar_frame(&ctx, &mut app, vec![]);
+            let list = rows_of_height(&tree, 60.0);
+            assert!(list.len() > 2, "{shelf}: {list:?}");
+
+            app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+            app.settings.sidebar_grid = true;
+            app.settings.sidebar_compact = true;
+            app.library.filter = "matches nothing".into();
+            sidebar_frame(&ctx, &mut app, vec![]);
+            let tree = sidebar_frame(&ctx, &mut app, vec![]);
+            assert_eq!(rows_of_height(&tree, 52.0), list, "{shelf}");
+            assert_eq!(app.library.filter, "matches nothing");
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn strip_covers_open_play_and_offer_their_menu() {
+        let (ctx, mut app) = collapsed_app("library-strip-clicks");
+        app.settings.sidebar_grid = true;
+        app.open(Page::Search);
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let cover = button_center(&tree, "Sunday morning");
+        app.actions.clear();
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            pointer_click(cover, egui::PointerButton::Primary),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Open(Page::Playlist(id)) if id == "pl2"))
+        );
+        assert!(played_contexts(&app).is_empty());
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            pointer_click(cover, egui::PointerButton::Primary),
+        );
+        assert_eq!(played_contexts(&app), ["spotify:playlist:pl2"]);
+
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            pointer_click(cover, egui::PointerButton::Secondary),
+        );
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        accessible_node(&tree, "Pin to top", egui::accesskit::Role::Button);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn strip_folders_toggle_on_a_click() {
+        use crate::player::RootlistEntry;
+        let (ctx, mut app) = collapsed_app("library-strip-folders");
+        app.rootlist = vec![
+            RootlistEntry::FolderStart {
+                id: "focus".into(),
+                name: "Focus".into(),
+            },
+            RootlistEntry::Playlist("spotify:playlist:pl1".into()),
+            RootlistEntry::FolderEnd,
+        ];
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let folder = button_center(&tree, "Focus, folder, expanded");
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            pointer_click(folder, egui::PointerButton::Primary),
+        );
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::ToggleLibraryFolder(id) if id == "focus"))
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn strip_covers_take_dropped_songs_and_reorder() {
+        let (ctx, mut app) = collapsed_app("library-strip-drops");
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let cover = button_center(&tree, "Sunday morning");
+        let release = |app: &mut App| {
+            sidebar_frame(&ctx, app, vec![egui::Event::PointerMoved(cover)]);
+            sidebar_frame(
+                &ctx,
+                app,
+                vec![egui::Event::PointerButton {
+                    pos: cover,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        };
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            DragTrack {
+                title: "Held".into(),
+                image: None,
+                items: vec![PlayableItem::Track(Track {
+                    uri: "spotify:track:held".into(),
+                    ..Default::default()
+                })],
+                from: None,
+                source_playlist: None,
+                from_queue: false,
+            },
+        );
+        release(&mut app);
+        assert!(app.actions.iter().any(|action| matches!(
+            action,
+            Action::AddToPlaylist { playlist_id, .. } if playlist_id == "pl2"
+        )));
+        egui::DragAndDrop::clear_payload(&ctx);
+
+        app.actions.clear();
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            DragEntry {
+                uri: "spotify:playlist:pl4".into(),
+                title: "Held".into(),
+                image: None,
+            },
+        );
+        release(&mut app);
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::ArrangeLibrary { .. }))
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_strip_cover_is_named_on_hover() {
+        let (ctx, mut app) = collapsed_app("library-strip-tooltip");
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let cover = button_center(&tree, "Sunday morning");
+        let view = crate::ui::sidebar::show;
+        let size = egui::vec2(1280.0, 2200.0);
+        view_frame_sized(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(cover)],
+            view,
+            size,
+        );
+        let mut painted = Vec::new();
+        for _ in 0..90 {
+            painted = view_frame_sized(&ctx, &mut app, vec![], view, size);
+        }
+        sidebar_text(&painted, "Sunday morning");
+        assert!(
+            painted.iter().any(|(text, _)| text.starts_with("Playlist")),
+            "{painted:?}"
+        );
+        app.backend.shutdown();
+    }
+
+    /// Tooltips stay hidden during a drag, so the cover something is held
+    /// over is named beside it, and only while it would take the drop.
+    #[test]
+    fn a_strip_cover_is_named_while_something_is_held_over_it() {
+        let (ctx, mut app) = collapsed_app("library-strip-drag-name");
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let cover = button_center(&tree, "Sunday morning");
+        let view = crate::ui::sidebar::show;
+        let size = egui::vec2(1280.0, 2200.0);
+        let away = egui::pos2(600.0, 600.0);
+        let frame = |app: &mut App, events| view_frame_sized(&ctx, app, events, view, size);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let named =
+            |painted: &[(String, egui::Rect)]| painted.iter().any(|(t, _)| t == "Sunday morning");
+        for reorder in [false, true] {
+            frame(
+                &mut app,
+                vec![egui::Event::PointerMoved(away), button(away, true)],
+            );
+            if reorder {
+                egui::DragAndDrop::set_payload(
+                    &ctx,
+                    DragEntry {
+                        uri: "spotify:playlist:pl4".into(),
+                        title: "Held".into(),
+                        image: None,
+                    },
+                );
+            } else {
+                egui::DragAndDrop::set_payload(
+                    &ctx,
+                    DragAlbum {
+                        uri: "spotify:album:held".into(),
+                        title: "Held".into(),
+                        image: None,
+                    },
+                );
+            }
+            assert!(!named(&frame(&mut app, vec![])), "nothing hovered yet");
+            frame(&mut app, vec![egui::Event::PointerMoved(cover)]);
+            let painted = frame(&mut app, vec![]);
+            let label = sidebar_text(&painted, "Sunday morning");
+            assert!(label.left() > cover.x + 22.0, "{label:?}");
+            assert!(
+                ctx.layer_id_at(label.center())
+                    .is_none_or(|layer| { layer.order != egui::Order::Tooltip })
+            );
+            egui::DragAndDrop::clear_payload(&ctx);
+            frame(&mut app, vec![button(cover, false)]);
+            assert!(!named(&frame(&mut app, vec![])), "gone after the drop");
+        }
+        app.backend.shutdown();
+    }
+
+    /// The drop highlight goes under the row it frames, so it does not tint
+    /// the cover and the name.
+    #[test]
+    fn the_drop_highlight_is_painted_under_the_open_librarys_row() {
+        let (ctx, mut app) = accessible_app("library-drop-order");
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let row = button_center(&tree, "Sunday morning");
+        egui::DragAndDrop::set_payload(
+            &ctx,
+            DragAlbum {
+                uri: "spotify:album:held".into(),
+                title: "Held".into(),
+                image: None,
+            },
+        );
+        sidebar_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(row)]);
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 2200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| crate::ui::sidebar::show(&mut app, ui),
+        );
+        let fill = app.palette.accent.gamma_multiply(0.18);
+        let highlight = output
+            .shapes
+            .iter()
+            .position(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == fill));
+        let name = output.shapes.iter().position(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Sunday morning")
+        });
+        assert!(highlight.expect("a highlight") < name.expect("the row's name"));
+        app.backend.shutdown();
+    }
+
+    /// An empty shelf says so instead of leaving the strip blank.
+    #[test]
+    fn an_empty_shelf_is_marked_in_the_strip() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("library-strip-empty");
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        let button = accessible_node(&tree, "Albums", Role::Button);
+        sidebar_frame(
+            &ctx,
+            &mut app,
+            vec![accessible_action(button, AccessibleAction::Click, None)],
+        );
+        app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+        app.library.albums.items.clear();
+        app.library.albums.loading = false;
+        app.library.albums.error = None;
+        sidebar_frame(&ctx, &mut app, vec![]);
+        let tree = sidebar_frame(&ctx, &mut app, vec![]);
+        assert!(
+            tree.nodes.iter().any(|(_, node)| {
+                node.label() == Some("Nothing here yet.")
+                    || node.value() == Some("Nothing here yet.")
+            }),
+            "the empty shelf has no name"
+        );
+        app.backend.shutdown();
+    }
+
+    /// The enlarged artwork cannot fit a strip, so the player bar keeps its
+    /// cover and does not offer to dock it until the sidebar opens again.
+    #[test]
+    fn the_strip_offers_no_enlarged_artwork() {
+        let (ctx, mut app) = accessible_app("library-strip-art");
+        let offered = |ctx: &egui::Context, app: &mut App| {
+            accessible_frame(ctx, app, vec![]);
+            let cover = ctx
+                .read_response(egui::Id::unique("now-playing-cover"))
+                .unwrap()
+                .rect
+                .center();
+            for _ in 0..2 {
+                accessible_frame(ctx, app, vec![egui::Event::PointerMoved(cover)]);
+            }
+            ctx.read_response(egui::Id::unique("now-playing-art-expand"))
+                .is_some()
+        };
+        assert!(offered(&ctx, &mut app));
+        app.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+        for _ in 0..2 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(!offered(&ctx, &mut app));
+
+        app.settings.art_expanded = true;
+        for _ in 0..2 {
+            accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(
+            ctx.read_response(egui::Id::unique("sidebar-art")).is_none(),
+            "the strip draws no enlarged art"
+        );
+        assert!(app.settings.art_expanded, "it returns with the sidebar");
         app.backend.shutdown();
     }
 

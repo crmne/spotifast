@@ -1574,6 +1574,8 @@ pub enum Action {
     /// audio. Unlike [`Action::ToggleDevicesPopup`] it never closes it.
     PlayOnAnotherDevice,
     ToggleSidebar,
+    /// Collapse the sidebar to its strip of covers, or open it again.
+    SetSidebarStrip(bool),
     ToggleQueuePanel,
     ToggleLyricsPanel,
     /// Show or hide what friends are listening to, in the right panel.
