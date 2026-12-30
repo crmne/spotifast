@@ -20,6 +20,7 @@ not contact an online translation service.
 | --- | --- | --- |
 | English | `en` | Source language |
 | Spanish | `es` | Complete |
+| Catalan | `ca` | Complete |
 | German | `de-DE` | Complete |
 | Dutch | `nl` | Complete |
 | Portuguese (Brazil) | `pt-BR` | Complete |

@@ -1,0 +1,4332 @@
+# Catalan translation of Spotifast.
+# Distributed under the same MIT license as Spotifast.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Spotifast\n"
+"Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
+"template=translation.yml\n"
+"POT-Creation-Date: 2026-12-24 14:15+0100\n"
+"PO-Revision-Date: 2026-12-30 22:45+0100\n"
+"Last-Translator: Spotifast contributors\n"
+"Language-Team: Catalan\n"
+"Language: ca\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:180
+msgid "Pause {name}"
+msgstr "Posa en pausa {name}"
+
+#. Translators: The play button on a Library card. {name} is the playlist, album, artist, or podcast.
+#: src/ui/sidebar.rs:183
+msgid "Play {name}"
+msgstr "Reprodueix {name}"
+
+#: src/ui/sidebar.rs:341 src/app.rs:5021 src/app.rs:35466
+#: src/ui/collection.rs:3685 src/ui/collection.rs:3980
+msgid "Playlist"
+msgstr "Llista"
+
+#: src/ui/sidebar.rs:347 src/ui/friends.rs:304 src/ui/widgets.rs:1131
+#: src/app.rs:4995 src/app.rs:35471 src/ui/artist.rs:443 src/ui/artist.rs:470
+#: src/ui/artist.rs:598 src/ui/collection.rs:3972 src/ui/home.rs:93
+#: src/ui/keys.rs:399 src/ui/palette.rs:126 src/ui/winamp/playlist.rs:658
+msgid "Liked Songs"
+msgstr "Cançons que t'agraden"
+
+#: src/ui/sidebar.rs:388
+msgid "Library order"
+msgstr "Ordre de la biblioteca"
+
+#: src/ui/sidebar.rs:391 src/ui/home.rs:529 src/ui/home.rs:540
+#: src/ui/home.rs:568
+msgid "Recently played"
+msgstr "Reproduït fa poc"
+
+#: src/ui/sidebar.rs:393 src/ui/dialogs.rs:390 src/ui/dialogs.rs:547
+msgid "Name"
+msgstr "Nom"
+
+#: src/ui/sidebar.rs:396
+msgid "Recently added"
+msgstr "Afegit fa poc"
+
+#: src/ui/sidebar.rs:398
+msgid "Local custom order"
+msgstr "Ordre personalitzat local"
+
+#: src/ui/sidebar.rs:401
+msgid "Spotify custom order"
+msgstr "Ordre personalitzat de Spotify"
+
+#: src/ui/sidebar.rs:825
+msgid "Folder"
+msgstr "Carpeta"
+
+#. Translators: {owner} is the name of the playlist's owner.
+#: src/ui/sidebar.rs:1005 src/ui/search.rs:237
+msgid "Playlist • {owner}"
+msgstr "Llista • {owner}"
+
+#: src/ui/sidebar.rs:1063 src/i18n.rs:290 src/i18n.rs:293 src/ui/keys.rs:395
+#: src/ui/palette.rs:123 src/ui/topbar.rs:321
+msgid "Home"
+msgstr "Inici"
+
+#: src/ui/sidebar.rs:1074 src/app.rs:11347 src/app.rs:11381 src/ui/keys.rs:374
+#: src/ui/palette.rs:124
+msgid "Search"
+msgstr "Cerca"
+
+#: src/ui/sidebar.rs:1113
+msgid "Hide sidebar (Ctrl+B)"
+msgstr "Amaga la barra lateral (Ctrl+B)"
+
+#: src/ui/sidebar.rs:1114
+msgid "Hide sidebar (Cmd+B)"
+msgstr "Amaga la barra lateral (Cmd+B)"
+
+#: src/ui/sidebar.rs:1123
+msgid "Show as list"
+msgstr "Mostra com a llista"
+
+#: src/ui/sidebar.rs:1125
+msgid "Show as grid"
+msgstr "Mostra com a quadrícula"
+
+#: src/ui/sidebar.rs:1138
+msgid "Create a playlist"
+msgstr "Crea una llista de reproducció"
+
+#: src/ui/sidebar.rs:1154
+msgid "Search Your Library"
+msgstr "Cerca a La teva biblioteca"
+
+#: src/ui/sidebar.rs:1170
+msgid "Library"
+msgstr "Biblioteca"
+
+#: src/ui/sidebar.rs:1190 src/app.rs:11312 src/model.rs:922
+#: src/ui/search.rs:683
+msgid "Playlists"
+msgstr "Llistes de reproducció"
+
+#: src/ui/sidebar.rs:1191 src/model.rs:921 src/model.rs:1092
+#: src/ui/library.rs:17 src/ui/palette.rs:131 src/ui/search.rs:610
+msgid "Albums"
+msgstr "Àlbums"
+
+#: src/ui/sidebar.rs:1192 src/model.rs:920 src/ui/library.rs:22
+#: src/ui/palette.rs:132 src/ui/search.rs:535
+msgid "Artists"
+msgstr "Artistes"
+
+#: src/ui/sidebar.rs:1193 src/model.rs:923 src/ui/library.rs:27
+#: src/ui/palette.rs:133 src/ui/search.rs:734
+msgid "Podcasts"
+msgstr "Pòdcasts"
+
+#. Translators: Library filter for playlists created by the signed-in user.
+#: src/ui/sidebar.rs:1206
+msgid "By You"
+msgstr "Creades per tu"
+
+#: src/ui/sidebar.rs:1229
+msgid "Search in Your Library"
+msgstr "Cerca a La teva biblioteca"
+
+#: src/ui/sidebar.rs:1333 src/ui/widgets.rs:1564 src/app.rs:5056
+#: src/ui/artist.rs:293 src/ui/artist.rs:781 src/ui/home.rs:817
+#: src/ui/library.rs:113 src/ui/search.rs:168 src/ui/search.rs:499
+#: src/ui/winamp/playlist.rs:751
+msgid "Artist"
+msgstr "Artista"
+
+#. Translators: {publisher} is the podcast's publisher.
+#: src/ui/sidebar.rs:1368 src/ui/search.rs:262
+msgid "Podcast • {publisher}"
+msgstr "Pòdcast • {publisher}"
+
+#: src/ui/sidebar.rs:1426 src/app.rs:12789
+msgid "Nothing here yet."
+msgstr "Encara no hi ha res."
+
+#: src/ui/sidebar.rs:1428
+msgid "No matches."
+msgstr "Cap coincidència."
+
+#: src/ui/sidebar.rs:2066
+msgid "Sort by recently played"
+msgstr "Ordena per reproducció recent"
+
+#: src/ui/sidebar.rs:2085 src/ui/player_bar.rs:877 src/ui/widgets.rs:1652
+#: src/ui/artist.rs:863 src/ui/collection.rs:384 src/ui/new_releases.rs:117
+#: src/ui/prerelease.rs:373 src/ui/search.rs:417 src/ui/show.rs:396
+msgid "Play"
+msgstr "Reprodueix"
+
+#: src/ui/sidebar.rs:2103
+msgid "Unpin"
+msgstr "No fixis"
+
+#: src/ui/sidebar.rs:2105
+msgid "Pin to top"
+msgstr "Fixa a dalt"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of liked songs.
+#: src/i18n.rs:208
+msgid "Playlist • {count} song"
+msgid_plural "Playlist • {count} songs"
+msgstr[0] "Llista • {count} cançó"
+msgstr[1] "Llista • {count} cançons"
+
+#. Translators: Keep {count} exactly as written. It becomes a number of songs.
+#. Translators: Keep {count} exactly as written. It becomes the number of selected songs.
+#. Translators: {count} is a number of songs.
+#: src/i18n.rs:219 src/ui/widgets.rs:807 src/ui/collection.rs:4088
+msgid "{count} song"
+msgid_plural "{count} songs"
+msgstr[0] "{count} cançó"
+msgstr[1] "{count} cançons"
+
+#. Translators: Keep {count} exactly as written. It becomes a number of playlists.
+#: src/i18n.rs:230
+msgid "{count} playlist"
+msgid_plural "{count} playlists"
+msgstr[0] "{count} llista de reproducció"
+msgstr[1] "{count} llistes de reproducció"
+
+#. Translators: Keep {count} exactly as written. It becomes the number of playlists a folder holds.
+#: src/i18n.rs:241
+msgid "Folder • {count} playlist"
+msgid_plural "Folder • {count} playlists"
+msgstr[0] "Carpeta • {count} llista de reproducció"
+msgstr[1] "Carpeta • {count} llistes de reproducció"
+
+#: src/i18n.rs:251
+msgid "{name}, folder, collapsed"
+msgstr "{name}, carpeta, replegada"
+
+#: src/i18n.rs:253
+msgid "{name}, folder, expanded"
+msgstr "{name}, carpeta, desplegada"
+
+#: src/ui/player_bar.rs:122
+msgid "Click to change the visualizer"
+msgstr "Fes clic per canviar el visualitzador"
+
+#: src/ui/player_bar.rs:445 src/ui/lyrics.rs:456 src/ui/lyrics.rs:1296
+msgid "Nothing playing"
+msgstr "No s'està reproduint res"
+
+#: src/ui/player_bar.rs:451 src/app.rs:13532
+msgid "Pick a song, album, or playlist"
+msgstr "Tria una cançó, un àlbum o una llista de reproducció"
+
+#: src/ui/player_bar.rs:630 src/ui/widgets.rs:885
+msgid "Add to playlist"
+msgstr "Afegeix a una llista de reproducció"
+
+#: src/ui/player_bar.rs:637 src/ui/widgets.rs:850 src/ui/widgets.rs:1376
+msgid "Save to Liked Songs"
+msgstr "Desa a Cançons que t'agraden"
+
+#: src/ui/player_bar.rs:707 src/ui/dialogs.rs:42
+msgid "Done"
+msgstr "Fet"
+
+#: src/ui/player_bar.rs:816 src/ui/player_bar.rs:823 src/ui/collection.rs:438
+#: src/ui/new_releases.rs:146
+msgid "Shuffle"
+msgstr "Reproducció aleatòria"
+
+#: src/ui/player_bar.rs:840
+msgid "Previous"
+msgstr "Anterior"
+
+#: src/ui/player_bar.rs:855 src/ui/lyrics.rs:827 src/ui/widgets.rs:3547
+#: src/ui/widgets.rs:3618 src/ui/widgets.rs:3645 src/app.rs:14499
+#: src/app.rs:14556 src/app.rs:18905 src/ui/collection.rs:1344
+msgid "Loading…"
+msgstr "S'està carregant…"
+
+#: src/ui/player_bar.rs:875 src/ui/friends.rs:208 src/ui/collection.rs:382
+msgid "Pause"
+msgstr "Pausa"
+
+#: src/ui/player_bar.rs:896
+msgid "Next"
+msgstr "Següent"
+
+#: src/ui/player_bar.rs:904
+msgid "Repeat"
+msgstr "Repeteix"
+
+#: src/ui/player_bar.rs:908
+msgid "Repeat one"
+msgstr "Repeteix una cançó"
+
+#: src/ui/player_bar.rs:913
+msgid "Repeat off"
+msgstr "Repetició desactivada"
+
+#: src/ui/player_bar.rs:975
+msgid "Playback position (%)"
+msgstr "Posició de la reproducció (%)"
+
+#: src/ui/player_bar.rs:1036 src/ui/lyrics.rs:1234
+msgid "Leave full screen (Esc)"
+msgstr "Surt de la pantalla completa (Esc)"
+
+#: src/ui/player_bar.rs:1038 src/ui/lyrics.rs:415 src/ui/keys.rs:325
+msgid "Full screen lyrics"
+msgstr "Lletra a pantalla completa"
+
+#: src/ui/player_bar.rs:1049
+msgid "Volume (%)"
+msgstr "Volum (%)"
+
+#: src/ui/player_bar.rs:1079
+msgid "Unmute"
+msgstr "Activa el so"
+
+#: src/ui/player_bar.rs:1081
+msgid "Mute"
+msgstr "Silencia"
+
+#: src/ui/player_bar.rs:1097
+msgid "This device's volume can't be changed from Spotifast"
+msgstr "El volum d'aquest dispositiu no es pot canviar des de Spotifast"
+
+#: src/ui/player_bar.rs:1117 src/ui/devices.rs:400
+msgid "Connect to a device"
+msgstr "Connecta amb un dispositiu"
+
+#: src/ui/player_bar.rs:1139 src/ui/queue.rs:23 src/ui/queue.rs:79
+#: src/ui/queue.rs:226 src/ui/palette.rs:130
+msgid "Queue"
+msgstr "Cua"
+
+#: src/ui/player_bar.rs:1165 src/ui/lyrics.rs:392 src/ui/lyrics.rs:1223
+msgid "Lyrics"
+msgstr "Lletra"
+
+#: src/ui/player_bar.rs:1185 src/ui/friends.rs:53
+msgid "Listening activity"
+msgstr "Activitat d'escolta"
+
+#: src/ui/player_bar.rs:1238
+msgid "Format"
+msgstr "Format"
+
+#: src/ui/player_bar.rs:1240
+msgid "lossless"
+msgstr "sense pèrdua"
+
+#: src/ui/player_bar.rs:1246
+msgid "Bit depth"
+msgstr "Profunditat de bits"
+
+#: src/ui/player_bar.rs:1250
+msgid "Sample rate"
+msgstr "Freqüència de mostreig"
+
+#: src/ui/player_bar.rs:1256
+msgid "Bitrate"
+msgstr "Taxa de bits"
+
+#: src/ui/player_bar.rs:1263
+msgid "Quality tier"
+msgstr "Nivell de qualitat"
+
+#: src/ui/player_bar.rs:1270
+msgid "Decoded as"
+msgstr "Descodificat com a"
+
+#: src/ui/player_bar.rs:1275
+msgid "Output"
+msgstr "Sortida"
+
+#: src/ui/player_bar.rs:1278 src/ui/settings.rs:1475
+msgid "Off"
+msgstr "Desactivat"
+
+#: src/ui/player_bar.rs:1280
+msgid "On"
+msgstr "Activat"
+
+#: src/ui/player_bar.rs:1285
+msgid "Normalization"
+msgstr "Normalització"
+
+#: src/ui/queue.rs:80 src/ui/queue.rs:227
+msgid "Recent"
+msgstr "Recents"
+
+#: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:403
+#: src/ui/friends.rs:65 src/ui/mod.rs:735 src/window.rs:35
+msgid "Close"
+msgstr "Tanca"
+
+#: src/ui/queue.rs:298
+msgid "Save as a playlist"
+msgstr "Desa com a llista de reproducció"
+
+#: src/ui/queue.rs:315
+msgid "Clear queue"
+msgstr "Buida la cua"
+
+#: src/ui/queue.rs:392
+msgid "Playing from"
+msgstr "Reproduint des de"
+
+#: src/ui/queue.rs:412
+msgid "Now playing"
+msgstr "En reproducció"
+
+#: src/ui/queue.rs:462
+msgid "Nothing queued"
+msgstr "No hi ha res a la cua"
+
+#: src/ui/queue.rs:463
+msgid "Queued songs appear here."
+msgstr "Les cançons de la cua apareixeran aquí."
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:486
+msgid "Playing next"
+msgstr "A la cua"
+
+#. Translators: Upcoming songs from the current playlist or album, after manually queued songs.
+#: src/ui/queue.rs:601
+msgid "Next up"
+msgstr "A continuació"
+
+#: src/ui/queue.rs:644 src/ui/queue.rs:677 src/ui/widgets.rs:3679
+#: src/ui/collection.rs:2594 src/ui/prerelease.rs:291
+msgid "Retry"
+msgstr "Torna-ho a provar"
+
+#: src/ui/queue.rs:659
+msgid "No recent plays"
+msgstr "Cap reproducció recent"
+
+#: src/ui/queue.rs:660
+msgid "Played songs appear here."
+msgstr "Les cançons reproduïdes apareixeran aquí."
+
+#: src/ui/queue.rs:739 src/ui/artist.rs:252
+msgid "Load more"
+msgstr "Carrega'n més"
+
+#: src/ui/lyrics.rs:427 src/ui/lyrics.rs:1246
+msgctxt "lyrics"
+msgid "Follow"
+msgstr "Segueix"
+
+#: src/ui/lyrics.rs:457 src/ui/lyrics.rs:1297
+msgid "Play a song to see its lyrics."
+msgstr "Reprodueix una cançó per veure'n la lletra."
+
+#: src/ui/lyrics.rs:468 src/ui/lyrics.rs:485 src/ui/artist.rs:350
+#: src/ui/artist.rs:378 src/ui/artist.rs:522 src/ui/collection.rs:798
+#: src/ui/collection.rs:3177 src/ui/collection.rs:3315
+#: src/ui/collection.rs:3341 src/ui/collection.rs:3505
+#: src/ui/collection.rs:3623 src/ui/collection.rs:3649
+#: src/ui/collection.rs:3952 src/ui/home.rs:25 src/ui/library.rs:275
+#: src/ui/search.rs:100 src/ui/show.rs:66 src/ui/show.rs:112 src/ui/show.rs:142
+msgid "You're offline"
+msgstr "No tens connexió"
+
+#: src/ui/lyrics.rs:471 src/ui/lyrics.rs:488 src/ui/artist.rs:353
+#: src/ui/artist.rs:381 src/ui/artist.rs:525 src/ui/collection.rs:801
+#: src/ui/collection.rs:3180 src/ui/collection.rs:3318
+#: src/ui/collection.rs:3344 src/ui/collection.rs:3508
+#: src/ui/collection.rs:3626 src/ui/collection.rs:3652
+#: src/ui/collection.rs:3955 src/ui/home.rs:34 src/ui/library.rs:278
+#: src/ui/show.rs:69 src/ui/show.rs:115 src/ui/show.rs:145
+msgid "Spotifast will reconnect automatically when your connection returns."
+msgstr ""
+"Spotifast es tornarà a connectar automàticament quan recuperis la connexió."
+
+#. Translators: Keep {error} unchanged. It is the original failure detail.
+#: src/ui/lyrics.rs:496 src/ui/lyrics.rs:820 src/ui/lyrics.rs:1310
+msgid "Couldn't fetch the lyrics: {error}"
+msgstr "No s'ha pogut obtenir la lletra: {error}"
+
+#: src/ui/lyrics.rs:502 src/ui/lyrics.rs:847 src/ui/lyrics.rs:1316
+#: src/ui/settings.rs:436 src/ui/settings.rs:737 src/ui/soloist.rs:481
+#: src/ui/soloist.rs:712 src/ui/soloist.rs:722 src/ui/soloist.rs:766
+#: src/ui/soloist.rs:774 src/ui/soloist.rs:1050
+msgid "Try again"
+msgstr "Torna-ho a provar"
+
+#: src/ui/lyrics.rs:513 src/ui/lyrics.rs:813 src/ui/lyrics.rs:1327
+msgid "No lyrics"
+msgstr "Sense lletra"
+
+#: src/ui/lyrics.rs:514 src/ui/lyrics.rs:814 src/ui/lyrics.rs:1328
+msgid "No lyrics found for this track."
+msgstr "No s'ha trobat la lletra d'aquesta cançó."
+
+#: src/ui/lyrics.rs:523 src/ui/lyrics.rs:809 src/ui/lyrics.rs:1337
+msgid "Instrumental"
+msgstr "Instrumental"
+
+#: src/ui/lyrics.rs:524 src/ui/lyrics.rs:810 src/ui/lyrics.rs:1338
+msgid "No timed lyrics for this track."
+msgstr "Aquesta cançó no té la lletra sincronitzada."
+
+#: src/ui/friends.rs:99
+msgid "Connect Spotify to see listening activity."
+msgstr "Connecta Spotify per veure l'activitat d'escolta."
+
+#: src/ui/friends.rs:129
+msgid "No listening activity"
+msgstr "Cap activitat d'escolta"
+
+#: src/ui/friends.rs:132
+msgid "What the people you follow play on Spotify shows here."
+msgstr "Aquí es mostra el que escolten a Spotify les persones que segueixes."
+
+#: src/ui/friends.rs:210
+msgid "Play {song}"
+msgstr "Reprodueix {song}"
+
+#: src/ui/friends.rs:239
+msgid "Listening now"
+msgstr "Escoltant ara"
+
+#: src/ui/widgets.rs:821 src/ui/widgets.rs:1330
+msgid "Play next"
+msgstr "Reprodueix a continuació"
+
+#: src/ui/widgets.rs:832 src/ui/widgets.rs:1341 src/ui/widgets.rs:1674
+msgid "Add to queue"
+msgstr "Afegeix a la cua"
+
+#: src/ui/widgets.rs:847 src/ui/widgets.rs:1373
+msgid "Remove from Liked Songs"
+msgstr "Elimina de Cançons que t'agraden"
+
+#: src/ui/widgets.rs:866 src/ui/widgets.rs:1437 src/ui/keys.rs:349
+msgid "Remove from this playlist"
+msgstr "Elimina d'aquesta llista de reproducció"
+
+#: src/ui/widgets.rs:1087
+msgid "Filter playlists"
+msgstr "Filtra les llistes de reproducció"
+
+#: src/ui/widgets.rs:1098 src/ui/dialogs.rs:383
+msgid "New playlist"
+msgstr "Llista de reproducció nova"
+
+#: src/ui/widgets.rs:1148
+msgid "No editable playlists"
+msgstr "No hi ha cap llista de reproducció editable"
+
+#: src/ui/widgets.rs:1150
+msgid "No matching playlists"
+msgstr "Cap llista de reproducció coincident"
+
+#: src/ui/widgets.rs:1357
+msgid "Remove from queue"
+msgstr "Elimina de la cua"
+
+#: src/ui/widgets.rs:1386
+msgid "Save episode"
+msgstr "Desa l'episodi"
+
+#: src/ui/widgets.rs:1411
+msgid "Move up"
+msgstr "Mou amunt"
+
+#: src/ui/widgets.rs:1424
+msgid "Move down"
+msgstr "Mou avall"
+
+#: src/ui/widgets.rs:1458
+msgid "Show in this playlist"
+msgstr "Mostra en aquesta llista de reproducció"
+
+#: src/ui/widgets.rs:1460
+msgid "Hide in this playlist"
+msgstr "Amaga en aquesta llista de reproducció"
+
+#: src/ui/widgets.rs:1477
+msgid "Go to song radio"
+msgstr "Ves a la ràdio de la cançó"
+
+#: src/ui/widgets.rs:1494 src/ui/widgets.rs:1501
+msgid "Go to artist"
+msgstr "Ves a l'artista"
+
+#: src/ui/widgets.rs:1519
+msgid "Go to album"
+msgstr "Ves a l'àlbum"
+
+#: src/ui/widgets.rs:1532
+msgid "Go to podcast"
+msgstr "Ves al pòdcast"
+
+#: src/ui/widgets.rs:1544 src/ui/widgets.rs:1737 src/ui/prerelease.rs:275
+msgid "Copy link"
+msgstr "Copia l'enllaç"
+
+#: src/ui/widgets.rs:1557
+msgid "Copy details"
+msgstr "Copia els detalls"
+
+#: src/ui/widgets.rs:1561
+msgid "Song title"
+msgstr "Títol de la cançó"
+
+#: src/ui/widgets.rs:1573
+msgid "Artist and song title"
+msgstr "Artista i títol de la cançó"
+
+#: src/ui/widgets.rs:1587 src/ui/widgets.rs:1745 src/ui/prerelease.rs:279
+msgid "Open in Spotify"
+msgstr "Obre a Spotify"
+
+#: src/ui/widgets.rs:1604 src/ui/widgets.rs:1626
+msgid "End of track"
+msgstr "Final de la cançó"
+
+#: src/ui/widgets.rs:1608
+msgid "Sleep timer"
+msgstr "Temporitzador"
+
+#. Translators: A length of time, abbreviated. Keep {minutes}.
+#: src/ui/widgets.rs:1614 src/util.rs:52
+msgid "{minutes} min"
+msgstr "{minutes} min"
+
+#: src/ui/widgets.rs:1632
+msgid "Cancel timer"
+msgstr "Cancel·la el temporitzador"
+
+#: src/ui/widgets.rs:1664
+msgid "Shuffle play"
+msgstr "Reprodueix en ordre aleatori"
+
+#: src/ui/widgets.rs:1684
+msgctxt "artist"
+msgid "Unfollow"
+msgstr "Deixa de seguir"
+
+#: src/ui/widgets.rs:1685 src/ui/artist.rs:879
+msgctxt "artist"
+msgid "Follow"
+msgstr "Segueix"
+
+#: src/ui/widgets.rs:1686 src/ui/collection.rs:3767 src/ui/collection.rs:3790
+#: src/ui/show.rs:243
+msgid "Remove from Your Library"
+msgstr "Elimina de La teva biblioteca"
+
+#: src/ui/widgets.rs:1687 src/ui/collection.rs:3766
+msgid "Add to Your Library"
+msgstr "Afegeix a La teva biblioteca"
+
+#: src/ui/widgets.rs:1697 src/ui/dialogs.rs:482
+msgid "Edit details"
+msgstr "Edita els detalls"
+
+#: src/ui/widgets.rs:1711 src/ui/dialogs.rs:106
+msgid "Delete"
+msgstr "Suprimeix"
+
+#: src/ui/widgets.rs:1722
+msgid "Go to playlist radio"
+msgstr "Ves a la ràdio de la llista de reproducció"
+
+#: src/ui/widgets.rs:1723
+msgid "Go to album radio"
+msgstr "Ves a la ràdio de l'àlbum"
+
+#: src/ui/widgets.rs:1724
+msgid "Go to artist radio"
+msgstr "Ves a la ràdio de l'artista"
+
+#. Translators: {title} is a song or episode name, {subtitle} its artists or podcast.
+#: src/ui/widgets.rs:2253
+msgid "Play {title}, {subtitle}"
+msgstr "Reprodueix {title}, {subtitle}"
+
+#. Translators: The label beside the pointer while songs are dragged. {name} is the first song's name and {count} how many more songs are dragged with it.
+#: src/ui/widgets.rs:3072
+msgid "{name} + {count} more"
+msgid_plural "{name} + {count} more"
+msgstr[0] "{name} + {count} més"
+msgstr[1] "{name} + {count} més"
+
+#: src/ui/widgets.rs:3470
+msgid "Scroll left"
+msgstr "Desplaça a l'esquerra"
+
+#: src/ui/widgets.rs:3477
+msgid "Scroll right"
+msgstr "Desplaça a la dreta"
+
+#: src/ui/widgets.rs:3656 src/app.rs:19292 src/app.rs:19306
+msgid "Network connection error. Check your connection."
+msgstr "Error de connexió de xarxa. Comprova la connexió."
+
+#: src/ui/widgets.rs:3966
+msgid "Cut"
+msgstr "Retalla"
+
+#: src/ui/widgets.rs:3971 src/ui/widgets.rs:4414
+msgid "Copy"
+msgstr "Copia"
+
+#: src/ui/widgets.rs:3976
+msgid "Paste"
+msgstr "Enganxa"
+
+#: src/ui/widgets.rs:3993
+msgid "Select all"
+msgstr "Selecciona-ho tot"
+
+#: src/ui/widgets.rs:4100
+msgid "Clear"
+msgstr "Esborra"
+
+#. Translators: {name} is replaced by the author's name, shown as a link.
+#: src/ui/widgets.rs:4129
+msgid "Built with love by {name}"
+msgstr "Fet amb amor per {name}"
+
+#: src/ui/widgets.rs:4265
+msgid "Host"
+msgstr "Amfitrió"
+
+#: src/ui/widgets.rs:4282
+msgid "Port"
+msgstr "Port"
+
+#: src/ui/widgets.rs:4300
+msgid "Username"
+msgstr "Nom d'usuari"
+
+#: src/ui/widgets.rs:4311
+msgid "Password"
+msgstr "Contrasenya"
+
+#: src/ui/widgets.rs:4329
+msgid ""
+"Proxy login applies to Web requests. Local playback uses this proxy only "
+"without a login."
+msgstr ""
+"L'inici de sessió del servidor intermediari s'aplica a les peticions web. La "
+"reproducció local només fa servir aquest servidor si no té inici de sessió."
+
+#: src/ui/widgets.rs:4333
+msgid ""
+"Spotify hostnames are resolved by the proxy. Local playback connects "
+"directly."
+msgstr ""
+"El servidor intermediari resol els noms d'amfitrió de Spotify. La "
+"reproducció local es connecta directament."
+
+#. Translators: shown on the Copy button for a moment after it copied.
+#: src/ui/widgets.rs:4416 src/app.rs:16613
+msgid "Copied"
+msgstr "Copiat"
+
+#: src/app.rs:1596
+msgid "Restoring proxy settings"
+msgstr "S'està restaurant la configuració del servidor intermediari"
+
+#: src/app.rs:2251
+msgid "Couldn't change how Spotifast starts with your computer."
+msgstr "No s'ha pogut canviar com s'inicia Spotifast amb l'ordinador."
+
+#: src/app.rs:2590 src/ui/soloist.rs:894
+msgid "Starting Soloist…"
+msgstr "S'està iniciant Soloist…"
+
+#: src/app.rs:2591
+msgid "Downloading Soloist from Spotify…"
+msgstr "S'està baixant Soloist de Spotify…"
+
+#: src/app.rs:2592 src/ui/soloist.rs:660 src/ui/soloist.rs:893
+msgid "Verifying Soloist…"
+msgstr "S'està verificant Soloist…"
+
+#: src/app.rs:2594 src/ui/settings.rs:433 src/ui/settings.rs:723
+#: src/ui/login.rs:273
+msgid "Connecting to Spotify…"
+msgstr "S'està connectant amb Spotify…"
+
+#. Translators: {size} includes its unit, such as 12.5 MB.
+#: src/app.rs:3619
+msgid "Cleared {size} of audio"
+msgstr "S'han esborrat {size} d'àudio"
+
+#. Translators: Files in the audio cache that Spotifast did not put there, such as .DS_Store. They were not deleted.
+#: src/app.rs:3629
+msgid "{count} unrecognized file was left in place."
+msgid_plural "{count} unrecognized files were left in place."
+msgstr[0] "S'ha conservat {count} fitxer no reconegut."
+msgstr[1] "S'han conservat {count} fitxers no reconeguts."
+
+#: src/app.rs:3642
+msgid "Playback is reconnecting. Try again once it is ready."
+msgstr ""
+"La reproducció s'està tornant a connectar. Torna-ho a provar quan estigui a "
+"punt."
+
+#: src/app.rs:3647
+msgid "The audio cache folder is a symbolic link."
+msgstr "La carpeta de la memòria cau d'àudio és un enllaç simbòlic."
+
+#. Translators: {error} describes a filesystem or playback error.
+#: src/app.rs:3654
+msgid "Couldn't clear audio cache: {error}"
+msgstr "No s'ha pogut esborrar la memòria cau d'àudio: {error}"
+
+#. Translators: {name} is the name of a speaker or other playback device.
+#: src/app.rs:3718
+msgid "{name} is ready"
+msgstr "{name} està a punt"
+
+#. Translators: {error} is a sentence saying why the proxy password could not be stored.
+#: src/app.rs:3775
+msgid ""
+"{error} The original settings file is kept intact; changed preferences are "
+"not saved yet."
+msgstr ""
+"{error} El fitxer de configuració original es conserva intacte; les "
+"preferències canviades encara no s'han desat."
+
+#. Translators: {version} is a version number such as 1.4.0.
+#: src/app.rs:3966
+msgid "Spotifast {version} is available"
+msgstr "Spotifast {version} està disponible"
+
+#: src/app.rs:3977
+msgid "Spotifast is up to date"
+msgstr "Spotifast està actualitzat"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:3985
+msgid "Couldn't check for updates: {error}"
+msgstr "No s'han pogut cercar actualitzacions: {error}"
+
+#: src/app.rs:4069
+msgid ""
+"Soloist could not download its renewal. It will retry tomorrow; the current "
+"build is still installed."
+msgstr ""
+"Soloist no ha pogut baixar la renovació. Ho tornarà a provar demà; la versió "
+"actual continua instal·lada."
+
+#: src/app.rs:4070
+msgid ""
+"Spotify's new Soloist build kept crashing on this computer, so Spotifast "
+"went back to the previous one."
+msgstr ""
+"La versió nova de Soloist de Spotify fallava contínuament en aquest "
+"ordinador, i per això Spotifast ha tornat a l'anterior."
+
+#: src/app.rs:4081
+msgid ""
+"Soloist will use this key until Spotifast quits, but can't save it: no "
+"Secret portal backend answered. Enable one, such as GNOME Keyring or "
+"KWallet, to keep the key."
+msgstr ""
+"Soloist farà servir aquesta clau fins que es tanqui Spotifast, però no la "
+"pot desar: no ha respost cap servei del portal Secret. Activa'n un, com ara "
+"GNOME Keyring o KWallet, per conservar la clau."
+
+#: src/app.rs:4083
+msgid ""
+"Soloist will use this key until Spotifast quits, but can't save it: the "
+"system credential store is unavailable. Unlock or enable it to keep the key."
+msgstr ""
+"Soloist farà servir aquesta clau fins que es tanqui Spotifast, però no la "
+"pot desar: el magatzem de credencials del sistema no està disponible. "
+"Desbloqueja'l o activa'l per conservar la clau."
+
+#: src/app.rs:4377
+msgid "Spotify connection: {error}"
+msgstr "Connexió amb Spotify: {error}"
+
+#: src/app.rs:4379
+msgid "Local playback: {error}"
+msgstr "Reproducció local: {error}"
+
+#: src/app.rs:4387
+msgid "Opening your browser to connect Spotify"
+msgstr "S'està obrint el navegador per connectar Spotify"
+
+#: src/app.rs:4389
+msgid "Opening your browser to set up local playback"
+msgstr "S'està obrint el navegador per configurar la reproducció local"
+
+#: src/app.rs:4883
+msgid "Spotify audio disconnected. Reconnecting local playback"
+msgstr ""
+"L'àudio de Spotify s'ha desconnectat. S'està tornant a connectar la "
+"reproducció local"
+
+#: src/app.rs:5003 src/app/radio.rs:191 src/ui/radio.rs:35 src/ui/radio.rs:78
+msgid "Radio"
+msgstr "Ràdio"
+
+#: src/app.rs:5037 src/api/models.rs:299 src/ui/artist.rs:690
+#: src/ui/prerelease.rs:86
+msgid "Album"
+msgstr "Àlbum"
+
+#: src/app.rs:5075 src/ui/show.rs:190
+msgid "Podcast"
+msgstr "Pòdcast"
+
+#. Translators: {count} is the number of visualizer presets added.
+#: src/app.rs:5823
+msgid "Added {count} MilkDrop preset"
+msgid_plural "Added {count} MilkDrop presets"
+msgstr[0] "S'ha afegit {count} predefinit de MilkDrop"
+msgstr[1] "S'han afegit {count} predefinits de MilkDrop"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:5844
+msgid "Couldn't fetch presets: {error}"
+msgstr "No s'han pogut obtenir els predefinits: {error}"
+
+#: src/app.rs:5937
+msgid "Downloading MilkDrop preset packs"
+msgstr "S'estan baixant els paquets de predefinits de MilkDrop"
+
+#. Translators: {folder} is a folder path and {error} is an error message.
+#: src/app.rs:6143
+msgid "Couldn't open {folder}: {error}"
+msgstr "No s'ha pogut obrir {folder}: {error}"
+
+#. Translators: {skin} is the name of a Winamp skin.
+#: src/app.rs:6434
+msgid "Added {skin} skin"
+msgstr "S'ha afegit l'aparença {skin}"
+
+#: src/app.rs:6538
+msgid "Proxy applied. Restarting local playback."
+msgstr ""
+"S'ha aplicat el servidor intermediari. S'està reiniciant la reproducció "
+"local."
+
+#: src/app.rs:6540
+msgid "Proxy settings applied"
+msgstr "S'ha aplicat la configuració del servidor intermediari"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:6547
+msgid ""
+"Proxy could not be applied: {error}. Previous connection settings are still "
+"in use."
+msgstr ""
+"No s'ha pogut aplicar el servidor intermediari: {error}. Se segueix fent "
+"servir la configuració de connexió anterior."
+
+#: src/app.rs:8328
+msgid ""
+"Spotify hasn't confirmed your playlist changes yet. Try refreshing again."
+msgstr ""
+"Spotify encara no ha confirmat els canvis de la llista de reproducció. Prova "
+"d'actualitzar-la una altra vegada."
+
+#: src/app.rs:8939
+msgid "Queue cleared"
+msgstr "S'ha buidat la cua"
+
+#. Translators: Keep {date} unchanged. It is a date in YYYY-MM-DD form.
+#: src/app.rs:8969 src/app.rs:35456
+msgid "Queue {date}"
+msgstr "Cua {date}"
+
+#: src/app.rs:9806 src/ui/login.rs:185
+msgid "Your Spotify sign-in expired. Please sign in again."
+msgstr "La sessió de Spotify ha caducat. Torna a iniciar la sessió."
+
+#. Translators: {error} is an error message.
+#: src/app.rs:9813
+msgid "Couldn't load your profile: {error}"
+msgstr "No s'ha pogut carregar el teu perfil: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:9885
+msgid "Couldn't list devices: {error}"
+msgstr "No s'han pogut llistar els dispositius: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10393
+msgid "Couldn't load more playlists: {error}"
+msgstr "No s'han pogut carregar més llistes de reproducció: {error}"
+
+#. Translators: {name} is a playlist name.
+#: src/app.rs:10686
+msgid "Created {name}"
+msgstr "S'ha creat {name}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10718
+msgid "Couldn't create the playlist: {error}"
+msgstr "No s'ha pogut crear la llista de reproducció: {error}"
+
+#: src/app.rs:10773
+msgid "Playlist cover updated"
+msgstr "S'ha actualitzat la portada de la llista de reproducció"
+
+#: src/app.rs:10782
+msgid "Playlist updated"
+msgstr "S'ha actualitzat la llista de reproducció"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10792 src/app.rs:10961
+msgid "Couldn't update the playlist: {error}"
+msgstr "No s'ha pogut actualitzar la llista de reproducció: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:10898
+msgid "Playlist change failed: {error}"
+msgstr "Ha fallat el canvi a la llista de reproducció: {error}"
+
+#: src/app.rs:10943
+msgid "Added to Your Library"
+msgstr "S'ha afegit a La teva biblioteca"
+
+#: src/app.rs:10945 src/app.rs:11220
+msgid "Removed from Your Library"
+msgstr "S'ha eliminat de La teva biblioteca"
+
+#: src/app.rs:11213
+msgid "Added to Liked Songs"
+msgstr "S'ha afegit a Cançons que t'agraden"
+
+#: src/app.rs:11215
+msgid "Removed from Liked Songs"
+msgstr "S'ha eliminat de Cançons que t'agraden"
+
+#: src/app.rs:11217
+msgid "Following artist"
+msgstr "Ara segueixes l'artista"
+
+#: src/app.rs:11218
+msgid "Unfollowed artist"
+msgstr "Has deixat de seguir l'artista"
+
+#: src/app.rs:11219
+msgid "Saved to Your Library"
+msgstr "S'ha desat a La teva biblioteca"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11230
+msgid "Couldn't update your library: {error}"
+msgstr "No s'ha pogut actualitzar la biblioteca: {error}"
+
+#. Translators: {query} is the words someone searched for.
+#: src/app.rs:11282
+msgid "Nothing on Spotify matches “{query}”"
+msgstr "No hi ha res a Spotify que coincideixi amb «{query}»"
+
+#. Translators: {query} is the words someone searched for; {error} is an error message.
+#: src/app.rs:11290
+msgid "Couldn't search for “{query}”: {error}"
+msgstr "No s'ha pogut cercar «{query}»: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11643
+msgid "Cannot open this song: {error}"
+msgstr "No es pot obrir aquesta cançó: {error}"
+
+#: src/app.rs:11657
+msgid "This episode's podcast is not on Spotify"
+msgstr "El pòdcast d'aquest episodi no és a Spotify"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11662
+msgid "Cannot open this episode: {error}"
+msgstr "No es pot obrir aquest episodi: {error}"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:11797 src/app.rs:11821
+msgid "Couldn't add to queue: {error}"
+msgstr "No s'ha pogut afegir a la cua: {error}"
+
+#: src/app.rs:11993
+msgid "This song's album is not on Spotify"
+msgstr "L'àlbum d'aquesta cançó no és a Spotify"
+
+#: src/app.rs:12010
+msgid "Spotifast cannot open this kind of Spotify link"
+msgstr "Spotifast no pot obrir aquest tipus d'enllaç de Spotify"
+
+#: src/app.rs:12036 src/app.rs:14437 src/app.rs:14455 src/app.rs:14464
+#: src/app.rs:14520 src/app.rs:14580 src/app.rs:14593 src/app.rs:14602
+#: src/app.rs:14623
+msgid "Couldn't load the album's songs in order. Try again"
+msgstr ""
+"No s'han pogut carregar les cançons de l'àlbum en ordre. Torna-ho a provar"
+
+#: src/app.rs:12411
+msgid "Nothing is playing. Pick something first"
+msgstr "No s'està reproduint res. Primer tria alguna cosa"
+
+#: src/app.rs:12776 src/ui/collection.rs:1342
+msgid "You're offline. Reconnect to load more songs."
+msgstr "No tens connexió. Torna't a connectar per carregar més cançons."
+
+#: src/app.rs:13004
+msgid "Choose a device, or enable playback on this computer"
+msgstr "Tria un dispositiu o activa la reproducció en aquest ordinador"
+
+#: src/app.rs:13504
+msgid "Pick something to play"
+msgstr "Tria alguna cosa per reproduir"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:14290
+msgid "Couldn't switch device: {error}"
+msgstr "No s'ha pogut canviar de dispositiu: {error}"
+
+#. Translators: {name} is an album name.
+#: src/app.rs:14409
+msgid "Loading {name} to queue…"
+msgstr "S'està carregant {name} a la cua…"
+
+#: src/app.rs:14428
+msgid "Playback device changed. Add the album to queue again"
+msgstr ""
+"El dispositiu de reproducció ha canviat. Torna a afegir l'àlbum a la cua"
+
+#. Translators: {name} is an album name and {error} is an error message.
+#: src/app.rs:14444
+msgid "Couldn't add {name} to queue: {error}"
+msgstr "No s'ha pogut afegir {name} a la cua: {error}"
+
+#: src/app.rs:14674
+msgid "This album has no playable songs to queue"
+msgstr "Aquest àlbum no té cap cançó reproduïble per afegir a la cua"
+
+#. Translators: {count} is a number of songs and {name} is an album name.
+#: src/app.rs:14683
+msgid "{count} song from {name} added to queue"
+msgid_plural "{count} songs from {name} added to queue"
+msgstr[0] "S'ha afegit {count} cançó de {name} a la cua"
+msgstr[1] "S'han afegit {count} cançons de {name} a la cua"
+
+#. Translators: {count} is a number of songs.
+#: src/app.rs:14731
+msgid "{count} song added to queue"
+msgid_plural "{count} songs added to queue"
+msgstr[0] "S'ha afegit {count} cançó a la cua"
+msgstr[1] "S'han afegit {count} cançons a la cua"
+
+#. Translators: {name} is a song, episode, album, or playlist name.
+#: src/app.rs:14771
+msgid "{name} added to queue"
+msgstr "S'ha afegit {name} a la cua"
+
+#: src/app.rs:15204
+msgid "This episode is only for the podcast's subscribers."
+msgstr "Aquest episodi és només per als subscriptors del pòdcast."
+
+#: src/app.rs:15556
+msgid "The clipboard has no Spotify song links"
+msgstr "El porta-retalls no té cap enllaç de cançó de Spotify"
+
+#. Translators: {count} is the number of pasted links that failed.
+#: src/app.rs:15637
+msgid "{count} pasted link could not be added"
+msgid_plural "{count} pasted links could not be added"
+msgstr[0] "No s'ha pogut afegir {count} enllaç enganxat"
+msgstr[1] "No s'han pogut afegir {count} enllaços enganxats"
+
+#: src/app.rs:16543
+msgid "Spotify doesn't let apps remove a playlist description, so it was kept"
+msgstr ""
+"Spotify no permet que les aplicacions eliminin la descripció d'una llista de "
+"reproducció, i per això s'ha conservat"
+
+#: src/app.rs:16607 src/app.rs:16626
+msgid "Link copied"
+msgstr "S'ha copiat l'enllaç"
+
+#. Translators: {count} is a number of song links, always more than one.
+#: src/app.rs:16630
+msgid "{count} link copied"
+msgid_plural "{count} links copied"
+msgstr[0] "S'ha copiat {count} enllaç"
+msgstr[1] "S'han copiat {count} enllaços"
+
+#: src/app.rs:16935
+msgid ""
+"Spotify doesn't let apps reorder your playlists, so this order is saved on "
+"this computer"
+msgstr ""
+"Spotify no permet que les aplicacions reordenin les teves llistes de "
+"reproducció, i per això aquest ordre es desa en aquest ordinador"
+
+#: src/app.rs:17111
+msgid "Restarting local playback"
+msgstr "S'està reiniciant la reproducció local"
+
+#: src/app.rs:17147
+msgid "Local playback needs Spotify Premium"
+msgstr "La reproducció local necessita Spotify Premium"
+
+#: src/app.rs:17199
+msgid "Play history cleared"
+msgstr "S'ha esborrat l'historial de reproducció"
+
+#. Translators: {size} is a size in megabytes, such as 12.5.
+#: src/app.rs:17218
+msgid "Cleared {size} MB of artwork"
+msgstr "S'han esborrat {size} MB d'imatges"
+
+#. Translators: {error} is an error message.
+#: src/app.rs:17224
+msgid "Couldn't clear artwork: {error}"
+msgstr "No s'han pogut esborrar les imatges: {error}"
+
+#. Translators: {name} is the name of a visualizer preset pack.
+#: src/app.rs:17537
+msgid "Downloading {name} presets"
+msgstr "S'estan baixant els predefinits de {name}"
+
+#: src/app.rs:17623
+msgid "The update is installed. Restart your computer to finish it."
+msgstr "L'actualització s'ha instal·lat. Reinicia l'ordinador per acabar."
+
+#: src/app.rs:19173
+msgid "Couldn't start playback"
+msgstr "No s'ha pogut iniciar la reproducció"
+
+#: src/app.rs:19174
+msgid "Couldn't pause"
+msgstr "No s'ha pogut posar en pausa"
+
+#: src/app.rs:19175
+msgid "Couldn't skip"
+msgstr "No s'ha pogut passar a la següent"
+
+#: src/app.rs:19176
+msgid "Couldn't go back"
+msgstr "No s'ha pogut tornar enrere"
+
+#: src/app.rs:19177
+msgid "Couldn't seek"
+msgstr "No s'ha pogut canviar la posició"
+
+#: src/app.rs:19178
+msgid "Couldn't change the volume"
+msgstr "No s'ha pogut canviar el volum"
+
+#: src/app.rs:19179
+msgid "Couldn't change shuffle"
+msgstr "No s'ha pogut canviar la reproducció aleatòria"
+
+#: src/app.rs:19180
+msgid "Couldn't change repeat"
+msgstr "No s'ha pogut canviar la repetició"
+
+#: src/app.rs:19229
+msgid ""
+"Spotify is rate limiting requests or having an outage; try again in a moment."
+msgstr ""
+"Spotify està limitant les peticions o té una avaria; torna-ho a provar "
+"d'aquí a un moment."
+
+#: src/app.rs:19232
+msgid "Choose a device from the devices menu first."
+msgstr "Primer tria un dispositiu al menú de dispositius."
+
+#: src/app.rs:19276 src/ui/mod.rs:493
+msgid "Spotify won't let this computer play this song right now."
+msgstr ""
+"Ara mateix Spotify no permet que aquest ordinador reprodueixi aquesta cançó."
+
+#: src/app.rs:19283
+msgid ""
+"No audio output device was found. Connect or enable one, then press play "
+"again."
+msgstr ""
+"No s'ha trobat cap dispositiu de sortida d'àudio. Connecta'n o activa'n un i "
+"torna a prémer reprodueix."
+
+#: src/app.rs:19297
+msgid ""
+"Spotify doesn't make this playlist's songs available to third-party apps."
+msgstr ""
+"Spotify no posa les cançons d'aquesta llista de reproducció a disposició "
+"d'aplicacions de tercers."
+
+#: src/app.rs:19543
+msgid "Spotify sign-in expired. Sign in again, then retry the cover upload."
+msgstr ""
+"La sessió de Spotify ha caducat. Torna a iniciar la sessió i prova de pujar "
+"la portada una altra vegada."
+
+#: src/app.rs:19548
+msgid ""
+"Spotify refused this cover. Check that you own the playlist, then sign in "
+"again to grant image upload permission. If you use your own Client ID, "
+"authorize it again in Settings too."
+msgstr ""
+"Spotify ha rebutjat aquesta portada. Comprova que la llista de reproducció "
+"sigui teva i torna a iniciar la sessió per concedir el permís de pujar "
+"imatges. Si fas servir el teu propi Client ID, torna'l a autoritzar també a "
+"la configuració."
+
+#: src/app.rs:19552
+msgid "Spotify rejected the image size. Choose a smaller image."
+msgstr "Spotify ha rebutjat la mida de la imatge. Tria una imatge més petita."
+
+#. Translators: {error} is an error message.
+#: src/app.rs:19555
+msgid "Couldn't upload the cover: {error}. Try again."
+msgstr "No s'ha pogut pujar la portada: {error}. Torna-ho a provar."
+
+#. Translators: Keep {track} unchanged. It is the name of the song,
+#. playlist, album, or artist the radio is based on, not translated.
+#: src/app.rs:35476 src/app/radio.rs:38
+msgid "{track} Radio"
+msgstr "Ràdio de {track}"
+
+#: src/ui/settings.rs:86
+msgid "Preset name"
+msgstr "Nom del predefinit"
+
+#. Translators: a search keyword for saving equalizer presets.
+#: src/ui/settings.rs:101 src/ui/settings.rs:2277
+msgid "Save preset"
+msgstr "Desa el predefinit"
+
+#. Translators: {name} is the name of an equalizer preset the user saved.
+#: src/ui/settings.rs:118
+msgid "Delete “{name}”"
+msgstr "Suprimeix «{name}»"
+
+#: src/ui/settings.rs:400
+msgid ""
+"Play the local files your playlists list from a folder on this computer."
+msgstr ""
+"Reprodueix des d'una carpeta d'aquest ordinador els fitxers locals que "
+"contenen les teves llistes de reproducció."
+
+#. Translators: {count} is a number of songs, {folder} a folder on this computer.
+#: src/ui/settings.rs:409
+msgid "{count} song in {folder}"
+msgid_plural "{count} songs in {folder}"
+msgstr[0] "{count} cançó a {folder}"
+msgstr[1] "{count} cançons a {folder}"
+
+#. Translators: {folder} is a folder on this computer.
+#: src/ui/settings.rs:416
+msgid "Looking for songs in {folder}…"
+msgstr "S'estan cercant cançons a {folder}…"
+
+#: src/ui/settings.rs:427
+msgid "Connected"
+msgstr "Connectat"
+
+#: src/ui/settings.rs:429 src/ui/settings.rs:718
+msgid "Finish authorizing in your browser."
+msgstr "Acaba l'autorització al navegador."
+
+#: src/ui/settings.rs:434
+msgid "Waiting for network…"
+msgstr "S'està esperant la xarxa…"
+
+#: src/ui/settings.rs:435 src/ui/settings.rs:700
+msgid "Authorize"
+msgstr "Autoritza"
+
+#: src/ui/settings.rs:471 src/ui/keys.rs:431 src/ui/palette.rs:129
+#: src/ui/topbar.rs:599 src/ui/topbar.rs:660
+msgid "Settings"
+msgstr "Configuració"
+
+#: src/ui/settings.rs:489
+msgid "Search settings"
+msgstr "Cerca a la configuració"
+
+#: src/ui/settings.rs:505
+msgid "Spotify Soloist"
+msgstr "Spotify Soloist"
+
+#: src/ui/settings.rs:510
+msgid "Playback lossless setup key download updates"
+msgstr "Reproducció sense pèrdua configuració clau baixada actualitzacions"
+
+#: src/ui/settings.rs:525
+msgid "Open folder"
+msgstr "Obre la carpeta"
+
+#: src/ui/settings.rs:537 src/ui/topbar.rs:519
+msgid "Account"
+msgstr "Compte"
+
+#: src/ui/settings.rs:538 src/ui/topbar.rs:617
+msgid "Sign out"
+msgstr "Tanca la sessió"
+
+#: src/ui/settings.rs:541
+msgid "Spotify registration"
+msgstr "Registre de Spotify"
+
+#: src/ui/settings.rs:545
+msgid ""
+"You're still on the shared sign-in Spotifast used before, which Spotify can "
+"stop accepting at any time. Register Spotifast to keep listening."
+msgstr ""
+"Encara fas servir l'inici de sessió compartit que Spotifast feia servir "
+"abans, i que Spotify pot deixar d'acceptar en qualsevol moment. Registra "
+"Spotifast per continuar escoltant."
+
+#: src/ui/settings.rs:550
+msgid "Spotifast connects with the Client ID you registered with Spotify."
+msgstr "Spotifast es connecta amb el Client ID que has registrat a Spotify."
+
+#: src/ui/settings.rs:555 src/ui/dialogs.rs:62 src/ui/login.rs:456
+#: src/ui/mod.rs:468
+msgid "Register Spotifast"
+msgstr "Registra Spotifast"
+
+#: src/ui/settings.rs:558
+msgid "It takes about two minutes in Spotify's developer dashboard."
+msgstr "Es triga uns dos minuts al tauler per a desenvolupadors de Spotify."
+
+#: src/ui/settings.rs:563
+msgid "Spotifast registered"
+msgstr "Spotifast registrat"
+
+#: src/ui/settings.rs:567
+msgid ""
+"Supported requests use your Client ID. Other requests use the shared sign-in."
+msgstr ""
+"Les peticions compatibles fan servir el teu Client ID. Les altres fan servir "
+"l'inici de sessió compartit."
+
+#: src/ui/settings.rs:572
+msgid "Spotifast uses your Client ID for Spotify's Web API."
+msgstr "Spotifast fa servir el teu Client ID per a la Web API de Spotify."
+
+#: src/ui/settings.rs:578
+msgid "Authorize your Client ID"
+msgstr "Autoritza el teu Client ID"
+
+#: src/ui/settings.rs:581
+msgid "Spotify opens in your browser to verify the account."
+msgstr "Spotify s'obre al navegador per verificar el compte."
+
+#: src/ui/settings.rs:611
+msgid "Spotify Free, local playback needs Premium"
+msgstr "Spotify Free, la reproducció local necessita Premium"
+
+#. Translators: {username} is the Spotify account's user name.
+#: src/ui/settings.rs:625
+msgid "Connected as {username}"
+msgstr "Connectat com a {username}"
+
+#: src/ui/settings.rs:658 src/ui/login.rs:386
+msgid "Client ID"
+msgstr "Client ID"
+
+#: src/ui/settings.rs:688
+msgid "Setup guide"
+msgstr "Guia de configuració"
+
+#: src/ui/settings.rs:712
+msgctxt "playback status"
+msgid "Ready"
+msgstr "A punt"
+
+#: src/ui/settings.rs:713
+msgid "This computer is a Spotify Connect device."
+msgstr "Aquest ordinador és un dispositiu de Spotify Connect."
+
+#: src/ui/settings.rs:717
+msgctxt "playback status"
+msgid "Setting up"
+msgstr "Configurant"
+
+#: src/ui/settings.rs:722
+msgctxt "playback status"
+msgid "Connecting"
+msgstr "Connectant"
+
+#: src/ui/settings.rs:727
+msgctxt "playback status"
+msgid "Waiting for network"
+msgstr "Esperant la xarxa"
+
+#: src/ui/settings.rs:730
+msgid "Waiting for network connectivity to resume playback."
+msgstr "S'està esperant la connexió de xarxa per reprendre la reproducció."
+
+#: src/ui/settings.rs:735
+msgctxt "playback status"
+msgid "Unavailable"
+msgstr "No disponible"
+
+#: src/ui/settings.rs:740
+msgctxt "playback status"
+msgid "Not set up"
+msgstr "Sense configurar"
+
+#: src/ui/settings.rs:743
+msgid "Requires Spotify Premium and a one-time browser sign-in."
+msgstr ""
+"Requereix Spotify Premium i iniciar la sessió una sola vegada al navegador."
+
+#: src/ui/settings.rs:745
+msgid "Enable playback here"
+msgstr "Activa la reproducció aquí"
+
+#: src/ui/settings.rs:752
+msgid "Playback on this computer"
+msgstr "Reproducció en aquest ordinador"
+
+#: src/ui/settings.rs:754
+msgid "Application"
+msgstr "Aplicació"
+
+#: src/ui/settings.rs:756 src/ui/soloist.rs:861 src/ui/soloist.rs:974
+msgid "Normalize volume"
+msgstr "Normalitza el volum"
+
+#: src/ui/settings.rs:757
+msgid "Autoplay"
+msgstr "Reproducció automàtica"
+
+#: src/ui/settings.rs:758
+msgid "Gapless playback"
+msgstr "Reproducció sense pauses"
+
+#: src/ui/settings.rs:759
+msgid "Keep music playing when the window closes"
+msgstr "Continua la música en tancar la finestra"
+
+#: src/ui/settings.rs:760
+msgid "Audio cache"
+msgstr "Memòria cau d'àudio"
+
+#: src/ui/settings.rs:761
+msgid "Apply and restart playback"
+msgstr "Aplica i reinicia la reproducció"
+
+#: src/ui/settings.rs:762
+msgid "Restart local playback to apply these settings."
+msgstr "Reinicia la reproducció local per aplicar aquesta configuració."
+
+#: src/ui/settings.rs:763
+msgid "Show in Dock"
+msgstr "Mostra al Dock"
+
+#: src/ui/settings.rs:764
+msgid "Start with your computer"
+msgstr "Inicia amb l'ordinador"
+
+#. Translators: {status} is a playback state such as Ready or Not set up.
+#: src/ui/settings.rs:778
+msgid "Status: {status}"
+msgstr "Estat: {status}"
+
+#: src/ui/settings.rs:782
+msgid "Device name"
+msgstr "Nom del dispositiu"
+
+#: src/ui/settings.rs:783
+msgid "How this computer appears in Spotify Connect."
+msgstr "Com apareix aquest ordinador a Spotify Connect."
+
+#: src/ui/settings.rs:786 src/ui/soloist.rs:856 src/ui/soloist.rs:1035
+msgid "Audio quality"
+msgstr "Qualitat de l'àudio"
+
+#: src/ui/settings.rs:787
+msgid "Higher bitrates use more data and cache space."
+msgstr ""
+"Les taxes de bits més altes gasten més dades i més espai de memòria cau."
+
+#: src/ui/settings.rs:791
+msgid "Keep loud and quiet tracks at a similar level."
+msgstr "Manté les cançons fortes i les fluixes a un nivell semblant."
+
+#: src/ui/settings.rs:795
+msgid "Keep playing similar songs when your music ends."
+msgstr "Continua reproduint cançons semblants quan s'acaba la teva música."
+
+#: src/ui/settings.rs:799
+msgid "Play tracks without silence between them."
+msgstr "Reprodueix les cançons sense silencis entremig."
+
+#: src/ui/settings.rs:806
+msgid ""
+"Spotifast hides to the system tray. Quit from the tray menu or with Ctrl+Q."
+msgstr ""
+"Spotifast s'amaga a la safata del sistema. Surt des del menú de la safata o "
+"amb Ctrl+Q."
+
+#: src/ui/settings.rs:811
+msgid ""
+"Spotifast hides to the menu bar. Quit from its menu-bar icon or with Cmd+Q."
+msgstr ""
+"Spotifast s'amaga a la barra de menús. Surt des de la icona de la barra de "
+"menús o amb Cmd+Q."
+
+#: src/ui/settings.rs:817
+msgid "Output buffer"
+msgstr "Memòria intermèdia de sortida"
+
+#: src/ui/settings.rs:820
+msgid ""
+"More buffering can prevent clicks on busy computers. Less buffering makes "
+"controls respond sooner."
+msgstr ""
+"Una memòria intermèdia més gran pot evitar espetecs en ordinadors carregats "
+"de feina. Una de més petita fa que els controls responguin abans."
+
+#: src/ui/settings.rs:826
+msgid "Save downloaded audio for later playback."
+msgstr "Desa l'àudio baixat per reproduir-lo més endavant."
+
+#: src/ui/settings.rs:829
+msgid "Playback settings applied"
+msgstr "S'ha aplicat la configuració de reproducció"
+
+#: src/ui/settings.rs:831 src/ui/settings.rs:1078
+msgid "MacBook notch widget"
+msgstr "Giny de l'osca del MacBook"
+
+#: src/ui/settings.rs:834
+msgid "Show interactive Now Playing widget when hovering over the notch."
+msgstr ""
+"Mostra un giny interactiu amb la cançó en reproducció en passar el cursor "
+"per l'osca."
+
+#: src/ui/settings.rs:838
+msgid "Local files"
+msgstr "Fitxers locals"
+
+#: src/ui/settings.rs:843
+msgid ""
+"When off, Spotifast lives in the menu bar and leaves Cmd+Tab. Open it from "
+"its menu-bar icon."
+msgstr ""
+"Si es desactiva, Spotifast viu a la barra de menús i desapareix de Cmd+Tab. "
+"Obre'l des de la icona de la barra de menús."
+
+#: src/ui/settings.rs:849
+msgid "Tray icon"
+msgstr "Icona de la safata"
+
+#: src/ui/settings.rs:850
+msgid "White or black can match your panel or taskbar."
+msgstr ""
+"El blanc o el negre poden combinar amb el tauler o la barra de tasques."
+
+#: src/ui/settings.rs:871
+msgid "Reconnect"
+msgstr "Torna a connectar"
+
+#: src/ui/settings.rs:903
+msgid "Normal · 96 kbps"
+msgstr "Normal · 96 kbps"
+
+#: src/ui/settings.rs:904
+msgid "High · 160 kbps"
+msgstr "Alta · 160 kbps"
+
+#: src/ui/settings.rs:905
+msgid "Very high · 320 kbps"
+msgstr "Molt alta · 320 kbps"
+
+#: src/ui/settings.rs:1010
+msgctxt "tray icon"
+msgid "Colour"
+msgstr "Color"
+
+#: src/ui/settings.rs:1011
+msgctxt "tray icon"
+msgid "White"
+msgstr "Blanc"
+
+#: src/ui/settings.rs:1012
+msgctxt "tray icon"
+msgid "Black"
+msgstr "Negre"
+
+#: src/ui/settings.rs:1103
+msgid "Choose folder"
+msgstr "Tria una carpeta"
+
+#: src/ui/settings.rs:1104 src/ui/dialogs.rs:108
+msgid "Remove"
+msgstr "Elimina"
+
+#: src/ui/settings.rs:1194
+msgid "Playback settings applied."
+msgstr "S'ha aplicat la configuració de reproducció."
+
+#: src/ui/settings.rs:1201
+msgid "Appearance"
+msgstr "Aparença"
+
+#: src/ui/settings.rs:1202
+msgid "Theme"
+msgstr "Tema"
+
+#: src/ui/settings.rs:1203
+msgid "How to make a theme"
+msgstr "Com es fa un tema"
+
+#: src/ui/settings.rs:1204
+msgid "Open themes folder"
+msgstr "Obre la carpeta de temes"
+
+#: src/ui/settings.rs:1205
+msgid "Colour from album art"
+msgstr "Color de la portada de l'àlbum"
+
+#: src/ui/settings.rs:1206
+msgid "Compact library sidebar"
+msgstr "Barra lateral de la biblioteca compacta"
+
+#: src/ui/settings.rs:1207
+msgid "Compact track list"
+msgstr "Llista de cançons compacta"
+
+#: src/ui/settings.rs:1208
+msgid "Middle-click autoscroll"
+msgstr "Desplaçament automàtic amb el botó central"
+
+#: src/ui/settings.rs:1209
+msgid "Custom title bar"
+msgstr "Barra de títol pròpia"
+
+#: src/ui/settings.rs:1211
+msgid "Player bar visualizer"
+msgstr "Visualitzador a la barra de reproducció"
+
+#: src/ui/settings.rs:1212
+msgid "Click player bar to change visualizer"
+msgstr "Fes clic a la barra de reproducció per canviar el visualitzador"
+
+#: src/ui/settings.rs:1221
+msgid "Light mode theme"
+msgstr "Tema del mode clar"
+
+#: src/ui/settings.rs:1224
+msgid ""
+"Used while your computer is in light mode. Only light themes are listed."
+msgstr ""
+"Es fa servir quan l'ordinador és en mode clar. Només hi surten temes clars."
+
+#: src/ui/settings.rs:1228
+msgid "Dark mode theme"
+msgstr "Tema del mode fosc"
+
+#: src/ui/settings.rs:1231
+msgid "Used while your computer is in dark mode. Only dark themes are listed."
+msgstr ""
+"Es fa servir quan l'ordinador és en mode fosc. Només hi surten temes foscos."
+
+#: src/ui/settings.rs:1248
+msgid "Follow system uses your Omarchy colours."
+msgstr "«Segueix el sistema» fa servir els colors d'Omarchy."
+
+#: src/ui/settings.rs:1252
+msgid "Follow system uses your desktop's light or dark appearance."
+msgstr ""
+"«Segueix el sistema» fa servir l'aparença clara o fosca de l'escriptori."
+
+#: src/ui/settings.rs:1257 src/ui/settings.rs:2806
+msgid "Language"
+msgstr "Idioma"
+
+#: src/ui/settings.rs:1260
+msgid ""
+"System follows your computer's language. Untranslated text stays in English."
+msgstr ""
+"«Sistema» segueix l'idioma de l'ordinador. El text sense traduir es queda en "
+"anglès."
+
+#: src/ui/settings.rs:1267
+msgid "Use the current cover's colour on pages and the player bar."
+msgstr ""
+"Fa servir el color de la portada actual a les pàgines i a la barra de "
+"reproducció."
+
+#: src/ui/settings.rs:1272
+msgid "Show names without covers in the sidebar."
+msgstr "Mostra els noms sense portades a la barra lateral."
+
+#: src/ui/settings.rs:1276
+msgid "Show each track on one line without a cover."
+msgstr "Mostra cada cançó en una línia i sense portada."
+
+#: src/ui/settings.rs:1279
+msgid "Interface zoom"
+msgstr "Zoom de la interfície"
+
+#: src/ui/settings.rs:1283
+msgid "Ctrl+Plus and Ctrl+Minus work anywhere; Ctrl+0 resets."
+msgstr "Ctrl+Més i Ctrl+Menys funcionen a tot arreu; Ctrl+0 el restableix."
+
+#: src/ui/settings.rs:1287
+msgid "Cmd+Plus and Cmd+Minus work anywhere; Cmd+0 resets."
+msgstr "Cmd+Més i Cmd+Menys funcionen a tot arreu; Cmd+0 el restableix."
+
+#: src/ui/settings.rs:1296
+msgid ""
+"Middle-click a list, then move the pointer to scroll it. Off by default, "
+"because a middle click usually pastes on Linux."
+msgstr ""
+"Fes clic amb el botó central en una llista i mou el punter per desplaçar-la. "
+"Desactivat per defecte, perquè a Linux el botó central sol enganxar."
+
+#: src/ui/settings.rs:1304
+msgid ""
+"Draw Spotifast's own title bar and window buttons instead of the desktop's."
+msgstr ""
+"Dibuixa la barra de títol i els botons de finestra propis de Spotifast en "
+"lloc dels de l'escriptori."
+
+#: src/ui/settings.rs:1312
+msgid ""
+"Show the song moving behind the player bar's controls while it plays here."
+msgstr ""
+"Mostra la cançó en moviment darrere dels controls de la barra de reproducció "
+"mentre sona aquí."
+
+#: src/ui/settings.rs:1317
+msgid "Allow clicks on empty player bar space to cycle the visualizer."
+msgstr ""
+"Permet canviar de visualitzador fent clic a l'espai buit de la barra de "
+"reproducció."
+
+#: src/ui/settings.rs:1320 src/ui/settings.rs:2114
+msgid "Frame rate"
+msgstr "Fotogrames per segon"
+
+#: src/ui/settings.rs:1323
+msgid ""
+"How often the player bar and mini player visualizers draw. Lower rates use "
+"fewer resources. MilkDrop has its own."
+msgstr ""
+"Amb quina freqüència es dibuixen els visualitzadors de la barra de "
+"reproducció i del minireproductor. Els valors més baixos gasten menys "
+"recursos. MilkDrop té el seu propi ajust."
+
+#: src/ui/settings.rs:1476
+msgid "Spectrum"
+msgstr "Espectre"
+
+#: src/ui/settings.rs:1477
+msgid "Waveform"
+msgstr "Forma d'ona"
+
+#: src/ui/settings.rs:1672
+msgid "Proxy"
+msgstr "Servidor intermediari"
+
+#: src/ui/settings.rs:1674
+msgid "Mode, host, port, username and password"
+msgstr "Mode, amfitrió, port, nom d'usuari i contrasenya"
+
+#: src/ui/settings.rs:1677
+msgid "Off, System, HTTP or SOCKS5 proxy for network requests."
+msgstr ""
+"Servidor intermediari per a les peticions de xarxa: desactivat, del sistema, "
+"HTTP o SOCKS5."
+
+#: src/ui/settings.rs:1687
+msgctxt "proxy"
+msgid "Mode"
+msgstr "Mode"
+
+#: src/ui/settings.rs:1690
+msgid ""
+"Off ignores environment variables. System uses them, and the OS proxy on "
+"macOS and Windows."
+msgstr ""
+"«Desactivat» ignora les variables d'entorn. «Sistema» les fa servir, i també "
+"el servidor intermediari del sistema operatiu a macOS i Windows."
+
+#: src/ui/settings.rs:1742 src/ui/login.rs:609
+msgid "Apply settings"
+msgstr "Aplica la configuració"
+
+#: src/ui/settings.rs:1754
+msgid "Not using a proxy."
+msgstr "No es fa servir cap servidor intermediari."
+
+#: src/ui/settings.rs:1755
+msgid "Using the system proxy."
+msgstr "Es fa servir el servidor intermediari del sistema."
+
+#: src/ui/settings.rs:1767 src/ui/keys.rs:409
+msgid "Mini player"
+msgstr "Minireproductor"
+
+#: src/ui/settings.rs:1768 src/ui/winamp/mod.rs:874 src/ui/winamp/mod.rs:1022
+msgid "Always on top"
+msgstr "Sempre visible"
+
+#: src/ui/settings.rs:1769
+msgid "Show the mini player in taskbar"
+msgstr "Mostra el minireproductor a la barra de tasques"
+
+#: src/ui/settings.rs:1770
+msgid "Random skin"
+msgstr "Aparença aleatòria"
+
+#: src/ui/settings.rs:1771
+msgid "Winamp"
+msgstr "Winamp"
+
+#: src/ui/settings.rs:1772
+msgid "Windows Media Player"
+msgstr "Windows Media Player"
+
+#: src/ui/settings.rs:1784
+msgid "Show the mini player"
+msgstr "Mostra el minireproductor"
+
+#: src/ui/settings.rs:1788
+msgid ""
+"Use a Winamp or Windows Media Player skin. Press Ctrl+M to return. Drop a "
+"skin on either window to add it."
+msgstr ""
+"Fes servir una aparença de Winamp o de Windows Media Player. Prem Ctrl+M per "
+"tornar. Deixa anar una aparença en qualsevol de les dues finestres per "
+"afegir-la."
+
+#: src/ui/settings.rs:1792
+msgid ""
+"Use a Winamp or Windows Media Player skin. Press Cmd+Shift+M to return. Drop "
+"a skin on either window to add it."
+msgstr ""
+"Fes servir una aparença de Winamp o de Windows Media Player. Prem Cmd+Maj+M "
+"per tornar. Deixa anar una aparença en qualsevol de les dues finestres per "
+"afegir-la."
+
+#: src/ui/settings.rs:1803 src/ui/settings.rs:1890
+msgid "Classic .wsz skins. Find more at the Winamp Skin Museum."
+msgstr "Aparences .wsz clàssiques. En trobaràs més al Winamp Skin Museum."
+
+#: src/ui/settings.rs:1814 src/ui/settings.rs:1943
+msgid ""
+"Windows Media Player .wmz skins. Find more in the Internet Archive's "
+"collection."
+msgstr ""
+"Aparences .wmz de Windows Media Player. En trobaràs més a la col·lecció "
+"d'Internet Archive."
+
+#: src/ui/settings.rs:1821
+msgid "Pick another skin each time the mini player opens."
+msgstr "Tria una aparença diferent cada vegada que s'obre el minireproductor."
+
+#: src/ui/settings.rs:1824 src/ui/winamp/mod.rs:861
+msgid "Size"
+msgstr "Mida"
+
+#: src/ui/settings.rs:1825
+msgid "Whole-number scaling keeps skin pixels sharp."
+msgstr "L'escala amb nombres enters manté nítids els píxels de l'aparença."
+
+#: src/ui/settings.rs:1830
+msgid "Keep the mini player above everything else."
+msgstr "Manté el minireproductor per damunt de tota la resta."
+
+#: src/ui/settings.rs:1836 src/ui/winamp/mod.rs:884
+msgid "Show in taskbar"
+msgstr "Mostra a la barra de tasques"
+
+#: src/ui/settings.rs:1839
+msgid ""
+"Keep a taskbar button for the mini player. The tray icon stays available "
+"when hidden."
+msgstr ""
+"Manté un botó del minireproductor a la barra de tasques. Quan és amagat, la "
+"icona de la safata continua disponible."
+
+#: src/ui/settings.rs:1844
+msgid "Skins folder"
+msgstr "Carpeta d'aparences"
+
+#: src/ui/settings.rs:1847
+msgid "Winamp and Windows Media Player skins are both kept here."
+msgstr "Les aparences de Winamp i de Windows Media Player es desen totes aquí."
+
+#: src/ui/settings.rs:1855
+msgid "Switch to it"
+msgstr "Canvia-hi"
+
+#: src/ui/settings.rs:1899
+msgid "Skin Museum"
+msgstr "Skin Museum"
+
+#: src/ui/settings.rs:1951
+msgid "Windows Media Player Skins Collection"
+msgstr "Col·lecció d'aparences de Windows Media Player"
+
+#: src/ui/settings.rs:1974
+msgid "Installed skins are in {folder}. None of this kind yet."
+msgstr ""
+"Les aparences instal·lades són a {folder}. Encara no n'hi ha cap d'aquest "
+"tipus."
+
+#: src/ui/settings.rs:2063
+msgid "MilkDrop window"
+msgstr "Finestra de MilkDrop"
+
+#: src/ui/settings.rs:2071
+msgid ""
+"A projectM visualiser for local playback. Open it here, from the top bar, "
+"with Ctrl+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
+"shortcuts."
+msgstr ""
+"Un visualitzador projectM per a la reproducció local. Obre'l aquí, des de la "
+"barra superior, amb Ctrl+Maj+K o des del menú V del minireproductor. Prem ? "
+"o F1 per veure'n les dreceres."
+
+#: src/ui/settings.rs:2075
+msgid ""
+"A projectM visualiser for local playback. Open it here, from the top bar, "
+"with Cmd+Shift+K, or from the mini player's V menu. Press ? or F1 for its "
+"shortcuts."
+msgstr ""
+"Un visualitzador projectM per a la reproducció local. Obre'l aquí, des de la "
+"barra superior, amb Cmd+Maj+K o des del menú V del minireproductor. Prem ? o "
+"F1 per veure'n les dreceres."
+
+#: src/ui/settings.rs:2081 src/ui/settings.rs:2260
+msgid "Presets"
+msgstr "Predefinits"
+
+#. Translators: {folder} is the path of the MilkDrop presets folder.
+#: src/ui/settings.rs:2086
+msgid ""
+"None yet in {folder}. Add .milk files here. Spotifast downloads presets when "
+"MilkDrop first opens with an empty folder."
+msgstr ""
+"Encara no n'hi ha cap a {folder}. Afegeix-hi fitxers .milk. Spotifast baixa "
+"predefinits quan MilkDrop s'obre per primera vegada amb la carpeta buida."
+
+#. Translators: {folder} is the path of the MilkDrop presets folder.
+#: src/ui/settings.rs:2092
+msgid ""
+"One preset in {folder}. Add .milk files here. Spotifast downloads presets "
+"when MilkDrop first opens with an empty folder."
+msgstr ""
+"Un predefinit a {folder}. Afegeix-hi fitxers .milk. Spotifast baixa "
+"predefinits quan MilkDrop s'obre per primera vegada amb la carpeta buida."
+
+#. Translators: {count} is the number of presets, {folder} the path of the MilkDrop presets folder.
+#: src/ui/settings.rs:2098
+msgid ""
+"{count} preset in {folder}. Add .milk files here. Spotifast downloads "
+"presets when MilkDrop first opens with an empty folder."
+msgid_plural ""
+"{count} presets in {folder}. Add .milk files here. Spotifast downloads "
+"presets when MilkDrop first opens with an empty folder."
+msgstr[0] ""
+"{count} predefinit a {folder}. Afegeix-hi fitxers .milk. Spotifast baixa "
+"predefinits quan MilkDrop s'obre per primera vegada amb la carpeta buida."
+msgstr[1] ""
+"{count} predefinits a {folder}. Afegeix-hi fitxers .milk. Spotifast baixa "
+"predefinits quan MilkDrop s'obre per primera vegada amb la carpeta buida."
+
+#: src/ui/settings.rs:2107
+msgid "Time per preset"
+msgstr "Temps per predefinit"
+
+#: src/ui/settings.rs:2110
+msgid "How long each preset plays before the next fades in."
+msgstr "Quanta estona es mostra cada predefinit abans que aparegui el següent."
+
+#: src/ui/settings.rs:2118
+msgid "Lower rates use fewer resources. Uncapped draws as fast as possible."
+msgstr ""
+"Els valors més baixos gasten menys recursos. «Sense límit» dibuixa tan de "
+"pressa com pot."
+
+#. Translators: {hz} is the screen's refresh rate in hertz.
+#: src/ui/settings.rs:2123
+msgid ""
+"Your screen refreshes at {hz} Hz. Higher rates do not add visible frames. "
+"Uncapped draws as fast as possible."
+msgstr ""
+"La pantalla s'actualitza a {hz} Hz. Els valors més alts no afegeixen "
+"fotogrames visibles. «Sense límit» dibuixa tan de pressa com pot."
+
+#: src/ui/settings.rs:2130
+msgid "Resolution"
+msgstr "Resolució"
+
+#: src/ui/settings.rs:2133
+msgid "Half and Quarter use fewer resources and scale the image back up."
+msgstr "«Meitat» i «Quart» gasten menys recursos i tornen a ampliar la imatge."
+
+#. Translators: search keywords for the MilkDrop preset download buttons.
+#: src/ui/settings.rs:2140
+msgid "Get presets"
+msgstr "Obtén predefinits"
+
+#: src/ui/settings.rs:2178
+msgid "Fetching..."
+msgstr "S'està obtenint..."
+
+#. Translators: {pack} is the name of a MilkDrop preset pack.
+#: src/ui/settings.rs:2181
+msgid "Get {pack}"
+msgstr "Obtén {pack}"
+
+#: src/ui/settings.rs:2232
+msgctxt "resolution"
+msgid "Full"
+msgstr "Completa"
+
+#: src/ui/settings.rs:2233
+msgctxt "resolution"
+msgid "Half"
+msgstr "Meitat"
+
+#: src/ui/settings.rs:2234
+msgctxt "resolution"
+msgid "Quarter"
+msgstr "Quart"
+
+#: src/ui/settings.rs:2248
+msgid "Equalizer"
+msgstr "Equalitzador"
+
+#: src/ui/settings.rs:2254
+msgid ""
+"A ten-band equalizer for playback on this computer. It does not affect other "
+"devices."
+msgstr ""
+"Un equalitzador de deu bandes per a la reproducció en aquest ordinador. No "
+"afecta els altres dispositius."
+
+#. Translators: a search keyword for the equalizer's preamplifier slider.
+#: src/ui/settings.rs:2262
+msgid "Preamp"
+msgstr "Preamplificador"
+
+#. Translators: a search keyword for the equalizer's frequency band sliders.
+#: src/ui/settings.rs:2264
+msgid "Bands"
+msgstr "Bandes"
+
+#. Translators: short label under the equalizer's preamplifier slider.
+#: src/ui/settings.rs:2346
+msgctxt "equalizer"
+msgid "Pre"
+msgstr "Pre"
+
+#: src/ui/settings.rs:2363
+msgid "Storage"
+msgstr "Emmagatzematge"
+
+#: src/ui/settings.rs:2366
+msgid "Artwork cache"
+msgstr "Memòria cau d'imatges"
+
+#. Translators: {folder} is the path of a cache folder.
+#: src/ui/settings.rs:2368 src/ui/settings.rs:2374
+msgid "Stored in {folder}"
+msgstr "Es desa a {folder}"
+
+#: src/ui/settings.rs:2381
+msgid "Play history"
+msgstr "Historial de reproducció"
+
+#. Translators: {file} is the path of the play history file.
+#: src/ui/settings.rs:2385
+msgid "Tracks played here are stored in {file}. This file is never uploaded."
+msgstr ""
+"Les cançons reproduïdes aquí es desen a {file}. Aquest fitxer no es puja mai "
+"enlloc."
+
+#: src/ui/settings.rs:2390
+msgid "Sign-in"
+msgstr "Inici de sessió"
+
+#: src/ui/settings.rs:2393
+msgid "Sign-ins are saved in the system credential store when available."
+msgstr ""
+"Els inicis de sessió es desen al magatzem de credencials del sistema quan "
+"està disponible."
+
+#: src/ui/settings.rs:2402 src/ui/settings.rs:2510
+msgid "Checking…"
+msgstr "S'està comprovant…"
+
+#: src/ui/settings.rs:2404 src/ui/collection.rs:1336 src/ui/collection.rs:1368
+msgid "Unavailable"
+msgstr "No disponible"
+
+#: src/ui/settings.rs:2414
+msgid "Clear artwork"
+msgstr "Esborra les imatges"
+
+#: src/ui/settings.rs:2424
+msgid "Clearing…"
+msgstr "S'està esborrant…"
+
+#: src/ui/settings.rs:2426
+msgid "Clear audio"
+msgstr "Esborra l'àudio"
+
+#: src/ui/settings.rs:2443
+msgid "Clear history"
+msgstr "Esborra l'historial"
+
+#: src/ui/settings.rs:2455
+msgid "Updates"
+msgstr "Actualitzacions"
+
+#: src/ui/settings.rs:2456
+msgid "Automatic update checks"
+msgstr "Cerca d'actualitzacions automàtica"
+
+#: src/ui/settings.rs:2457
+msgid "Update automatically"
+msgstr "Actualitza automàticament"
+
+#: src/ui/settings.rs:2463
+msgid "Checks GitHub once a day. No personal data is sent."
+msgstr "Ho comprova a GitHub un cop al dia. No s'envia cap dada personal."
+
+#: src/ui/settings.rs:2470
+msgid ""
+"Downloads new releases in the background and installs them the next time "
+"Spotifast starts."
+msgstr ""
+"Baixa les versions noves en segon pla i les instal·la la propera vegada que "
+"s'inicia Spotifast."
+
+#: src/ui/settings.rs:2504 src/ui/show.rs:42
+msgid "About"
+msgstr "Quant a"
+
+#: src/ui/settings.rs:2507
+msgid ""
+"Built with Rust, egui, fastframe, and librespot. Not affiliated with Spotify."
+msgstr ""
+"Fet amb Rust, egui, fastframe i librespot. Sense cap relació amb Spotify."
+
+#: src/ui/settings.rs:2509
+msgid "Check for updates"
+msgstr "Cerca actualitzacions"
+
+#: src/ui/settings.rs:2511 src/ui/dialogs.rs:180 src/ui/keys.rs:441
+#: src/ui/topbar.rs:607
+msgid "Keyboard shortcuts"
+msgstr "Dreceres de teclat"
+
+#: src/ui/settings.rs:2512 src/ui/update.rs:67
+msgid "Release notes"
+msgstr "Notes de la versió"
+
+#: src/ui/settings.rs:2513
+msgid "Source code"
+msgstr "Codi font"
+
+#. Translators: {query} is the text typed into the settings search field.
+#: src/ui/settings.rs:2603
+msgid "No settings for “{query}”"
+msgstr "No hi ha cap configuració per a «{query}»"
+
+#: src/ui/settings.rs:2604
+msgid "Try fewer words, or check the spelling."
+msgstr "Prova amb menys paraules o comprova l'ortografia."
+
+#: src/ui/settings.rs:2625
+msgctxt "start with your computer"
+msgid "Off"
+msgstr "Desactivat"
+
+#: src/ui/settings.rs:2626
+msgid "With the window"
+msgstr "Amb la finestra"
+
+#: src/ui/settings.rs:2630
+msgid "In the menu bar"
+msgstr "A la barra de menús"
+
+#: src/ui/settings.rs:2632
+msgid "In the tray"
+msgstr "A la safata"
+
+#: src/ui/settings.rs:2651
+msgid "Allow Spotifast in System Settings, General, Login Items."
+msgstr "Permet Spotifast a Configuració del Sistema, General, Ítems d'inici."
+
+#: src/ui/settings.rs:2657
+msgid ""
+"Starting in the menu bar needs Keep music playing when the window closes. "
+"Until then, the window opens."
+msgstr ""
+"Per iniciar-se a la barra de menús cal tenir activat «Continua la música en "
+"tancar la finestra». Fins llavors, s'obre la finestra."
+
+#: src/ui/settings.rs:2662
+msgid ""
+"Starting in the tray needs Keep music playing when the window closes. Until "
+"then, the window opens."
+msgstr ""
+"Per iniciar-se a la safata cal tenir activat «Continua la música en tancar "
+"la finestra». Fins llavors, s'obre la finestra."
+
+#: src/ui/settings.rs:2668
+msgid "Open Spotifast when you log in, with its window or in the menu bar."
+msgstr ""
+"Obre Spotifast quan inicies la sessió, amb la finestra o a la barra de menús."
+
+#: src/ui/settings.rs:2673
+msgid "Open Spotifast when you log in, with its window or in the tray."
+msgstr "Obre Spotifast quan inicies la sessió, amb la finestra o a la safata."
+
+#: src/ui/settings.rs:2779
+msgctxt "language"
+msgid "System"
+msgstr "Sistema"
+
+#: src/ui/soloist.rs:131 src/ui/dialogs.rs:65
+msgid "Not now"
+msgstr "Ara no"
+
+#: src/ui/soloist.rs:148 src/ui/soloist.rs:706 src/ui/soloist.rs:746
+msgid "Use the built-in player"
+msgstr "Fes servir el reproductor integrat"
+
+#. Translators: {step} and {steps} are numbers, as in "Step 2 of 3".
+#: src/ui/soloist.rs:204
+msgid "Step {step} of {steps}"
+msgstr "Pas {step} de {steps}"
+
+#: src/ui/soloist.rs:317 src/ui/soloist.rs:836
+msgid "Listen with Spotify Soloist"
+msgstr "Escolta amb Spotify Soloist"
+
+#: src/ui/soloist.rs:320
+msgid ""
+"Spotify's own player, running on this computer. Spotifast sets it up and "
+"keeps it updated."
+msgstr ""
+"El reproductor de Spotify, en aquest ordinador. Spotifast el configura i el "
+"manté actualitzat."
+
+#: src/ui/soloist.rs:326
+msgid "Get your personal key from Spotify."
+msgstr "Aconsegueix la teva clau personal de Spotify."
+
+#: src/ui/soloist.rs:327
+msgid "Spotifast downloads the player."
+msgstr "Spotifast baixa el reproductor."
+
+#: src/ui/soloist.rs:328
+msgid "Choose it once in the Spotify app."
+msgstr "Tria'l una vegada a l'aplicació de Spotify."
+
+#: src/ui/soloist.rs:337 src/ui/soloist.rs:957
+msgid "Set up Soloist"
+msgstr "Configura Soloist"
+
+#: src/ui/soloist.rs:343
+msgid "Requires Spotify Premium."
+msgstr "Requereix Spotify Premium."
+
+#: src/ui/soloist.rs:354 src/ui/soloist.rs:993
+msgid "Setup, privacy and limitations"
+msgstr "Configuració, privadesa i limitacions"
+
+#: src/ui/soloist.rs:370
+msgid "Get your Soloist key"
+msgstr "Aconsegueix la clau de Soloist"
+
+#: src/ui/soloist.rs:373
+msgid ""
+"Spotify gives each Premium account its own key. Spotifast keeps it in your "
+"system's credential store."
+msgstr ""
+"Spotify dona una clau pròpia a cada compte Premium. Spotifast la desa al "
+"magatzem de credencials del sistema."
+
+#: src/ui/soloist.rs:389
+msgid "Copy your key from Spotify's Soloist page."
+msgstr "Copia la clau de la pàgina de Soloist de Spotify."
+
+#: src/ui/soloist.rs:404
+msgid "Paste it here."
+msgstr "Enganxa-la aquí."
+
+#: src/ui/soloist.rs:417
+msgid "Soloist key"
+msgstr "Clau de Soloist"
+
+#: src/ui/soloist.rs:448
+msgid "Download Soloist"
+msgstr "Baixa Soloist"
+
+#: src/ui/soloist.rs:465
+msgid "Starting Soloist"
+msgstr "S'està iniciant Soloist"
+
+#: src/ui/soloist.rs:466
+msgid "Checking your key and starting Spotify's player."
+msgstr "S'està comprovant la clau i iniciant el reproductor de Spotify."
+
+#: src/ui/soloist.rs:477
+msgid ""
+"This is taking longer than usual. Spotify may be busy, so it's safe to wait."
+msgstr ""
+"Està trigant més del normal. Potser Spotify està saturat; pots esperar sense "
+"problema."
+
+#: src/ui/soloist.rs:493 src/ui/soloist.rs:791
+msgid "Downloading Soloist"
+msgstr "S'està baixant Soloist"
+
+#: src/ui/soloist.rs:494 src/ui/soloist.rs:789
+msgid "Directly from Spotify, to this computer."
+msgstr "Directament de Spotify a aquest ordinador."
+
+#. Translators: {received} and {total} are numbers of megabytes.
+#. Translators: {received} and {total} are sizes in megabytes, such as 12.5.
+#: src/ui/soloist.rs:501 src/ui/update.rs:93
+msgid "{received} of {total} MB"
+msgstr "{received} de {total} MB"
+
+#: src/ui/soloist.rs:553
+msgid "Choose Soloist in Spotify"
+msgstr "Tria Soloist a Spotify"
+
+#: src/ui/soloist.rs:554
+msgid "You only do this once, on the same network."
+msgstr "Només cal fer-ho una vegada, a la mateixa xarxa."
+
+#: src/ui/soloist.rs:562
+msgid "Open the Spotify desktop app, on the same account."
+msgstr "Obre l'aplicació d'escriptori de Spotify amb el mateix compte."
+
+#: src/ui/soloist.rs:571
+msgid "Play a song. Soloist often only appears while one plays."
+msgstr "Reprodueix una cançó. Sovint Soloist només apareix mentre en sona una."
+
+#: src/ui/soloist.rs:579
+msgid "Open its list of devices and choose:"
+msgstr "Obre la llista de dispositius i tria:"
+
+#: src/ui/soloist.rs:584 src/ui/soloist.rs:900 src/ui/topbar.rs:710
+msgid "Waiting for Spotify…"
+msgstr "S'està esperant Spotify…"
+
+#: src/ui/soloist.rs:592
+msgid "Soloist isn't in the list"
+msgstr "Soloist no surt a la llista"
+
+#: src/ui/soloist.rs:621
+msgid ""
+"Phones and the web player may not list it until it has been chosen once. "
+"Start with the desktop app, on this computer."
+msgstr ""
+"Pot ser que els mòbils i el reproductor web no el mostrin fins que s'hagi "
+"triat una vegada. Comença amb l'aplicació d'escriptori, en aquest ordinador."
+
+#: src/ui/soloist.rs:625
+msgid ""
+"A firewall, VPN or guest Wi-Fi can hide it. Allow Soloist on your local "
+"network, or pair once over your phone's hotspot."
+msgstr ""
+"Un tallafoc, una VPN o una xarxa wifi de convidats el poden amagar. Permet "
+"Soloist a la xarxa local o aparella'l una vegada amb el punt d'accés del "
+"mòbil."
+
+#: src/ui/soloist.rs:632
+msgid "More help in the guide"
+msgstr "Més ajuda a la guia"
+
+#: src/ui/soloist.rs:651
+msgid "Almost there"
+msgstr "Ja gairebé hi som"
+
+#: src/ui/soloist.rs:654
+msgid "Soloist is connected. Spotify is confirming it's on your account."
+msgstr "Soloist està connectat. Spotify està confirmant que és al teu compte."
+
+#: src/ui/soloist.rs:668
+msgid ""
+"Spotify is slow to answer. Playing a song on Soloist from the Spotify app "
+"can help."
+msgstr ""
+"Spotify triga a respondre. Pot ajudar reproduir una cançó a Soloist des de "
+"l'aplicació de Spotify."
+
+#: src/ui/soloist.rs:682
+msgid "Ready to listen"
+msgstr "A punt per escoltar"
+
+#: src/ui/soloist.rs:683
+msgid "Soloist will play your music on this computer."
+msgstr "Soloist reproduirà la teva música en aquest ordinador."
+
+#: src/ui/soloist.rs:686
+msgid "Start listening"
+msgstr "Comença a escoltar"
+
+#: src/ui/soloist.rs:699
+msgid "Soloist didn't start"
+msgstr "Soloist no s'ha iniciat"
+
+#: src/ui/soloist.rs:728
+msgid "Enter a different key"
+msgstr "Introdueix una altra clau"
+
+#: src/ui/soloist.rs:749 src/ui/soloist.rs:1054
+msgid "Connect in Spotify"
+msgstr "Connecta a Spotify"
+
+#: src/ui/soloist.rs:750
+msgid "Reconnecting Soloist…"
+msgstr "S'està tornant a connectar Soloist…"
+
+#: src/ui/soloist.rs:753
+msgid "Keep browsing. A song you choose now starts when it's back."
+msgstr "Continua navegant. Si ara tries una cançó, començarà quan torni."
+
+#: src/ui/soloist.rs:761 src/ui/soloist.rs:770
+msgid "Soloist isn't running"
+msgstr "Soloist no s'està executant"
+
+#: src/ui/soloist.rs:779
+msgid "Soloist needs your key"
+msgstr "Soloist necessita la teva clau"
+
+#: src/ui/soloist.rs:780 src/ui/soloist.rs:901
+msgid "Spotifast can't find the key you saved."
+msgstr "Spotifast no troba la clau que vas desar."
+
+#: src/ui/soloist.rs:783 src/ui/soloist.rs:1052
+msgid "Add your key"
+msgstr "Afegeix la clau"
+
+#: src/ui/soloist.rs:798
+msgid "Soloist needs to connect again"
+msgstr "Soloist s'ha de tornar a connectar"
+
+#: src/ui/soloist.rs:801
+msgid "Spotify signed it out on this computer. Choose it once more in Spotify."
+msgstr ""
+"Spotify n'ha tancat la sessió en aquest ordinador. Torna'l a triar una "
+"vegada a Spotify."
+
+#: src/ui/soloist.rs:807
+msgid "Spotify hasn't listed Soloist yet"
+msgstr "Spotify encara no mostra Soloist"
+
+#: src/ui/soloist.rs:810
+msgid ""
+"Soloist is running. Playing a song on it from the Spotify app usually helps."
+msgstr ""
+"Soloist s'està executant. Sol ajudar reproduir-hi una cançó des de "
+"l'aplicació de Spotify."
+
+#: src/ui/soloist.rs:840
+msgid "Spotify's own player, running on this computer. Requires Premium."
+msgstr "El reproductor de Spotify, en aquest ordinador. Requereix Premium."
+
+#: src/ui/soloist.rs:847
+msgid "Status"
+msgstr "Estat"
+
+#: src/ui/soloist.rs:848
+msgid "Version"
+msgstr "Versió"
+
+#: src/ui/soloist.rs:857
+msgid "Soloist restarts to apply a change."
+msgstr "Soloist es reinicia per aplicar un canvi."
+
+#: src/ui/soloist.rs:864
+msgid ""
+"Keep songs at a similar loudness. Off plays each one as it was mastered."
+msgstr ""
+"Manté les cançons a un volum semblant. Si es desactiva, cadascuna sona tal "
+"com es va masteritzar."
+
+#: src/ui/soloist.rs:869
+msgid "Spotify access"
+msgstr "Accés a Spotify"
+
+#: src/ui/soloist.rs:872
+msgid "Made for you, listening activity and Spotify lyrics."
+msgstr "Fet per a tu, activitat d'escolta i lletres de Spotify."
+
+#: src/ui/soloist.rs:877
+msgid "Turn off Soloist"
+msgstr "Desactiva Soloist"
+
+#: src/ui/soloist.rs:880
+msgid "Go back to the built-in player. Your key stays saved."
+msgstr "Torna al reproductor integrat. La clau es conserva desada."
+
+#: src/ui/soloist.rs:891
+msgid "Ready on this computer."
+msgstr "A punt en aquest ordinador."
+
+#: src/ui/soloist.rs:896
+msgid "Downloading Soloist…"
+msgstr "S'està baixant Soloist…"
+
+#: src/ui/soloist.rs:924
+msgid "{version}, good until {date}. Updates automatically."
+msgstr "{version}, vàlida fins al {date}. S'actualitza automàticament."
+
+#: src/ui/soloist.rs:936
+msgid "Update ready. It will install when Soloist is inactive."
+msgstr "Actualització a punt. S'instal·larà quan Soloist estigui inactiu."
+
+#: src/ui/soloist.rs:986
+msgid "Turn off"
+msgstr "Desactiva"
+
+#: src/ui/soloist.rs:1009
+msgid "Spotify's default"
+msgstr "Per defecte de Spotify"
+
+#: src/ui/soloist.rs:1010
+msgid "Normal"
+msgstr "Normal"
+
+#: src/ui/soloist.rs:1011
+msgid "High"
+msgstr "Alta"
+
+#: src/ui/soloist.rs:1012
+msgid "Very high"
+msgstr "Molt alta"
+
+#: src/ui/soloist.rs:1013
+msgid "Lossless"
+msgstr "Sense pèrdua"
+
+#: src/soloist/mod.rs:79
+msgid ""
+"Spotify has not published Soloist for this platform. The built-in player "
+"remains available."
+msgstr ""
+"Spotify no ha publicat Soloist per a aquesta plataforma. El reproductor "
+"integrat continua disponible."
+
+#: src/soloist/mod.rs:83
+msgid "Spotify hasn't confirmed your sign-in yet. Try again in a moment."
+msgstr ""
+"Spotify encara no ha confirmat el teu inici de sessió. Torna-ho a provar "
+"d'aquí a un moment."
+
+#: src/soloist/mod.rs:85
+msgid "That doesn't look like a Soloist key."
+msgstr "Això no sembla una clau de Soloist."
+
+#: src/soloist/mod.rs:88
+msgid ""
+"Spotifast couldn't reach your saved key. Unlock the system credential store "
+"and try again."
+msgstr ""
+"Spotifast no ha pogut accedir a la clau desada. Desbloqueja el magatzem de "
+"credencials del sistema i torna-ho a provar."
+
+#: src/soloist/mod.rs:92
+msgid ""
+"Spotifast couldn't download Soloist. Check your connection and try again."
+msgstr ""
+"Spotifast no ha pogut baixar Soloist. Comprova la connexió i torna-ho a "
+"provar."
+
+#: src/soloist/mod.rs:96
+msgid ""
+"Soloist stopped while starting. Check your key and this computer's audio "
+"service."
+msgstr ""
+"Soloist s'ha aturat mentre s'iniciava. Comprova la clau i el servei d'àudio "
+"d'aquest ordinador."
+
+#: src/soloist/mod.rs:98
+msgid "Soloist took too long to start."
+msgstr "Soloist ha trigat massa a iniciar-se."
+
+#: src/soloist/mod.rs:99
+msgid "Soloist stopped unexpectedly."
+msgstr "Soloist s'ha aturat inesperadament."
+
+#: src/soloist/mod.rs:100
+msgid "Soloist keeps losing its connection."
+msgstr "Soloist perd la connexió contínuament."
+
+#: src/soloist/mod.rs:101
+msgid "Soloist lost its audio output."
+msgstr "Soloist ha perdut la sortida d'àudio."
+
+#: src/soloist/mod.rs:104
+msgid ""
+"This Soloist build has expired, and Spotify hasn't published a new one yet."
+msgstr ""
+"Aquesta versió de Soloist ha caducat i Spotify encara no n'ha publicat cap "
+"de nova."
+
+#: src/soloist/mod.rs:108
+msgid ""
+"Spotify's current Soloist build keeps crashing on this computer. Use the "
+"built-in player until Spotify publishes a new one."
+msgstr ""
+"La versió actual de Soloist de Spotify falla contínuament en aquest "
+"ordinador. Fes servir el reproductor integrat fins que Spotify en publiqui "
+"una de nova."
+
+#: src/api/models.rs:296
+msgid "Single"
+msgstr "Senzill"
+
+#: src/api/models.rs:297
+msgid "Compilation"
+msgstr "Recopilatori"
+
+#: src/api/models.rs:298 src/model.rs:1095
+msgid "Appears On"
+msgstr "Hi apareix"
+
+#: src/milkdrop.rs:73
+msgid "Uncapped"
+msgstr "Sense límit"
+
+#. Translators: A frame rate that matches the display. Keep {rate}.
+#: src/milkdrop.rs:77
+msgid "{rate} fps, your screen"
+msgstr "{rate} fps, la teva pantalla"
+
+#: src/model.rs:761
+msgid "Last 4 weeks"
+msgstr "Últimes 4 setmanes"
+
+#: src/model.rs:762
+msgid "Last 6 months"
+msgstr "Últims 6 mesos"
+
+#: src/model.rs:763
+msgid "Past year"
+msgstr "Últim any"
+
+#: src/model.rs:772
+msgid "Calculated from your listening over approximately the last 4 weeks."
+msgstr ""
+"Calculat a partir del que has escoltat aproximadament les últimes 4 setmanes."
+
+#: src/model.rs:776
+msgid "Calculated from your listening over approximately the last 6 months."
+msgstr ""
+"Calculat a partir del que has escoltat aproximadament els últims 6 mesos."
+
+#: src/model.rs:780
+msgid "Calculated from several years of listening history."
+msgstr "Calculat a partir de diversos anys d'historial d'escolta."
+
+#: src/model.rs:918 src/model.rs:1091
+msgctxt "filter"
+msgid "All"
+msgstr "Tot"
+
+#: src/model.rs:919 src/ui/search.rs:450
+msgid "Songs"
+msgstr "Cançons"
+
+#: src/model.rs:924 src/ui/library.rs:32 src/ui/search.rs:295
+msgid "Episodes"
+msgstr "Episodis"
+
+#: src/model.rs:1093
+msgid "Singles & EPs"
+msgstr "Senzills i EP"
+
+#: src/model.rs:1094
+msgid "Compilations"
+msgstr "Recopilatoris"
+
+#: src/settings.rs:172
+msgctxt "theme"
+msgid "Dark"
+msgstr "Fosc"
+
+#: src/settings.rs:173
+msgctxt "theme"
+msgid "Light"
+msgstr "Clar"
+
+#: src/settings.rs:174
+msgid "Follow system"
+msgstr "Segueix el sistema"
+
+#: src/settings.rs:200
+msgctxt "proxy"
+msgid "Off"
+msgstr "Desactivat"
+
+#: src/settings.rs:201
+msgctxt "proxy"
+msgid "System"
+msgstr "Sistema"
+
+#: src/theme.rs:229
+msgid "Loading local themes…"
+msgstr "S'estan carregant els temes locals…"
+
+#: src/theme.rs:232
+msgid ""
+"The selected theme is unavailable. Keeping the last usable appearance. See "
+"the log for details."
+msgstr ""
+"El tema seleccionat no està disponible. Es manté l'última aparença vàlida. "
+"Consulta'n els detalls al registre."
+
+#: src/theme.rs:236
+msgid "The themes folder could not be read. See the log for details."
+msgstr ""
+"No s'ha pogut llegir la carpeta de temes. Consulta'n els detalls al registre."
+
+#: src/theme.rs:240
+msgid ""
+"The themes folder has more than 512 entries. Keep fewer files there to list "
+"the custom palettes."
+msgstr ""
+"La carpeta de temes té més de 512 elements. Deixa-hi menys fitxers perquè es "
+"puguin llistar les paletes personalitzades."
+
+#: src/theme.rs:244
+msgid ""
+"Only 128 custom palettes can be listed. Keep fewer JSON files in the themes "
+"folder to see the rest."
+msgstr ""
+"Només es poden llistar 128 paletes personalitzades. Deixa menys fitxers JSON "
+"a la carpeta de temes per veure la resta."
+
+#: src/theme.rs:248
+msgid ""
+"The Omarchy palette could not be loaded. Keeping the last usable appearance. "
+"See the log for details."
+msgstr ""
+"No s'ha pogut carregar la paleta d'Omarchy. Es manté l'última aparença "
+"vàlida. Consulta'n els detalls al registre."
+
+#: src/theme.rs:252
+msgid ""
+"Custom themes could not be loaded. Run spotifast reload-themes to try again."
+msgstr ""
+"No s'han pogut carregar els temes personalitzats. Executa spotifast reload-"
+"themes per tornar-ho a provar."
+
+#: src/ui/artist.rs:54
+msgid "Popular"
+msgstr "Popular"
+
+#: src/ui/artist.rs:111
+msgid "Show less"
+msgstr "Mostra'n menys"
+
+#: src/ui/artist.rs:113
+msgid "See more"
+msgstr "Mostra'n més"
+
+#: src/ui/artist.rs:124
+msgid "No popular songs to show."
+msgstr "No hi ha cançons populars per mostrar."
+
+#: src/ui/artist.rs:144
+msgid "Discography"
+msgstr "Discografia"
+
+#: src/ui/artist.rs:244
+msgid "Nothing in this category."
+msgstr "No hi ha res en aquesta categoria."
+
+#: src/ui/artist.rs:294
+msgid "Fans also like"
+msgstr "Als fans també els agrada"
+
+#: src/ui/artist.rs:445
+msgid "Liked songs by {artist}"
+msgstr "Cançons de {artist} que t'agraden"
+
+#: src/ui/artist.rs:534
+msgid "No liked songs by this artist."
+msgstr "No tens cap cançó d'aquest artista que t'agradi."
+
+#. Translators: {count} is the number of liked songs by this artist.
+#: src/ui/artist.rs:586
+msgid "You've liked {count} song"
+msgid_plural "You've liked {count} songs"
+msgstr[0] "T'agrada {count} cançó"
+msgstr[1] "T'agraden {count} cançons"
+
+#: src/ui/artist.rs:687
+msgid "Release countdown"
+msgstr "Compte enrere del llançament"
+
+#. Translators: {count} is the number of people who listened
+#. to an artist in the last 28 days, as Spotify counts them.
+#: src/ui/artist.rs:806
+msgid "{count} monthly listener"
+msgid_plural "{count} monthly listeners"
+msgstr[0] "{count} oient mensual"
+msgstr[1] "{count} oients mensuals"
+
+#. Translators: {count} is the number of people who follow an artist.
+#: src/ui/artist.rs:819
+msgid "{count} follower"
+msgid_plural "{count} followers"
+msgstr[0] "{count} seguidor"
+msgstr[1] "{count} seguidors"
+
+#: src/ui/artist.rs:854 src/ui/collection.rs:370 src/ui/show.rs:220
+#: src/ui/show.rs:387
+msgid "Starting…"
+msgstr "S'està iniciant…"
+
+#: src/ui/artist.rs:877
+msgctxt "artist"
+msgid "Following"
+msgstr "Seguint"
+
+#: src/ui/artist.rs:893 src/ui/collection.rs:491 src/ui/show.rs:261
+#: src/ui/show.rs:474
+msgid "More"
+msgstr "Més"
+
+#: src/ui/collection.rs:129
+msgid "Enlarge cover"
+msgstr "Amplia la portada"
+
+#: src/ui/collection.rs:389
+msgid "No playable songs in this view"
+msgstr "No hi ha cap cançó reproduïble en aquesta vista"
+
+#: src/ui/collection.rs:436 src/ui/new_releases.rs:144
+msgid "Shuffle off"
+msgstr "Reproducció aleatòria desactivada"
+
+#: src/ui/collection.rs:474 src/ui/collection.rs:502
+msgid "Save as playlist"
+msgstr "Desa com a llista de reproducció"
+
+#: src/ui/collection.rs:529
+msgid "Filter"
+msgstr "Filtra"
+
+#: src/ui/collection.rs:549
+msgid "Refreshing…"
+msgstr "S'està actualitzant…"
+
+#: src/ui/collection.rs:551 src/ui/devices.rs:413
+msgid "Refresh"
+msgstr "Actualitza"
+
+#: src/ui/collection.rs:846
+msgctxt "column heading"
+msgid "ARTIST"
+msgstr "ARTISTA"
+
+#: src/ui/collection.rs:1012
+msgid "Sort by duration"
+msgstr "Ordena per durada"
+
+#: src/ui/collection.rs:2230
+msgid "Nothing here yet"
+msgstr "Encara no hi ha res"
+
+#: src/ui/collection.rs:2231
+msgid "Added songs appear here."
+msgstr "Les cançons afegides apareixeran aquí."
+
+#. Translators: {number} is the disc's number on an album of several discs.
+#: src/ui/collection.rs:2560
+msgid "Disc {number}"
+msgstr "Disc {number}"
+
+#: src/ui/collection.rs:3058 src/ui/home.rs:931
+msgid "Your top songs"
+msgstr "Les teves cançons preferides"
+
+#: src/ui/collection.rs:3676
+msgid "Collaborative Playlist"
+msgstr "Llista de reproducció col·laborativa"
+
+#: src/ui/collection.rs:3681
+msgid "Public Playlist"
+msgstr "Llista de reproducció pública"
+
+#: src/ui/collection.rs:3683
+msgid "Private Playlist"
+msgstr "Llista de reproducció privada"
+
+#: src/ui/collection.rs:3789
+msgid "Save to Your Library"
+msgstr "Desa a La teva biblioteca"
+
+#. Translators: {count} is the number of people who saved a playlist.
+#: src/ui/collection.rs:4100
+msgid "{count} save"
+msgid_plural "{count} saves"
+msgstr[0] "Desada {count} vegada"
+msgstr[1] "Desada {count} vegades"
+
+#. Translators: {count} is a number of songs and {duration} their total
+#. length, such as "2 hr 13 min".
+#: src/ui/collection.rs:4113
+msgid "{count} song, {duration}"
+msgid_plural "{count} songs, {duration}"
+msgstr[0] "{count} cançó, {duration}"
+msgstr[1] "{count} cançons, {duration}"
+
+#. Translators: {name} is the name of someone who added songs to the playlist.
+#: src/ui/collection.rs:4183
+msgid "with {name}"
+msgstr "amb {name}"
+
+#. Translators: {first} and {second} are names of people who added songs.
+#: src/ui/collection.rs:4187
+msgid "with {first} and {second}"
+msgstr "amb {first} i {second}"
+
+#. Translators: {count} is how many other people added songs to the playlist.
+#: src/ui/collection.rs:4194
+msgid "and {count} other"
+msgid_plural "and {count} others"
+msgstr[0] "i {count} més"
+msgstr[1] "i {count} més"
+
+#. Translators: {name} is the name this computer uses in Spotify Connect.
+#: src/ui/devices.rs:134 src/ui/devices.rs:540
+msgid "{name} (this computer)"
+msgstr "{name} (aquest ordinador)"
+
+#: src/ui/devices.rs:142
+msgid "Setting up…"
+msgstr "S'està configurant…"
+
+#: src/ui/devices.rs:144
+msgid "Set up playback here"
+msgstr "Configura la reproducció aquí"
+
+#: src/ui/devices.rs:207
+msgid "Connecting…"
+msgstr "S'està connectant…"
+
+#: src/ui/devices.rs:209
+msgid "On your network, click to connect"
+msgstr "A la teva xarxa, fes clic per connectar-t'hi"
+
+#: src/ui/devices.rs:253
+msgid "System default"
+msgstr "Per defecte del sistema"
+
+#: src/ui/devices.rs:254
+msgid "Audio output"
+msgstr "Sortida d'àudio"
+
+#: src/ui/devices.rs:366
+msgid "Couldn't list this computer's audio outputs."
+msgstr "No s'han pogut llistar les sortides d'àudio d'aquest ordinador."
+
+#: src/ui/devices.rs:370
+msgid "Finding audio outputs…"
+msgstr "S'estan cercant sortides d'àudio…"
+
+#: src/ui/devices.rs:519
+msgid "No devices found. Open Spotify on another device, then refresh."
+msgstr ""
+"No s'ha trobat cap dispositiu. Obre Spotify en un altre dispositiu i "
+"actualitza."
+
+#: src/ui/devices.rs:537
+msgid "This computer"
+msgstr "Aquest ordinador"
+
+#: src/ui/devices.rs:580
+msgid "Listening on this device"
+msgstr "S'escolta en aquest dispositiu"
+
+#: src/ui/devices.rs:582
+msgid "Restricted"
+msgstr "Restringit"
+
+#: src/ui/devices.rs:584
+msgid "Play here"
+msgstr "Reprodueix aquí"
+
+#: src/ui/dialogs.rs:56
+msgid "Register Spotifast with Spotify"
+msgstr "Registra Spotifast a Spotify"
+
+#: src/ui/dialogs.rs:58
+msgid ""
+"You're on the shared sign-in Spotifast used before. Spotifast no longer "
+"offers it, and Spotify can stop accepting it at any time. Register Spotifast "
+"so nothing stops your music. It takes about two minutes."
+msgstr ""
+"Fas servir l'inici de sessió compartit que Spotifast feia servir abans. "
+"Spotifast ja no l'ofereix, i Spotify pot deixar d'acceptar-lo en qualsevol "
+"moment. Registra Spotifast perquè res no aturi la teva música. Es triga uns "
+"dos minuts."
+
+#: src/ui/dialogs.rs:76
+msgid "Delete playlist?"
+msgstr "Vols suprimir la llista de reproducció?"
+
+#: src/ui/dialogs.rs:78
+msgid "Remove from Your Library?"
+msgstr "Vols eliminar-la de La teva biblioteca?"
+
+#. Translators: {name} is a playlist name.
+#: src/ui/dialogs.rs:86
+msgid "Delete “{name}”? You can recover it from Spotify for 90 days."
+msgstr ""
+"Vols suprimir «{name}»? La podràs recuperar des de Spotify durant 90 dies."
+
+#. Translators: {name} is a playlist name.
+#: src/ui/dialogs.rs:89
+msgid "“{name}” will no longer appear in Your Library."
+msgstr "«{name}» deixarà d'aparèixer a La teva biblioteca."
+
+#: src/ui/dialogs.rs:116 src/ui/dialogs.rs:174 src/ui/dialogs.rs:449
+#: src/ui/dialogs.rs:630 src/ui/login.rs:264
+msgid "Cancel"
+msgstr "Cancel·la"
+
+#: src/ui/dialogs.rs:133
+msgid "Songs already in this playlist"
+msgstr "Cançons que ja són en aquesta llista de reproducció"
+
+#: src/ui/dialogs.rs:135
+msgid "Song already in this playlist"
+msgstr "La cançó ja és en aquesta llista de reproducció"
+
+#: src/ui/dialogs.rs:155
+msgid "Add anyway"
+msgstr "Afegeix igualment"
+
+#: src/ui/dialogs.rs:164
+msgid "Skip duplicates"
+msgstr "Omet les duplicades"
+
+#: src/ui/dialogs.rs:226
+msgid "This account cannot play music here"
+msgstr "Aquest compte no pot reproduir música aquí"
+
+#: src/ui/dialogs.rs:235
+msgid ""
+"Playback needs Spotify Premium. Free accounts can browse and search, but "
+"cannot play music through Spotifast."
+msgstr ""
+"La reproducció necessita Spotify Premium. Els comptes gratuïts poden navegar "
+"i cercar, però no poden reproduir música amb Spotifast."
+
+#: src/ui/dialogs.rs:244
+msgid "OK"
+msgstr "D'acord"
+
+#: src/ui/dialogs.rs:287
+msgid "This song is already in “{playlist}”. Add it again?"
+msgstr "Aquesta cançó ja és a «{playlist}». La vols tornar a afegir?"
+
+#: src/ui/dialogs.rs:294
+msgid "This song is already in “{playlist}”. Add them anyway?"
+msgstr "Aquesta cançó ja és a «{playlist}». Les vols afegir igualment?"
+
+#. Translators: {name} is a song name and {playlist} a playlist name.
+#: src/ui/dialogs.rs:299
+msgid "“{name}” is already in “{playlist}”. Add it again?"
+msgstr "«{name}» ja és a «{playlist}». La vols tornar a afegir?"
+
+#: src/ui/dialogs.rs:307
+msgid "“{name}” is already in “{playlist}”. Add them anyway?"
+msgstr "«{name}» ja és a «{playlist}». Les vols afegir igualment?"
+
+#: src/ui/dialogs.rs:316
+msgid "“{first}” and “{second}” are already in “{playlist}”. Add them anyway?"
+msgstr ""
+"«{first}» i «{second}» ja són a «{playlist}». Les vols afegir igualment?"
+
+#. Translators: {first} and {second} are song names, {count} is how many more songs are already in the playlist, and {playlist} is a playlist name.
+#: src/ui/dialogs.rs:325
+msgid ""
+"“{first}”, “{second}”, and {count} more are already in “{playlist}”. Add "
+"them anyway?"
+msgid_plural ""
+"“{first}”, “{second}”, and {count} more are already in “{playlist}”. Add "
+"them anyway?"
+msgstr[0] ""
+"«{first}», «{second}» i {count} més ja són a «{playlist}». Les vols afegir "
+"igualment?"
+msgstr[1] ""
+"«{first}», «{second}» i {count} més ja són a «{playlist}». Les vols afegir "
+"igualment?"
+
+#: src/ui/dialogs.rs:400
+msgid "My playlist"
+msgstr "La meva llista de reproducció"
+
+#: src/ui/dialogs.rs:405 src/ui/dialogs.rs:408 src/ui/dialogs.rs:595
+#: src/ui/dialogs.rs:604
+msgid "Public playlist"
+msgstr "Llista de reproducció pública"
+
+#. Translators: {count} is the number of songs.
+#: src/ui/dialogs.rs:421
+msgid "{count} song will be added."
+msgid_plural "{count} songs will be added."
+msgstr[0] "S'afegirà {count} cançó."
+msgstr[1] "S'afegiran {count} cançons."
+
+#: src/ui/dialogs.rs:439
+msgid "Create"
+msgstr "Crea"
+
+#: src/ui/dialogs.rs:498
+msgid "Selected playlist cover"
+msgstr "Portada seleccionada de la llista de reproducció"
+
+#: src/ui/dialogs.rs:505
+msgid "Current playlist cover"
+msgstr "Portada actual de la llista de reproducció"
+
+#: src/ui/dialogs.rs:514
+msgid "Uploading cover…"
+msgstr "S'està pujant la portada…"
+
+#: src/ui/dialogs.rs:516
+msgid "Choosing cover…"
+msgstr "S'està triant la portada…"
+
+#: src/ui/dialogs.rs:522
+msgid "Change cover"
+msgstr "Canvia la portada"
+
+#: src/ui/dialogs.rs:531
+msgid "Upload cover"
+msgstr "Puja una portada"
+
+#: src/ui/dialogs.rs:557
+msgid "Playlist name"
+msgstr "Nom de la llista de reproducció"
+
+#: src/ui/dialogs.rs:563
+msgid "Description"
+msgstr "Descripció"
+
+#: src/ui/dialogs.rs:578
+msgid "Optional description"
+msgstr "Descripció opcional"
+
+#: src/ui/dialogs.rs:620
+msgid "Save"
+msgstr "Desa"
+
+#: src/ui/home.rs:348
+msgid "Made for you"
+msgstr "Fet per a tu"
+
+#: src/ui/home.rs:378
+msgid "Your top mixes"
+msgstr "Les teves mescles preferides"
+
+#: src/ui/home.rs:400 src/ui/new_releases.rs:25
+msgid "New releases"
+msgstr "Novetats"
+
+#. Translators: {owner} is the name of the playlist's owner.
+#: src/ui/home.rs:476 src/ui/search.rs:638
+msgid "By {owner}"
+msgstr "Per {owner}"
+
+#: src/ui/home.rs:705
+msgid "Your podcasts"
+msgstr "Els teus pòdcasts"
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:713
+msgid "Subscribers only • {show}"
+msgstr "Només per a subscriptors • {show}"
+
+#. Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
+#: src/ui/home.rs:718
+msgid "{time} left • {show}"
+msgstr "Queden {time} • {show}"
+
+#. Translators: {show} is the podcast's name.
+#: src/ui/home.rs:727
+msgid "New • {show}"
+msgstr "Nou • {show}"
+
+#: src/ui/home.rs:778 src/ui/home.rs:789 src/ui/home.rs:805
+msgid "Your top artists"
+msgstr "Els teus artistes preferits"
+
+#: src/ui/home.rs:932
+msgid "Show more top songs"
+msgstr "Mostra més cançons preferides"
+
+#: src/ui/home.rs:1010
+msgid "Recommended for you"
+msgstr "Recomanat per a tu"
+
+#: src/ui/keys.rs:301
+msgctxt "key"
+msgid "Space"
+msgstr "Espai"
+
+#: src/ui/keys.rs:302
+msgid "Play or pause"
+msgstr "Reprodueix o posa en pausa"
+
+#: src/ui/keys.rs:306
+msgid "Previous or next"
+msgstr "Anterior o següent"
+
+#: src/ui/keys.rs:310
+msgid "Seek 10 seconds"
+msgstr "Avança o retrocedeix 10 segons"
+
+#: src/ui/keys.rs:314
+msgid "Volume up or down"
+msgstr "Apuja o abaixa el volum"
+
+#: src/ui/keys.rs:316
+msgid "Mute or unmute"
+msgstr "Silencia o activa el so"
+
+#: src/ui/keys.rs:319
+msgid "Like or unlike the playing song"
+msgstr "Marca o desmarca com a preferida la cançó que sona"
+
+#: src/ui/keys.rs:321
+msgid "Toggle shuffle"
+msgstr "Activa o desactiva la reproducció aleatòria"
+
+#: src/ui/keys.rs:322
+msgid "Cycle repeat"
+msgstr "Canvia el mode de repetició"
+
+#: src/ui/keys.rs:323
+msgid "Show the queue"
+msgstr "Mostra la cua"
+
+#: src/ui/keys.rs:324
+msgid "Show the lyrics"
+msgstr "Mostra la lletra"
+
+#: src/ui/keys.rs:329
+msgid "Full screen lyrics: MilkDrop behind the words"
+msgstr "Lletra a pantalla completa: MilkDrop darrere del text"
+
+#: src/ui/keys.rs:334
+msgid "Full screen lyrics: next or previous preset"
+msgstr "Lletra a pantalla completa: predefinit següent o anterior"
+
+#: src/ui/keys.rs:336
+msgid "Lyrics: leave full screen"
+msgstr "Lletra: surt de la pantalla completa"
+
+#: src/ui/keys.rs:339
+msgid "Song list: extend or shrink the selection"
+msgstr "Llista de cançons: amplia o redueix la selecció"
+
+#: src/ui/keys.rs:343
+msgid "Song list: add the selected songs to the queue"
+msgstr "Llista de cançons: afegeix les cançons seleccionades a la cua"
+
+#: src/ui/keys.rs:347
+msgid "Song list: play the selected songs next"
+msgstr "Llista de cançons: reprodueix a continuació les cançons seleccionades"
+
+#: src/ui/keys.rs:352
+msgid "Song list: select all"
+msgstr "Llista de cançons: selecciona-ho tot"
+
+#: src/ui/keys.rs:356
+msgid "Song list: copy the selected songs' links"
+msgstr "Llista de cançons: copia els enllaços de les cançons seleccionades"
+
+#: src/ui/keys.rs:360
+msgid "Playlist: cut the selected songs"
+msgstr "Llista de reproducció: retalla les cançons seleccionades"
+
+#: src/ui/keys.rs:364
+msgid "Playlist: add the pasted song links"
+msgstr "Llista de reproducció: afegeix els enllaços de cançons enganxats"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:369
+msgid "Cmd+F  or  /"
+msgstr "Cmd+F  o  /"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:372
+msgid "Ctrl+F  or  /"
+msgstr "Ctrl+F  o  /"
+
+#: src/ui/keys.rs:378
+msgid "Show or hide the sidebar"
+msgstr "Mostra o amaga la barra lateral"
+
+#. Translators: The hint in the text field of the box Ctrl+K opens.
+#: src/ui/keys.rs:382 src/ui/palette.rs:462
+msgid "Go to a page, playlist or recent search"
+msgstr "Ves a una pàgina, una llista de reproducció o una cerca recent"
+
+#: src/ui/keys.rs:384
+msgid "Back or forward"
+msgstr "Enrere o endavant"
+
+#: src/ui/keys.rs:387
+msgid "Scroll the page"
+msgstr "Desplaça la pàgina"
+
+#: src/ui/keys.rs:391
+msgid "Top or bottom of the page"
+msgstr "Inici o final de la pàgina"
+
+#: src/ui/keys.rs:403
+msgid "Go to the playing artist"
+msgstr "Ves a l'artista que sona"
+
+#: src/ui/keys.rs:407
+msgid "Go to the playing album"
+msgstr "Ves a l'àlbum que sona"
+
+#: src/ui/keys.rs:412
+msgid "MilkDrop, under the mini player"
+msgstr "MilkDrop, sota el minireproductor"
+
+#. Translators: Keep the key name F. Translate "or" and "double-click".
+#: src/ui/keys.rs:416
+msgid "F  or  double-click"
+msgstr "F  o  doble clic"
+
+#: src/ui/keys.rs:417
+msgid "MilkDrop: fill the screen"
+msgstr "MilkDrop: omple la pantalla"
+
+#: src/ui/keys.rs:419
+msgid "MilkDrop: next preset"
+msgstr "MilkDrop: predefinit següent"
+
+#: src/ui/keys.rs:422
+msgid "MilkDrop: previous preset"
+msgstr "MilkDrop: predefinit anterior"
+
+#: src/ui/keys.rs:424
+msgid "MilkDrop: keep this preset"
+msgstr "MilkDrop: mantén aquest predefinit"
+
+#: src/ui/keys.rs:427
+msgid "MilkDrop: leave full screen, or close"
+msgstr "MilkDrop: surt de la pantalla completa o tanca"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:436
+msgid "Cmd+/ or ?"
+msgstr "Cmd+/ o ?"
+
+#. Translators: Keep the key names. Only the word "or" is translated.
+#: src/ui/keys.rs:439
+msgid "Ctrl+/ or ?"
+msgstr "Ctrl+/ o ?"
+
+#: src/ui/keys.rs:445
+msgid "Close the window"
+msgstr "Tanca la finestra"
+
+#: src/ui/keys.rs:447 src/ui/winamp/mod.rs:908
+msgid "Quit"
+msgstr "Surt"
+
+#: src/ui/library.rs:18
+msgid "No saved albums"
+msgstr "Cap àlbum desat"
+
+#: src/ui/library.rs:19
+msgid "Saved albums appear here."
+msgstr "Els àlbums desats apareixeran aquí."
+
+#: src/ui/library.rs:23
+msgid "No followed artists"
+msgstr "No segueixes cap artista"
+
+#: src/ui/library.rs:24
+msgid "Followed artists appear here."
+msgstr "Els artistes que segueixis apareixeran aquí."
+
+#: src/ui/library.rs:28
+msgid "No podcasts yet"
+msgstr "Encara no hi ha cap pòdcast"
+
+#: src/ui/library.rs:29
+msgid "Followed podcasts appear here."
+msgstr "Els pòdcasts que segueixis apareixeran aquí."
+
+#: src/ui/library.rs:33
+msgid "No saved episodes"
+msgstr "Cap episodi desat"
+
+#: src/ui/library.rs:34
+msgid "Saved episodes appear here."
+msgstr "Els episodis desats apareixeran aquí."
+
+#: src/ui/new_releases.rs:34
+msgid "The latest releases from artists you follow, newest first."
+msgstr ""
+"Els últims llançaments dels artistes que segueixes, primer els més nous."
+
+#: src/ui/new_releases.rs:59
+msgid "No new releases"
+msgstr "Cap novetat"
+
+#: src/ui/new_releases.rs:62
+msgid "New albums and singles from artists you follow will appear here."
+msgstr ""
+"Els àlbums i senzills nous dels artistes que segueixes apareixeran aquí."
+
+#: src/ui/login.rs:156
+msgid "Spotifast {version} • not affiliated with Spotify"
+msgstr "Spotifast {version} • sense relació amb Spotify"
+
+#: src/ui/login.rs:170
+msgid ""
+"That doesn't look like a Client ID. It is 32 letters and digits, shown on "
+"Spotify's page for your registration."
+msgstr ""
+"Això no sembla un Client ID. Són 32 lletres i xifres, i surt a la pàgina del "
+"teu registre a Spotify."
+
+#: src/ui/login.rs:174
+msgid ""
+"Spotify doesn't know this Client ID. Copy it again from Spotify's developer "
+"dashboard."
+msgstr ""
+"Spotify no reconeix aquest Client ID. Torna'l a copiar del tauler per a "
+"desenvolupadors de Spotify."
+
+#: src/ui/login.rs:178
+msgid ""
+"Spotify didn't let this account use this Client ID. Sign in with the Spotify "
+"account that registered it, which needs Premium."
+msgstr ""
+"Spotify no ha permès que aquest compte faci servir aquest Client ID. Inicia "
+"la sessió amb el compte de Spotify que el va registrar, que ha de ser "
+"Premium."
+
+#: src/ui/login.rs:182
+msgid ""
+"Spotify no longer accepts the shared sign-in Spotifast used before. Register "
+"Spotifast to keep listening."
+msgstr ""
+"Spotify ja no accepta l'inici de sessió compartit que Spotifast feia servir "
+"abans. Registra Spotifast per continuar escoltant."
+
+#: src/ui/login.rs:219
+msgid "A native Spotify client."
+msgstr "Un client natiu de Spotify."
+
+#: src/ui/login.rs:233
+msgid "Waiting for Spotify in your browser…"
+msgstr "S'està esperant Spotify al navegador…"
+
+#: src/ui/login.rs:241
+msgid "Didn't open? Open the sign-in page again"
+msgstr "No s'ha obert? Torna a obrir la pàgina d'inici de sessió"
+
+#: src/ui/login.rs:257
+msgid ""
+"If Spotify says “Invalid redirect URI”, add {uri} to your registration "
+"exactly, save, and sign in again."
+msgstr ""
+"Si Spotify diu «Invalid redirect URI», afegeix {uri} al teu registre tal com "
+"és, desa'l i torna a iniciar la sessió."
+
+#: src/ui/login.rs:310
+msgid "Sign in with Spotify"
+msgstr "Inicia la sessió amb Spotify"
+
+#: src/ui/login.rs:321
+msgid ""
+"Sign in through your browser. Spotifast never sees your password. Local "
+"playback needs Spotify Premium."
+msgstr ""
+"Inicia la sessió al navegador. Spotifast no veu mai la teva contrasenya. La "
+"reproducció local necessita Spotify Premium."
+
+#: src/ui/login.rs:330
+msgid "How to register Spotifast"
+msgstr "Com es registra Spotifast"
+
+#: src/ui/login.rs:354
+msgid "Proxy Settings"
+msgstr "Configuració del servidor intermediari"
+
+#: src/ui/login.rs:404
+msgid ""
+"A Client ID is 32 letters and digits. Copy it from Spotify's developer "
+"dashboard."
+msgstr ""
+"Un Client ID són 32 lletres i xifres. Copia'l del tauler per a "
+"desenvolupadors de Spotify."
+
+#: src/ui/login.rs:464
+msgid ""
+"Spotify asks you to register Spotifast once, on an account with Premium. It "
+"takes about two minutes and gives you a Client ID."
+msgstr ""
+"Spotify et demana que registris Spotifast una vegada, amb un compte Premium. "
+"Es triga uns dos minuts i et dona un Client ID."
+
+#: src/ui/login.rs:474
+msgid "Open Spotify's developer dashboard."
+msgstr "Obre el tauler per a desenvolupadors de Spotify."
+
+#: src/ui/login.rs:495
+msgid ""
+"Click Create app, Spotify's name for this registration. Any name will do."
+msgstr ""
+"Fes clic a «Create app», el nom que Spotify dona a aquest registre. "
+"Qualsevol nom serveix."
+
+#: src/ui/login.rs:503
+msgid "Under Redirect URIs, add exactly:"
+msgstr "A «Redirect URIs», afegeix exactament:"
+
+#: src/ui/login.rs:512
+msgid "Tick Web API, accept the terms, and save."
+msgstr "Marca «Web API», accepta les condicions i desa."
+
+#: src/ui/login.rs:519
+msgid "Paste the Client ID into the field and sign in."
+msgstr "Enganxa el Client ID al camp i inicia la sessió."
+
+#: src/ui/mod.rs:460
+msgid "Spotify is being slow on the shared sign-in."
+msgstr "Spotify va lent amb l'inici de sessió compartit."
+
+#: src/ui/mod.rs:463
+msgid ""
+"Spotifast no longer offers the shared sign-in, and Spotify can stop "
+"accepting it at any time. Register Spotifast and you won't have to wait."
+msgstr ""
+"Spotifast ja no ofereix l'inici de sessió compartit, i Spotify pot deixar "
+"d'acceptar-lo en qualsevol moment. Registra Spotifast i no hauràs d'esperar."
+
+#. Translators: a button that opens a page explaining why
+#. the banner it sits in appeared.
+#: src/ui/mod.rs:474 src/ui/mod.rs:506
+msgid "Why?"
+msgstr "Per què?"
+
+#: src/ui/mod.rs:497
+msgid ""
+"Spotify refused the key that unlocks the audio. Spotifast can't fix that, "
+"but it sometimes clears up on its own. You can still play on your phone or "
+"another Spotify device."
+msgstr ""
+"Spotify ha rebutjat la clau que desbloqueja l'àudio. Spotifast no ho pot "
+"arreglar, però a vegades se soluciona sol. Encara pots escoltar-la al mòbil "
+"o en un altre dispositiu amb Spotify."
+
+#: src/ui/mod.rs:502
+msgid "Play on another device"
+msgstr "Reprodueix en un altre dispositiu"
+
+#: src/ui/mod.rs:555
+msgid "Close banner"
+msgstr "Tanca l'avís"
+
+#: src/ui/mod.rs:732
+msgid "Minimize"
+msgstr "Minimitza"
+
+#: src/ui/mod.rs:733
+msgid "Maximize"
+msgstr "Maximitza"
+
+#: src/ui/mod.rs:734
+msgid "Restore"
+msgstr "Restaura"
+
+#: src/ui/palette.rs:154
+msgid "Search Spotify for “{query}”"
+msgstr "Cerca «{query}» a Spotify"
+
+#: src/ui/palette.rs:168
+msgid "Go to"
+msgstr "Ves a"
+
+#: src/ui/palette.rs:169
+msgid "Your playlists"
+msgstr "Les teves llistes de reproducció"
+
+#: src/ui/palette.rs:170 src/ui/search.rs:121
+msgid "Recent searches"
+msgstr "Cerques recents"
+
+#: src/ui/prerelease.rs:143
+msgid "Releases"
+msgstr "Llançaments"
+
+#: src/ui/prerelease.rs:203
+msgid "Saving…"
+msgstr "S'està desant…"
+
+#: src/ui/prerelease.rs:205
+msgid "Pre-saved"
+msgstr "Desat per endavant"
+
+#: src/ui/prerelease.rs:207
+msgid "Pre-save"
+msgstr "Desa per endavant"
+
+#: src/ui/prerelease.rs:235
+msgid "Pre-save on Spotify"
+msgstr "Desa per endavant a Spotify"
+
+#: src/ui/prerelease.rs:298
+msgid "Track list preview"
+msgstr "Previsualització de la llista de cançons"
+
+#: src/ui/prerelease.rs:312
+msgctxt "column"
+msgid "Title"
+msgstr "Títol"
+
+#: src/ui/prerelease.rs:328
+msgid "Plays"
+msgstr "Reproduccions"
+
+#: src/ui/prerelease.rs:390 src/ui/prerelease.rs:397
+msgid "Track {number}"
+msgstr "Cançó {number}"
+
+#: src/ui/prerelease.rs:528
+msgid "days"
+msgstr "dies"
+
+#: src/ui/prerelease.rs:529
+msgid "hours"
+msgstr "hores"
+
+#: src/ui/prerelease.rs:530
+msgid "minutes"
+msgstr "minuts"
+
+#: src/ui/prerelease.rs:531
+msgid "seconds"
+msgstr "segons"
+
+#: src/ui/radio.rs:108
+msgid "Radio comes from playback on this computer. Turn it on in Settings."
+msgstr ""
+"La ràdio surt de la reproducció en aquest ordinador. Activa-la a la "
+"configuració."
+
+#: src/ui/radio.rs:209
+msgid "Based on this playlist"
+msgstr "Basat en aquesta llista de reproducció"
+
+#: src/ui/radio.rs:210
+msgid "Based on this album"
+msgstr "Basat en aquest àlbum"
+
+#: src/ui/radio.rs:211
+msgid "Based on this artist"
+msgstr "Basat en aquest artista"
+
+#: src/ui/radio.rs:212
+msgid "Based on this song"
+msgstr "Basat en aquesta cançó"
+
+#. Translators: {first} is an artist name.
+#: src/ui/radio.rs:231
+msgid "With {first}"
+msgstr "Amb {first}"
+
+#. Translators: {first} and {second} are artist names.
+#: src/ui/radio.rs:234
+msgid "With {first} and {second}"
+msgstr "Amb {first} i {second}"
+
+#. Translators: {first}, {second} and {third} are artist names.
+#: src/ui/radio.rs:240
+msgid "With {first}, {second} and {third}"
+msgstr "Amb {first}, {second} i {third}"
+
+#. Translators: {first}, {second} and {third} are artist names; more follow.
+#: src/ui/radio.rs:247
+msgid "With {first}, {second}, {third} and more"
+msgstr "Amb {first}, {second}, {third} i més"
+
+#. Translators: {query} is the text the user searched for.
+#: src/ui/search.rs:66
+msgid "No results for “{query}”"
+msgstr "Cap resultat per a «{query}»"
+
+#: src/ui/search.rs:68
+msgid "Check the spelling, or try fewer words."
+msgstr "Comprova l'ortografia o prova amb menys paraules."
+
+#: src/ui/search.rs:103
+msgid "Connect to the internet to search songs, artists, and playlists."
+msgstr ""
+"Connecta't a internet per cercar cançons, artistes i llistes de reproducció."
+
+#: src/ui/search.rs:113 src/ui/winamp/playlist.rs:652
+msgid "Search Spotify"
+msgstr "Cerca a Spotify"
+
+#: src/ui/search.rs:116
+msgid "Find songs, artists, albums, playlists, and podcasts."
+msgstr "Troba cançons, artistes, àlbums, llistes de reproducció i pòdcasts."
+
+#: src/ui/search.rs:160
+msgid "Top result"
+msgstr "Resultat principal"
+
+#. Translators: {artists} is the album's artist names.
+#: src/ui/search.rs:211
+msgid "Album • {artists}"
+msgstr "Àlbum • {artists}"
+
+#. Translators: Precedes the song's artist names, which follow as links.
+#: src/ui/search.rs:376
+msgid "Song • "
+msgstr "Cançó • "
+
+#: src/ui/show.rs:57
+msgid "All episodes"
+msgstr "Tots els episodis"
+
+#. Translators: {count} is the number of episodes of a podcast.
+#: src/ui/show.rs:169
+msgid "{count} episode"
+msgid_plural "{count} episodes"
+msgstr[0] "{count} episodi"
+msgstr[1] "{count} episodis"
+
+#: src/ui/show.rs:229
+msgid "Play latest episode"
+msgstr "Reprodueix l'últim episodi"
+
+#: src/ui/show.rs:249
+msgid "Follow podcast"
+msgstr "Segueix el pòdcast"
+
+#: src/ui/show.rs:380
+msgid "Only for the podcast's subscribers"
+msgstr "Només per als subscriptors del pòdcast"
+
+#. Translators: {duration} is the time left in an episode, such as "12 min".
+#: src/ui/show.rs:424
+msgid "{duration} left"
+msgstr "Queden {duration}"
+
+#: src/ui/show.rs:446
+msgid "Played"
+msgstr "Reproduït"
+
+#: src/ui/topbar.rs:310
+msgid "Show sidebar (Ctrl+B)"
+msgstr "Mostra la barra lateral (Ctrl+B)"
+
+#: src/ui/topbar.rs:311
+msgid "Show sidebar (Cmd+B)"
+msgstr "Mostra la barra lateral (Cmd+B)"
+
+#: src/ui/topbar.rs:330
+msgid "Back"
+msgstr "Enrere"
+
+#: src/ui/topbar.rs:341
+msgid "Forward"
+msgstr "Endavant"
+
+#. Translators: {device} is the name of the device playing the music.
+#: src/ui/topbar.rs:362
+msgid "Playing on {device}"
+msgstr "Sona a {device}"
+
+#: src/ui/topbar.rs:364
+msgid "Playing on another device"
+msgstr "Sona en un altre dispositiu"
+
+#: src/ui/topbar.rs:373
+msgid "Update ready"
+msgstr "Actualització a punt"
+
+#: src/ui/topbar.rs:376 src/ui/update.rs:77
+msgid "Downloading update…"
+msgstr "S'està baixant l'actualització…"
+
+#. Translators: {version} is a version number such as 1.2.0.
+#: src/ui/topbar.rs:380
+msgid "Update to {version}"
+msgstr "Actualitza a {version}"
+
+#: src/ui/topbar.rs:474
+msgid "What do you want to play?"
+msgstr "Què vols escoltar?"
+
+#: src/ui/topbar.rs:649
+msgid ""
+"Spotifast is offline. Reconnecting automatically when connection returns."
+msgstr ""
+"Spotifast no té connexió. Es tornarà a connectar automàticament quan la "
+"recuperi."
+
+#: src/ui/topbar.rs:679
+msgid "MilkDrop visualiser (Ctrl+Shift+K)"
+msgstr "Visualitzador MilkDrop (Ctrl+Maj+K)"
+
+#: src/ui/topbar.rs:680
+msgid "MilkDrop visualiser (Cmd+Shift+K)"
+msgstr "Visualitzador MilkDrop (Cmd+Maj+K)"
+
+#: src/ui/topbar.rs:695
+msgid "Mini player (Ctrl+M)"
+msgstr "Minireproductor (Ctrl+M)"
+
+#: src/ui/topbar.rs:696
+msgid "Mini player (Cmd+Shift+M)"
+msgstr "Minireproductor (Cmd+Maj+M)"
+
+#: src/ui/topbar.rs:708
+msgid "Updating your library…"
+msgstr "S'està actualitzant la biblioteca…"
+
+#: src/ui/topbar.rs:709
+msgid "Checking for updates…"
+msgstr "S'estan cercant actualitzacions…"
+
+#. Translators: {version} is a version number such as 1.2.0.
+#: src/ui/topbar.rs:737
+msgid "Version {version} is available."
+msgstr "La versió {version} està disponible."
+
+#: src/ui/update.rs:21
+msgid "Update Spotifast"
+msgstr "Actualitza Spotifast"
+
+#: src/ui/update.rs:53
+msgid "Close update"
+msgstr "Tanca l'actualització"
+
+#: src/ui/update.rs:75
+msgid "Checking download…"
+msgstr "S'està comprovant la baixada…"
+
+#: src/ui/update.rs:109
+msgid "Ready to install"
+msgstr "A punt per instal·lar"
+
+#: src/ui/update.rs:118
+msgid "Music playing on this computer will stop when Spotifast restarts."
+msgstr ""
+"La música que sona en aquest ordinador s'aturarà quan es reiniciï Spotifast."
+
+#: src/ui/update.rs:131
+msgid "If you don't restart now, it installs the next time Spotifast starts."
+msgstr ""
+"Si no reinicies ara, s'instal·larà la propera vegada que s'iniciï Spotifast."
+
+#: src/ui/update.rs:139
+msgid "Restart to update"
+msgstr "Reinicia per actualitzar"
+
+#: src/ui/update.rs:146
+msgid "Preparing to restart…"
+msgstr "S'està preparant el reinici…"
+
+#: src/ui/update.rs:200 src/ui/update.rs:204
+msgid "Download from GitHub"
+msgstr "Baixa de GitHub"
+
+#: src/ui/update.rs:212
+msgid "Retry download"
+msgstr "Torna a provar la baixada"
+
+#: src/ui/update.rs:214
+msgid "Download update"
+msgstr "Baixa l'actualització"
+
+#. Translators: {manager} is a package manager such as Homebrew, dnf or Nix. A command to copy follows.
+#: src/ui/update.rs:254
+msgid "Installed with {manager}. Update it with this command:"
+msgstr "Instal·lat amb {manager}. Actualitza'l amb aquesta ordre:"
+
+#. Translators: {manager} is a package manager such as Nix.
+#: src/ui/update.rs:260
+msgid "Installed with {manager}. Update it the way you installed it."
+msgstr ""
+"Instal·lat amb {manager}. Actualitza'l de la mateixa manera que el vas "
+"instal·lar."
+
+#. Translators: the AUR is the Arch User Repository. A command to copy follows.
+#: src/ui/update.rs:273
+msgid "Installed from the AUR. Update it with this command:"
+msgstr "Instal·lat des de l'AUR. Actualitza'l amb aquesta ordre:"
+
+#. Translators: COPR is Fedora's community package service. A command to copy follows.
+#: src/ui/update.rs:291
+msgid ""
+"Installed from the Fedora COPR, which no longer gets new versions. Move to "
+"Spotifast's package repository with this command:"
+msgstr ""
+"Instal·lat des del COPR de Fedora, que ja no rep versions noves. Passa al "
+"repositori de paquets de Spotifast amb aquesta ordre:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:298
+msgid ""
+"Installed from a downloaded package. Add Spotifast's package repository, "
+"which updates it with the rest of your system, with this command:"
+msgstr ""
+"Instal·lat des d'un paquet baixat. Afegeix el repositori de paquets de "
+"Spotifast, que l'actualitza amb la resta del sistema, amb aquesta ordre:"
+
+#. Translators: a command to copy follows.
+#: src/ui/update.rs:303
+msgid ""
+"Installed from a Flatpak bundle. Download the new one, then install it with "
+"this command:"
+msgstr ""
+"Instal·lat des d'un paquet Flatpak. Baixa el nou i instal·la'l amb aquesta "
+"ordre:"
+
+#: src/ui/winamp/equalizer.rs:59
+msgid "Roll the equalizer up"
+msgstr "Plega l'equalitzador"
+
+#: src/ui/winamp/equalizer.rs:223
+msgid "Roll the equalizer down"
+msgstr "Desplega l'equalitzador"
+
+#: src/ui/winamp/mod.rs:584 src/ui/winamp/mod.rs:632 src/ui/winamp/mod.rs:802
+msgid "Back to the big window (Ctrl+M)"
+msgstr "Torna a la finestra gran (Ctrl+M)"
+
+#: src/ui/winamp/mod.rs:585 src/ui/winamp/mod.rs:630 src/ui/winamp/mod.rs:800
+msgid "Back to the big window (Cmd+Shift+M)"
+msgstr "Torna a la finestra gran (Cmd+Maj+M)"
+
+#: src/ui/winamp/mod.rs:664
+msgid "Roll the window down"
+msgstr "Desplega la finestra"
+
+#: src/ui/winamp/mod.rs:834
+msgid "Roll the window up"
+msgstr "Plega la finestra"
+
+#: src/ui/winamp/mod.rs:899
+msgid "Choose a skin"
+msgstr "Tria una aparença"
+
+#: src/ui/winamp/mod.rs:905
+msgid "Big window"
+msgstr "Finestra gran"
+
+#: src/ui/winamp/mod.rs:1040 src/ui/winamp/playlist.rs:740
+#: src/ui/winamp/playlist.rs:745
+msgid "Song info"
+msgstr "Informació de la cançó"
+
+#: src/ui/winamp/mod.rs:1065
+msgid "Size: 1x, 2x, 3x, 4x"
+msgstr "Mida: 1x, 2x, 3x, 4x"
+
+#: src/ui/winamp/mod.rs:1080
+msgid "Visualisation"
+msgstr "Visualització"
+
+#: src/ui/winamp/mod.rs:1084
+msgid "Spectrum analyser"
+msgstr "Analitzador d'espectre"
+
+#: src/ui/winamp/mod.rs:1085
+msgid "Oscilloscope"
+msgstr "Oscil·loscopi"
+
+#. Translators: The visualiser choice that shows no visualisation.
+#: src/ui/winamp/mod.rs:1087
+msgctxt "visualiser"
+msgid "Nothing"
+msgstr "Res"
+
+#: src/ui/winamp/mod.rs:1229
+msgid "Play in mono"
+msgstr "Reprodueix en mono"
+
+#: src/ui/winamp/mod.rs:1237
+msgid "Play in stereo"
+msgstr "Reprodueix en estèreo"
+
+#. Translators: {percent} is a number from 0 to 100, followed by a percent sign.
+#: src/ui/winamp/mod.rs:1328
+msgid "Balance: {percent}% left"
+msgstr "Balanç: {percent}% esquerra"
+
+#. Translators: {percent} is a number from 0 to 100, followed by a percent sign.
+#: src/ui/winamp/mod.rs:1333
+msgid "Balance: {percent}% right"
+msgstr "Balanç: {percent}% dreta"
+
+#: src/ui/winamp/mod.rs:1336
+msgid "Balance: center"
+msgstr "Balanç: centre"
+
+#. Translators: {percent} is a number from 0 to 100, followed by a percent sign.
+#: src/ui/winamp/mod.rs:1341
+msgid "Volume: {percent}%"
+msgstr "Volum: {percent}%"
+
+#. Translators: {position} and {duration} are times such as 2:12, {percent} a number from 0 to 100.
+#: src/ui/winamp/mod.rs:1357
+msgid "Seek to: {position}/{duration} ({percent}%)"
+msgstr "Ves a: {position}/{duration} ({percent}%)"
+
+#: src/ui/winamp/mod.rs:1711
+msgid "Open the big window"
+msgstr "Obre la finestra gran"
+
+#: src/ui/winamp/playlist.rs:676
+msgid "Remove selected"
+msgstr "Elimina la selecció"
+
+#: src/ui/winamp/playlist.rs:680
+msgid "You can only change this computer's queue."
+msgstr "Només pots canviar la cua d'aquest ordinador."
+
+#: src/ui/winamp/playlist.rs:693
+msgid "Remove all"
+msgstr "Elimina-ho tot"
+
+#: src/ui/winamp/playlist.rs:696
+msgid "You can only clear this computer's queue."
+msgstr "Només pots buidar la cua d'aquest ordinador."
+
+#. Translators: Selects every song in the list.
+#: src/ui/winamp/playlist.rs:707
+msgctxt "selection"
+msgid "All"
+msgstr "Tot"
+
+#. Translators: Clears the selection of songs in the list.
+#: src/ui/winamp/playlist.rs:709
+msgctxt "selection"
+msgid "None"
+msgstr "Res"
+
+#. Translators: Selects the songs that are not selected, and clears the rest.
+#: src/ui/winamp/playlist.rs:711
+msgctxt "selection"
+msgid "Invert"
+msgstr "Inverteix"
+
+#: src/ui/winamp/playlist.rs:772
+msgid "Load list"
+msgstr "Carrega una llista"
+
+#: src/ui/winamp/playlist.rs:783
+msgid "No playlists yet"
+msgstr "Encara no hi ha cap llista de reproducció"
+
+#: src/ui/winamp/playlist.rs:803
+msgid "Save list"
+msgstr "Desa la llista"
+
+#: src/ui/winamp/playlist.rs:805
+msgid "Save the queue as a new playlist"
+msgstr "Desa la cua com a llista de reproducció nova"
+
+#. Translators: A length of time, abbreviated. Keep {hours} and {minutes}.
+#: src/util.rs:28 src/util.rs:47
+msgid "{hours} hr {minutes} min"
+msgstr "{hours} h {minutes} min"
+
+#. Translators: A length of time, abbreviated. Keep {minutes} and {seconds}.
+#: src/util.rs:33
+msgid "{minutes} min {seconds} sec"
+msgstr "{minutes} min {seconds} s"
+
+#. Translators: A length of time, abbreviated. Keep {seconds}.
+#: src/util.rs:38
+msgid "{seconds} sec"
+msgstr "{seconds} s"
+
+#: src/util.rs:77
+msgctxt "month"
+msgid "Jan"
+msgstr "gen."
+
+#: src/util.rs:78
+msgctxt "month"
+msgid "Feb"
+msgstr "febr."
+
+#: src/util.rs:79
+msgctxt "month"
+msgid "Mar"
+msgstr "març"
+
+#: src/util.rs:80
+msgctxt "month"
+msgid "Apr"
+msgstr "abr."
+
+#: src/util.rs:81
+msgctxt "month"
+msgid "May"
+msgstr "maig"
+
+#: src/util.rs:82
+msgctxt "month"
+msgid "Jun"
+msgstr "juny"
+
+#: src/util.rs:83
+msgctxt "month"
+msgid "Jul"
+msgstr "jul."
+
+#: src/util.rs:84
+msgctxt "month"
+msgid "Aug"
+msgstr "ag."
+
+#: src/util.rs:85
+msgctxt "month"
+msgid "Sep"
+msgstr "set."
+
+#: src/util.rs:86
+msgctxt "month"
+msgid "Oct"
+msgstr "oct."
+
+#: src/util.rs:87
+msgctxt "month"
+msgid "Nov"
+msgstr "nov."
+
+#: src/util.rs:88
+msgctxt "month"
+msgid "Dec"
+msgstr "des."
+
+#. Translators: A date. {month} is an abbreviated month name; reorder as your language writes dates.
+#: src/util.rs:94
+msgid "{month} {day}, {year}"
+msgstr "{day} {month} {year}"
+
+#. Translators: A month and year. {month} is an abbreviated month name.
+#: src/util.rs:97
+msgid "{month} {year}"
+msgstr "{month} {year}"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:164
+msgid "{count} second ago"
+msgid_plural "{count} seconds ago"
+msgstr[0] "fa {count} segon"
+msgstr[1] "fa {count} segons"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:174
+msgid "{count} minute ago"
+msgid_plural "{count} minutes ago"
+msgstr[0] "fa {count} minut"
+msgstr[1] "fa {count} minuts"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:184
+msgid "{count} hour ago"
+msgid_plural "{count} hours ago"
+msgstr[0] "fa {count} hora"
+msgstr[1] "fa {count} hores"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:192
+msgid "{count} day ago"
+msgid_plural "{count} days ago"
+msgstr[0] "fa {count} dia"
+msgstr[1] "fa {count} dies"
+
+#. Translators: How long ago a song was added. Keep {count}.
+#: src/util.rs:199
+msgid "{count} week ago"
+msgid_plural "{count} weeks ago"
+msgstr[0] "fa {count} setmana"
+msgstr[1] "fa {count} setmanes"
+
+#: src/util.rs:351
+msgid "Good morning"
+msgstr "Bon dia"
+
+#: src/util.rs:352
+msgid "Good afternoon"
+msgstr "Bona tarda"
+
+#: src/util.rs:353
+msgid "Good evening"
+msgstr "Bon vespre"
+
+#: src/window.rs:12
+msgid "On Wayland, use your desktop's Keep Above shortcut or window rule."
+msgstr ""
+"Amb Wayland, fes servir la drecera «Mantén per damunt» o una regla de "
+"finestra de l'escriptori."
+
+#: src/window.rs:31
+msgid "Spotifast cannot open its window"
+msgstr "Spotifast no pot obrir la finestra"
+
+#: src/window.rs:34
+msgid "Open page"
+msgstr "Obre la pàgina"
+
+#: src/window.rs:51
+msgid ""
+"On Windows on ARM, the OpenGL that Spotifast draws with comes from "
+"Microsoft's OpenCL, OpenGL & Vulkan Compatibility Pack. Open its Microsoft "
+"Store page to install or repair it?"
+msgstr ""
+"Al Windows per a ARM, l'OpenGL que Spotifast fa servir per dibuixar ve del "
+"paquet OpenCL, OpenGL & Vulkan Compatibility Pack de Microsoft. Vols obrir-"
+"ne la pàgina a la Microsoft Store per instal·lar-lo o reparar-lo?"
+
+#. Translators: Keep {url} exactly as written. It becomes the address
+#. of the Spotifast download page.
+#: src/window.rs:58
+msgid ""
+"Spotifast needs a graphics driver with OpenGL 2.0 or newer, and this PC or "
+"virtual machine does not provide one. Install the graphics driver, or turn "
+"on GPU acceleration for the virtual machine. Open {url} to read more?"
+msgstr ""
+"Spotifast necessita un controlador gràfic amb OpenGL 2.0 o posterior, i "
+"aquest PC o màquina virtual no en té cap. Instal·la el controlador gràfic o "
+"activa l'acceleració per GPU de la màquina virtual. Vols obrir {url} per "
+"llegir-ne més?"
