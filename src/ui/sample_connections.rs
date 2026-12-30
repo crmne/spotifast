@@ -232,6 +232,10 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
 
     let left = cover_rect.right() + 20.0;
     let room = (rect.right() - PADDING - left).max(0.0);
+    let song = Rect::from_min_size(cover_rect.min, vec2(left + room - cover_rect.left(), cover));
+    // Only for its menu: it is no button, so the keyboard passes it by.
+    let response = ui.interact(song, ui.scope_id().with("sample-song"), Sense::CLICK);
+    song_menu(app, &response, &view.query.uri);
     let title = ellipsized(
         ui,
         &view.query.title,
@@ -623,6 +627,10 @@ fn card(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect, playing
         app.actions.push(Action::Search(related.spotify_query()));
     }
 
+    if let Some(song) = &related.song {
+        song_menu(app, &response, &song.uri);
+    }
+
     let clicked = response.clicked();
     let response = if explore.is_some() {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -644,6 +652,31 @@ fn card(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect, playing
     if clicked && let Some((song, _)) = explore {
         app.actions.push(Action::SampleConnections(song.clone()));
     }
+}
+
+/// The menu of a right-clicked song: its album, with the song picked there,
+/// and its page on Spotify.
+fn song_menu(app: &mut App, response: &egui::Response, uri: &str) {
+    use super::widgets::menu_item;
+    let palette = app.palette;
+    let locale = app.locale;
+    fastframe_ui::Menu::new()
+        .id(response.id.with("song-menu"))
+        .show_context(response, |ui| {
+            let album = gettext(locale, "Go to album");
+            if menu_item(ui, &palette, Some(Icon::Disc), &album) {
+                app.actions.push(Action::CloseDialog);
+                app.actions.push(Action::OpenLink(uri.to_owned()));
+            }
+            let link = gettext(locale, "Copy link");
+            if menu_item(ui, &palette, Some(Icon::Copy), &link) {
+                app.actions.push(Action::CopyLink(uri.to_owned()));
+            }
+            let spotify = gettext(locale, "Open in Spotify");
+            if menu_item(ui, &palette, Some(Icon::ExternalLink), &spotify) {
+                app.actions.push(Action::OpenInSpotify(uri.to_owned()));
+            }
+        });
 }
 
 fn joined_name(related: &Related) -> String {

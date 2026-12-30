@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-30 18:15+0000\n"
+"POT-Creation-Date: 2026-12-30 18:19+0000\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Simplified Chinese\n"
@@ -169,7 +169,7 @@ msgstr "按最近播放排序"
 
 #: src/ui/sidebar.rs:2085 src/ui/player_bar.rs:909 src/ui/widgets.rs:1662
 #: src/ui/artist.rs:863 src/ui/collection.rs:384 src/ui/new_releases.rs:117
-#: src/ui/prerelease.rs:373 src/ui/sample_connections.rs:585
+#: src/ui/prerelease.rs:373 src/ui/sample_connections.rs:589
 #: src/ui/search.rs:417 src/ui/show.rs:396
 msgid "Play"
 msgstr "播放"
@@ -262,7 +262,7 @@ msgid "Loading…"
 msgstr "加载中…"
 
 #: src/ui/player_bar.rs:907 src/ui/friends.rs:208 src/ui/collection.rs:382
-#: src/ui/sample_connections.rs:583
+#: src/ui/sample_connections.rs:587
 msgid "Pause"
 msgstr "暂停"
 
@@ -380,7 +380,7 @@ msgid "Recent"
 msgstr "最近播放"
 
 #: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:403
-#: src/ui/friends.rs:65 src/ui/mod.rs:736 src/ui/sample_connections.rs:300
+#: src/ui/friends.rs:65 src/ui/mod.rs:736 src/ui/sample_connections.rs:304
 #: src/window.rs:35
 msgid "Close"
 msgstr "关闭"
@@ -475,7 +475,7 @@ msgstr "无法获取歌词：{error}"
 #: src/ui/settings.rs:436 src/ui/settings.rs:737 src/ui/soloist.rs:481
 #: src/ui/soloist.rs:712 src/ui/soloist.rs:722 src/ui/soloist.rs:766
 #: src/ui/soloist.rs:774 src/ui/soloist.rs:1050
-#: src/ui/sample_connections.rs:360
+#: src/ui/sample_connections.rs:364
 msgid "Try again"
 msgstr "再试一次"
 
@@ -576,7 +576,7 @@ msgstr "在此歌单中显示"
 msgid "Hide in this playlist"
 msgstr "在此歌单中隐藏"
 
-#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:314
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:318
 msgid "Sample connections"
 msgstr "采样关联"
 
@@ -588,7 +588,7 @@ msgstr "前往歌曲电台"
 msgid "Go to artist"
 msgstr "前往艺人"
 
-#: src/ui/widgets.rs:1529
+#: src/ui/widgets.rs:1529 src/ui/sample_connections.rs:666
 msgid "Go to album"
 msgstr "前往专辑"
 
@@ -597,6 +597,7 @@ msgid "Go to podcast"
 msgstr "前往播客"
 
 #: src/ui/widgets.rs:1554 src/ui/widgets.rs:1747 src/ui/prerelease.rs:275
+#: src/ui/sample_connections.rs:671
 msgid "Copy link"
 msgstr "复制链接"
 
@@ -613,6 +614,7 @@ msgid "Artist and song title"
 msgstr "艺人和歌曲名称"
 
 #: src/ui/widgets.rs:1597 src/ui/widgets.rs:1755 src/ui/prerelease.rs:279
+#: src/ui/sample_connections.rs:675
 msgid "Open in Spotify"
 msgstr "在 Spotify 中打开"
 
@@ -3732,125 +3734,125 @@ msgstr "包含 {first}、{second}、{third} 等"
 msgid "Samples, covers and contributors from Spotify. Not every song has them."
 msgstr "采样、翻唱和参与人员信息来自 Spotify。并非每首歌曲都有。"
 
-#: src/ui/sample_connections.rs:254
+#: src/ui/sample_connections.rs:258
 msgid "Looking up sample information…"
 msgstr "正在查找采样信息…"
 
-#: src/ui/sample_connections.rs:307 src/ui/topbar.rs:331
+#: src/ui/sample_connections.rs:311 src/ui/topbar.rs:331
 msgid "Back"
 msgstr "后退"
 
-#: src/ui/sample_connections.rs:343
+#: src/ui/sample_connections.rs:347
 msgid "Couldn't load sample information. Please try again later."
 msgstr "无法加载采样信息。请稍后重试。"
 
-#: src/ui/sample_connections.rs:348
+#: src/ui/sample_connections.rs:352
 msgid "Sample connections need playback on this computer."
 msgstr "采样关联需要在这台电脑上启用播放。"
 
-#: src/ui/sample_connections.rs:379
+#: src/ui/sample_connections.rs:383
 msgid "No samples are listed for this song yet."
 msgstr "这首歌曲尚无采样记录。"
 
-#: src/ui/sample_connections.rs:394
+#: src/ui/sample_connections.rs:398
 msgid "Some samples and covers couldn't be loaded. Please try again later."
 msgstr "部分采样和翻唱无法加载。请稍后重试。"
 
-#: src/ui/sample_connections.rs:400
+#: src/ui/sample_connections.rs:404
 msgid "Samples used"
 msgstr "使用的采样"
 
-#: src/ui/sample_connections.rs:401
+#: src/ui/sample_connections.rs:405
 msgid "Sampled by"
 msgstr "被采样于"
 
-#: src/ui/sample_connections.rs:402
+#: src/ui/sample_connections.rs:406
 msgid "Covers"
 msgstr "翻唱"
 
-#: src/ui/sample_connections.rs:524
+#: src/ui/sample_connections.rs:528
 msgid "Explore samples"
 msgstr "探索采样"
 
-#: src/ui/sample_connections.rs:618
+#: src/ui/sample_connections.rs:622
 msgid "Find on Spotify"
 msgstr "在 Spotify 中查找"
 
 #. Translators: A sample played or sung again, not taken from the recording.
-#: src/ui/sample_connections.rs:662
+#: src/ui/sample_connections.rs:695
 msgid "Interpolation"
 msgstr "重新演绎"
 
 #. Translators: Where in a song a sample is. {time} is a time such as 0:32.
-#: src/ui/sample_connections.rs:666
+#: src/ui/sample_connections.rs:699
 #, rust-format
 msgid "At {time}"
 msgstr "始于 {time}"
 
-#: src/ui/sample_connections.rs:692
+#: src/ui/sample_connections.rs:725
 msgid "Couldn't load contributors. Please try again later."
 msgstr "无法加载参与人员。请稍后重试。"
 
-#: src/ui/sample_connections.rs:703
+#: src/ui/sample_connections.rs:736
 msgid "No contributor information found."
 msgstr "未找到参与人员信息。"
 
-#: src/ui/sample_connections.rs:710
+#: src/ui/sample_connections.rs:743
 msgid "Contributors"
 msgstr "参与人员"
 
-#: src/ui/sample_connections.rs:808
+#: src/ui/sample_connections.rs:841
 msgid "Main artist"
 msgstr "主要艺人"
 
-#: src/ui/sample_connections.rs:809
+#: src/ui/sample_connections.rs:842
 msgid "Producer"
 msgstr "制作"
 
-#: src/ui/sample_connections.rs:810
+#: src/ui/sample_connections.rs:843
 msgid "Engineer"
 msgstr "音频工程"
 
-#: src/ui/sample_connections.rs:811
+#: src/ui/sample_connections.rs:844
 msgid "Mixing"
 msgstr "混音"
 
-#: src/ui/sample_connections.rs:812
+#: src/ui/sample_connections.rs:845
 msgid "Composer"
 msgstr "作曲"
 
-#: src/ui/sample_connections.rs:813
+#: src/ui/sample_connections.rs:846
 msgid "Lyricist"
 msgstr "作词"
 
-#: src/ui/sample_connections.rs:814
+#: src/ui/sample_connections.rs:847
 msgid "Writer"
 msgstr "词曲创作"
 
-#: src/ui/sample_connections.rs:815
+#: src/ui/sample_connections.rs:848
 msgid "Instrumentalist"
 msgstr "器乐演奏"
 
-#: src/ui/sample_connections.rs:816
+#: src/ui/sample_connections.rs:849
 msgid "Vocals"
 msgstr "人声"
 
 #. Translators: How many recordings a song samples. {count} is a number.
-#: src/ui/sample_connections.rs:879
+#: src/ui/sample_connections.rs:912
 #, rust-format
 msgid "Uses {count} sample"
 msgid_plural "Uses {count} samples"
 msgstr[0] "使用了 {count} 个采样"
 
 #. Translators: How many songs sample this one. {count} is a number.
-#: src/ui/sample_connections.rs:887
+#: src/ui/sample_connections.rs:920
 #, rust-format
 msgid "Sampled by {count} song"
 msgid_plural "Sampled by {count} songs"
 msgstr[0] "被 {count} 首歌曲采样"
 
 #. Translators: How many covers a song has. {count} is a number.
-#: src/ui/sample_connections.rs:895
+#: src/ui/sample_connections.rs:928
 #, rust-format
 msgid "{count} cover"
 msgid_plural "{count} covers"

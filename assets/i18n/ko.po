@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-30 18:15+0000\n"
+"POT-Creation-Date: 2026-12-30 18:19+0000\n"
 "PO-Revision-Date: 2026-10-15 12:00+0900\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Korean\n"
@@ -169,7 +169,7 @@ msgstr "최근 재생순으로 정렬"
 
 #: src/ui/sidebar.rs:2085 src/ui/player_bar.rs:909 src/ui/widgets.rs:1662
 #: src/ui/artist.rs:863 src/ui/collection.rs:384 src/ui/new_releases.rs:117
-#: src/ui/prerelease.rs:373 src/ui/sample_connections.rs:585
+#: src/ui/prerelease.rs:373 src/ui/sample_connections.rs:589
 #: src/ui/search.rs:417 src/ui/show.rs:396
 msgid "Play"
 msgstr "재생"
@@ -262,7 +262,7 @@ msgid "Loading…"
 msgstr "불러오는 중…"
 
 #: src/ui/player_bar.rs:907 src/ui/friends.rs:208 src/ui/collection.rs:382
-#: src/ui/sample_connections.rs:583
+#: src/ui/sample_connections.rs:587
 msgid "Pause"
 msgstr "일시정지"
 
@@ -380,7 +380,7 @@ msgid "Recent"
 msgstr "최근 항목"
 
 #: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:403
-#: src/ui/friends.rs:65 src/ui/mod.rs:736 src/ui/sample_connections.rs:300
+#: src/ui/friends.rs:65 src/ui/mod.rs:736 src/ui/sample_connections.rs:304
 #: src/window.rs:35
 msgid "Close"
 msgstr "닫기"
@@ -475,7 +475,7 @@ msgstr "가사를 가져오지 못했습니다: {error}"
 #: src/ui/settings.rs:436 src/ui/settings.rs:737 src/ui/soloist.rs:481
 #: src/ui/soloist.rs:712 src/ui/soloist.rs:722 src/ui/soloist.rs:766
 #: src/ui/soloist.rs:774 src/ui/soloist.rs:1050
-#: src/ui/sample_connections.rs:360
+#: src/ui/sample_connections.rs:364
 msgid "Try again"
 msgstr "다시 시도"
 
@@ -576,7 +576,7 @@ msgstr "이 플레이리스트에서 표시하기"
 msgid "Hide in this playlist"
 msgstr "이 플레이리스트에서 숨기기"
 
-#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:314
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:318
 msgid "Sample connections"
 msgstr "샘플링 연결"
 
@@ -588,7 +588,7 @@ msgstr "곡 라디오로 이동"
 msgid "Go to artist"
 msgstr "아티스트로 이동"
 
-#: src/ui/widgets.rs:1529
+#: src/ui/widgets.rs:1529 src/ui/sample_connections.rs:666
 msgid "Go to album"
 msgstr "앨범으로 이동"
 
@@ -597,6 +597,7 @@ msgid "Go to podcast"
 msgstr "팟캐스트로 이동"
 
 #: src/ui/widgets.rs:1554 src/ui/widgets.rs:1747 src/ui/prerelease.rs:275
+#: src/ui/sample_connections.rs:671
 msgid "Copy link"
 msgstr "링크 복사"
 
@@ -613,6 +614,7 @@ msgid "Artist and song title"
 msgstr "아티스트 및 곡 제목"
 
 #: src/ui/widgets.rs:1597 src/ui/widgets.rs:1755 src/ui/prerelease.rs:279
+#: src/ui/sample_connections.rs:675
 msgid "Open in Spotify"
 msgstr "Spotify에서 열기"
 
@@ -3821,125 +3823,125 @@ msgstr ""
 "샘플, 커버 곡, 참여진 정보는 Spotify에서 제공합니다. 정보가 없는 곡도 있습니"
 "다."
 
-#: src/ui/sample_connections.rs:254
+#: src/ui/sample_connections.rs:258
 msgid "Looking up sample information…"
 msgstr "샘플링 정보를 찾는 중…"
 
-#: src/ui/sample_connections.rs:307 src/ui/topbar.rs:331
+#: src/ui/sample_connections.rs:311 src/ui/topbar.rs:331
 msgid "Back"
 msgstr "뒤로"
 
-#: src/ui/sample_connections.rs:343
+#: src/ui/sample_connections.rs:347
 msgid "Couldn't load sample information. Please try again later."
 msgstr "샘플 정보를 불러오지 못했습니다. 나중에 다시 시도하세요."
 
-#: src/ui/sample_connections.rs:348
+#: src/ui/sample_connections.rs:352
 msgid "Sample connections need playback on this computer."
 msgstr "샘플링 연결을 보려면 이 컴퓨터에서 재생할 수 있어야 합니다."
 
-#: src/ui/sample_connections.rs:379
+#: src/ui/sample_connections.rs:383
 msgid "No samples are listed for this song yet."
 msgstr "이 곡에 등록된 샘플이 아직 없습니다."
 
-#: src/ui/sample_connections.rs:394
+#: src/ui/sample_connections.rs:398
 msgid "Some samples and covers couldn't be loaded. Please try again later."
 msgstr "일부 샘플과 커버 곡을 불러오지 못했습니다. 나중에 다시 시도하세요."
 
-#: src/ui/sample_connections.rs:400
+#: src/ui/sample_connections.rs:404
 msgid "Samples used"
 msgstr "사용한 샘플"
 
-#: src/ui/sample_connections.rs:401
+#: src/ui/sample_connections.rs:405
 msgid "Sampled by"
 msgstr "이 곡을 샘플링한 곡"
 
-#: src/ui/sample_connections.rs:402
+#: src/ui/sample_connections.rs:406
 msgid "Covers"
 msgstr "커버 곡"
 
-#: src/ui/sample_connections.rs:524
+#: src/ui/sample_connections.rs:528
 msgid "Explore samples"
 msgstr "샘플링 살펴보기"
 
-#: src/ui/sample_connections.rs:618
+#: src/ui/sample_connections.rs:622
 msgid "Find on Spotify"
 msgstr "Spotify에서 찾기"
 
 #. Translators: A sample played or sung again, not taken from the recording.
-#: src/ui/sample_connections.rs:662
+#: src/ui/sample_connections.rs:695
 msgid "Interpolation"
 msgstr "인터폴레이션"
 
 #. Translators: Where in a song a sample is. {time} is a time such as 0:32.
-#: src/ui/sample_connections.rs:666
+#: src/ui/sample_connections.rs:699
 #, rust-format
 msgid "At {time}"
 msgstr "{time}부터"
 
-#: src/ui/sample_connections.rs:692
+#: src/ui/sample_connections.rs:725
 msgid "Couldn't load contributors. Please try again later."
 msgstr "참여진을 불러오지 못했습니다. 나중에 다시 시도하세요."
 
-#: src/ui/sample_connections.rs:703
+#: src/ui/sample_connections.rs:736
 msgid "No contributor information found."
 msgstr "참여진 정보를 찾지 못했습니다."
 
-#: src/ui/sample_connections.rs:710
+#: src/ui/sample_connections.rs:743
 msgid "Contributors"
 msgstr "참여진"
 
-#: src/ui/sample_connections.rs:808
+#: src/ui/sample_connections.rs:841
 msgid "Main artist"
 msgstr "메인 아티스트"
 
-#: src/ui/sample_connections.rs:809
+#: src/ui/sample_connections.rs:842
 msgid "Producer"
 msgstr "프로듀싱"
 
-#: src/ui/sample_connections.rs:810
+#: src/ui/sample_connections.rs:843
 msgid "Engineer"
 msgstr "엔지니어링"
 
-#: src/ui/sample_connections.rs:811
+#: src/ui/sample_connections.rs:844
 msgid "Mixing"
 msgstr "믹싱"
 
-#: src/ui/sample_connections.rs:812
+#: src/ui/sample_connections.rs:845
 msgid "Composer"
 msgstr "작곡"
 
-#: src/ui/sample_connections.rs:813
+#: src/ui/sample_connections.rs:846
 msgid "Lyricist"
 msgstr "작사"
 
-#: src/ui/sample_connections.rs:814
+#: src/ui/sample_connections.rs:847
 msgid "Writer"
 msgstr "곡 제작"
 
-#: src/ui/sample_connections.rs:815
+#: src/ui/sample_connections.rs:848
 msgid "Instrumentalist"
 msgstr "악기 연주"
 
-#: src/ui/sample_connections.rs:816
+#: src/ui/sample_connections.rs:849
 msgid "Vocals"
 msgstr "보컬"
 
 #. Translators: How many recordings a song samples. {count} is a number.
-#: src/ui/sample_connections.rs:879
+#: src/ui/sample_connections.rs:912
 #, rust-format
 msgid "Uses {count} sample"
 msgid_plural "Uses {count} samples"
 msgstr[0] "샘플 {count}개 사용"
 
 #. Translators: How many songs sample this one. {count} is a number.
-#: src/ui/sample_connections.rs:887
+#: src/ui/sample_connections.rs:920
 #, rust-format
 msgid "Sampled by {count} song"
 msgid_plural "Sampled by {count} songs"
 msgstr[0] "{count}곡에서 샘플링됨"
 
 #. Translators: How many covers a song has. {count} is a number.
-#: src/ui/sample_connections.rs:895
+#: src/ui/sample_connections.rs:928
 #, rust-format
 msgid "{count} cover"
 msgid_plural "{count} covers"

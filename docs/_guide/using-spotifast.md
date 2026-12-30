@@ -238,6 +238,9 @@ part used, and when it starts. Click a song to explore its own samples, and
 use the back arrow to return. The play button plays it. A sample that is on no
 Spotify track has a search button instead, to look for it on Spotify.
 
+Right-click a song, or the one at the top, to go to its album, copy its link,
+or open it in Spotify.
+
 Click a contributor to open their Spotify artist page. Not everyone credited
 has a page or a photo.
 

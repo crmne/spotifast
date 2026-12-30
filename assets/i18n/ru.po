@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-30 18:15+0000\n"
+"POT-Creation-Date: 2026-12-30 18:19+0000\n"
 "PO-Revision-Date: 2026-09-23 20:00+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Russian\n"
@@ -170,7 +170,7 @@ msgstr "Сортировать по недавно прослушанным"
 
 #: src/ui/sidebar.rs:2085 src/ui/player_bar.rs:909 src/ui/widgets.rs:1662
 #: src/ui/artist.rs:863 src/ui/collection.rs:384 src/ui/new_releases.rs:117
-#: src/ui/prerelease.rs:373 src/ui/sample_connections.rs:585
+#: src/ui/prerelease.rs:373 src/ui/sample_connections.rs:589
 #: src/ui/search.rs:417 src/ui/show.rs:396
 msgid "Play"
 msgstr "Воспроизвести"
@@ -271,7 +271,7 @@ msgid "Loading…"
 msgstr "Загрузка…"
 
 #: src/ui/player_bar.rs:907 src/ui/friends.rs:208 src/ui/collection.rs:382
-#: src/ui/sample_connections.rs:583
+#: src/ui/sample_connections.rs:587
 msgid "Pause"
 msgstr "Пауза"
 
@@ -389,7 +389,7 @@ msgid "Recent"
 msgstr "Недавние"
 
 #: src/ui/queue.rs:92 src/ui/queue.rs:239 src/ui/lyrics.rs:403
-#: src/ui/friends.rs:65 src/ui/mod.rs:736 src/ui/sample_connections.rs:300
+#: src/ui/friends.rs:65 src/ui/mod.rs:736 src/ui/sample_connections.rs:304
 #: src/window.rs:35
 msgid "Close"
 msgstr "Закрыть"
@@ -484,7 +484,7 @@ msgstr "Не удалось получить текст песни: {error}"
 #: src/ui/settings.rs:436 src/ui/settings.rs:737 src/ui/soloist.rs:481
 #: src/ui/soloist.rs:712 src/ui/soloist.rs:722 src/ui/soloist.rs:766
 #: src/ui/soloist.rs:774 src/ui/soloist.rs:1050
-#: src/ui/sample_connections.rs:360
+#: src/ui/sample_connections.rs:364
 msgid "Try again"
 msgstr "Попробовать снова"
 
@@ -586,7 +586,7 @@ msgstr "Показать в этом плейлисте"
 msgid "Hide in this playlist"
 msgstr "Скрыть в этом плейлисте"
 
-#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:314
+#: src/ui/widgets.rs:1478 src/ui/sample_connections.rs:318
 msgid "Sample connections"
 msgstr "Связи семплов"
 
@@ -598,7 +598,7 @@ msgstr "Перейти к радио трека"
 msgid "Go to artist"
 msgstr "Перейти к исполнителю"
 
-#: src/ui/widgets.rs:1529
+#: src/ui/widgets.rs:1529 src/ui/sample_connections.rs:666
 msgid "Go to album"
 msgstr "Перейти к альбому"
 
@@ -607,6 +607,7 @@ msgid "Go to podcast"
 msgstr "Перейти к подкасту"
 
 #: src/ui/widgets.rs:1554 src/ui/widgets.rs:1747 src/ui/prerelease.rs:275
+#: src/ui/sample_connections.rs:671
 msgid "Copy link"
 msgstr "Скопировать ссылку"
 
@@ -623,6 +624,7 @@ msgid "Artist and song title"
 msgstr "Исполнитель и название трека"
 
 #: src/ui/widgets.rs:1597 src/ui/widgets.rs:1755 src/ui/prerelease.rs:279
+#: src/ui/sample_connections.rs:675
 msgid "Open in Spotify"
 msgstr "Открыть в Spotify"
 
@@ -3901,112 +3903,112 @@ msgstr "С участием {first}, {second}, {third} и других"
 msgid "Samples, covers and contributors from Spotify. Not every song has them."
 msgstr "Семплы, каверы и участники записи: Spotify. Есть не у каждого трека."
 
-#: src/ui/sample_connections.rs:254
+#: src/ui/sample_connections.rs:258
 msgid "Looking up sample information…"
 msgstr "Поиск информации о семплах…"
 
-#: src/ui/sample_connections.rs:307 src/ui/topbar.rs:331
+#: src/ui/sample_connections.rs:311 src/ui/topbar.rs:331
 msgid "Back"
 msgstr "Назад"
 
-#: src/ui/sample_connections.rs:343
+#: src/ui/sample_connections.rs:347
 msgid "Couldn't load sample information. Please try again later."
 msgstr "Не удалось загрузить информацию о семплах. Попробуй ещё раз позже."
 
-#: src/ui/sample_connections.rs:348
+#: src/ui/sample_connections.rs:352
 msgid "Sample connections need playback on this computer."
 msgstr "Для связей семплов нужно воспроизведение на этом компьютере."
 
-#: src/ui/sample_connections.rs:379
+#: src/ui/sample_connections.rs:383
 msgid "No samples are listed for this song yet."
 msgstr "Для этой песни семплы пока не указаны."
 
-#: src/ui/sample_connections.rs:394
+#: src/ui/sample_connections.rs:398
 msgid "Some samples and covers couldn't be loaded. Please try again later."
 msgstr ""
 "Не удалось загрузить некоторые семплы и каверы. Попробуй ещё раз позже."
 
-#: src/ui/sample_connections.rs:400
+#: src/ui/sample_connections.rs:404
 msgid "Samples used"
 msgstr "Использованные семплы"
 
-#: src/ui/sample_connections.rs:401
+#: src/ui/sample_connections.rs:405
 msgid "Sampled by"
 msgstr "Семплируется в"
 
-#: src/ui/sample_connections.rs:402
+#: src/ui/sample_connections.rs:406
 msgid "Covers"
 msgstr "Каверы"
 
-#: src/ui/sample_connections.rs:524
+#: src/ui/sample_connections.rs:528
 msgid "Explore samples"
 msgstr "Исследовать семплы"
 
-#: src/ui/sample_connections.rs:618
+#: src/ui/sample_connections.rs:622
 msgid "Find on Spotify"
 msgstr "Найти в Spotify"
 
 #. Translators: A sample played or sung again, not taken from the recording.
-#: src/ui/sample_connections.rs:662
+#: src/ui/sample_connections.rs:695
 msgid "Interpolation"
 msgstr "Интерполяция"
 
 #. Translators: Where in a song a sample is. {time} is a time such as 0:32.
-#: src/ui/sample_connections.rs:666
+#: src/ui/sample_connections.rs:699
 #, rust-format
 msgid "At {time}"
 msgstr "С {time}"
 
-#: src/ui/sample_connections.rs:692
+#: src/ui/sample_connections.rs:725
 msgid "Couldn't load contributors. Please try again later."
 msgstr "Не удалось загрузить участников записи. Попробуй ещё раз позже."
 
-#: src/ui/sample_connections.rs:703
+#: src/ui/sample_connections.rs:736
 msgid "No contributor information found."
 msgstr "Информация об участниках не найдена."
 
-#: src/ui/sample_connections.rs:710
+#: src/ui/sample_connections.rs:743
 msgid "Contributors"
 msgstr "Участники записи"
 
-#: src/ui/sample_connections.rs:808
+#: src/ui/sample_connections.rs:841
 msgid "Main artist"
 msgstr "Основной исполнитель"
 
-#: src/ui/sample_connections.rs:809
+#: src/ui/sample_connections.rs:842
 msgid "Producer"
 msgstr "Продюсирование"
 
-#: src/ui/sample_connections.rs:810
+#: src/ui/sample_connections.rs:843
 msgid "Engineer"
 msgstr "Звукорежиссура"
 
-#: src/ui/sample_connections.rs:811
+#: src/ui/sample_connections.rs:844
 msgid "Mixing"
 msgstr "Сведение"
 
-#: src/ui/sample_connections.rs:812
+#: src/ui/sample_connections.rs:845
 msgid "Composer"
 msgstr "Музыка"
 
-#: src/ui/sample_connections.rs:813
+#: src/ui/sample_connections.rs:846
 msgid "Lyricist"
 msgstr "Текст"
 
-#: src/ui/sample_connections.rs:814
+#: src/ui/sample_connections.rs:847
 msgid "Writer"
 msgstr "Авторство"
 
-#: src/ui/sample_connections.rs:815
+#: src/ui/sample_connections.rs:848
 msgid "Instrumentalist"
 msgstr "Инструменты"
 
-#: src/ui/sample_connections.rs:816
+#: src/ui/sample_connections.rs:849
 msgid "Vocals"
 msgstr "Вокал"
 
 #. Translators: How many recordings a song samples. {count} is a number.
-#: src/ui/sample_connections.rs:879
+#: src/ui/sample_connections.rs:912
 #, rust-format
 msgid "Uses {count} sample"
 msgid_plural "Uses {count} samples"
@@ -4015,7 +4017,7 @@ msgstr[1] "Использует {count} семпла"
 msgstr[2] "Использует {count} семплов"
 
 #. Translators: How many songs sample this one. {count} is a number.
-#: src/ui/sample_connections.rs:887
+#: src/ui/sample_connections.rs:920
 #, rust-format
 msgid "Sampled by {count} song"
 msgid_plural "Sampled by {count} songs"
@@ -4024,7 +4026,7 @@ msgstr[1] "Семплируется в {count} песнях"
 msgstr[2] "Семплируется в {count} песнях"
 
 #. Translators: How many covers a song has. {count} is a number.
-#: src/ui/sample_connections.rs:895
+#: src/ui/sample_connections.rs:928
 #, rust-format
 msgid "{count} cover"
 msgid_plural "{count} covers"

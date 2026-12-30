@@ -2532,6 +2532,47 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A right click offers a song's album and its page on Spotify, for the
+    /// song the view is about as for those in its lists, and explores
+    /// nothing.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn right_clicking_a_song_in_a_sample_view_leads_to_its_album() {
+        let (ctx, mut app) = accessible_app("sample-menu");
+        for (title, song) in [("Sliced Tomatoes", 2), ("The Rockafeller Skank", 1)] {
+            apply_flags(&mut app, None, Some("sample-rockafeller"));
+            accessible_frame(&ctx, &mut app, vec![]);
+            let size = egui::vec2(1280.0, 800.0);
+            let view = |app: &mut App, ui: &mut egui::Ui| app.frame_ui(ui);
+            let text = view_frame_sized(&ctx, &mut app, vec![], view, size);
+            let shown = app.dialog_rect.expect("the view is open");
+            let pos = text
+                .iter()
+                .find(|(text, rect)| text == title && shown.contains_rect(*rect))
+                .expect("the song is shown")
+                .1
+                .center();
+            let click = pointer_click(pos, egui::PointerButton::Secondary);
+            accessible_frame(&ctx, &mut app, click);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+                panic!("{title}: the view stays open under its menu");
+            };
+            assert!(view.history.is_empty(), "{title} was explored");
+            for label in ["Copy link", "Open in Spotify"] {
+                accessible_node(&tree, label, egui::accesskit::Role::Button);
+            }
+            let album = accessible_node(&tree, "Go to album", egui::accesskit::Role::Button);
+            let click = accessible_action(album, egui::accesskit::Action::Click, None);
+            accessible_frame(&ctx, &mut app, vec![click]);
+            accessible_frame(&ctx, &mut app, vec![]);
+            assert!(app.dialog.is_none(), "{title}: the view gives way");
+            let uri = format!("spotify:track:{song:022}");
+            assert_eq!(app.pending_spotify_link(), Some(uri.as_str()));
+        }
+        app.backend.shutdown();
+    }
+
     /// The box is whole inside the window in the very frame its answer comes
     /// in, as no other frame may follow, and its last line is never cut.
     #[cfg(feature = "demo")]
