@@ -7,6 +7,8 @@
 //! and names the Spotify track it is on, where there is one.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::future::Future;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use librespot_core::Session;
@@ -18,15 +20,21 @@ use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::playlist4_external::{Item, SelectedListContent};
 use protobuf::well_known_types::empty::Empty;
 use protobuf::{EnumOrUnknown, Message as _, UnknownValueRef};
+use tokio::time::{Instant, timeout_at};
 
 use super::{List, Query, Related};
-use crate::session_reads::{self, DatedSong};
+use crate::session_reads::{self, Songs};
 
 /// The most entries shown of one list. A famous break is sampled by
 /// thousands of songs, and each needs its details read.
 const MOST: usize = 500;
 /// How many samples are asked about in one request.
 const SAMPLES_AT_ONCE: usize = 100;
+/// How long the lists, then the samples' identities, then the songs' details
+/// may take. What came by then is shown.
+const LISTS_WITHIN: Duration = Duration::from_secs(10);
+const IDENTITIES_WITHIN: Duration = Duration::from_secs(10);
+const SONGS_WITHIN: Duration = Duration::from_secs(15);
 
 /// Spotify's answer for one song.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,8 +44,34 @@ pub struct Links {
     pub samples: List,
     pub sampled_by: List,
     pub covers: List,
-    /// Part of the answer could not be read.
-    pub incomplete: bool,
+}
+
+impl Links {
+    pub fn lists(&self) -> [&List; 3] {
+        [&self.samples, &self.sampled_by, &self.covers]
+    }
+
+    /// Whether part of the answer could not be read.
+    pub fn incomplete(&self) -> bool {
+        self.lists().into_iter().any(|list| list.unread)
+    }
+
+    /// This newer answer, with what only the `shown` one could read.
+    pub fn over(self, shown: Self) -> Self {
+        let list = |new: List, shown: List| {
+            if new.unread && (!shown.unread || shown.rows.len() > new.rows.len()) {
+                shown
+            } else {
+                new
+            }
+        };
+        Self {
+            own: self.own.or(shown.own),
+            samples: list(self.samples, shown.samples),
+            sampled_by: list(self.sampled_by, shown.sampled_by),
+            covers: list(self.covers, shown.covers),
+        }
+    }
 }
 
 /// Reads a song's lists together, then the details of all they name.
@@ -46,48 +80,116 @@ pub async fn links(session: &Session, uri: &str) -> Result<Links> {
         .strip_prefix("spotify:track:")
         .filter(|id| is_id(id))
         .context("Not a Spotify song")?;
+    let deadline = Instant::now() + LISTS_WITHIN;
     let (samples, sampled_by, covers) = tokio::join!(
-        list(session, "track-samples", id),
-        list(session, "track-sampled-in", id),
-        list(session, "track-covers", id),
+        list(session, "track-samples", id, deadline),
+        list(session, "track-sampled-in", id, deadline),
+        list(session, "track-covers", id, deadline),
     );
-    let mut answers = Answers::new([samples, sampled_by, covers])?;
+    let answers = Answers::new([samples, sampled_by, covers])?;
     let borrowed: Vec<_> = answers.borrowed().map(str::to_owned).collect();
-    let mut identities = HashMap::new();
-    for uris in borrowed.chunks(SAMPLES_AT_ONCE) {
-        match session
-            .spclient()
-            .get_extended_metadata(identity_request(uris))
-            .await
-        {
-            Ok(response) => identities.extend(read_identities(&response)),
-            Err(error) => {
-                log::debug!("sample connections: samples have no details: {error}");
-                answers.incomplete = true;
-            }
-        }
+    let requests = borrowed.chunks(SAMPLES_AT_ONCE).map(|uris| async move {
+        let request = identity_request(uris);
+        Ok(session.spclient().get_extended_metadata(request).await?)
+    });
+    let mut identities = Identities::default();
+    for response in session_reads::answered(requests, Instant::now() + IDENTITIES_WITHIN).await {
+        identities.read(&response);
     }
-    let songs = session_reads::songs(session, &answers.songs(uri, &identities))
-        .await
-        .map_err(|failure| match failure {
-            session_reads::Failure::Definitive(error) => error.into(),
-            session_reads::Failure::Retry(error) => error,
-        })?;
+    let songs = session_reads::songs(
+        session,
+        &answers.songs(uri, &identities),
+        Instant::now() + SONGS_WITHIN,
+    )
+    .await;
     Ok(answers.assemble(uri, &identities, &songs))
 }
 
-/// One of a song's lists. Spotify not having it means nothing is listed.
-async fn list(session: &Session, name: &str, id: &str) -> Result<Rows> {
-    let endpoint = format!("/playlist/v2/list/{name}/{id}");
-    match session
-        .spclient()
-        .request(&reqwest::Method::GET, &endpoint, None, None)
+/// One of a song's lists.
+async fn list(session: &Session, name: &str, id: &str, deadline: Instant) -> Result<Rows> {
+    let get = |from: usize| async move {
+        // The first page is asked for the way Spotify's own clients do.
+        let page = if from == 0 {
+            String::new()
+        } else {
+            format!("?from={from}&length={MOST}")
+        };
+        let endpoint = format!("/playlist/v2/list/{name}/{id}{page}");
+        session
+            .spclient()
+            .request(&reqwest::Method::GET, &endpoint, None, None)
+            .await
+    };
+    pages(get, deadline)
         .await
-    {
-        Ok(bytes) => Rows::parse(&bytes).with_context(|| name.to_owned()),
-        Err(error) if error.kind == ErrorKind::NotFound => Ok(Rows::default()),
-        Err(error) => bail!("{name}: {error}"),
+        .with_context(|| format!("{name} unread"))
+}
+
+/// Reads a list page by page, up to [`MOST`] rows. Spotify not having it
+/// means nothing is listed. A later page failing leaves the rows before it.
+async fn pages<B: AsRef<[u8]>, F>(get: impl Fn(usize) -> F, deadline: Instant) -> Result<Rows>
+where
+    F: Future<Output = Result<B, librespot_core::Error>>,
+{
+    let mut list = Rows::default();
+    let mut seen = HashSet::new();
+    let mut from = 0;
+    loop {
+        let page = match timeout_at(deadline, get(from)).await {
+            Ok(Ok(bytes)) => Page::parse(bytes.as_ref(), from),
+            Ok(Err(error)) if from == 0 && error.kind == ErrorKind::NotFound => return Ok(list),
+            // Spotify does not read this list by page, so trying again would
+            // not get more of it.
+            Ok(Err(error))
+                if from > 0
+                    && matches!(
+                        error.kind,
+                        ErrorKind::NotFound
+                            | ErrorKind::InvalidArgument
+                            | ErrorKind::OutOfRange
+                            | ErrorKind::Unimplemented
+                    ) =>
+            {
+                break;
+            }
+            Ok(Err(error)) => Err(error.into()),
+            Err(_) => Err(anyhow::anyhow!("Spotify took too long to answer")),
+        };
+        let page = match page {
+            Ok(page) => page,
+            Err(error) if from == 0 => return Err(error),
+            Err(error) => {
+                log::debug!("sample connections: a list stops at {from}: {error:#}");
+                list.unread = true;
+                break;
+            }
+        };
+        if page.rows.is_empty() {
+            list.of = None;
+            break;
+        }
+        from += page.rows.len();
+        let before = list.rows.len();
+        let mut cut = false;
+        for row in page.rows {
+            if !seen.insert(row.uri.clone()) {
+                continue;
+            }
+            cut = list.rows.len() == MOST;
+            if cut {
+                break;
+            }
+            list.rows.push(row);
+        }
+        let more = page.truncated || page.length > from;
+        list.of = (more || cut)
+            .then_some(page.length.max(from))
+            .filter(|whole| *whole > list.rows.len());
+        if !more || list.rows.len() == MOST || list.rows.len() == before {
+            break;
+        }
     }
+    Ok(list)
 }
 
 /// An entry of a list, before its details are read.
@@ -125,45 +227,45 @@ impl Row {
     }
 }
 
+/// One answer about a list.
+struct Page {
+    rows: Vec<Row>,
+    /// How many the whole list has, or 0 when Spotify does not say.
+    length: usize,
+    /// Spotify held back rows that follow these.
+    truncated: bool,
+}
+
+impl Page {
+    fn parse(bytes: &[u8], from: usize) -> Result<Self> {
+        let answer = SelectedListContent::parse_from_bytes(bytes)?;
+        let length = usize::try_from(answer.length()).unwrap_or_default();
+        let truncated = answer.contents.truncated();
+        let rows: Vec<_> = answer.contents.items.iter().map(Row::new).collect();
+        // Not the same as a song nothing is listed for. Past the first page,
+        // a length can count rows Spotify leaves out.
+        if rows.is_empty() && (truncated || (from == 0 && length > 0)) {
+            bail!("answered none of {length} rows at {from}");
+        }
+        Ok(Self {
+            rows,
+            length,
+            truncated,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rows {
     rows: Vec<Row>,
     /// How many Spotify has, when that is more than `rows`.
     of: Option<usize>,
-}
-
-impl Rows {
-    fn parse(bytes: &[u8]) -> Result<Self> {
-        let answer = SelectedListContent::parse_from_bytes(bytes)?;
-        let items = &answer.contents.items;
-        let length = usize::try_from(answer.length()).unwrap_or_default();
-        // Not the same as a song nothing is listed for.
-        anyhow::ensure!(
-            length == 0 || !items.is_empty(),
-            "answered none of {length} rows"
-        );
-        let mut seen = HashSet::new();
-        let rows: Vec<_> = items
-            .iter()
-            .take(MOST)
-            .filter(|item| seen.insert(item.uri()))
-            .map(Row::new)
-            .collect();
-        let whole = items.len().max(length);
-        Ok(Self {
-            of: (answer.contents.truncated() || items.len() > MOST)
-                .then_some(whole)
-                .filter(|whole| *whole > rows.len()),
-            rows,
-        })
-    }
+    /// The list, or its end, could not be read.
+    unread: bool,
 }
 
 /// The three lists as they came: samples, sampled by, and covers.
-struct Answers {
-    lists: [Rows; 3],
-    incomplete: bool,
-}
+struct Answers([Rows; 3]);
 
 impl Answers {
     /// One list failing leaves the others; all of them failing is an error.
@@ -172,61 +274,63 @@ impl Answers {
         let lists = lists.map(|list| {
             list.unwrap_or_else(|error| {
                 failed.push(error);
-                Rows::default()
+                Rows {
+                    unread: true,
+                    ..Default::default()
+                }
             })
         });
         for error in &failed {
-            log::debug!("sample connections: a list is unread: {error:#}");
+            log::debug!("sample connections: {error:#}");
         }
-        let incomplete = !failed.is_empty();
         if failed.len() == lists.len()
             && let Some(error) = failed.pop()
         {
             return Err(error);
         }
-        Ok(Self { lists, incomplete })
+        Ok(Self(lists))
     }
 
     fn uris(&self) -> impl Iterator<Item = &str> {
-        self.lists
+        self.0
             .iter()
             .flat_map(|list| &list.rows)
             .map(|row| row.uri.as_str())
     }
 
     fn borrowed(&self) -> impl Iterator<Item = &str> {
-        self.uris().filter(|uri| uri.starts_with("spotify:sample:"))
+        self.uris().filter(|uri| is_sample(uri))
     }
 
     /// Every song whose details the view needs, `own` included.
-    fn songs(&self, own: &str, identities: &HashMap<String, Identity>) -> BTreeSet<String> {
+    fn songs(&self, own: &str, identities: &Identities) -> BTreeSet<String> {
         self.uris()
-            .chain(identities.values().filter_map(|i| i.track.as_deref()))
+            .filter(|uri| !is_sample(uri))
+            .chain(identities.found.values().filter_map(|i| i.track.as_deref()))
             .chain([own])
-            .filter(|uri| uri.starts_with("spotify:track:"))
             .map(str::to_owned)
             .collect()
     }
 
-    fn assemble(
-        self,
-        own: &str,
-        identities: &HashMap<String, Identity>,
-        songs: &HashMap<String, DatedSong>,
-    ) -> Links {
-        let mut incomplete = self.incomplete;
-        let [samples, sampled_by, covers] = self.lists.map(|list| {
-            let rows: Vec<_> = list
-                .rows
-                .iter()
-                .filter_map(|row| related(row, identities, songs))
-                .filter(|related| !related.title.is_empty())
-                .collect();
-            // Withdrawn songs are left out, but not all of a list's at once.
-            incomplete |= rows.is_empty() && !list.rows.is_empty();
+    fn assemble(self, own: &str, identities: &Identities, songs: &Songs) -> Links {
+        let [samples, sampled_by, covers] = self.0.map(|list| {
+            let mut rows = Vec::new();
+            // Withdrawn songs are left out for good. Ones that could not be
+            // read are only missing for now.
+            let (mut unread, mut missing) = (list.unread, 0);
+            for row in &list.rows {
+                let (related, whole) = related(row, identities, songs);
+                unread |= !whole;
+                match related {
+                    Some(related) => rows.push(related),
+                    None if !whole => missing += 1,
+                    None => {}
+                }
+            }
             List {
-                total: list.of.unwrap_or(rows.len()),
+                total: list.of.unwrap_or(rows.len() + missing),
                 rows,
+                unread,
             }
         });
         let own = Row {
@@ -234,31 +338,39 @@ impl Answers {
             ..Default::default()
         };
         Links {
-            own: related(&own, identities, songs),
+            own: related(&own, identities, songs).0,
             samples,
             sampled_by,
             covers,
-            incomplete,
         }
     }
 }
 
-fn related(
-    row: &Row,
-    identities: &HashMap<String, Identity>,
-    songs: &HashMap<String, DatedSong>,
-) -> Option<Related> {
-    let identity = identities.get(&row.uri);
-    let song = identity
-        .map_or(Some(&row.uri), |identity| identity.track.as_ref())
-        .and_then(|uri| songs.get(uri));
+/// What a row shows, or `None` when it cannot be shown, and whether all
+/// there is to know about it was read.
+fn related(row: &Row, identities: &Identities, songs: &Songs) -> (Option<Related>, bool) {
+    let (identity, uri) = if is_sample(&row.uri) {
+        match identities.found.get(&row.uri) {
+            Some(identity) => (Some(identity), identity.track.as_ref()),
+            None => return (None, identities.gone.contains(&row.uri)),
+        }
+    } else {
+        (None, Some(&row.uri))
+    };
+    let song = uri.and_then(|uri| songs.found.get(uri));
+    let mut whole = song.is_some() || uri.is_none_or(|uri| songs.gone.contains(uri));
     let query = song.and_then(|song| Query::from_track(&song.track));
     let (title, artist) = match (&query, identity) {
         (Some(query), _) => (query.title.clone(), query.artist.clone()),
         (None, Some(identity)) => (identity.title.clone(), identity.artist.clone()),
-        (None, None) => return None,
+        (None, None) => return (None, whole),
     };
-    Some(Related {
+    if title.is_empty() {
+        // A sample with neither a name nor a track was not understood.
+        whole &= uri.is_some();
+        return (None, whole);
+    }
+    let related = Related {
         id: row.uri.clone(),
         title,
         artist,
@@ -272,7 +384,8 @@ fn related(
         interpolation: row.interpolation,
         part: row.part.clone(),
         starts: row.starts,
-    })
+    };
+    (Some(related), whole)
 }
 
 /// What Spotify says a sample is.
@@ -283,6 +396,14 @@ struct Identity {
     cover: Option<String>,
     /// The `spotify:track:` URI the sample is on.
     track: Option<String>,
+}
+
+/// What Spotify answered about some samples, by URI. One in neither was not
+/// answered for.
+#[derive(Debug, Default)]
+struct Identities {
+    found: HashMap<String, Identity>,
+    gone: HashSet<String>,
 }
 
 fn identity_request(uris: &[String]) -> BatchedEntityRequest {
@@ -305,44 +426,63 @@ fn identity_request(uris: &[String]) -> BatchedEntityRequest {
     request
 }
 
-/// Reads both traits of each sample. librespot has no definition for either,
-/// so nothing here relies on their field numbers: links are found by how
-/// they are written, and the title and artist are the first two names. Those
-/// names only show for a sample on no Spotify track; any other takes them
-/// from the track.
-fn read_identities(response: &BatchedExtensionResponse) -> HashMap<String, Identity> {
-    let mut identities: HashMap<String, Identity> = HashMap::new();
-    for array in &response.extended_metadata {
-        for data in &array.extension_data {
-            let Some(any) = data
-                .extension_data
-                .as_ref()
-                .filter(|_| matches!(data.header.status_code, 0 | 200))
-            else {
+impl Identities {
+    /// Reads both traits of each sample. librespot has no definition for
+    /// either, so nothing here relies on their field numbers: links are found
+    /// by how they are written, and the title and artist are the first two
+    /// names. Those names only show for a sample on no Spotify track; any
+    /// other takes them from the track.
+    fn read(&mut self, response: &BatchedExtensionResponse) {
+        let mut covers = Vec::new();
+        for array in &response.extended_metadata {
+            if !matches!(array.header.provider_error_status, 0 | 200) {
                 continue;
-            };
-            let identity = identities.entry(data.entity_uri.clone()).or_default();
-            match array.extension_kind.enum_value() {
-                Ok(ExtensionKind::IDENTITY_TRAIT) => {
-                    identity.track = after(&any.value, "spotify:track:", is_id)
-                        .map(|id| format!("spotify:track:{id}"));
-                    let mut names = texts(&any.value)
-                        .into_iter()
-                        .filter(|text| !text.contains("://") && !text.starts_with("spotify:"));
-                    identity.title = names.next().unwrap_or_default();
-                    identity.artist = names.next().unwrap_or_default();
+            }
+            let kind = array.extension_kind.enum_value();
+            for data in &array.extension_data {
+                let uri = &data.entity_uri;
+                let status = data.header.status_code;
+                if kind == Ok(ExtensionKind::IDENTITY_TRAIT) && matches!(status, 404 | 451) {
+                    self.gone.insert(uri.clone());
                 }
-                Ok(ExtensionKind::VISUAL_IDENTITY_TRAIT) => {
-                    identity.cover = ["https://i.scdn.co/image/", "spotify:image:"]
-                        .iter()
-                        .find_map(|prefix| after(&any.value, prefix, is_image))
-                        .map(|id| format!("https://i.scdn.co/image/{id}"));
+                let Some(any) = data
+                    .extension_data
+                    .as_ref()
+                    .filter(|_| matches!(status, 0 | 200))
+                else {
+                    continue;
+                };
+                match kind {
+                    Ok(ExtensionKind::IDENTITY_TRAIT) => {
+                        let track = after(&any.value, "spotify:track:", is_id)
+                            .map(|id| format!("spotify:track:{id}"));
+                        let mut names = texts(&any.value)
+                            .into_iter()
+                            .filter(|text| !text.contains("://") && !text.starts_with("spotify:"));
+                        let identity = Identity {
+                            title: names.next().unwrap_or_default(),
+                            artist: names.next().unwrap_or_default(),
+                            cover: None,
+                            track,
+                        };
+                        self.found.insert(uri.clone(), identity);
+                    }
+                    Ok(ExtensionKind::VISUAL_IDENTITY_TRAIT) => {
+                        let image = ["https://i.scdn.co/image/", "spotify:image:"]
+                            .iter()
+                            .find_map(|prefix| after(&any.value, prefix, is_image));
+                        covers.push((uri, image));
+                    }
+                    _ => {}
                 }
-                _ => {}
+            }
+        }
+        for (uri, image) in covers {
+            if let Some(identity) = self.found.get_mut(uri) {
+                identity.cover = image.map(|id| format!("https://i.scdn.co/image/{id}"));
             }
         }
     }
-    identities
 }
 
 /// The first run of letters and digits that follows `prefix` and is `valid`.
@@ -360,6 +500,10 @@ fn after(bytes: &[u8], prefix: &str, valid: fn(&str) -> bool) -> Option<String> 
                 valid(id).then(|| id.to_owned())
             })
         })
+}
+
+fn is_sample(uri: &str) -> bool {
+    uri.starts_with("spotify:sample:")
 }
 
 fn is_id(id: &str) -> bool {
@@ -412,6 +556,7 @@ fn readable(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::api::models::{Album, ArtistRef, Image, Track};
+    use crate::session_reads::DatedSong;
     use librespot_protocol::entity_extension_data::EntityExtensionData;
     use librespot_protocol::extended_metadata::EntityExtensionDataArray;
     use librespot_protocol::playlist4_external::FormatListAttribute;
@@ -450,7 +595,34 @@ mod tests {
 
     fn rows(items: Vec<Item>) -> Rows {
         let length = items.len() as i32;
-        Rows::parse(&list_bytes(items, length, false)).unwrap()
+        let page = Page::parse(&list_bytes(items, length, false), 0).unwrap();
+        Rows {
+            rows: page.rows,
+            ..Default::default()
+        }
+    }
+
+    fn numbered(numbers: std::ops::Range<usize>) -> Vec<Item> {
+        numbers
+            .map(|n| item(&format!("spotify:track:{n:022}"), &[]))
+            .collect()
+    }
+
+    /// A list read from `answer`, with where each page was asked for.
+    async fn read(
+        answer: impl Fn(usize) -> Result<Vec<u8>, librespot_core::Error>,
+    ) -> (Result<Rows>, Vec<usize>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let get = |from| {
+            asked.borrow_mut().push(from);
+            std::future::ready(answer(from))
+        };
+        let list = pages(get, Instant::now() + LISTS_WITHIN).await;
+        (list, asked.into_inner())
+    }
+
+    fn refused(kind: ErrorKind) -> librespot_core::Error {
+        librespot_core::Error::new(kind, "refused")
     }
 
     /// A length-delimited protobuf field.
@@ -476,7 +648,7 @@ mod tests {
         array
     }
 
-    fn identities() -> HashMap<String, Identity> {
+    fn identities() -> Identities {
         let on_spotify = [
             field(1, b"Sliced Tomatoes"),
             field(3, &field(1, b"Just Brothers")),
@@ -503,6 +675,7 @@ mod tests {
                     (ON_SPOTIFY, 200, on_spotify),
                     (ELSEWHERE, 200, elsewhere),
                     ("spotify:sample:refused", 500, field(1, b"Not an answer")),
+                    ("spotify:sample:withdrawn", 404, Vec::new()),
                 ],
             ),
             trait_answer(
@@ -510,7 +683,9 @@ mod tests {
                 vec![(ELSEWHERE, 0, picture)],
             ),
         ];
-        read_identities(&response)
+        let mut identities = Identities::default();
+        identities.read(&response);
+        identities
     }
 
     fn song(uri: &str, title: &str, artist: &str) -> (String, DatedSong) {
@@ -540,9 +715,9 @@ mod tests {
         )
     }
 
-    #[test]
-    fn rows_say_how_a_song_was_used_and_repeats_count_once() {
-        let list = rows(vec![
+    #[tokio::test]
+    async fn rows_say_how_a_song_was_used_and_repeats_count_once() {
+        let items = vec![
             item(
                 ON_SPOTIFY,
                 &[
@@ -560,7 +735,11 @@ mod tests {
                     ("start-time-seconds", "unknown"),
                 ],
             ),
-        ]);
+        ];
+        let bytes = list_bytes(items, 3, false);
+        let (list, asked) = read(|_| Ok(bytes.clone())).await;
+        assert_eq!(asked, [0], "a whole answer needs no second page");
+        let list = list.unwrap();
         assert_eq!(
             list.rows,
             [
@@ -581,30 +760,106 @@ mod tests {
         assert_eq!(list.of, None);
     }
 
-    #[test]
-    fn a_long_list_is_cut_but_says_how_long_it_is() {
-        let items = |count: usize| {
-            (0..count)
-                .map(|n| item(&format!("spotify:track:{n:022}"), &[]))
-                .collect()
+    #[tokio::test]
+    async fn a_long_list_is_cut_but_says_how_long_it_is() {
+        let (list, asked) = read(|_| Ok(list_bytes(numbered(0..520), 520, false))).await;
+        let list = list.unwrap();
+        assert_eq!((list.rows.len(), list.of), (MOST, Some(520)));
+        assert_eq!(asked, [0]);
+        // Nothing listed is an answer. Rows held back are not, whether or not
+        // Spotify says how many.
+        let (list, _) = read(|_| Ok(list_bytes(Vec::new(), 0, false))).await;
+        assert_eq!(list.unwrap(), Rows::default());
+        let (list, _) = read(|_| Err(refused(ErrorKind::NotFound))).await;
+        assert_eq!(list.unwrap(), Rows::default());
+        assert!(Page::parse(&list_bytes(Vec::new(), 4, false), 0).is_err());
+        assert!(Page::parse(&list_bytes(Vec::new(), 0, true), 0).is_err());
+        assert!(Page::parse(b"\xff\xff not a list", 0).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_list_in_pages_is_read_until_enough_or_its_end() {
+        let page = |from: usize, whole: usize| {
+            let to = (from + 100).min(whole);
+            Ok(list_bytes(numbered(from..to), whole as i32, to < whole))
         };
-        let list = Rows::parse(&list_bytes(items(MOST + 20), 520, false)).unwrap();
-        assert_eq!((list.rows.len(), list.of), (MOST, Some(MOST + 20)));
-        let list = Rows::parse(&list_bytes(items(100), 3000, true)).unwrap();
-        assert_eq!((list.rows.len(), list.of), (100, Some(3000)));
-        // Nothing listed is an answer. Rows held back are not.
-        assert_eq!(rows(Vec::new()), Rows::default());
-        assert!(Rows::parse(&list_bytes(Vec::new(), 4, true)).is_err());
-        assert!(Rows::parse(b"\xff\xff not a list").is_err());
+        let (list, asked) = read(|from| page(from, 3000)).await;
+        let list = list.unwrap();
+        assert_eq!((list.rows.len(), list.of), (MOST, Some(3000)));
+        assert_eq!(asked, [0, 100, 200, 300, 400]);
+        let (list, asked) = read(|from| page(from, 250)).await;
+        let list = list.unwrap();
+        assert_eq!((list.rows.len(), list.of, list.unread), (250, None, false));
+        assert_eq!(asked, [0, 100, 200]);
+        // A length that counts rows Spotify leaves out asks for nothing more.
+        let (list, _) = read(|from| {
+            let items = if from == 0 {
+                numbered(0..8)
+            } else {
+                Vec::new()
+            };
+            Ok(list_bytes(items, 10, false))
+        })
+        .await;
+        let list = list.unwrap();
+        assert_eq!((list.rows.len(), list.of, list.unread), (8, None, false));
+    }
+
+    #[tokio::test]
+    async fn a_later_page_failing_keeps_the_rows_before_it() {
+        let read_with = |kind| {
+            read(move |from| match from {
+                0 => Ok(list_bytes(numbered(0..100), 3000, true)),
+                _ => Err(refused(kind)),
+            })
+        };
+        let list = read_with(ErrorKind::Unavailable).await.0.unwrap();
+        assert_eq!(
+            (list.rows.len(), list.of, list.unread),
+            (100, Some(3000), true)
+        );
+        // Spotify not taking pages is no failure to try again after, and
+        // neither is it answering the first page every time.
+        let list = read_with(ErrorKind::InvalidArgument).await.0.unwrap();
+        assert_eq!((list.rows.len(), list.unread), (100, false));
+        let (list, asked) = read(|_| Ok(list_bytes(numbered(0..100), 3000, true))).await;
+        let list = list.unwrap();
+        assert_eq!(
+            (list.rows.len(), list.of, list.unread),
+            (100, Some(3000), false)
+        );
+        assert_eq!(asked, [0, 100]);
+        let (list, _) = read(|_| Err(refused(ErrorKind::Unavailable))).await;
+        assert!(list.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_page_ends_the_list_there() {
+        let get = |from: usize| async move {
+            if from > 0 {
+                std::future::pending::<()>().await;
+            }
+            Ok(list_bytes(numbered(0..100), 3000, true))
+        };
+        let list = pages(get, Instant::now() + LISTS_WITHIN).await.unwrap();
+        assert_eq!((list.rows.len(), list.unread), (100, true));
     }
 
     #[test]
     fn a_sample_is_read_whatever_the_layout_of_its_traits() {
         let identities = identities();
-        assert_eq!(identities.len(), 2, "a refused sample has no identity");
-        assert_eq!(identities[ON_SPOTIFY].track.as_deref(), Some(LINKED));
         assert_eq!(
-            identities[ELSEWHERE],
+            identities.found.len(),
+            2,
+            "a refused sample has no identity"
+        );
+        assert_eq!(
+            identities.gone,
+            HashSet::from(["spotify:sample:withdrawn".to_owned()])
+        );
+        assert_eq!(identities.found[ON_SPOTIFY].track.as_deref(), Some(LINKED));
+        assert_eq!(
+            identities.found[ELSEWHERE],
             Identity {
                 title: "Hier".into(),
                 artist: "Un chanteur oublié".into(),
@@ -616,15 +871,21 @@ mod tests {
         assert!(texts(b"\x0a\xff").is_empty());
     }
 
+    const WITHDRAWN: &str = "spotify:track:0000000000000withdrawn";
+
+    fn songs(found: Vec<(String, DatedSong)>) -> Songs {
+        Songs {
+            found: found.into_iter().collect(),
+            gone: BTreeSet::from([WITHDRAWN.to_owned()]),
+        }
+    }
+
     #[test]
     fn songs_are_named_by_their_track_and_other_samples_by_their_identity() {
         let identities = identities();
         let answers = Answers::new([
             Ok(rows(vec![item(ON_SPOTIFY, &[]), item(ELSEWHERE, &[])])),
-            Ok(rows(vec![
-                item(SAMPLER, &[]),
-                item("spotify:track:0000000000000withdrawn", &[]),
-            ])),
+            Ok(rows(vec![item(SAMPLER, &[]), item(WITHDRAWN, &[])])),
             Ok(Rows::default()),
         ])
         .unwrap();
@@ -635,12 +896,12 @@ mod tests {
                 .all(|uri| asked.contains(*uri))
         );
         assert_eq!(asked.len(), 4, "samples are not songs");
-        let songs = HashMap::from([
+        let songs = songs(vec![
             song(LINKED, "Sliced Tomatoes", "Just Brothers"),
             song(SAMPLER, "The Rockafeller Skank", "Fatboy Slim"),
         ]);
         let links = answers.assemble(OWN, &identities, &songs);
-        assert!(!links.incomplete);
+        assert!(!links.incomplete());
         assert_eq!(links.own, None);
         let [linked, unlinked] = links.samples.rows.as_slice() else {
             panic!("{:?}", links.samples)
@@ -661,27 +922,66 @@ mod tests {
     fn unread_lists_are_not_taken_for_empty_ones() {
         let failed = || Err(anyhow::anyhow!("offline"));
         assert!(Answers::new([failed(), failed(), failed()]).is_err());
-        let nothing = HashMap::new();
-        let answers =
-            Answers::new([failed(), Ok(rows(vec![item(SAMPLER, &[])])), failed()]).unwrap();
-        let songs = HashMap::from([song(SAMPLER, "The Rockafeller Skank", "Fatboy Slim")]);
-        let links = answers.assemble(OWN, &nothing, &songs);
-        assert!(links.incomplete);
+        let answers = Answers::new([
+            failed(),
+            Ok(rows(vec![item(SAMPLER, &[])])),
+            Ok(Rows::default()),
+        ])
+        .unwrap();
+        let songs = songs(vec![song(SAMPLER, "The Rockafeller Skank", "Fatboy Slim")]);
+        let links = answers.assemble(OWN, &Identities::default(), &songs);
+        assert!(links.samples.unread && links.incomplete());
+        assert!(!links.sampled_by.unread && !links.covers.unread);
         assert_eq!(links.sampled_by.rows.len(), 1);
-        // Rows whose details never came are not an empty list either.
-        let answers = Answers::new([
-            Ok(rows(vec![item(ON_SPOTIFY, &[])])),
-            Ok(Rows::default()),
-            Ok(Rows::default()),
-        ])
-        .unwrap();
-        assert!(answers.assemble(OWN, &nothing, &songs).incomplete);
-        let answers = Answers::new([
-            Ok(Rows::default()),
-            Ok(Rows::default()),
-            Ok(Rows::default()),
-        ])
-        .unwrap();
-        assert!(!answers.assemble(OWN, &nothing, &songs).incomplete);
+    }
+
+    /// Details Spotify could not give now make a list unread, and are
+    /// counted. Details it no longer has do neither, even for a whole list.
+    #[test]
+    fn details_missing_for_now_are_told_from_withdrawn_ones() {
+        let assembled = |items: Vec<Item>| {
+            let answers =
+                Answers::new([Ok(rows(items)), Ok(Rows::default()), Ok(Rows::default())]).unwrap();
+            let songs = songs(vec![song(SAMPLER, "The Rockafeller Skank", "Fatboy Slim")]);
+            let list = answers.assemble(OWN, &identities(), &songs).samples;
+            (list.rows.len(), list.total, list.unread)
+        };
+        let withdrawn = [item(WITHDRAWN, &[]), item("spotify:sample:withdrawn", &[])];
+        assert_eq!(assembled(withdrawn.to_vec()), (0, 0, false));
+        let unanswered = item("spotify:track:000000000000unanswered", &[]);
+        assert_eq!(
+            assembled(vec![item(SAMPLER, &[]), unanswered]),
+            (1, 2, true)
+        );
+        let refused = item("spotify:sample:refused", &[]);
+        assert_eq!(assembled(vec![refused]), (0, 1, true));
+        // A sample whose track is unread shows by name, without its track.
+        assert_eq!(assembled(vec![item(ON_SPOTIFY, &[])]), (1, 1, true));
+    }
+
+    /// A newer answer never loses rows only the shown one could read.
+    #[test]
+    fn a_newer_answer_keeps_what_it_could_not_read() {
+        let list = |count: usize, unread| List {
+            rows: vec![Related::default(); count],
+            total: count,
+            unread,
+        };
+        let shown = Links {
+            samples: list(2, true),
+            sampled_by: list(40, false),
+            covers: list(3, true),
+            ..Default::default()
+        };
+        let new = Links {
+            samples: list(5, false),
+            sampled_by: list(0, true),
+            covers: list(1, true),
+            ..Default::default()
+        };
+        let merged = new.over(shown);
+        assert_eq!(merged.samples, list(5, false));
+        assert_eq!(merged.sampled_by, list(40, false));
+        assert_eq!(merged.covers, list(3, true));
     }
 }

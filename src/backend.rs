@@ -833,6 +833,8 @@ pub enum Command {
     SampleConnections {
         request: u64,
         query: crate::sample_connections::Query,
+        /// What the view shows already. Only what it lacks is asked for.
+        shown: Option<Box<crate::sample_connections::Connections>>,
     },
     CancelSampleConnections,
     /// A contributor's photo, by their MusicBrainz ID.
@@ -3171,8 +3173,12 @@ impl Worker {
                         waker.wake();
                     });
                 }
-                Command::SampleConnections { request, query } => {
-                    self.fetch_sample_connections(request, query);
+                Command::SampleConnections {
+                    request,
+                    query,
+                    shown,
+                } => {
+                    self.fetch_sample_connections(request, query, shown);
                 }
                 Command::CancelSampleConnections => self.cancel_sample_connections(),
                 Command::SamplePicture { request, artist } => {
@@ -5435,7 +5441,12 @@ impl Worker {
 
     /// Reads what a song samples and what samples it over the playback
     /// session, then who made it.
-    fn fetch_sample_connections(&mut self, request: u64, query: crate::sample_connections::Query) {
+    fn fetch_sample_connections(
+        &mut self,
+        request: u64,
+        query: crate::sample_connections::Query,
+        shown: Option<Box<crate::sample_connections::Connections>>,
+    ) {
         self.cancel_sample_connections();
         let provider = Arc::clone(&self.sample_connections);
         let engine = self.engine.clone();
@@ -5455,13 +5466,10 @@ impl Worker {
                 let engine = engine
                     .as_deref()
                     .ok_or_else(|| anyhow::anyhow!("Sample connections need playback enabled."))?;
-                let read = crate::sample_connections::spotify::links(engine.session(), &query.uri);
-                tokio::time::timeout(Duration::from_secs(15), read)
-                    .await
-                    .map_err(|_| anyhow::anyhow!("Spotify took too long to answer."))?
+                crate::sample_connections::spotify::links(engine.session(), &query.uri).await
             };
             let result = provider
-                .fetch(&query, links, |lists| {
+                .fetch(&query, shown.map(|shown| *shown), links, |lists| {
                     send(Ok(Box::new(lists.clone())), false)
                 })
                 .await

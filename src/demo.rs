@@ -1147,6 +1147,7 @@ fn sample_list(rows: Vec<crate::sample_connections::Related>) -> crate::sample_c
     crate::sample_connections::List {
         total: rows.len(),
         rows,
+        unread: false,
     }
 }
 
@@ -1232,7 +1233,6 @@ pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connecti
             &sample_song(6, "The Rockafeller Skank", "A Brass Band", ""),
             "2005",
         )]),
-        incomplete: false,
     };
     let connections = crate::sample_connections::Connections {
         links,
@@ -1506,7 +1506,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 }
             }
             "sample-rockafeller" | "sample-tomatoes" | "sample-loading" | "sample-crediting"
-            | "sample-uncredited" | "sample-empty" | "sample-incomplete" | "sample-error" => {
+            | "sample-uncredited" | "sample-empty" | "sample-incomplete" | "sample-partial"
+            | "sample-error" => {
                 let (track, mut connections) = if surface == "sample-tomatoes" {
                     sliced_tomatoes()
                 } else {
@@ -1525,8 +1526,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     "sample-crediting" => connections.credits = Loadable::Loading,
                     "sample-uncredited" => connections.credits = Loadable::Failed("Busy".into()),
                     "sample-empty" | "sample-incomplete" => {
-                        connections.links = crate::sample_connections::spotify::Links {
-                            incomplete: surface == "sample-incomplete",
+                        connections.links = Default::default();
+                        connections.links.samples.unread = surface == "sample-incomplete";
+                    }
+                    "sample-partial" => {
+                        connections.links.samples = crate::sample_connections::List {
+                            unread: true,
                             ..Default::default()
                         };
                     }
@@ -1547,6 +1552,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                         ))
                         .expect("the bundled portraits"),
                         opening: None,
+                        rereading: false,
+                        session: Default::default(),
                     },
                 )));
             }
@@ -2466,6 +2473,40 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A list that could not be read is said to be missing beside the ones
+    /// that were, and every sample has its name for a screen reader, on a
+    /// Spotify track or not.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_sample_view_says_what_is_missing_and_names_every_card() {
+        let (ctx, mut app) = accessible_app("sample-missing");
+        let mut labels = |surface| {
+            apply_flags(&mut app, None, Some(surface));
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            tree.nodes
+                .iter()
+                .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let has = |labels: &[String], text: &str| labels.iter().any(|label| label == text);
+        let note = "Some samples and covers couldn't be loaded. Please try again later.";
+        let whole = labels("sample-rockafeller");
+        assert!(!has(&whole, note) && !has(&whole, "Try again"));
+        for card in [
+            "Beat Girl (main title), The John Barry Orchestra",
+            "Explore samples: Sliced Tomatoes, Just Brothers",
+        ] {
+            assert!(has(&whole, card), "{card}: {whole:?}");
+        }
+        let partial = labels("sample-partial");
+        assert!(
+            has(&partial, note) && has(&partial, "Try again"),
+            "{partial:?}"
+        );
+        app.backend.shutdown();
+    }
+
     /// The box is whole inside the window in the very frame its answer comes
     /// in, as no other frame may follow, and its last line is never cut.
     #[cfg(feature = "demo")]
@@ -2482,6 +2523,7 @@ mod tests {
                 "sample-rockafeller",
                 "sample-empty",
                 "sample-incomplete",
+                "sample-partial",
                 "sample-tomatoes",
             ] {
                 apply_flags(&mut app, None, Some(surface));
@@ -2554,6 +2596,7 @@ mod tests {
                     "sample-uncredited",
                     "sample-empty",
                     "sample-incomplete",
+                    "sample-partial",
                     "sample-error",
                 ] {
                     apply_flags(&mut app, None, Some(surface));

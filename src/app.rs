@@ -21,6 +21,7 @@ use crate::model::QueueTab;
 use crate::model::*;
 use crate::paths::AppDirs;
 use crate::player::{EngineConfig, LoadSpec, LocalState, Playback, PlayerCommand, RepeatMode};
+use crate::sample_connections::SessionNeed;
 use crate::settings::{CachedRootlist, SessionState, Settings, ThemeChoice};
 use crate::single_instance::ControlCommand;
 use crate::theme::{self, Palette};
@@ -4045,6 +4046,7 @@ impl App {
                 }
             }
         }
+        self.settle_sample_session();
     }
 
     fn clear_soloist_target(&mut self) {
@@ -4694,12 +4696,22 @@ impl App {
         self.sample_request = self.sample_request.wrapping_add(1);
         // A song seen before opens filled in with no request at all.
         let known = self.sample_cache.found(&query).cloned();
-        if known.is_none() {
+        let unread = known.is_none() && shown.as_ref().is_none_or(|shown| shown.links.incomplete());
+        let session = if !unread || self.playback_session_up() {
+            SessionNeed::None
+        } else if self.local_player_coming() {
+            SessionNeed::Awaited
+        } else {
+            SessionNeed::Missing
+        };
+        if known.is_none() && session != SessionNeed::Awaited {
             self.backend.send(Command::SampleConnections {
                 request: self.sample_request,
                 query: query.clone(),
+                shown: shown.clone().map(Box::new),
             });
         }
+        let rereading = unread && shown.is_some();
         self.dialog = Some(Dialog::SampleConnections(Box::new(
             crate::sample_connections::View {
                 request: self.sample_request,
@@ -4708,8 +4720,42 @@ impl App {
                 result: known.or(shown).map_or(Loadable::Loading, Loadable::Loaded),
                 pictures: self.sample_cache.pictures(),
                 opening: None,
+                rereading,
+                session,
             },
         )));
+    }
+
+    /// Whether the playback session can be asked something. Local playback
+    /// stays ready while its session is reconnecting, when it cannot.
+    fn playback_session_up(&self) -> bool {
+        self.local_ready
+            && !matches!(
+                self.local_playback,
+                LocalPlayback::Connecting
+                    | LocalPlayback::Authorizing
+                    | LocalPlayback::WaitingForNetwork
+            )
+    }
+
+    /// Asks again for an open view whose lists had no playback session to
+    /// come over, once there is one. While one is connecting the view waits
+    /// for it, and says so only when it turns out not to come.
+    fn settle_sample_session(&mut self) {
+        let up = self.playback_session_up();
+        let coming = self.local_player_coming();
+        let settled = match &self.dialog {
+            Some(Dialog::SampleConnections(view)) => match view.session {
+                SessionNeed::None => false,
+                SessionNeed::Missing => up && !view.result.is_loading() && !view.rereading,
+                SessionNeed::Awaited => up || !coming,
+            },
+            _ => false,
+        };
+        if settled && let Some(Dialog::SampleConnections(view)) = self.dialog.take() {
+            let shown = view.retried();
+            self.open_sample_connections(view.query, view.history, shown);
+        }
     }
 
     /// Clears account data while preserving request serials that reject late answers.
@@ -50353,7 +50399,7 @@ mod tests {
             credit: "Spotify".into(),
         };
         let mut unread = connections.clone();
-        unread.links.incomplete = true;
+        unread.links.samples.unread = true;
         let mut uncredited = connections.clone();
         uncredited.credits = Loadable::Failed("busy".into());
         for (found, asks_again) in [(unread, true), (uncredited, true), (connections, false)] {
@@ -50433,5 +50479,68 @@ mod tests {
         }]);
         assert_eq!(shown(&app).links, connections.links);
         assert!(matches!(shown(&app).credits, Loadable::Failed(_)));
+    }
+
+    /// A view opened before the playback session is up waits for it, one that
+    /// failed without it is asked for again once it is there, and one whose
+    /// session never comes says so.
+    #[test]
+    fn a_sample_view_opened_before_playback_is_ready_loads_once_it_is() {
+        use crate::sample_connections::Query;
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        let (track, _) = crate::demo::rockafeller_skank();
+        let query = Query::from_track(&track).unwrap();
+        let loading = |app: &App| match &app.dialog {
+            Some(Dialog::SampleConnections(view)) => view.result.is_loading(),
+            _ => panic!("the view is open"),
+        };
+        let fail = |app: &mut App| {
+            let request = app.sample_request;
+            app.handle_backend_events(vec![Event::SampleConnections {
+                request,
+                query: query.clone(),
+                result: Err("no session".into()),
+                done: true,
+            }]);
+        };
+        let ready = || LocalPlayback::Ready {
+            device_id: "this".into(),
+        };
+
+        // Connecting for the first time, then again after losing the session.
+        for was_ready in [false, true] {
+            app.local_ready = was_ready;
+            app.handle_backend_events(vec![Event::Playback(LocalPlayback::Connecting)]);
+            app.apply(Action::SampleConnections(query.clone()), &ctx);
+            app.handle_backend_events(Vec::new());
+            assert!(app.backend.take_sample_lookups().is_empty());
+            assert!(loading(&app), "it waits rather than says it needs playback");
+            app.handle_backend_events(vec![Event::Playback(ready())]);
+            assert_eq!(app.backend.take_sample_lookups(), vec![query.clone()]);
+        }
+        // A failure with the session there is not asked about over and over.
+        fail(&mut app);
+        app.handle_backend_events(Vec::new());
+        assert!(app.backend.take_sample_lookups().is_empty() && !loading(&app));
+
+        app.handle_backend_events(vec![Event::Playback(LocalPlayback::Unavailable)]);
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups().len(), 1);
+        fail(&mut app);
+        assert!(!loading(&app));
+        app.handle_backend_events(vec![Event::Playback(ready())]);
+        assert_eq!(app.backend.take_sample_lookups().len(), 1);
+        assert!(loading(&app));
+
+        app.handle_backend_events(vec![Event::Playback(LocalPlayback::Unavailable)]);
+        app.local_playback = LocalPlayback::Connecting;
+        app.apply(Action::CloseDialog, &ctx);
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert!(app.backend.take_sample_lookups().is_empty());
+        app.handle_backend_events(vec![Event::Playback(LocalPlayback::Unavailable)]);
+        assert_eq!(app.backend.take_sample_lookups().len(), 1);
+        fail(&mut app);
+        assert!(!loading(&app));
     }
 }

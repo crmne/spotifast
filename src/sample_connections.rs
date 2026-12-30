@@ -120,6 +120,8 @@ pub struct List {
     pub rows: Vec<Related>,
     /// How many Spotify lists, of which `rows` may be only the first.
     pub total: usize,
+    /// Some of it could not be read, but may be another time.
+    pub unread: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -130,18 +132,12 @@ pub struct Connections {
 
 impl Connections {
     pub fn has_links(&self) -> bool {
-        [
-            &self.links.samples,
-            &self.links.sampled_by,
-            &self.links.covers,
-        ]
-        .into_iter()
-        .any(|list| !list.rows.is_empty())
+        self.links.lists().iter().any(|list| !list.rows.is_empty())
     }
 
     /// Whether everything was read, so the answer can be kept.
     pub fn is_whole(&self) -> bool {
-        !self.links.incomplete && matches!(self.credits, Loadable::Loaded(_))
+        !self.links.incomplete() && matches!(self.credits, Loadable::Loaded(_))
     }
 }
 
@@ -197,6 +193,23 @@ pub struct View {
     pub pictures: HashMap<String, Option<images::Picture>>,
     /// The contributor whose Spotify page is being looked up.
     pub opening: Option<String>,
+    /// Lists that could not all be read are being asked for again.
+    pub rereading: bool,
+    /// Whether the lists still need the playback session.
+    pub session: SessionNeed,
+}
+
+/// Where a view stands with the playback session its lists come over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SessionNeed {
+    /// It was there when the lists were asked for, or is not needed.
+    #[default]
+    None,
+    /// The lists were asked for without one, to be asked for again once there
+    /// is one.
+    Missing,
+    /// It is connecting, and the lists are asked for when it has.
+    Awaited,
 }
 
 impl View {
@@ -231,6 +244,7 @@ impl View {
         if self.request != request {
             return;
         }
+        self.rereading = false;
         match (&mut self.result, result) {
             (Loadable::Loaded(shown), Err(error)) => {
                 if shown.credits.is_loading() {
@@ -241,11 +255,10 @@ impl View {
         }
     }
 
-    /// What a second try at this song starts from: the lists already shown,
-    /// with the contributors asked for again.
+    /// What a second try at this song starts from: all that was read, with
+    /// the contributors asked for again if they were not.
     pub fn retried(&self) -> Option<Connections> {
-        let shown = self.result.get().filter(|shown| shown.has_links())?;
-        let mut retried = shown.clone();
+        let mut retried = self.result.get()?.clone();
         if !matches!(retried.credits, Loadable::Loaded(_)) {
             retried.credits = Loadable::Loading;
         }
@@ -558,18 +571,40 @@ impl Provider {
 
     /// A song's connections. `links` reads Spotify's lists, which `update`
     /// gets at once; the answer returned adds the contributors. Their lookup
-    /// failing never loses the lists.
+    /// failing never loses the lists. Only what `shown`, an earlier answer,
+    /// lacks is asked for, and nothing it has is lost.
     pub async fn fetch(
         &self,
         query: &Query,
+        shown: Option<Connections>,
         links: impl Future<Output = Result<spotify::Links>>,
         update: impl FnOnce(&Connections),
     ) -> Result<Connections> {
-        let mut connections = Connections {
-            links: links.await?,
-            credits: Loadable::Loading,
+        let mut connections = match shown {
+            Some(shown) if !shown.links.incomplete() => shown,
+            shown => {
+                let connections = match (links.await, shown) {
+                    (Ok(links), None) => Connections {
+                        links,
+                        credits: Loadable::Loading,
+                    },
+                    (Ok(links), Some(shown)) => Connections {
+                        links: links.over(shown.links),
+                        ..shown
+                    },
+                    (Err(error), None) => return Err(error),
+                    (Err(error), Some(shown)) => {
+                        log::debug!("sample connections: still unread: {error:#}");
+                        shown
+                    }
+                };
+                update(&connections);
+                connections
+            }
         };
-        update(&connections);
+        if matches!(connections.credits, Loadable::Loaded(_)) {
+            return Ok(connections);
+        }
         // A row may leave out the ISRC that the song's own details have.
         let own = connections
             .links
@@ -1029,6 +1064,8 @@ mod tests {
             result,
             pictures: HashMap::new(),
             opening: None,
+            rereading: false,
+            session: SessionNeed::None,
         }
     }
 
@@ -1047,6 +1084,16 @@ mod tests {
         view.receive(2, Err("offline".into()));
         assert_eq!(view.result, Loadable::Failed("offline".into()));
         assert_eq!(view.retried(), None, "nothing is shown to keep");
+        // That nothing is listed is worth keeping too, as are contributors.
+        let people = loaded(2).result.get().unwrap().credits.clone();
+        for credits in [Loadable::Failed("busy".into()), people] {
+            view.result = Loadable::Loaded(Connections {
+                links: spotify::Links::default(),
+                credits: credits.clone(),
+            });
+            let retried = view.retried().expect("the answer is kept");
+            assert_eq!(retried.credits.is_loading(), credits.get().is_none());
+        }
         let mut view = loaded(2);
         view.receive(2, Err("offline".into()));
         assert_eq!(view.result, loaded(2).result);
@@ -1228,7 +1275,7 @@ mod tests {
     /// The credits of a song whose lists Spotify answered.
     async fn credits(provider: &Provider, query: &Query) -> Loadable<Credits> {
         provider
-            .fetch(query, async { Ok(links()) }, |_| {})
+            .fetch(query, None, async { Ok(links()) }, |_| {})
             .await
             .unwrap()
             .credits
@@ -1282,7 +1329,7 @@ mod tests {
         .await;
         let mut first = None;
         let found = provider
-            .fetch(&song(), async { Ok(links()) }, |c| {
+            .fetch(&song(), None, async { Ok(links()) }, |c| {
                 assert!(seen.lock().unwrap().is_empty());
                 first = Some(c.clone());
             })
@@ -1322,17 +1369,71 @@ mod tests {
     async fn unread_lists_are_an_error_and_unread_contributors_are_not() {
         let (provider, seen) = server(vec![("/ws/isrc/", busy("120"))]).await;
         let failed = provider
-            .fetch(&song(), async { bail!("offline") }, |_| panic!("no lists"))
+            .fetch(&song(), None, async { bail!("offline") }, |_| {
+                panic!("no lists")
+            })
             .await;
         assert!(failed.is_err());
         assert!(seen.lock().unwrap().is_empty());
         let found = provider
-            .fetch(&song(), async { Ok(links()) }, |_| {})
+            .fetch(&song(), None, async { Ok(links()) }, |_| {})
             .await
             .unwrap();
         assert_eq!(found.links, links());
         assert!(matches!(found.credits, Loadable::Failed(_)));
         assert!(!found.is_whole());
+    }
+
+    /// Trying again asks only for what is missing: MusicBrainz alone when
+    /// the lists are whole, and Spotify alone when the contributors are.
+    #[tokio::test]
+    async fn trying_again_asks_only_for_what_is_missing_and_loses_nothing() {
+        let (provider, seen) = server(vec![
+            (
+                "/ws/isrc/GBBMQ9800025",
+                ok(json!({"recordings": [rockafeller()]})),
+            ),
+            ("/ws/recording/4e5f16e7", ok(rockafeller())),
+        ])
+        .await;
+        let uncredited = Connections {
+            links: links(),
+            credits: Loadable::Loading,
+        };
+        let unasked = async { panic!("the lists were whole") };
+        let found = provider
+            .fetch(&song(), Some(uncredited), unasked, |_| {})
+            .await
+            .unwrap();
+        assert!(found.is_whole());
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        let mut partial = found.clone();
+        partial.links.covers = List {
+            unread: true,
+            ..Default::default()
+        };
+        let mut newer = links();
+        newer.samples = partial.links.covers.clone();
+        let mut updates = 0;
+        let merged = provider
+            .fetch(&song(), Some(partial.clone()), async { Ok(newer) }, |_| {
+                updates += 1;
+            })
+            .await
+            .unwrap();
+        assert_eq!((merged, updates), (found, 1));
+        let failed = provider
+            .fetch(
+                &song(),
+                Some(partial.clone()),
+                async { bail!("offline") },
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(failed, partial);
+        assert_eq!(seen.lock().unwrap().len(), 2, "the contributors were known");
     }
 
     /// A row may come without the ISRC that the song's own details have.
@@ -1354,7 +1455,7 @@ mod tests {
             ..song()
         };
         let found = provider
-            .fetch(&query, async { Ok(lists) }, |_| {})
+            .fetch(&query, None, async { Ok(lists) }, |_| {})
             .await
             .unwrap();
         assert_eq!(

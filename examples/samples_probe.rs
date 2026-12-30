@@ -55,7 +55,11 @@ fn main() -> anyhow::Result<()> {
                         links.samples.total,
                         links.sampled_by.total,
                         links.covers.total,
-                        if links.incomplete { ", incomplete" } else { "" }
+                        if links.incomplete() {
+                            ", incomplete"
+                        } else {
+                            ""
+                        }
                     );
                     for related in links.samples.rows.iter().take(ROWS) {
                         println!("  {related:?}");

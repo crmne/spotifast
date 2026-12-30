@@ -4,8 +4,10 @@
 //! the shared app's rate limit.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::future::Future;
 
 use base64::Engine as _;
+use futures_util::StreamExt as _;
 use librespot_core::{FileId, Session, SpotifyUri, error::ErrorKind, spotify_id::SpotifyId};
 use librespot_metadata::artist::{Artist as SessionArtist, CountryTopTracks};
 use librespot_metadata::image::Images;
@@ -21,6 +23,7 @@ use librespot_protocol::extended_metadata::{
 use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::playlist4_external::{Item, ListItems, MetaItem, SelectedListContent};
 use protobuf::{EnumOrUnknown, Message as _};
+use tokio::time::Instant;
 
 use crate::api::ApiError;
 use crate::api::models::{
@@ -2070,46 +2073,104 @@ pub struct DatedSong {
 
 /// How many songs [`songs`] asks about in one request.
 const SONGS_AT_ONCE: usize = 100;
+/// How many of a read's requests run at the same time.
+const REQUESTS_AT_ONCE: usize = 4;
 
-/// The songs among `uris`, by URI. One Spotify has no details for is left
-/// out.
-pub async fn songs(
-    session: &Session,
-    uris: &BTreeSet<String>,
-) -> Result<HashMap<String, DatedSong>, Failure> {
+/// What Spotify answered about some songs. One in neither was not answered
+/// for, and may be another time.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Songs {
+    pub found: HashMap<String, DatedSong>,
+    /// Those Spotify no longer has, or withholds for good.
+    pub gone: BTreeSet<String>,
+}
+
+/// The details of the songs among `uris`, as far as they come before
+/// `deadline`. A request that fails leaves the others' answers.
+pub async fn songs(session: &Session, uris: &BTreeSet<String>, deadline: Instant) -> Songs {
     let market = Market::of(session);
-    let uris: Vec<_> = uris
-        .iter()
-        .filter_map(|uri| SpotifyUri::from_uri(uri).ok())
-        .filter(|uri| matches!(uri, SpotifyUri::Track { .. }))
-        .collect();
-    let mut songs = HashMap::new();
-    for uris in uris.chunks(SONGS_AT_ONCE) {
-        let (request, asked) = batch(uris.iter());
-        let response = session.spclient().get_extended_metadata(request).await?;
-        songs.extend(dated_songs(market.as_ref(), &asked, response)?);
+    let mut songs = Songs::default();
+    let mut parsed = Vec::new();
+    for uri in uris {
+        match SpotifyUri::from_uri(uri) {
+            Ok(track @ SpotifyUri::Track { .. }) => parsed.push(track),
+            _ => {
+                songs.gone.insert(uri.clone());
+            }
+        }
     }
-    Ok(songs)
+    let requests = parsed.chunks(SONGS_AT_ONCE).map(|uris| {
+        let (request, asked) = batch(uris.iter());
+        let market = market.as_ref();
+        async move {
+            let response = session.spclient().get_extended_metadata(request).await?;
+            dated_songs(market, &asked, response).map_err(|failure| match failure {
+                Failure::Definitive(error) => error.into(),
+                Failure::Retry(error) => error,
+            })
+        }
+    });
+    for read in answered(requests, deadline).await {
+        songs.found.extend(read.found);
+        songs.gone.extend(read.gone);
+    }
+    songs
+}
+
+/// The answers of the requests that worked before `deadline`, a few running
+/// at a time.
+pub async fn answered<T>(
+    requests: impl IntoIterator<Item = impl Future<Output = anyhow::Result<T>>>,
+    deadline: Instant,
+) -> Vec<T> {
+    // Collected first: a lazy iterator held across the wait would tie the
+    // task to its closure's lifetimes.
+    let requests: Vec<_> = requests
+        .into_iter()
+        .map(|request| tokio::time::timeout_at(deadline, request))
+        .collect();
+    futures_util::stream::iter(requests)
+        .buffer_unordered(REQUESTS_AT_ONCE)
+        .filter_map(|answer| {
+            std::future::ready(match answer {
+                Ok(Ok(answer)) => Some(answer),
+                Ok(Err(error)) => {
+                    log::debug!("details unread: {error:#}");
+                    None
+                }
+                Err(_) => {
+                    log::debug!("details unread: Spotify took too long to answer");
+                    None
+                }
+            })
+        })
+        .collect()
+        .await
 }
 
 fn dated_songs(
     market: Option<&Market>,
     asked: &BTreeSet<String>,
     response: BatchedExtensionResponse,
-) -> Result<HashMap<String, DatedSong>, Failure> {
-    let years: HashMap<String, i32> = response
+) -> Result<Songs, Failure> {
+    let mut years = HashMap::new();
+    let mut gone = BTreeSet::new();
+    for data in response
         .extended_metadata
         .iter()
         .filter(|array| array.extension_kind.enum_value() == Ok(ExtensionKind::TRACK_V4))
         .flat_map(|array| &array.extension_data)
-        .filter_map(|data| {
-            let bytes = &data.extension_data.as_ref()?.value;
-            let song = librespot_protocol::metadata::Track::parse_from_bytes(bytes).ok()?;
-            let year = song.album.date.year();
-            (year > 0).then(|| (data.entity_uri.clone(), year))
-        })
-        .collect();
-    Ok(answers_tolerating(market, asked, asked, response)?
+    {
+        if matches!(data.header.status_code, 404 | 451) {
+            gone.insert(data.entity_uri.clone());
+        } else if let Some(any) = data.extension_data.as_ref()
+            && let Ok(song) = librespot_protocol::metadata::Track::parse_from_bytes(&any.value)
+            && let year @ 1.. = song.album.date.year()
+        {
+            years.insert(data.entity_uri.clone(), year);
+        }
+    }
+    let found = answers_tolerating(market, asked, asked, response)?
         .into_iter()
         .filter_map(|(uri, item)| match item {
             PlayableItem::Track(track) => {
@@ -2118,7 +2179,8 @@ fn dated_songs(
             }
             PlayableItem::Episode(_) => None,
         })
-        .collect())
+        .collect();
+    Ok(Songs { found, gone })
 }
 
 /// Where the account listens and on which catalogue: what decides, as the
@@ -4868,5 +4930,46 @@ mod tests {
             assert!(request.contains("content-type: application/json\r\n"));
             assert!(request.ends_with(&settings.to_string()));
         }
+    }
+
+    /// A song Spotify no longer has is told from one it could not answer for
+    /// just now, or left out.
+    #[test]
+    fn dated_songs_tell_withdrawn_songs_from_unanswered_ones() {
+        let uris = ["0", "1", "2", "3"].map(|n| format!("spotify:track:{n:0>22}"));
+        let mut array = librespot_protocol::extended_metadata::EntityExtensionDataArray::new();
+        array.extension_kind = EnumOrUnknown::new(ExtensionKind::TRACK_V4);
+        for (uri, status) in uris.iter().zip([404, 451, 503]) {
+            let mut data = librespot_protocol::entity_extension_data::EntityExtensionData::new();
+            data.entity_uri = uri.clone();
+            data.header.mut_or_insert_default().status_code = status;
+            array.extension_data.push(data);
+        }
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata.push(array);
+        let asked = uris.iter().cloned().collect();
+        let songs = dated_songs(None, &asked, response).ok().unwrap();
+        assert!(songs.found.is_empty());
+        assert_eq!(songs.gone, uris[..2].iter().cloned().collect());
+    }
+
+    /// A failed or slow request costs only its own answer, and requests run
+    /// together rather than one after another.
+    #[tokio::test(start_paused = true)]
+    async fn answers_that_came_in_time_are_kept() {
+        let start = Instant::now();
+        let requests = (0..8).map(|n| async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            match n {
+                2 => anyhow::bail!("refused"),
+                5 => std::future::pending().await,
+                _ => Ok(n),
+            }
+        });
+        let deadline = start + std::time::Duration::from_secs(5);
+        let mut answers = answered(requests, deadline).await;
+        answers.sort_unstable();
+        assert_eq!(answers, [0, 1, 3, 4, 6, 7]);
+        assert_eq!(start.elapsed(), std::time::Duration::from_secs(5));
     }
 }

@@ -280,7 +280,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         room,
         1,
     );
-    let pending = view.result.is_loading();
+    let pending = view.result.is_loading() || view.rereading;
     let status = if pending {
         gettext(locale, "Looking up sample information…").into_owned()
     } else {
@@ -398,7 +398,9 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
     let palette = app.palette;
     let locale = app.locale;
     if !connections.has_links() {
-        if connections.links.incomplete {
+        if view.rereading {
+            skeletons(ui, &palette, 4, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
+        } else if connections.links.incomplete() {
             // Not that there are none: nobody knows yet.
             samples_unread(app, ui, view);
         } else {
@@ -416,6 +418,15 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
         .map(|now| (now.uri, now.playing))
         .unwrap_or_default();
     let links = &connections.links;
+    if links.incomplete() && !view.rereading {
+        // A list with nothing read of it would pass for an empty one.
+        let text = gettext(
+            locale,
+            "Some samples and covers couldn't be loaded. Please try again later.",
+        );
+        unread(app, ui, view, &text);
+        ui.add_space(28.0);
+    }
     for (key, heading, list) in [
         ("used", gettext(locale, "Samples used"), &links.samples),
         ("by", gettext(locale, "Sampled by"), &links.sampled_by),
@@ -551,15 +562,15 @@ fn card(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect, playing
             Sense::hover()
         },
     );
-    if let Some((_, explore)) = &explore {
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::Role::Button,
-                ui.is_enabled(),
-                format!("{explore}: {}, {}", related.title, related.artist),
-            )
-        });
-    }
+    // The words are painted, so this is all a screen reader has of the card.
+    response.widget_info(|| {
+        let song = joined_name(related);
+        let (role, label) = match &explore {
+            Some((_, explore)) => (egui::Role::Button, format!("{explore}: {song}")),
+            None => (egui::Role::Label, song),
+        };
+        egui::WidgetInfo::labeled(role, ui.is_enabled(), label)
+    });
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
@@ -663,6 +674,14 @@ fn card(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect, playing
     });
     if clicked && let Some((song, _)) = explore {
         app.actions.push(Action::SampleConnections(song.clone()));
+    }
+}
+
+fn joined_name(related: &Related) -> String {
+    if related.artist.is_empty() {
+        related.title.clone()
+    } else {
+        format!("{}, {}", related.title, related.artist)
     }
 }
 
