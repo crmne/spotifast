@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use librespot_connect::{
     ConnectConfig, LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack,
-    Spirc,
+    QueueList, Spirc,
 };
 use librespot_core::{
     FileId, SpotifyUri,
@@ -341,6 +341,9 @@ pub enum EngineEvent {
         device: String,
     },
     LocalHistory(LocalHistory),
+    /// The songs that play next, here or on another device, changed by more
+    /// than the queue moving on, as when the rest of a playlist arrives.
+    QueueChanged,
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
     RemoteVolume {
@@ -397,6 +400,33 @@ async fn watch_local_history(
         if shown.as_ref() != Some(&history) {
             shown = Some(history.clone());
             notify(EngineEvent::LocalHistory(history));
+        }
+    }
+}
+
+/// Whether the upcoming songs only moved on by one: the next song started
+/// and nothing was added. The track change already asks for the queue then.
+fn only_advanced(before: &[String], after: &[String]) -> bool {
+    before
+        .get(1..)
+        .is_some_and(|rest| after.starts_with(rest) && after.len() <= before.len())
+}
+
+/// Reports songs that join or leave the queue after a song has started. The
+/// playing device, which this engine follows when it is another one, can name
+/// one or a few songs first and the rest of the playlist a moment later, so a
+/// queue read at the start comes up short.
+async fn watch_queue(mut lists: tokio::sync::watch::Receiver<QueueList>, notify: Notify) {
+    let mut known = lists.borrow_and_update().next_tracks.clone();
+    while lists.changed().await.is_ok() {
+        let next = lists.borrow_and_update().next_tracks.clone();
+        if next == known {
+            continue;
+        }
+        let advanced = only_advanced(&known, &next);
+        known = next;
+        if !advanced {
+            notify(EngineEvent::QueueChanged);
         }
     }
 }
@@ -701,6 +731,9 @@ impl Engine {
             initial_volume: config.initial_volume,
             disable_volume: false,
             volume_steps: 64,
+            // Without it the queue list `watch_queue` follows is not updated
+            // when a context finishes loading.
+            emit_set_queue_events: true,
             ..ConnectConfig::default()
         };
         let (spirc, spirc_task) = Spirc::new(
@@ -723,6 +756,7 @@ impl Engine {
             spirc.watch_player_state(),
             Arc::clone(&notify),
         ));
+        tokio::spawn(watch_queue(spirc.watch_queue_list(), Arc::clone(&notify)));
 
         // Subscribed before the Spirc task starts the dealer, while its
         // builder still takes subscriptions. Without it the interface still
@@ -1796,7 +1830,7 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         | PlayerEvent::PlayRequestIdChanged { .. }
         | PlayerEvent::AutoPlayChanged { .. }
         | PlayerEvent::FilterExplicitContentChanged { .. }
-        // Only sent when `ConnectConfig::emit_set_queue_events` asks for it.
+        // `watch_queue` reports the queue from the engine's own list.
         | PlayerEvent::SetQueue { .. } => false,
     }
 }
@@ -3243,6 +3277,45 @@ mod tests {
         let mut playlist = cluster("sonos", "spotify:track:a", true, 30_000);
         playlist.player_state.mut_or_insert_default().context_uri = "spotify:playlist:b".into();
         assert!(shown.changed_elsewhere(&ClusterView::of(&playlist), "this"));
+    }
+
+    /// Songs that arrive after the first one started are news. The queue
+    /// moving on is not: the track change asks for it already.
+    #[tokio::test]
+    async fn songs_joining_the_queue_after_a_start_are_reported() {
+        let list = |next: &[&str]| QueueList {
+            prev_tracks: Vec::new(),
+            next_tracks: next.iter().map(|uri| uri.to_string()).collect(),
+        };
+        let (lists, watched) = tokio::sync::watch::channel(list(&["b"]));
+        let (sent, mut news) = tokio::sync::mpsc::unbounded_channel();
+        let watching = tokio::spawn(watch_queue(
+            watched,
+            Arc::new(move |event| {
+                let _ = sent.send(matches!(event, EngineEvent::QueueChanged));
+            }),
+        ));
+        tokio::task::yield_now().await;
+        for (next, reported) in [
+            // Autoplay's songs arrive behind the playlist's last one.
+            (&["b", "c", "d"][..], true),
+            // The next song starts, with and without a row taking its place.
+            (&["c", "d"], false),
+            (&["d", "e"], false),
+            // The next song starts as more arrive.
+            (&["e", "f", "g"], true),
+            // Shuffle, and then the last songs leaving.
+            (&["g", "e", "f"], true),
+            (&[], true),
+        ] {
+            lists.send_replace(list(next));
+            for _ in 0..5 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(news.try_recv().ok(), reported.then_some(true), "{next:?}");
+        }
+        drop(lists);
+        watching.await.unwrap();
     }
 
     /// The first push after connecting is often already a change on another

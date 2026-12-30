@@ -3732,6 +3732,7 @@ impl App {
                     self.remote_pushed_at.get_or_insert_with(Instant::now);
                 }
                 Event::LocalHistory(history) => self.local_history = history,
+                Event::QueueChanged => self.recheck_shown_queue(),
                 Event::RemoteChanged => {
                     self.remote_pushed_at.get_or_insert_with(Instant::now);
                 }
@@ -5368,10 +5369,7 @@ impl App {
         if let Some(url) = now.art_small.or(now.art_url) {
             self.tint_for(Some(&url));
         }
-        if matches!(self.page(), Page::Queue)
-            || self.show_queue_panel
-            || (self.settings.winamp_window && self.settings.playlist_open)
-        {
+        if self.queue_shown() {
             self.refresh_queue(true);
         }
         if self.show_lyrics_panel || self.lyrics_fullscreen.is_some() {
@@ -5662,8 +5660,7 @@ impl App {
             {
                 self.refresh_devices();
             }
-            let playlist_open = self.settings.winamp_window && self.settings.playlist_open;
-            if (self.show_queue_panel || matches!(self.page(), Page::Queue) || playlist_open)
+            if self.queue_shown()
                 && !self.queue.is_loading()
                 && self
                     .queue_fetched_at
@@ -8659,6 +8656,24 @@ impl App {
         }
         self.devices_loading = true;
         self.backend.api(ApiRequest::Devices);
+    }
+
+    /// Whether the queue is on screen: the panel, the page, or the mini
+    /// player's playlist.
+    fn queue_shown(&self) -> bool {
+        self.show_queue_panel
+            || matches!(self.page(), Page::Queue)
+            || (self.settings.winamp_window && self.settings.playlist_open)
+    }
+
+    /// The device that plays, this one or another, has more or other songs
+    /// to play than when the queue was last read. The Web API hears of them
+    /// about now, so ask in a moment. A queue that is not shown is read when
+    /// it opens.
+    fn recheck_shown_queue(&mut self) {
+        if self.queue_shown() {
+            self.queue_recheck_at = Some(Instant::now() + QUEUE_RECHECK);
+        }
     }
 
     fn refresh_queue(&mut self, force: bool) {
@@ -28158,6 +28173,62 @@ mod tests {
         }
         let (current, _) = queue_uris(&app);
         assert_eq!(current.as_deref(), Some("spotify:track:a"));
+    }
+
+    /// The first answer after a start can hold fewer songs than will play,
+    /// since the device is still loading the rest. An open queue used to stay
+    /// short until it was closed and opened again, whether this computer or
+    /// another device played.
+    #[test]
+    fn songs_loaded_after_a_start_reach_an_open_queue() {
+        for here in [true, false] {
+            let mut app = headless_app();
+            if here {
+                app.local.track = Some(crate::player::LocalTrack {
+                    uri: "spotify:track:a".into(),
+                    ..Default::default()
+                });
+                app.local.playback = Playback::Playing;
+            }
+            assert_eq!(app.local.is_active(), here);
+            open_queue_fills_in(app);
+        }
+    }
+
+    fn open_queue_fills_in(mut app: App) {
+        let answer = |app: &mut App, next: &[&str]| {
+            app.handle_api(ApiResponse::Queue {
+                seq: app.queue_seq,
+                result: Ok(Queue {
+                    currently_playing: Some(queued_song("spotify:track:a")),
+                    queue: next.iter().map(|uri| queued_song(uri)).collect(),
+                }),
+            });
+        };
+
+        app.show_queue_panel = true;
+        answer(&mut app, &["spotify:track:b"]);
+        assert!(app.queue_recheck_at.is_none(), "the answer looks complete");
+        app.handle_backend_events(vec![Event::QueueChanged]);
+        assert!(app.queue_recheck_at.is_some(), "the queue is read again");
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b"],
+            "the rows stay until then"
+        );
+        answer(&mut app, &["spotify:track:b", "spotify:track:c"]);
+        assert_eq!(
+            queue_uris(&app).1,
+            vec!["spotify:track:b", "spotify:track:c"]
+        );
+
+        app.queue_recheck_at = None;
+        app.show_queue_panel = false;
+        app.handle_backend_events(vec![Event::QueueChanged]);
+        assert!(
+            app.queue_recheck_at.is_none(),
+            "a closed queue is read when it opens"
+        );
     }
 
     /// Spotify pads a short queue by going round it again, even with Repeat
