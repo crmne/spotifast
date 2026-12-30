@@ -2560,7 +2560,9 @@ fn disc_label(locale: Locale, disc: u32) -> String {
     gettext(locale, "Disc {number}").replace("{number}", &disc.to_string())
 }
 
-fn placeholder_row(
+/// A row holding a list's place with a message, such as a load or an error, and
+/// a Retry button when `retry` is set. Returns whether Retry was clicked.
+pub(super) fn placeholder_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     locale: Locale,
