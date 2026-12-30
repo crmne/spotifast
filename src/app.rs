@@ -13885,6 +13885,7 @@ impl App {
                     | Action::PlayEpisode { .. }
                     | Action::PlayUris { .. }
                     | Action::PlayFromRow { .. }
+                    | Action::PlayDiscography { .. }
                     | Action::ShufflePlay(_)
             )
         });
@@ -20187,6 +20188,33 @@ mod tests {
         );
         app.apply_actions(&egui::Context::default());
         assert!(app.optimistic_playing.is_some_and(|(playing, _)| !playing));
+        app.backend.shutdown();
+    }
+
+    /// A release's play button sends a play of its own kind. Queued as the
+    /// timer runs out, it is a play like any other: the timer gives way to
+    /// it instead of pausing first.
+    #[test]
+    fn sleep_timer_yields_to_a_discography_play_queued_at_expiry() {
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:sleep".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.sleep_timer = Some(SleepTimer::Deadline(Instant::now()));
+        app.actions.push(Action::PlayDiscography {
+            artist_id: "artist".into(),
+            album_id: "album".into(),
+            start: None,
+        });
+        app.tick_sleep_timer(Instant::now());
+        assert!(app.sleep_timer.is_none());
+        assert!(
+            app.optimistic_playing.is_none(),
+            "the timer must not pause before the queued play"
+        );
         app.backend.shutdown();
     }
 
