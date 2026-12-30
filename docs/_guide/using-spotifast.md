@@ -654,6 +654,11 @@ position left on an unplugged display.
 
 ## macOS menu bar and Dock menu
 
+Double-click an empty part of the top bar to expand the window while
+keeping the menu bar visible. Double-click again to restore its previous
+size. Spotifast respects **Minimize** and **No Action** in Desktop & Dock.
+**Control+Command+F** still toggles full screen.
+
 Click Spotifast's menu-bar icon to open its menu. From there you can show or
 hide the window, control playback, or quit Spotifast. The menu opens from
 either a primary or secondary click, as other macOS menu-bar items do.

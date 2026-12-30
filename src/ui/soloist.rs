@@ -84,7 +84,7 @@ pub fn onboarding(app: &mut App, ui: &mut egui::Ui) {
         .frame(Frame::new().fill(palette.window))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            fastframe_titlebar::drag(
+            super::drag_titlebar(
                 ui,
                 egui::Rect::from_min_size(
                     rect.min,

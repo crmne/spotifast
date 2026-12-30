@@ -64,7 +64,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, connecting: bool) {
             } else {
                 rect
             };
-            fastframe_titlebar::drag(ui, drag_rect);
+            super::drag_titlebar(ui, drag_rect);
             let top = super::blend(palette.window, palette.accent, 0.10);
             super::widgets::paint_vertical_gradient(ui, rect, top, palette.window);
             let waiting = connecting || matches!(app.auth, AuthStatus::WaitingForBrowser { .. });

@@ -86,7 +86,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     if titlebar_spans_window(cfg!(target_os = "macos"), fastframe_titlebar::enabled()) {
-        fastframe_titlebar::drag(
+        drag_titlebar(
             ui,
             Rect::from_min_size(
                 ui.max_rect().min,
@@ -645,6 +645,67 @@ const fn titlebar_spans_window(on_macos: bool, custom_titlebar: bool) -> bool {
     on_macos || custom_titlebar
 }
 
+#[cfg(not(target_os = "macos"))]
+use fastframe_titlebar::drag as drag_titlebar;
+
+/// The Mac window has a hidden title bar. Recognize the double-click on
+/// empty header space in egui, even if AppKit has moved on to another event.
+/// Let the window manager remember the normal frame and keep the menu bar.
+#[cfg(target_os = "macos")]
+fn drag_titlebar(ui: &mut egui::Ui, rect: Rect) {
+    let (fullscreen, maximized) = ui.input(|input| {
+        let viewport = input.viewport();
+        (
+            viewport.fullscreen == Some(true),
+            viewport.maximized == Some(true),
+        )
+    });
+    if fullscreen {
+        return;
+    }
+    let header = ui.interact(
+        rect,
+        ui.scope_id().with("mac-titlebar"),
+        egui::Sense::CLICK | egui::Sense::DRAG,
+    );
+    if header.double_clicked() {
+        use objc2_foundation::{NSUserDefaults, ns_string};
+        let defaults = NSUserDefaults::standardUserDefaults();
+        let action = defaults.stringForKey(ns_string!("AppleActionOnDoubleClick"));
+        let legacy_minimize = defaults.boolForKey(ns_string!("AppleMiniaturizeOnDoubleClick"));
+        match mac_titlebar_command(
+            action.as_ref().map(|s| s.to_string()).as_deref(),
+            legacy_minimize,
+            maximized,
+        ) {
+            Some(egui::ViewportCommand::Minimized(true)) => {
+                crate::window::minimize_window(ui.ctx())
+            }
+            Some(command) => ui.ctx().send_viewport_cmd(command),
+            None => {}
+        }
+    } else if header.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+}
+
+/// Zoom uses the value "Maximize" in Desktop & Dock. AppKit still owns
+/// resizing the window and restoring its previous frame.
+#[cfg(target_os = "macos")]
+fn mac_titlebar_command(
+    action: Option<&str>,
+    legacy_minimize: bool,
+    maximized: bool,
+) -> Option<egui::ViewportCommand> {
+    use egui::ViewportCommand::{Maximized, Minimized};
+    match action {
+        Some("Minimize") => Some(Minimized(true)),
+        None if legacy_minimize => Some(Minimized(true)),
+        Some("Fill" | "Maximize") | None => Some(Maximized(!maximized)),
+        Some(_) => None,
+    }
+}
+
 /// The room the top bar's own controls need beside the caption buttons: the
 /// 760-point minimum with the default 250-point sidebar leaves 510 points.
 const TOPBAR_MIN_CONTENT: f32 = 510.0;
@@ -881,6 +942,31 @@ mod window_chrome_tests {
         assert!(titlebar_spans_window(true, false));
         assert!(titlebar_spans_window(false, true));
         assert!(!titlebar_spans_window(false, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_header_fills_and_restores_without_entering_full_screen() {
+        use egui::ViewportCommand::{Maximized, Minimized};
+        for action in [None, Some("Fill"), Some("Maximize")] {
+            assert_eq!(
+                mac_titlebar_command(action, false, false),
+                Some(Maximized(true))
+            );
+            assert_eq!(
+                mac_titlebar_command(action, false, true),
+                Some(Maximized(false))
+            );
+        }
+        assert_eq!(
+            mac_titlebar_command(Some("Minimize"), false, false),
+            Some(Minimized(true))
+        );
+        assert_eq!(
+            mac_titlebar_command(None, true, false),
+            Some(Minimized(true))
+        );
+        assert_eq!(mac_titlebar_command(Some("None"), false, false), None);
     }
 
     #[test]
