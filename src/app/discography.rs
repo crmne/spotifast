@@ -5379,4 +5379,40 @@ mod tests {
             app.backend.shutdown();
         }
     }
+
+    /// Soloist that binds again takes over the song the built-in player
+    /// holds when no device is chosen (#1635). It moves that song across
+    /// playing only if it was heard: the song a waiting play shows as
+    /// playing must not start the paused one.
+    #[test]
+    fn soloist_taking_over_the_built_in_player_during_a_wait_moves_what_is_heard() {
+        use crate::soloist::{Failure, Status, Update};
+        let ctx = egui::Context::default();
+        for is_playing in [false, true] {
+            let mut app = soloist_app(&format!("soloist-built-in-wait-{is_playing}"));
+            app.settings.soloist_enabled = true;
+            soloist_ready(&mut app);
+            app.selected_device = None;
+            app.local_ready = true;
+            app.local_device_id = Some("built-in".into());
+            app.local.connected = true;
+            app.local.track = Some(crate::player::LocalTrack {
+                uri: "spotify:track:x".into(),
+                duration_ms: 200_000,
+                ..Default::default()
+            });
+            app.local.playback = if is_playing {
+                Playback::Playing
+            } else {
+                Playback::Paused
+            };
+            waiting_play(&mut app, &ctx);
+            assert!(app.now_playing().is_some_and(|now| now.playing));
+            app.on_soloist(Update::Status(Status::Failed(Failure::Stopped)));
+            app.backend.take_transfer_requests();
+            soloist_ready(&mut app);
+            assert_eq!(transfers(&app), [("own".to_string(), is_playing)]);
+            app.backend.shutdown();
+        }
+    }
 }

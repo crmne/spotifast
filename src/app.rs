@@ -4376,7 +4376,8 @@ impl App {
                 self.transfer_remote(id, true);
                 self.soloist_handback = true;
             } else if built_in_has_it && self.selected_device.is_none() {
-                let play = built_in_playing || self.now_playing().is_some_and(|now| now.playing);
+                let play =
+                    built_in_playing || self.now_playing_heard().is_some_and(|now| now.playing);
                 self.transfer_remote(id, play);
             } else if !self.local.is_active() && self.selected_device.is_none() && !elsewhere {
                 self.selected_device = Some(id);
