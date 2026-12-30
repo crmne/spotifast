@@ -152,7 +152,7 @@ msgstr "Por você"
 msgid "Search in Your Library"
 msgstr "Buscar na Sua Biblioteca"
 
-#: src/ui/sidebar.rs:1635 src/ui/sidebar_strip.rs:145 src/app.rs:12792
+#: src/ui/sidebar.rs:1635 src/ui/sidebar_strip.rs:143 src/app.rs:12792
 msgid "Nothing here yet."
 msgstr "Nada por aqui ainda."
 

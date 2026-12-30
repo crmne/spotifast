@@ -3,8 +3,8 @@
 use egui::{CornerRadius, Rect, Sense, Vec2, pos2, vec2};
 
 use super::sidebar::{
-    Entry, ROW_ART, RowDrag, entry_is_playing_context, finish_entry_interaction, library_listing,
-    liked_cover, load_shelf, row_id, row_label, selected_sort, shelf_filter,
+    Entry, ROW_ART, RowDrag, finish_entry_interaction, library_listing, liked_cover, load_shelf,
+    row_id, row_label, selected_sort, shelf_filter,
 };
 use crate::app::App;
 use crate::i18n::gettext;
@@ -109,8 +109,6 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
         .iter()
         .take_while(|entry| pins.iter().any(|key| key == entry.ordering_key()))
         .count();
-    let playing_context = app.playing_context_uri();
-    let context_playing = app.believed_playing();
     let entries = &listing.entries;
 
     crate::autoscroll::show(
@@ -160,9 +158,6 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
                     app.softened_covers.texture(ui.ctx(), &art, image);
                 }
                 let active = entry.folder.is_none() && entry.page == *current_page;
-                let current = entry_is_playing_context(entry, playing_context.as_deref());
-                let playing = context_playing && current;
-                let pinned = pins.iter().any(|key| key == entry.ordering_key());
                 let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_HEIGHT));
                 let response = ui.interact(rect, row_id(ui, entry), Sense::click_and_drag());
                 response.widget_info(|| {
@@ -175,19 +170,7 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
                 });
                 let rect = rect.translate(vec2(0.0, drag.shift(ui, index)));
                 if ui.is_rect_visible(rect) {
-                    paint_row(
-                        app,
-                        ui,
-                        entry,
-                        rect,
-                        &response,
-                        RowState {
-                            active,
-                            playing,
-                            pinned,
-                        },
-                        (&drag, index),
-                    );
+                    paint_row(app, ui, entry, rect, &response, active, (&drag, index));
                     drag.paint_over(ui, &palette, entry, rect);
                     if drag.is_over(index) {
                         drop_name(ui, &entry.name, rect);
@@ -209,29 +192,22 @@ fn covers(app: &mut App, ui: &mut egui::Ui, current_page: &Page) {
     );
 }
 
-#[derive(Clone, Copy)]
-struct RowState {
-    active: bool,
-    playing: bool,
-    pinned: bool,
-}
-
-/// One cover with its marks: selection behind it, the playing ring around
-/// it, the pin and folder badges over its corners.
+/// One cover, lit from behind when its page is open. Only a folder carries a
+/// badge: the open Library marks what plays and what is pinned.
 fn paint_row(
     app: &App,
     ui: &mut egui::Ui,
     entry: &Entry,
     rect: Rect,
     response: &egui::Response,
-    state: RowState,
+    active: bool,
     (drag, index): (&RowDrag, usize),
 ) {
     let palette = app.palette;
     let cover = Rect::from_center_size(rect.center(), Vec2::splat(ROW_ART));
     let radius: f32 = if entry.round { ROW_ART / 2.0 } else { 6.0 };
-    if state.active || response.hovered() {
-        let fill = if state.active {
+    if active || response.hovered() {
+        let fill = if active {
             palette.surface_hover
         } else {
             palette.surface_hover.gamma_multiply(0.6)
@@ -260,14 +236,6 @@ fn paint_row(
             Some(app.backend.art()),
         );
     }
-    if state.playing {
-        ui.painter().rect_stroke(
-            cover,
-            CornerRadius::same(radius as u8),
-            egui::Stroke::new(2.0, palette.accent),
-            egui::StrokeKind::Outside,
-        );
-    }
     // A line down the side marks what sits inside a folder, at full size.
     if entry.depth > 0 {
         ui.painter().rect_filled(
@@ -278,9 +246,6 @@ fn paint_row(
             CornerRadius::same(1),
             palette.dim,
         );
-    }
-    if state.pinned {
-        badge(ui, &palette, cover.left_top() + Vec2::splat(7.0), Icon::Pin);
     }
     if let Some((_, collapsed, _)) = &entry.folder {
         let chevron = if *collapsed {

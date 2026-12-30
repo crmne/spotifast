@@ -152,7 +152,7 @@ msgstr "由你建立"
 msgid "Search in Your Library"
 msgstr "在音樂庫中搜尋"
 
-#: src/ui/sidebar.rs:1635 src/ui/sidebar_strip.rs:145 src/app.rs:12792
+#: src/ui/sidebar.rs:1635 src/ui/sidebar_strip.rs:143 src/app.rs:12792
 msgid "Nothing here yet."
 msgstr "這裡還沒有內容。"
 

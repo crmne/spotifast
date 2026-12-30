@@ -62,7 +62,7 @@ fn entry_play_uri(app: &App, entry: &Entry) -> Option<String> {
     }
 }
 
-pub(super) fn entry_is_playing_context(entry: &Entry, context: Option<&str>) -> bool {
+fn entry_is_playing_context(entry: &Entry, context: Option<&str>) -> bool {
     if entry.liked {
         context.is_some_and(|context| context.ends_with(":collection"))
     } else {
