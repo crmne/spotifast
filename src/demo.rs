@@ -8926,6 +8926,53 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// #1742: Refresh asks for both the releases and their songs again
+    /// and stays disabled while the request is in flight.
+    #[test]
+    fn new_releases_more_menu_refreshes_the_page() {
+        use egui::accesskit::{Action as AccessibleAction, Role};
+        let (ctx, mut app) = accessible_app("new-releases-refresh");
+        app.open(Page::NewReleases);
+        let click = |app: &mut App, label: &str| {
+            let tree = accessible_frame(&ctx, app, vec![]);
+            // The player bar has its own More button below the page.
+            let button = if label == "More" {
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| node.label() == Some(label) && node.role() == Role::Button)
+                    .map(|(id, node)| (*id, node.bounds().unwrap().y0))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap()
+                    .0
+            } else {
+                accessible_node(&tree, label, Role::MenuItem)
+            };
+            accessible_frame(
+                &ctx,
+                app,
+                vec![accessible_action(button, AccessibleAction::Click, None)],
+            );
+        };
+        accessible_frame(&ctx, &mut app, vec![]);
+        let releases = app.home.new_releases_generation;
+        let tracks = app.home.new_release_tracks_generation;
+        click(&mut app, "More");
+        click(&mut app, "Refresh");
+        assert_eq!(app.home.new_releases_generation, releases + 1);
+        assert_eq!(app.home.new_release_tracks_generation, tracks + 1);
+        assert!(app.home.new_release_tracks.get().is_some());
+
+        click(&mut app, "More");
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.table_rows[&Page::NewReleases].generation, tracks);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Refreshing…") && node.is_disabled())
+        );
+        app.backend.shutdown();
+    }
+
     #[test]
     fn home_cards_open_item_menus() {
         for (section, title, uri, labels) in [

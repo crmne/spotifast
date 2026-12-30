@@ -10269,6 +10269,7 @@ impl App {
                     let uris: Vec<String> = tracks.iter().map(|track| track.uri.clone()).collect();
                     self.request_contains(uris);
                 }
+                self.home.new_release_tracks_answered = generation;
                 self.home.new_release_tracks.refresh(result);
             }
             ApiResponse::HiddenSongs { generation, result } => {
@@ -47306,6 +47307,31 @@ mod tests {
             Some(1),
             "the songs on screen stay until the new ones arrive"
         );
+    }
+
+    #[test]
+    fn refreshing_new_releases_keeps_the_table_until_the_latest_request_answers() {
+        let mut app = headless_app();
+        app.home.new_releases = Loadable::Loaded(vec![release("a")]);
+        app.load_new_release_page(false);
+        let first = app.home.new_release_tracks_generation;
+        app.handle_api(ApiResponse::NewReleaseTracks {
+            generation: first,
+            result: Ok(vec![Track::default()]),
+        });
+        app.apply(Action::Reload(Page::NewReleases), &egui::Context::default());
+        let latest = app.home.new_release_tracks_generation;
+        assert!(latest > first);
+        assert!(app.home.new_releases_loading);
+        assert_eq!(app.home.new_release_tracks_answered, first);
+        assert_eq!(app.home.new_release_tracks.get().map(Vec::len), Some(1));
+
+        app.handle_api(ApiResponse::NewReleaseTracks {
+            generation: latest,
+            result: Ok(vec![Track::default(), Track::default()]),
+        });
+        assert_eq!(app.home.new_release_tracks_answered, latest);
+        assert_eq!(app.home.new_release_tracks.get().map(Vec::len), Some(2));
     }
 
     /// #779: hiding a song in one of Spotify's playlists greys it out at

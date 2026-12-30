@@ -537,7 +537,8 @@ for each artist, so it is kept in memory for an hour. A rate limit, exhausted
 quota or expired sign-in stops the remaining artists for that refresh; the
 shelf keeps what it showed before.
 
-The **New releases** page lists the songs of the releases on the shelf. Over
+The **New releases** page lists the songs of the releases on the shelf.
+**… → Refresh** reloads the shelf and its songs using the same cache rules. Over
 the playback session they come from two batched metadata reads, one for the
 releases' track lists and one for the songs; without it, from the Web API's
 album tracks, one request per release.

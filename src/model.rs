@@ -827,6 +827,8 @@ pub struct HomeData {
     pub new_release_tracks: Loadable<Vec<Track>>,
     pub new_release_tracks_for: Vec<String>,
     pub new_release_tracks_generation: u64,
+    /// The table keeps its previous rows until the latest request answers.
+    pub new_release_tracks_answered: u64,
     /// Saved podcasts with their newest episodes, in library order, for the
     /// podcast shelf. A refresh replaces them only once it answers.
     pub podcasts: Vec<(Show, Vec<Episode>)>,

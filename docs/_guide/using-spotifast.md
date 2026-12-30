@@ -68,7 +68,9 @@ top mixes. If a refresh fails, the mixes already on screen remain.
 **New releases** shows the latest albums, EPs and singles from the artists
 you follow, newest first. A card opens its release. The shelf's title opens
 the **New releases** page, which lists every song of those releases, newest
-release first, with Play and Shuffle as on a playlist. The releases come
+release first, with Play and Shuffle as on a playlist. While online, choose
+**… → Refresh** beside Shuffle to check for new music. The current songs
+stay visible while the page refreshes. The releases come
 from the feed behind the bell in Spotify's own apps when local playback is
 set up; reading it there does not mark anything as seen in Spotify. Without
 local playback, or when that feed cannot be read, the shelf asks the Web API
