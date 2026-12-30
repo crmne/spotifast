@@ -141,6 +141,21 @@ struct State {
     output_volume: OutputVolume,
     #[cfg(target_os = "linux")]
     route_volume: OutputVolume,
+    #[cfg(target_os = "linux")]
+    wake: Wake,
+}
+
+/// Wakes what sleeps while nothing plays. Each sleeper looks at the state
+/// again when it wakes, so waking one for nothing is harmless.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Wake {
+    /// The PipeWire loop of the running route.
+    route: Mutex<Option<::pipewire::channel::Sender<()>>>,
+    /// The thread that raises Soloist's.
+    priority: (Mutex<()>, std::sync::Condvar),
+    /// The task that looks after the player.
+    supervisor: tokio::sync::Notify,
 }
 
 #[cfg(any(
@@ -166,6 +181,8 @@ impl State {
             output_volume: OutputVolume::default(),
             #[cfg(target_os = "linux")]
             route_volume: OutputVolume::default(),
+            #[cfg(target_os = "linux")]
+            wake: Wake::default(),
         }
     }
 
@@ -177,11 +194,48 @@ impl State {
             *fault = Some(reason);
         }
         self.failed.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        self.wake();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl State {
+    /// Has everything that sleeps while nothing plays look again. Call it
+    /// after `playing`, `stop`, `failed` or `child` changed.
+    fn wake(&self) {
+        if let Ok(route) = self.wake.route.lock()
+            && let Some(route) = route.as_ref()
+        {
+            let _ = route.send(());
+        }
+        // Taking the lock keeps a change from slipping in between the
+        // waiting thread's look at the state and its sleep.
+        let (lock, changed) = &self.wake.priority;
+        let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        changed.notify_all();
+        drop(guard);
+        self.wake.supervisor.notify_one();
+    }
+
+    /// Sleeps until something plays, then for `pause`. Returns early when the
+    /// route is to stop.
+    fn wait_for_playback(&self, pause: Duration) {
+        let (lock, changed) = &self.wake.priority;
+        let stopped = || self.stop.load(Ordering::Acquire);
+        let playing = || self.playing.load(Ordering::Acquire);
+        let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let guard = changed
+            .wait_while(guard, |()| !stopped() && !playing())
+            .unwrap_or_else(|p| p.into_inner());
+        drop(changed.wait_timeout_while(guard, pause, |()| !stopped()));
     }
 }
 
 impl State {
     fn note_playback(&self, message: &serde_json::Value) {
+        #[cfg(target_os = "linux")]
+        let before = self.playing.load(Ordering::Acquire);
         match message["status"].as_str() {
             Some("playing" | "buffering") => {
                 self.sounding.store(true, Ordering::Release);
@@ -199,6 +253,10 @@ impl State {
                 .playing
                 .store(self.sounding.load(Ordering::Acquire), Ordering::Release),
             None => {}
+        }
+        #[cfg(target_os = "linux")]
+        if self.playing.load(Ordering::Acquire) != before {
+            self.wake();
         }
     }
 }
@@ -224,6 +282,8 @@ pub struct Bridge {
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.state.stop.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        self.state.wake();
     }
 }
 impl Bridge {
@@ -287,6 +347,7 @@ impl Bridge {
                     || state.child.load(Ordering::Acquire),
                     || state.playing.load(Ordering::Acquire),
                     || state.stop.load(Ordering::Acquire),
+                    |pause| state.wait_for_playback(pause),
                 );
             });
         if let Err(error) = raising {
@@ -359,6 +420,24 @@ impl Bridge {
     }
     pub fn child(&self, pid: u32) {
         self.state.child.store(pid, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        self.state.wake();
+    }
+    /// Waits until there is something to look after: the next `tick` while
+    /// the sound plays or the route has failed or is `repairing`, and
+    /// otherwise until the route says that it changed.
+    #[cfg(target_os = "linux")]
+    pub async fn attention(&self, tick: &mut tokio::time::Interval, repairing: bool) {
+        if self.playing() || self.failed() || repairing {
+            tick.tick().await;
+        } else {
+            self.state.wake.supervisor.notified().await;
+        }
+    }
+    /// The other platforms' capture says nothing, so it is always asked.
+    #[cfg(not(target_os = "linux"))]
+    pub async fn attention(&self, tick: &mut tokio::time::Interval, _repairing: bool) {
+        tick.tick().await;
     }
     pub fn routed(&self) -> bool {
         self.state.routed.load(Ordering::Acquire)
@@ -510,6 +589,76 @@ mod tests {
         let later = Instant::now() + LEAD_HOLD + Duration::from_millis(1);
         volume.report(40, later);
         assert_eq!(volume.route_percent(), Some(40));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn bridge() -> Bridge {
+        let dirs = crate::paths::AppDirs {
+            config: std::path::PathBuf::new(),
+            state: std::path::PathBuf::new(),
+            cache: std::path::PathBuf::new(),
+        };
+        Bridge {
+            name: String::new(),
+            state: Arc::new(State::new()),
+            config: crate::app::engine_config(
+                &dirs,
+                &crate::settings::Settings::default(),
+                crate::settings::ProxyConfig::Off,
+                crate::vis::AudioTap::new(),
+                crate::eq::shared(),
+            ),
+            output: None,
+            worker: Mutex::new(None),
+        }
+    }
+
+    /// The supervisor's tick rests while nothing plays (#1678), and a play,
+    /// a failure or a repair brings it back.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_route_asks_for_attention_only_when_it_changes() {
+        let bridge = bridge();
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        let hour = Duration::from_secs(3600);
+        macro_rules! asks {
+            ($repairing:expr) => {
+                tokio::time::timeout(hour, bridge.attention(&mut tick, $repairing))
+                    .await
+                    .is_ok()
+            };
+        }
+        assert!(!asks!(false), "nothing has happened yet");
+        assert!(asks!(true), "a repair is watched");
+        bridge.update(&serde_json::json!({"status":"playing", "is_active":true}));
+        assert!(asks!(false) && asks!(false), "playback is watched");
+        bridge.update(&serde_json::json!({"status":"paused"}));
+        assert!(asks!(false), "the pause itself is seen");
+        assert!(!asks!(false), "and then it is quiet");
+        bridge.state.fail("a test wanted a failure");
+        assert!(asks!(false) && asks!(false), "a failed route is watched");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_thread_that_raises_soloist_sleeps_until_playback_or_the_end() {
+        for ends in [false, true] {
+            let bridge = bridge();
+            let state = bridge.state.clone();
+            let (woken, wait) = std::sync::mpsc::channel();
+            let waiting = std::thread::spawn(move || {
+                state.wait_for_playback(Duration::ZERO);
+                woken.send(()).unwrap();
+            });
+            assert!(wait.recv_timeout(Duration::from_millis(100)).is_err());
+            if ends {
+                drop(bridge);
+            } else {
+                bridge.update(&serde_json::json!({"status":"playing", "is_active":true}));
+            }
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            waiting.join().unwrap();
+        }
     }
 
     /// Soloist reports `buffering` before it is the active device (#1573).
@@ -718,8 +867,23 @@ mod pipewire {
     /// How long a PipeWire that doesn't answer gets before it is taken to be
     /// the audio server, as it was before it was asked.
     const PROBE_LIMIT: Duration = Duration::from_secs(3);
-    /// How many timer ticks the streams may refuse to change state.
+    /// How often the main loop looks after the route while it plays or
+    /// changes. A route at rest is looked at only when something happens.
+    const LOOK_EVERY: Duration = Duration::from_millis(50);
+    /// How many looks the streams may refuse to change state.
     const ACTIVATE_TRIES: u32 = 20;
+
+    /// When the main loop looks at the route again.
+    enum Next {
+        /// After `LOOK_EVERY`, or at once when woken.
+        Soon,
+        /// At this time, or as soon as anything happens.
+        At(Instant),
+        /// As soon as anything happens.
+        Event,
+        /// Never: the route stopped or failed.
+        Quit,
+    }
 
     #[derive(Default)]
     struct Graph {
@@ -1790,14 +1954,20 @@ mod pipewire {
         let mainloop = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&mainloop, None)?;
         let core = context.connect_rc(None)?;
+        let (wake, woken) = pw::channel::channel();
+        let look_now = Rc::new(Cell::new(false));
+        let looks = look_now.clone();
+        let _woken = woken.attach(mainloop.loop_(), move |()| looks.set(true));
+        // Before the first look below, so no change is missed in between.
+        if let Ok(mut route) = state.wake.route.lock() {
+            *route = Some(wake);
+        }
         let core_state = state.clone();
-        let core_loop = mainloop.clone();
         let _core_listener = core
             .add_listener_local()
             .error(move |id, seq, res, message| {
                 if connection_lost(id, res) {
                     core_state.fail(format!("lost the PipeWire connection: {message}"));
-                    core_loop.quit();
                 } else {
                     log::debug!("PipeWire refused a request ({id}, {seq}, {res}): {message}");
                 }
@@ -1805,7 +1975,7 @@ mod pipewire {
             .register();
         let graph = Rc::new(RefCell::new(Graph::default()));
         let audio = Arc::new(Audio::new(config.eq, config.tap));
-        // The input's node id, once it has one: the timer keeps this.
+        // The input's node id, once it has one: each look keeps this.
         let input_id = Rc::new(Cell::new(pw::constants::ID_ANY));
         // The realtime callback can't see the graph, so what it needs of it
         // is published, as soon as a link or a client changes the answer.
@@ -2085,7 +2255,6 @@ mod pipewire {
             | pw::stream::StreamFlags::AUTOCONNECT;
         input.connect(spa::utils::Direction::Input, None, input_flags, &mut params)?;
         let output_format_bytes = bytes;
-        let done = mainloop.clone();
         let was_playing = Cell::new(false);
         let output_connected = Cell::new(false);
         let active_input = input.clone();
@@ -2097,17 +2266,18 @@ mod pipewire {
         let strangers = RefCell::new(Strangers::default());
         let refused = Cell::new(0u32);
         let reported = Cell::new(Instant::now());
-        let timer = mainloop.loop_().add_timer(move |_| {
+        // Whether it has played since the last report.
+        let unreported = Cell::new(false);
+        let look = move || {
             if state.stop.load(Ordering::Acquire) || state.failed.load(Ordering::Acquire) {
-                done.quit();
-                return;
+                return Next::Quit;
             }
             leaving.borrow_mut().settle();
-            state
-                .delay_ms
-                .store(timer_audio.stats.delay_ms(), Ordering::Relaxed);
+            let delay = timer_audio.stats.delay_ms();
+            let mut changed = state.delay_ms.swap(delay, Ordering::Relaxed) != delay;
             if reported.get().elapsed() >= REPORT_EVERY {
                 reported.set(Instant::now());
+                unreported.set(false);
                 if let Some(line) = timer_audio.stats.take().line() {
                     log::warn!("{line}");
                     // The soak has no logger, and reads this beside its breaks.
@@ -2128,7 +2298,7 @@ mod pipewire {
             }
             timer_gate(&graph.borrow());
             match route {
-                Route::Owned => state.routed.store(true, Ordering::Release),
+                Route::Owned => changed |= !state.routed.swap(true, Ordering::AcqRel),
                 Route::Foreign => {
                     // Silent until it goes: only Soloist reaches the tap and
                     // the output. Soloist's own link is left alone.
@@ -2154,8 +2324,7 @@ mod pipewire {
                                 .first()
                                 .map_or("another node", |link| graph.link_source(*link))
                         ));
-                        done.quit();
-                        return;
+                        return Next::Quit;
                     }
                 }
                 Route::Waiting => {}
@@ -2164,7 +2333,12 @@ mod pipewire {
                 foreign_since.set(None);
                 strangers.borrow_mut().due(&[], Instant::now());
             }
+            // While it plays the supervisor asks by itself.
             let playing = state.playing.load(Ordering::Acquire);
+            if changed && !playing {
+                state.wake.supervisor.notify_one();
+            }
+            let settled = was_playing.get() == playing && output_connected.get() == playing;
             if was_playing.get() != playing || output_connected.get() != playing {
                 if !playing {
                     timer_audio.clear();
@@ -2197,15 +2371,13 @@ mod pipewire {
                                     Err(error) => {
                                         state
                                             .fail(format!("output stream connect failed: {error}"));
-                                        done.quit();
-                                        return;
+                                        return Next::Quit;
                                     }
                                 }
                             }
                             None => {
                                 state.fail("invalid output audio format");
-                                done.quit();
-                                return;
+                                return Next::Quit;
                             }
                         }
                     } else {
@@ -2213,8 +2385,7 @@ mod pipewire {
                             "unexpected output stream state while starting playback: {:?}",
                             active_output.state()
                         ));
-                        done.quit();
-                        return;
+                        return Next::Quit;
                     }
                 } else if active_output.state() == pw::stream::StreamState::Unconnected {
                     output_connected.set(false);
@@ -2233,17 +2404,46 @@ mod pipewire {
                     refused.set(0);
                 } else if refused.replace(refused.get() + 1) >= ACTIVATE_TRIES {
                     state.fail("the streams would not change state");
-                    done.quit();
+                    return Next::Quit;
                 }
             }
-        });
-        timer
-            .update_timer(
-                Some(Duration::from_millis(50)),
-                Some(Duration::from_millis(50)),
-            )
-            .into_result()?;
-        mainloop.run();
+            if playing {
+                unreported.set(true);
+            }
+            if playing || !settled || route == Route::Foreign {
+                Next::Soon
+            } else if unreported.get() {
+                Next::At(reported.get() + REPORT_EVERY)
+            } else {
+                Next::Event
+            }
+        };
+        loop {
+            look_now.set(false);
+            let next = look();
+            let (until, resting) = match next {
+                Next::Quit => break,
+                Next::Soon => (Some(Instant::now() + LOOK_EVERY), false),
+                Next::At(at) => (Some(at), true),
+                Next::Event => (None, true),
+            };
+            loop {
+                let wait = match until {
+                    // PipeWire counts whole milliseconds, and one too few
+                    // would spin through the last of them.
+                    Some(at) => pw::loop_::Timeout::Finite(
+                        at.saturating_duration_since(Instant::now()) + Duration::from_millis(1),
+                    ),
+                    None => pw::loop_::Timeout::Infinite,
+                };
+                mainloop.loop_().iterate(wait);
+                // At rest any event may have changed the route. Otherwise
+                // the next look is due soon enough.
+                if resting || look_now.get() || until.is_some_and(|at| Instant::now() >= at) {
+                    break;
+                }
+            }
+        }
         // Drop listeners before their proxies. PipeWire takes a process
         // listener off the data thread before its drop frees the callback
         // (hook_removed in stream.c). The graph stores no audio.
@@ -3357,6 +3557,64 @@ mod pipewire {
                 assert!(status.success());
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 assert_eq!(private.bridge.fault(), None);
+            }
+            private.finish().await;
+        }
+
+        /// How often this process's threads of that name have gone to sleep.
+        fn sleeps(name: &str) -> u64 {
+            std::fs::read_dir("/proc/self/task")
+                .unwrap()
+                .flatten()
+                .filter(|task| {
+                    std::fs::read_to_string(task.path().join("comm"))
+                        .is_ok_and(|comm| comm.trim_end() == name)
+                })
+                .filter_map(|task| std::fs::read_to_string(task.path().join("status")).ok())
+                .filter_map(|status| {
+                    let line = status
+                        .lines()
+                        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))?;
+                    line.trim().parse::<u64>().ok()
+                })
+                .sum()
+        }
+
+        /// Nothing polls while the player is paused, and playing again wakes
+        /// the route (#1678).
+        #[tokio::test]
+        #[ignore = "requires a private PipeWire with WirePlumber, see SOLOIST_AUDIO_TEST_OUTPUT"]
+        async fn a_paused_route_lets_its_threads_sleep() {
+            const NAMES: [&str; 2] = ["soloist-audio", "soloist-priorit"];
+            let private = Private::open().await;
+            for _ in 0..2 {
+                private.bridge.update(&json!({"status":"paused"}));
+                // Past the last report, which may wake the loop once.
+                tokio::time::sleep(REPORT_EVERY + Duration::from_secs(1)).await;
+                let before = NAMES.map(sleeps);
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let after = NAMES.map(sleeps);
+                let woken = [after[0] - before[0], after[1] - before[1]];
+                println!("wakes in 5 s paused, {NAMES:?}: {woken:?}");
+                assert!(woken.iter().all(|&woken| woken <= 2), "{woken:?}");
+                private.bridge.update(&json!({"status":"playing"}));
+                let started = Instant::now();
+                while private
+                    .bridge
+                    .config
+                    .tap
+                    .window(512, 0)
+                    .iter()
+                    .all(|s| s.abs() < 0.01)
+                {
+                    assert!(
+                        started.elapsed() < Duration::from_secs(3),
+                        "no sound after a resume"
+                    );
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                println!("sound {} ms after resuming", started.elapsed().as_millis());
+                assert!(!private.bridge.failed(), "{:?}", private.bridge.fault());
             }
             private.finish().await;
         }
