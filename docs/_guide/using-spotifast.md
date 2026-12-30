@@ -247,7 +247,8 @@ Samples and covers are the ones Spotify lists, read over the playback session,
 so the view needs
 [playback on this computer](/getting-started/#enable-playback-on-this-computer).
 No samples listed does not mean a song has none. A song with thousands of
-entries shows the first 500 of each list.
+entries shows the first 500 of each list. If Spotify can't answer for some of
+them, the view says so and offers **Try again**.
 
 Contributors come from MusicBrainz, which is community maintained, so coverage
 varies. They appear a few seconds after the samples, or later when MusicBrainz

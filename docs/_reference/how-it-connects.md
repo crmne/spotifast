@@ -372,17 +372,25 @@ playback session, with no other login or service:
    (sample or interpolation), the `musical-part-sampled` and the start in
    seconds.
 2. Songs that sample or cover it are `spotify:track:` links. A sample is a
-   `spotify:sample:` link, so one more request asks for its `IDENTITY_TRAIT`
-   and `VISUAL_IDENTITY_TRAIT`, which name the recording, its cover and the
-   Spotify track it is on. librespot does not define these messages, so they
-   are read by their links and texts rather than by field number.
+   `spotify:sample:` link, so one more request per 100 asks for its
+   `IDENTITY_TRAIT` and `VISUAL_IDENTITY_TRAIT`, which name the recording, its
+   cover and the Spotify track it is on. librespot does not define these
+   messages, so they are read by their links and texts rather than by field
+   number.
 3. One `TRACK_V4` request per 100 songs for titles, artists, covers, years and
    whether the account may play them.
 
-The first 500 entries of each list are read. If one list fails the others
-show, and the answer is not cached. If all of them or the song details fail,
-or nothing answers within 15 seconds, the view offers **Try again**. Without
-the playback session it says that it needs one.
+The first 500 entries of each list are read. A list Spotify cuts short is
+read on with `from` and `length`, as the library is. Up to four detail
+requests run at a time. The lists and the samples' identities may take 10
+seconds each and the songs' details 15; what came by then shows.
+
+A list, or an entry's details, that could not be read is not taken for
+missing: what was read shows, with a note and **Try again**, and the answer is
+not cached. Songs Spotify no longer has (404 or 451) are left out without a
+note. If no list can be read the view has only the error. While the playback
+session is connecting the view waits for it. Without one it says that it needs
+one, and loads by itself once there is one.
 
 The view shows these at once. Only then does `sample_connections::Provider`
 ask `https://musicbrainz.org/ws/2/` for the contributors, which those lists do
@@ -398,7 +406,9 @@ not name. It uses the shared, credential-free `Http` handle and needs no key:
    Work credits are read only from the performed work, not from works it is
    based on. Artist identities merge contributor roles.
 
-If this fails the lists stay, and **Try again** keeps them on screen.
+If this fails the lists stay. **Try again** keeps all that was read on screen
+and asks only for the rest: MusicBrainz alone when the lists are whole, and
+Spotify alone when the contributors are.
 
 MusicBrainz requests start at least 1.1 seconds apart, as it asks of every
 client, including cancelled ones; only the start is spaced. MusicBrainz often
