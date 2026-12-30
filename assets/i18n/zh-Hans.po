@@ -3427,6 +3427,18 @@ msgstr "没有已保存的单集"
 msgid "Saved episodes appear here."
 msgstr "保存的单集会显示在这里。"
 
+#: src/ui/made_for_you.rs:27
+msgid "Your daily mixes, Discover Weekly, Release Radar and the other playlists Spotify made for you."
+msgstr "你的每日推荐、每周发现、新歌雷达以及 Spotify 为你打造的其他歌单。"
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr "还没有为你打造的内容"
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
+msgstr "当 Spotify 了解你喜欢听什么后，就会为你制作合辑。"
+
 #: src/ui/new_releases.rs:34
 msgid "The latest releases from artists you follow, newest first."
 msgstr "你关注的艺人的最新发行，最新的在前。"

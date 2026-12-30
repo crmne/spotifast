@@ -3528,6 +3528,18 @@ msgstr "Tidak ada episode tersimpan"
 msgid "Saved episodes appear here."
 msgstr "Episode yang disimpan muncul di sini."
 
+#: src/ui/made_for_you.rs:27
+msgid "Your daily mixes, Discover Weekly, Release Radar and the other playlists Spotify made for you."
+msgstr "Daily Mix, Discover Weekly, Release Radar, dan playlist lain yang dibuat Spotify untuk Anda."
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr "Belum ada yang dibuat untuk Anda"
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
+msgstr "Spotify akan membuat mix begitu mengetahui musik yang suka Anda dengarkan."
+
 #: src/ui/new_releases.rs:34
 msgid "The latest releases from artists you follow, newest first."
 msgstr "Rilis terbaru dari artis yang Anda ikuti, terbaru dulu."

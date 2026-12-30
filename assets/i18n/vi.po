@@ -3525,6 +3525,18 @@ msgstr "Chưa có tập đã lưu"
 msgid "Saved episodes appear here."
 msgstr "Các tập đã lưu sẽ hiện ở đây."
 
+#: src/ui/made_for_you.rs:27
+msgid "Your daily mixes, Discover Weekly, Release Radar and the other playlists Spotify made for you."
+msgstr "Daily Mix, Discover Weekly, Release Radar và các danh sách phát khác mà Spotify tạo cho bạn."
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr "Chưa có nội dung nào dành cho bạn"
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
+msgstr "Spotify sẽ tạo các bản mix sau khi biết bạn thích nghe gì."
+
 #: src/ui/new_releases.rs:34
 msgid "The latest releases from artists you follow, newest first."
 msgstr "Các bản phát hành mới nhất từ nghệ sĩ bạn theo dõi, mới nhất trước."

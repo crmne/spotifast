@@ -4316,7 +4316,7 @@ impl App {
                 let became_ready = !self.local_ready;
                 self.local_ready = true;
                 if became_ready
-                    && self.home.requested
+                    && (self.home.requested || *self.page() == Page::MadeForYou)
                     && (!self.home.made_for_you_personalized
                         || !self.home.made_for_you_session_requested)
                 {
@@ -4419,8 +4419,9 @@ impl App {
     /// A playlist page asked for before the playback session was up was
     /// read by the Web API, and a personal app cannot read Spotify's own
     /// playlists, such as Discover Weekly. Once the session is ready, the
-    /// part that failed is asked for again over it, once. What was read, or
-    /// is still on its way, is left alone (#1643).
+    /// part that failed is asked for again over it, once. A Spotify mix's
+    /// successful Web API header is also retried for its session-only chips.
+    /// Other successful reads and requests still on their way stay alone (#1643).
     fn retry_playlist_over_session(&mut self, id: &str) {
         if !self.local_ready || !self.network_reachable {
             return;
@@ -4428,13 +4429,23 @@ impl App {
         let Some(page) = self.playlist_pages.get_mut(id) else {
             return;
         };
-        if page.pending_writes > 0 {
+        if page.pending_writes > 0 || page.chip_sending {
             // The header is read again when the write is done.
             return;
         }
-        if page.header_without_session && matches!(page.playlist, Loadable::Failed(_)) {
+        let failed_header =
+            page.header_without_session && matches!(page.playlist, Loadable::Failed(_));
+        let needs_chips = page.chips_asked != Some(page.generation)
+            && page
+                .playlist
+                .get()
+                .is_some_and(|playlist| playlist.owned_by_spotify() && !playlist.chips_read);
+        if failed_header || needs_chips {
             page.header_without_session = false;
-            page.playlist = Loadable::Loading;
+            page.chips_asked = Some(page.generation);
+            if failed_header {
+                page.playlist = Loadable::Loading;
+            }
             self.backend.api(ApiRequest::Playlist {
                 id: id.to_owned(),
                 generation: page.generation,
@@ -4498,6 +4509,13 @@ impl App {
             Page::NewReleases => {
                 if self.home.new_release_tracks.get().is_none() {
                     self.load_new_release_page(true);
+                }
+            }
+            Page::MadeForYou => {
+                // Cards shown from before the outage may be stale or the
+                // remains of a failed refresh: read them again.
+                if !self.home.made_for_you_loading {
+                    self.load_made_for_you(false);
                 }
             }
             Page::Search => {}
@@ -7575,6 +7593,20 @@ impl App {
                     self.load_new_release_page(false);
                 }
             }
+            Page::MadeForYou => {
+                // Read once, and again only to replace the search fallback
+                // with the session's own shelves; Retry and Refresh read anew.
+                let fallback = self.local_ready
+                    && !self.home.made_for_you_personalized
+                    && !self.home.made_for_you_session_requested
+                    && self.home.made_for_you.get().is_some();
+                if self.network_reachable
+                    && !self.home.made_for_you_loading
+                    && (matches!(self.home.made_for_you, Loadable::NotLoaded) || fallback)
+                {
+                    self.load_made_for_you(false);
+                }
+            }
             Page::Search => {}
             Page::LikedSongs => {
                 self.ensure_liked_songs();
@@ -7929,6 +7961,50 @@ impl App {
         }
     }
 
+    /// Shows the chip as chosen at once and lets the session tell Spotify,
+    /// which rebuilds the playlist; the rows reload once it has. Choosing
+    /// the chosen chip again clears it.
+    fn choose_playlist_chip(&mut self, id: String, signal: String) {
+        if !self.local_ready || !self.network_reachable {
+            return;
+        }
+        let Some(page) = self.playlist_pages.get_mut(&id) else {
+            return;
+        };
+        let Loadable::Loaded(playlist) = &mut page.playlist else {
+            return;
+        };
+        let snapshot = playlist.snapshot_id.clone();
+        let Some(chip) = playlist.chips.iter().find(|chip| chip.signal == signal) else {
+            return;
+        };
+        let clearing = chip.selected;
+        for chip in &mut playlist.chips {
+            chip.selected = !clearing && chip.signal == signal;
+        }
+        let signal = if clearing {
+            crate::session_reads::CHIP_RESET.to_string()
+        } else {
+            signal
+        };
+        // Nothing would answer in demo mode: the chosen chip is the result.
+        if self.backend.is_offline() {
+            return;
+        }
+        page.items.loading = true;
+        page.items.error = None;
+        if page.chip_sending {
+            page.chip_queued = Some(signal);
+            return;
+        }
+        page.chip_sending = true;
+        self.backend.api(ApiRequest::PlaylistChip {
+            id,
+            signal,
+            snapshot,
+        });
+    }
+
     /// Greys the row out at once and lets the session tell Spotify.
     fn set_hidden_in_playlist(&mut self, playlist_uri: String, track_uri: String, hidden: bool) {
         self.mark_hidden(&playlist_uri, &track_uri, hidden);
@@ -8199,6 +8275,7 @@ impl App {
                 self.report_lagging_snapshot(&id);
                 if self.playlist_pages.get(&id).is_some_and(|page| {
                     page.pending_writes > 0
+                        || page.chip_sending
                         || page.optimistic_snapshot.is_some()
                         || page.items.error.is_some()
                 }) {
@@ -8347,6 +8424,7 @@ impl App {
                     return;
                 };
                 if page.pending_writes > 0
+                    || page.chip_sending
                     || page.optimistic_snapshot.is_some()
                     || !page.filter.trim().is_empty()
                     || self.table_sorts.contains_key(&Page::Playlist(id.clone()))
@@ -8528,6 +8606,7 @@ impl App {
         match &page {
             Page::Home => self.load_home(true),
             Page::TopSongs => self.load_top_songs(true),
+            Page::MadeForYou => self.load_made_for_you(true),
             Page::NewReleases => {
                 self.load_new_releases();
                 self.load_new_release_page(true);
@@ -8550,6 +8629,10 @@ impl App {
             Page::Episodes => self.library.episodes.reset(),
             Page::Playlist(id) => {
                 if let Some(playlist) = self.playlist_pages.get_mut(id) {
+                    if playlist.chip_sending {
+                        // The final chip response reloads the rebuilt mix.
+                        return;
+                    }
                     playlist.items.loading = true;
                     playlist.items.error = None;
                     if playlist.pending_writes > 0 || playlist.optimistic_snapshot.is_some() {
@@ -10301,6 +10384,40 @@ impl App {
                 self.toast_error(error.to_string());
             }
             ApiResponse::HiddenInPlaylistSet { .. } => {}
+            ApiResponse::PlaylistChipSent { id, result } => {
+                // A choice made meanwhile goes next; the list reloads once
+                // the last one is answered. Its revision changed, so the
+                // session reads the current one first.
+                let failed = result.is_err();
+                let next = self.playlist_pages.get_mut(&id).and_then(|page| {
+                    let next = page.chip_queued.take();
+                    page.chip_sending = next.is_some();
+                    // A last choice Spotify did not take is no longer known
+                    // to be the chosen one: the shown chips stay until the
+                    // session reads them again, now or once it is back.
+                    if failed
+                        && next.is_none()
+                        && let Loadable::Loaded(playlist) = &mut page.playlist
+                    {
+                        playlist.chips_read = false;
+                    }
+                    next
+                });
+                if let Err(error) = result {
+                    self.toast_error(error.to_string());
+                }
+                if let Some(signal) = next {
+                    self.backend.api(ApiRequest::PlaylistChip {
+                        id,
+                        signal,
+                        snapshot: None,
+                    });
+                } else if self.playlist_pages.contains_key(&id) {
+                    // Either way the list now holds what Spotify kept: the
+                    // rebuilt rows, or the chip that was chosen before.
+                    self.reload(Page::Playlist(id));
+                }
+            }
             // A reload reads the playlists from the top again under a new
             // generation, so a page any earlier load asked for no longer
             // continues the list, whatever its offset. Within one load, only
@@ -10401,11 +10518,9 @@ impl App {
                 generation,
                 mut result,
             } => {
-                if self
-                    .playlist_pages
-                    .get(&id)
-                    .is_none_or(|page| page.generation != generation || page.pending_writes > 0)
-                {
+                if self.playlist_pages.get(&id).is_none_or(|page| {
+                    page.generation != generation || page.pending_writes > 0 || page.chip_sending
+                }) {
                     return;
                 }
                 let stale_write_snapshot = self.playlist_pages.get_mut(&id).is_some_and(|page| {
@@ -10538,6 +10653,13 @@ impl App {
                     {
                         page.items.total = Some(playlist.track_total());
                     }
+                    // Only the session can replace the chips shown.
+                    if let (Ok(header), Loadable::Loaded(shown)) = (&mut result, &page.playlist)
+                        && !header.chips_read
+                    {
+                        header.chips.clone_from(&shown.chips);
+                        header.chips_read = shown.chips_read;
+                    }
                     page.playlist.refresh(result);
                 }
                 self.try_adopt_playlist_cache(&id);
@@ -10557,6 +10679,7 @@ impl App {
                     page.generation != generation
                         || page.pending_writes > 0
                         || page.optimistic_snapshot.is_some()
+                        || page.chip_sending
                 }) {
                     return;
                 }
@@ -12158,6 +12281,7 @@ impl App {
             if page.pending_writes > 0
                 || page.optimistic_snapshot.is_some()
                 || page.cover_read_at.is_some()
+                || page.chip_sending
             {
                 protected_playlists.insert(id.clone());
             }
@@ -13170,7 +13294,7 @@ impl App {
         let mut adders: Vec<String> = Vec::new();
         let mut tracks = Vec::new();
         if let Some(page) = self.playlist_pages.get_mut(id) {
-            if page.pending_writes > 0 {
+            if page.pending_writes > 0 || page.chip_sending {
                 return;
             }
             let Some(snapshot_now) = page
@@ -16600,6 +16724,7 @@ impl App {
                 track_uri,
                 hidden,
             } => self.set_hidden_in_playlist(playlist_uri, track_uri, hidden),
+            Action::ChoosePlaylistChip { id, signal } => self.choose_playlist_chip(id, signal),
             Action::RefreshQueue => self.refresh_queue(true),
             Action::CopyLink(uri) => {
                 if let Some(url) = util::open_spotify_url(&uri) {
@@ -41359,6 +41484,333 @@ mod tests {
         assert_eq!(app.backend.take_playlist_item_bulk(), [true]);
     }
 
+    /// A Spotify mix as a header read gives it; chips come only from the
+    /// session, so a mix with chips was read there.
+    fn spotify_mix(chips: Vec<crate::api::models::PlaylistChip>) -> Playlist {
+        Playlist {
+            chips_read: !chips.is_empty(),
+            id: "radar".into(),
+            uri: "spotify:playlist:radar".into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            chips,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_spotify_mix_without_chips_asks_the_session_once_more() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.playlist_pages.insert(
+            "radar".into(),
+            PlaylistPage {
+                generation: 7,
+                ..Default::default()
+            },
+        );
+        let answer = |app: &mut App| {
+            app.handle_api(ApiResponse::Playlist {
+                id: "radar".into(),
+                generation: 7,
+                result: Ok(spotify_mix(Vec::new())),
+            })
+        };
+        answer(&mut app);
+        assert_eq!(
+            app.backend.take_playlist_header_requests(),
+            [("radar".into(), 7)]
+        );
+        // A mix that truly has no chips is asked about only once.
+        answer(&mut app);
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+    }
+
+    #[test]
+    fn a_mix_with_chips_or_without_the_session_is_not_asked_again() {
+        let mut app = headless_app();
+        app.local_ready = false;
+        app.playlist_pages.insert(
+            "radar".into(),
+            PlaylistPage {
+                generation: 7,
+                ..Default::default()
+            },
+        );
+        app.handle_api(ApiResponse::Playlist {
+            id: "radar".into(),
+            generation: 7,
+            result: Ok(spotify_mix(Vec::new())),
+        });
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+        app.local_ready = true;
+        app.handle_api(ApiResponse::Playlist {
+            id: "radar".into(),
+            generation: 7,
+            result: Ok(spotify_mix(vec![crate::api::models::PlaylistChip {
+                signal: "session_control_display$c$highlife".into(),
+                label: "Highlife".into(),
+                selected: true,
+            }])),
+        });
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+    }
+
+    fn chip(key: &str, selected: bool) -> crate::api::models::PlaylistChip {
+        crate::api::models::PlaylistChip {
+            signal: format!("session_control_display$c${key}"),
+            label: key.into(),
+            selected,
+        }
+    }
+
+    fn radar_with_chips(app: &mut App) {
+        app.playlist_pages.insert(
+            "radar".into(),
+            PlaylistPage {
+                generation: 7,
+                playlist: Loadable::Loaded(spotify_mix(vec![chip("a", false), chip("b", false)])),
+                ..Default::default()
+            },
+        );
+    }
+
+    fn chosen(app: &App) -> Vec<String> {
+        app.playlist_pages["radar"]
+            .playlist
+            .get()
+            .unwrap()
+            .chips
+            .iter()
+            .filter(|chip| chip.selected)
+            .map(|chip| chip.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn chip_choices_reach_spotify_one_at_a_time_and_in_order() {
+        let mut app = headless_app();
+        radar_with_chips(&mut app);
+        let signal = |key: &str| format!("session_control_display$c${key}");
+        app.choose_playlist_chip("radar".into(), signal("a"));
+        app.choose_playlist_chip("radar".into(), signal("b"));
+        // The newer choice shows at once but waits for the first answer.
+        assert_eq!(chosen(&app), ["b"]);
+        assert_eq!(
+            app.backend.take_playlist_chip_requests(),
+            [("radar".into(), signal("a"))]
+        );
+        for i in 0..12 {
+            seed_playlist(&mut app, &format!("other{i}"));
+        }
+        assert_eq!(chosen(&app), ["b"], "a queued choice prevents eviction");
+        app.backend.take_playlist_header_requests();
+        app.handle_api(ApiResponse::PlaylistChipSent {
+            id: "radar".into(),
+            result: Ok(()),
+        });
+        assert_eq!(
+            app.backend.take_playlist_chip_requests(),
+            [("radar".into(), signal("b"))]
+        );
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+        app.handle_api(ApiResponse::PlaylistChipSent {
+            id: "radar".into(),
+            result: Ok(()),
+        });
+        // Only the last answer reloads the list.
+        assert!(app.backend.take_playlist_chip_requests().is_empty());
+        assert_eq!(app.backend.take_playlist_header_requests().len(), 1);
+        assert!(!app.playlist_pages["radar"].chip_sending);
+    }
+
+    #[test]
+    fn a_chip_write_holds_off_refresh_and_ignores_earlier_reads() {
+        let mut app = headless_app();
+        radar_with_chips(&mut app);
+        app.choose_playlist_chip("radar".into(), "session_control_display$c$b".into());
+        app.reload(Page::Playlist("radar".into()));
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+        assert!(app.backend.take_playlist_item_requests().is_empty());
+        app.handle_api(ApiResponse::Playlist {
+            id: "radar".into(),
+            generation: 7,
+            result: Ok(spotify_mix(vec![chip("a", true), chip("b", false)])),
+        });
+        app.handle_api(ApiResponse::PlaylistItems {
+            id: "radar".into(),
+            offset: 0,
+            generation: 7,
+            result: Ok(crate::api::models::Page {
+                items: vec![cached_playlist_row("spotify:track:old")],
+                total: 1,
+                ..Default::default()
+            }),
+        });
+        assert_eq!(chosen(&app), ["b"]);
+        let rows = &app.playlist_pages["radar"].items;
+        assert!(rows.loading && rows.items.is_empty());
+    }
+
+    #[test]
+    fn mix_chips_need_a_session_and_network() {
+        let mut app = headless_app();
+        radar_with_chips(&mut app);
+        for (ready, reachable) in [(false, true), (true, false)] {
+            app.local_ready = ready;
+            app.network_reachable = reachable;
+            app.choose_playlist_chip("radar".into(), "session_control_display$c$b".into());
+            assert!(chosen(&app).is_empty());
+            assert!(!app.playlist_pages["radar"].items.loading);
+            assert!(app.backend.take_playlist_chip_requests().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_web_api_header_keeps_the_chips_the_session_read() {
+        let mut app = headless_app();
+        radar_with_chips(&mut app);
+        app.handle_api(ApiResponse::Playlist {
+            id: "radar".into(),
+            generation: 7,
+            result: Ok(Playlist {
+                chips: Vec::new(),
+                chips_read: false,
+                ..spotify_mix(Vec::new())
+            }),
+        });
+        let shown = app.playlist_pages["radar"].playlist.get().unwrap();
+        assert_eq!(shown.chips.len(), 2);
+        assert!(shown.chips_read);
+    }
+
+    /// A last chip Spotify turned away stays shown, but unconfirmed: the
+    /// reload's Web API header keeps it, and the session reads the real
+    /// choice, at once or when playback comes up.
+    #[test]
+    fn a_failed_chip_is_read_again_over_the_session() {
+        let mut app = headless_app();
+        app.playlist_pages.insert(
+            "radar".into(),
+            PlaylistPage {
+                generation: 7,
+                playlist: Loadable::Loaded(spotify_mix(vec![chip("a", true), chip("b", false)])),
+                ..Default::default()
+            },
+        );
+        app.choose_playlist_chip("radar".into(), "session_control_display$c$b".into());
+        assert_eq!(app.backend.take_playlist_chip_requests().len(), 1);
+        app.local_ready = false;
+        app.handle_api(ApiResponse::PlaylistChipSent {
+            id: "radar".into(),
+            result: Err(crate::api::ApiError::Network("offline".into())),
+        });
+        let headers = app.backend.take_playlist_header_requests();
+        assert_eq!(headers.len(), 1);
+        let generation = headers[0].1;
+        assert!(
+            !app.playlist_pages["radar"]
+                .playlist
+                .get()
+                .unwrap()
+                .chips_read
+        );
+        app.handle_api(ApiResponse::Playlist {
+            id: "radar".into(),
+            generation,
+            result: Ok(Playlist {
+                chips: Vec::new(),
+                chips_read: false,
+                ..spotify_mix(Vec::new())
+            }),
+        });
+        assert_eq!(chosen(&app), ["b"]);
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+        // The session comes up and reads what Spotify kept.
+        app.local_ready = true;
+        app.retry_playlists_over_session();
+        assert_eq!(
+            app.backend.take_playlist_header_requests(),
+            [("radar".into(), generation)]
+        );
+        app.handle_api(ApiResponse::Playlist {
+            id: "radar".into(),
+            generation,
+            result: Ok(spotify_mix(vec![chip("a", true), chip("b", false)])),
+        });
+        assert_eq!(chosen(&app), ["a"]);
+    }
+
+    #[test]
+    fn a_chip_in_demo_mode_is_chosen_without_waiting() {
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        radar_with_chips(&mut app);
+        app.choose_playlist_chip("radar".into(), "session_control_display$c$a".into());
+        assert_eq!(chosen(&app), ["a"]);
+        let page = &app.playlist_pages["radar"];
+        assert!(!page.items.loading && !page.chip_sending);
+    }
+
+    #[test]
+    fn a_failed_made_for_you_page_waits_for_retry() {
+        for local_ready in [false, true] {
+            let mut app = connected_listener();
+            app.network_reachable = true;
+            app.local_ready = local_ready;
+            app.home.made_for_you = Loadable::Failed("quota".into());
+            app.ensure_loaded(Page::MadeForYou);
+            assert!(!app.home.made_for_you_loading);
+            assert!(matches!(app.home.made_for_you, Loadable::Failed(_)));
+            app.reload(Page::MadeForYou);
+            assert!(app.home.made_for_you_loading);
+        }
+    }
+
+    #[test]
+    fn a_session_header_without_chips_is_not_asked_again() {
+        let mut app = headless_app();
+        app.local_ready = true;
+        app.playlist_pages.insert(
+            "mix".into(),
+            PlaylistPage {
+                generation: 3,
+                ..Default::default()
+            },
+        );
+        app.handle_api(ApiResponse::Playlist {
+            id: "mix".into(),
+            generation: 3,
+            result: Ok(Playlist {
+                chips_read: true,
+                ..spotify_mix(Vec::new())
+            }),
+        });
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+    }
+
+    #[test]
+    fn a_mix_opened_before_the_session_is_read_again_once_it_is_up() {
+        let mut app = headless_app();
+        app.playlist_pages.insert(
+            "radar".into(),
+            PlaylistPage {
+                generation: 7,
+                playlist: Loadable::Loaded(spotify_mix(Vec::new())),
+                ..Default::default()
+            },
+        );
+        app.retry_playlists_over_session();
+        assert_eq!(
+            app.backend.take_playlist_header_requests(),
+            [("radar".into(), 7)]
+        );
+        app.retry_playlists_over_session();
+        assert!(app.backend.take_playlist_header_requests().is_empty());
+    }
+
     #[test]
     fn playlist_refresh_preserves_the_view_and_failed_reads_keep_its_rows() {
         let mut app = headless_app();
@@ -47410,6 +47862,23 @@ mod tests {
         assert!(app.home.made_for_you.get().is_some());
         assert!(app.home.top_mixes.get().is_none());
         assert!(!app.home.top_mixes.is_loading());
+    }
+
+    /// The Made for you page tells a failed Your top mixes read apart from
+    /// an empty one while the session is up, and keeps quiet without it.
+    #[test]
+    fn a_failed_top_mixes_read_shows_on_the_made_for_you_page() {
+        let mut app = headless_app();
+        app.home.top_mixes = Loadable::Failed("quota".into());
+        app.local_ready = false;
+        assert_eq!(crate::ui::made_for_you::top_mixes_error(&app), None);
+        app.local_ready = true;
+        assert_eq!(
+            crate::ui::made_for_you::top_mixes_error(&app).as_deref(),
+            Some("quota")
+        );
+        app.home.top_mixes = Loadable::Loaded(Vec::new());
+        assert_eq!(crate::ui::made_for_you::top_mixes_error(&app), None);
     }
 
     /// Playback readiness upgrades fallback cards without blanking or double-counting the shelf.
