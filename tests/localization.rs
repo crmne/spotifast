@@ -5,8 +5,8 @@
 /// catalog listed here must stay complete, and every catalog must keep the
 /// placeholders of whatever it does translate.
 const COMPLETE: &[&str] = &[
-    "de-DE", "es", "fr", "id", "it", "ja", "ko", "nl", "pl", "pt-BR", "pt-PT", "ru", "sv", "tr",
-    "uk", "vi", "zh-Hans", "zh-Hant",
+    "ca", "de-DE", "es", "fr", "id", "it", "ja", "ko", "nl", "pl", "pt-BR", "pt-PT", "ru", "sv",
+    "tr", "uk", "vi", "zh-Hans", "zh-Hant",
 ];
 
 #[test]

@@ -651,6 +651,9 @@ mod tests {
         assert_eq!(format_date(Locale::Spanish, "2024-09"), "sept 2024");
         assert_eq!(format_total_ms(Locale::Spanish, 7_980_000), "2 h 13 min");
         assert_eq!(format_episode_ms(Locale::Spanish, 2_280_000), "38 min");
+        assert_eq!(format_date(Locale::Catalan, "2024-01-05"), "5 gen. 2024");
+        assert_eq!(format_date(Locale::Catalan, "2024-09"), "set. 2024");
+        assert_eq!(format_total_ms(Locale::Catalan, 7_980_000), "2 h 13 min");
         for (added, expected) in [
             ("2026-08-31T11:59:59Z", "hace 1 segundo"),
             ("2026-08-31T11:58:00Z", "hace 2 minutos"),

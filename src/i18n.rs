@@ -15,6 +15,8 @@ pub enum Locale {
     German,
     #[value(name = "es")]
     Spanish,
+    #[value(name = "ca")]
+    Catalan,
     #[value(name = "nl")]
     Dutch,
     #[value(name = "pt-BR")]
@@ -55,6 +57,7 @@ impl fastframe_i18n::Locale for Locale {
             Self::English => None,
             Self::German => Some(&de_de::Translator),
             Self::Spanish => Some(&es::Translator),
+            Self::Catalan => Some(&ca::Translator),
             Self::Dutch => Some(&nl::Translator),
             Self::PortugueseBrazil => Some(&pt_br::Translator),
             Self::PortuguesePortugal => Some(&pt_pt::Translator),
@@ -83,6 +86,7 @@ impl Locale {
             Self::English => "en",
             Self::German => "de-DE",
             Self::Spanish => "es",
+            Self::Catalan => "ca",
             Self::Dutch => "nl",
             Self::PortugueseBrazil => "pt-BR",
             Self::PortuguesePortugal => "pt-PT",
@@ -116,6 +120,7 @@ impl Locale {
             Self::English => "English",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
+            Self::Catalan => "Català",
             Self::Dutch => "Nederlands",
             Self::PortugueseBrazil => "Português (Brasil)",
             Self::PortuguesePortugal => "Português (Portugal)",
@@ -161,6 +166,7 @@ impl Locale {
             "en" => Self::English,
             "de" => Self::German,
             "es" => Self::Spanish,
+            "ca" => Self::Catalan,
             "nl" => Self::Dutch,
             "fr" => Self::French,
             "sv" => Self::Swedish,
@@ -254,6 +260,7 @@ impl Locale {
 /// their own names, as a reader of each would look for them.
 pub const LOCALES: &[Locale] = &[
     Locale::Indonesian,
+    Locale::Catalan,
     Locale::German,
     Locale::English,
     Locale::Spanish,
@@ -294,6 +301,9 @@ mod tests {
             ("es-ES", Locale::Spanish),
             ("es_UY.UTF-8", Locale::Spanish),
             ("es-419", Locale::Spanish),
+            ("ca", Locale::Catalan),
+            ("ca-ES", Locale::Catalan),
+            ("ca_ES.UTF-8@valencia", Locale::Catalan),
             ("de", Locale::German),
             ("de-AT", Locale::German),
             ("de_CH.UTF-8", Locale::German),
@@ -382,6 +392,7 @@ mod tests {
         assert_eq!(Locale::from_tag("uk"), Some(Locale::Ukrainian));
         assert_eq!(Locale::from_tag("id"), Some(Locale::Indonesian));
         assert_eq!(Locale::from_tag("vi"), Some(Locale::Vietnamese));
+        assert_eq!(Locale::from_tag("ca"), Some(Locale::Catalan));
         assert_eq!(Locale::from_tag("klingon"), None);
     }
 
@@ -523,6 +534,8 @@ mod tests {
         for (locale, count, expected) in [
             (Locale::Spanish, 1, "Playlist • 1 canción"),
             (Locale::Spanish, 2, "Playlist • 2 canciones"),
+            (Locale::Catalan, 1, "Llista • 1 cançó"),
+            (Locale::Catalan, 2, "Llista • 2 cançons"),
             (Locale::French, 0, "Playlist • 0 titre"),
             (Locale::French, 2, "Playlist • 2 titres"),
             (Locale::Italian, 1, "Playlist • 1 brano"),
