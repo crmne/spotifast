@@ -3585,6 +3585,18 @@ msgstr "Brak zapisanych odcinków"
 msgid "Saved episodes appear here."
 msgstr "Tutaj pojawią się zapisane odcinki."
 
+#: src/ui/made_for_you.rs:27
+msgid "Your daily mixes, Discover Weekly, Release Radar and the other playlists Spotify made for you."
+msgstr "Twoje Daily Mixy, Odkryj w tym tygodniu, Radar premier i inne playlisty stworzone dla Ciebie przez Spotify."
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr "Nie ma jeszcze nic stworzonego dla Ciebie"
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
+msgstr "Spotify tworzy miksy, gdy tylko pozna Twoje ulubione brzmienia."
+
 #: src/ui/new_releases.rs:34
 msgid "The latest releases from artists you follow, newest first."
 msgstr "Najnowsze wydania obserwowanych wykonawców, od najnowszych."

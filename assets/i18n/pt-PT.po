@@ -3578,6 +3578,18 @@ msgstr "Nenhum episódio guardado"
 msgid "Saved episodes appear here."
 msgstr "Os episódios guardados aparecem aqui."
 
+#: src/ui/made_for_you.rs:27
+msgid "Your daily mixes, Discover Weekly, Release Radar and the other playlists Spotify made for you."
+msgstr "Os teus Daily Mixes, Descobertas da Semana, Radar de Novidades e as outras listas que o Spotify criou para ti."
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr "Ainda não há nada criado para ti"
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
+msgstr "O Spotify cria mixes assim que souber o que gostas de ouvir."
+
 #: src/ui/new_releases.rs:34
 msgid "The latest releases from artists you follow, newest first."
 msgstr ""

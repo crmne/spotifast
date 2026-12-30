@@ -3594,6 +3594,18 @@ msgstr "Немає збережених епізодів"
 msgid "Saved episodes appear here."
 msgstr "Тут з’являться збережені епізоди."
 
+#: src/ui/made_for_you.rs:27
+msgid "Your daily mixes, Discover Weekly, Release Radar and the other playlists Spotify made for you."
+msgstr "Ваші мікси дня, «Відкриття тижня», «Радар новинок» та інші плейлісти, створені Spotify спеціально для вас."
+
+#: src/ui/made_for_you.rs:53
+msgid "Nothing made for you yet"
+msgstr "Поки що нічого не створено для вас"
+
+#: src/ui/made_for_you.rs:56
+msgid "Spotify makes mixes once it knows what you like to listen to."
+msgstr "Spotify почне створювати мікси, щойно дізнається, що ви любите слухати."
+
 #: src/ui/new_releases.rs:34
 msgid "The latest releases from artists you follow, newest first."
 msgstr "Найновіші релізи виконавців, на яких ви підписані, спершу нові."
