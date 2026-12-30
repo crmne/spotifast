@@ -10,7 +10,9 @@ use crate::i18n::gettext;
 use crate::model::{Action, Loadable, Page, RowContext};
 use crate::theme::{self, Icon};
 
-use super::collection::{Table, remember_table_items, songs_and_duration, table, table_items_hit};
+use super::collection::{
+    Table, refresh_menu_item, remember_table_items, songs_and_duration, table, table_items_hit,
+};
 use super::widgets;
 
 pub fn page(app: &mut App, ui: &mut egui::Ui) {
@@ -81,7 +83,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         .iter()
         .map(|track| u64::from(track.duration_ms))
         .sum();
-    let generation = app.home.new_release_tracks_generation;
+    let generation = app.home.new_release_tracks_answered;
     let names = app.user_names_revision;
     let items = match table_items_hit(app, &Page::NewReleases, generation, generation, names) {
         Some(items) => items,
@@ -149,6 +151,21 @@ pub fn page(app: &mut App, ui: &mut egui::Ui) {
         .clicked()
         {
             app.actions.push(Action::SetShuffle(!shuffle));
+        }
+        if app.network_reachable {
+            let more = theme::icon_button(
+                ui,
+                Icon::Ellipsis,
+                26.0,
+                palette.secondary,
+                palette.text,
+                &gettext(locale, "More"),
+            );
+            fastframe_ui::Menu::new().show(&more, |ui| {
+                let refreshing = app.home.new_releases_loading
+                    || generation != app.home.new_release_tracks_generation;
+                refresh_menu_item(app, ui, &Page::NewReleases, refreshing);
+            });
         }
         theme::text(
             ui,
