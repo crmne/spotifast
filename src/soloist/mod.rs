@@ -728,6 +728,8 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             version: build.version.clone(),
         }));
         let mut audio_tick = tokio::time::interval(Duration::from_millis(250));
+        // It rests while nothing plays, and has nothing to catch up on after.
+        audio_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut audio_routed = false;
         let mut repairs = audio::Repairs::default();
         let mut rebuilt_at: Option<Instant> = None;
@@ -752,8 +754,11 @@ async fn process(player: Player<'_>, mut stopped: watch::Receiver<bool>) -> Resu
             let mut reconnected = false;
             tokio::select! {
                 _ = stopped.changed() => return Ok(Outcome::Stopped),
-                _ = audio_tick.tick(), if bridge.is_some() => {
+                bridge = async {
                     let bridge = bridge.as_ref().expect("audio bridge");
+                    bridge.attention(&mut audio_tick, rebuilt_at.is_some()).await;
+                    bridge
+                }, if bridge.is_some() => {
                     if bridge.failed() {
                         if !cfg!(target_os = "linux") { bail!(Failure::AudioLost); }
                         match repairs.next(Instant::now()) {

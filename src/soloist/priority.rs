@@ -399,13 +399,20 @@ fn raise(bus: &mut Option<zbus::blocking::Connection>, pid: u32, tid: u32) -> Re
 }
 
 /// Keeps `child`'s audio threads raised while `playing`, until `stopped`.
+/// `wait` sleeps until something plays, then for the time given, and returns
+/// early once stopped.
 /// Blocks on the system bus, so this has a thread of its own.
-pub fn watch(child: impl Fn() -> u32, playing: impl Fn() -> bool, stopped: impl Fn() -> bool) {
+pub fn watch(
+    child: impl Fn() -> u32,
+    playing: impl Fn() -> bool,
+    stopped: impl Fn() -> bool,
+    wait: impl Fn(Duration),
+) {
     let mut bus = None;
     let mut raised = Raised::default();
     let mut looked = None::<Instant>;
     while !stopped() {
-        std::thread::sleep(STOP_CHECK);
+        wait(STOP_CHECK);
         if !playing() || looked.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
             continue;
         }
