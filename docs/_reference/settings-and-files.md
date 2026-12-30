@@ -498,7 +498,9 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `player-bar-playing-pending`,
 `lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
-`sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, and `own-app`. The Library variants show the list or cover grid with
+`sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, `own-app`,
+`sample-rockafeller`, `sample-tomatoes`, `sample-loading`, `sample-crediting`, `sample-uncredited`, `sample-empty`,
+`sample-incomplete`, `sample-partial`, and `sample-error`. The Library variants show the list or cover grid with
 a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
 playback-started outcomes of a collection Shuffle click. `update` shows a sample
@@ -521,6 +523,13 @@ registering Spotifast, before and while the session connects;
 after each way Spotify can turn a sign-in down. `shared-grant` shows
 Settings for a listener still on a shared grant from before 0.14.2, and
 `own-app` for one using their own Client ID.
+The `sample-` surfaces play a song and open its **Sample connections** view,
+with example links and contributors: complete
+(`sample-rockafeller`, `sample-tomatoes`), while loading (`sample-loading`),
+while the contributors are asked for again (`sample-crediting`) or after that
+failed (`sample-uncredited`), with nothing listed (`sample-empty`), with a list
+unread and the others empty (`sample-incomplete`) or not (`sample-partial`),
+or after the lookup failed (`sample-error`).
 `system-light` and `system-dark` choose Follow system on a desktop that is
 light or dark (on Linux), to show the light and dark mode themes; with an
 explicit `--demo-data` directory, its `config/settings.json` and

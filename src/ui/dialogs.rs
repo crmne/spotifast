@@ -8,6 +8,15 @@ use crate::model::{Action, Dialog};
 use crate::theme;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
+    // Lent to the view rather than cloned every frame: a song can be sampled
+    // by hundreds of others.
+    if matches!(app.dialog, Some(Dialog::SampleConnections(_)))
+        && let Some(Dialog::SampleConnections(view)) = app.dialog.take()
+    {
+        super::sample_connections::show(app, ctx, &view);
+        app.dialog = Some(Dialog::SampleConnections(view));
+        return;
+    }
     let Some(dialog) = app.dialog.clone() else {
         return;
     };
@@ -49,7 +58,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_width(420.0);
             match dialog {
                 // Drawn by cover_art above.
-                Dialog::CoverArt { .. } => {}
+                Dialog::CoverArt { .. } | Dialog::SampleConnections(_) => {}
                 // Unreachable: returned early above. `super::palette` draws it.
                 Dialog::Palette => {}
                 Dialog::PersonalAppIntro => {

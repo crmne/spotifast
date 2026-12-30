@@ -226,6 +226,32 @@ default order, where the rows on screen match the order saved on Spotify.
 Right-clicking the playing song in the player bar offers the same removal
 while it plays from a playlist you can edit.
 
+## Sample connections
+
+Right-click a Spotify song and choose **Sample connections**.
+
+The view lists what the song samples under **Samples used**, the songs that
+sample it under **Sampled by**, its **Covers**, and the people behind it under
+**Contributors**. Where Spotify says so, a sample shows whether it is an
+interpolation (played or sung again rather than taken from the recording), the
+part used, and when it starts. Click a song to explore its own samples, and
+use the back arrow to return. The play button plays it. A sample that is on no
+Spotify track has a search button instead, to look for it on Spotify.
+
+Right-click a song, or the one at the top, to go to its album, copy its link,
+or open it in Spotify.
+
+Click a contributor to open their Spotify artist page. Not everyone credited
+has a page or a photo.
+
+All of it comes from Spotify, over the playback session, so the view needs
+[playback on this computer](/getting-started/#enable-playback-on-this-computer).
+No samples listed does not mean a song has none. A song with thousands of
+entries shows the first 500 of each list. If Spotify can't answer for some of
+it, the view says so and offers **Try again**.
+
+A song is looked up only when you open the view, never because it plays.
+
 ## Viewing cover artwork
 
 Click the cover at the top of a playlist, album, artist, or podcast page to

@@ -1107,6 +1107,182 @@ fn place_skin(source: &std::path::Path, folder: &std::path::Path) -> std::io::Re
     written.map(|()| name)
 }
 
+/// A song of the sample connections demo.
+fn sample_song(n: u32, title: &str, artist: &str, cover: &str) -> Track {
+    Track {
+        uri: format!("spotify:track:{n:022}"),
+        name: title.into(),
+        artists: vec![ArtistRef {
+            name: artist.into(),
+            ..Default::default()
+        }],
+        album: (!cover.is_empty()).then(|| Album {
+            images: vec![Image {
+                url: format!("https://picsum.photos/seed/{cover}/250/250"),
+                width: Some(250),
+                height: Some(250),
+            }],
+            ..Default::default()
+        }),
+        duration_ms: 240_000,
+        ..Default::default()
+    }
+}
+
+fn sample_related(track: &Track, year: &str) -> crate::sample_connections::Related {
+    let song = crate::sample_connections::Query::from_track(track).expect("a Spotify song");
+    crate::sample_connections::Related {
+        id: song.uri.clone(),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        cover: song.cover.clone(),
+        year: (!year.is_empty()).then(|| year.into()),
+        playable: true,
+        song: Some(song),
+        ..Default::default()
+    }
+}
+
+fn sample_list(rows: Vec<crate::sample_connections::Related>) -> crate::sample_connections::List {
+    crate::sample_connections::List {
+        total: rows.len(),
+        rows,
+        unread: false,
+    }
+}
+
+/// A contributor of the demo. Those with a page have a photo too.
+fn sample_person(
+    n: u32,
+    name: &str,
+    roles: &[&str],
+    page: bool,
+) -> crate::sample_connections::Contributor {
+    crate::sample_connections::Contributor {
+        name: name.into(),
+        roles: roles.iter().map(|role| (*role).into()).collect(),
+        uri: page.then(|| format!("spotify:artist:{n:022}")),
+        photo: page.then(|| format!("https://picsum.photos/seed/spotifast-person{n}/300/300")),
+    }
+}
+
+fn rockafeller_skank_track() -> Track {
+    sample_song(
+        1,
+        "The Rockafeller Skank",
+        "Fatboy Slim",
+        "056d71ea-4a8f-4374-8b4b-2579c1797e9f",
+    )
+}
+
+fn sliced_tomatoes_track() -> Track {
+    sample_song(
+        2,
+        "Sliced Tomatoes",
+        "Just Brothers",
+        "5d617966-5ef7-46ea-96c7-1e43ee7b5d5b",
+    )
+}
+
+/// A song with every kind of link. How each sample is used is made up.
+pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connections) {
+    use crate::sample_connections::Related;
+    let track = rockafeller_skank_track();
+    let links = crate::sample_connections::spotify::Links {
+        own: Some(sample_related(&track, "1998")),
+        samples: sample_list(vec![
+            Related {
+                id: "spotify:sample:tomatoes".into(),
+                part: Some("Hook / Riff".into()),
+                starts: Some(32),
+                ..sample_related(&sliced_tomatoes_track(), "1972")
+            },
+            // On no Spotify track, so it can only be searched for.
+            Related {
+                id: "spotify:sample:beat-girl".into(),
+                title: "Beat Girl (main title)".into(),
+                artist: "The John Barry Orchestra".into(),
+                cover: Some("https://picsum.photos/seed/5a75a173/250/250".into()),
+                interpolation: true,
+                part: Some("Bass".into()),
+                starts: Some(125),
+                ..Default::default()
+            },
+        ]),
+        sampled_by: sample_list(vec![
+            sample_related(
+                &sample_song(
+                    3,
+                    "check out my swing funk",
+                    "anosa",
+                    "7db3d0ce-eb1f-435d-b194-f2e36957e792",
+                ),
+                "2013",
+            ),
+            sample_related(
+                &sample_song(4, "No One Escapes Trucks", "かたぎり", ""),
+                "2019",
+            ),
+            sample_related(
+                &sample_song(
+                    5,
+                    "Más Que Feliz (More Than Happy) (Pharrell Williams vs. Sergio Mendes)",
+                    "MashMike",
+                    "",
+                ),
+                "",
+            ),
+        ]),
+        covers: sample_list(vec![sample_related(
+            &sample_song(6, "The Rockafeller Skank", "A Brass Band", ""),
+            "2005",
+        )]),
+    };
+    let connections = crate::sample_connections::Connections {
+        links,
+        // The last four, and some of the roles, are made up.
+        credits: Loadable::Loaded(vec![
+            sample_person(
+                1,
+                "Fatboy Slim",
+                &["Main Artist", "Producer", "Composer"],
+                true,
+            ),
+            sample_person(2, "Simon Thornton", &["Engineer", "Mixer"], true),
+            sample_person(3, "John Barry", &["Composer"], true),
+            sample_person(4, "Winifred Terry", &["Composer"], false),
+            sample_person(5, "Mara Lindholt", &["Bass Guitar"], true),
+            sample_person(
+                6,
+                "The Very Long Named Horn Section",
+                &["Trumpet", "Trombone"],
+                false,
+            ),
+            sample_person(7, "Teo Valdrani", &["Vocals"], true),
+            sample_person(8, "Ines Okparo", &["Mastering Engineer"], false),
+        ]),
+    };
+    (track, connections)
+}
+
+/// A song that others sample, and that samples none.
+pub(crate) fn sliced_tomatoes() -> (Track, crate::sample_connections::Connections) {
+    let track = sliced_tomatoes_track();
+    let links = crate::sample_connections::spotify::Links {
+        own: Some(sample_related(&track, "1972")),
+        sampled_by: sample_list(vec![sample_related(&rockafeller_skank_track(), "1998")]),
+        ..Default::default()
+    };
+    let connections = crate::sample_connections::Connections {
+        links,
+        credits: Loadable::Loaded(vec![
+            sample_person(9, "Just Brothers", &["Main Artist"], true),
+            sample_person(4, "Winifred Terry", &["Composer"], false),
+        ]),
+    };
+    (track, connections)
+}
+
 /// Select sample pages and UI states for deterministic, unauthenticated demos.
 /// The By You fixtures cover owned rows and an intentionally unmatched search.
 #[cfg(feature = "demo")]
@@ -1355,6 +1531,53 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     }
                     page.tracks.revision += 1;
                 }
+            }
+            "sample-rockafeller" | "sample-tomatoes" | "sample-loading" | "sample-crediting"
+            | "sample-uncredited" | "sample-empty" | "sample-incomplete" | "sample-partial"
+            | "sample-error" => {
+                let (track, mut connections) = if surface == "sample-tomatoes" {
+                    sliced_tomatoes()
+                } else {
+                    rockafeller_skank()
+                };
+                let query =
+                    crate::sample_connections::Query::from_track(&track).expect("a Spotify song");
+                if let Some(remote) = &mut app.remote {
+                    remote.state.item = Some(PlayableItem::Track(track.clone()));
+                    remote.state.context = None;
+                    if let Some(queue) = app.queue.get_mut() {
+                        queue.currently_playing = Some(PlayableItem::Track(track));
+                    }
+                }
+                match surface {
+                    "sample-crediting" => connections.credits = Loadable::Loading,
+                    "sample-uncredited" => connections.credits = Loadable::Failed("Busy".into()),
+                    "sample-empty" | "sample-incomplete" => {
+                        connections.links = Default::default();
+                        connections.links.samples.unread = surface == "sample-incomplete";
+                    }
+                    "sample-partial" => {
+                        connections.links.samples = crate::sample_connections::List {
+                            unread: true,
+                            ..Default::default()
+                        };
+                    }
+                    _ => {}
+                }
+                app.dialog = Some(crate::model::Dialog::SampleConnections(Box::new(
+                    crate::sample_connections::View {
+                        request: 0,
+                        query,
+                        history: Vec::new(),
+                        result: match surface {
+                            "sample-loading" => Loadable::Loading,
+                            "sample-error" => Loadable::Failed("Service unavailable".into()),
+                            _ => Loadable::Loaded(connections),
+                        },
+                        rereading: false,
+                        session: Default::default(),
+                    },
+                )));
             }
             "presaved" => {
                 for page in app.album_pages.values_mut() {
@@ -2190,6 +2413,304 @@ mod tests {
         // These frames never advance the clock or take pictures.
         app.reveal_theme_changes = false;
         (ctx, app)
+    }
+
+    /// Nothing about a song leaves the computer until its view is opened,
+    /// however long it plays or its queue is looked at.
+    #[test]
+    fn only_opening_the_view_looks_a_song_up() {
+        let (ctx, mut app) = accessible_app("sample-on-demand");
+        app.offline = false;
+        app.open(Page::Queue);
+        let mut tree = accessible_frame(&ctx, &mut app, vec![]);
+        for _ in 0..3 {
+            tree = accessible_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(app.now_playing().is_some());
+        assert!(app.backend.take_sample_lookups().is_empty());
+        assert!(
+            !tree.nodes.iter().any(|(_, node)| node
+                .label()
+                .is_some_and(|label| label.starts_with("Sample connections"))),
+            "the queue has no card for it"
+        );
+        let song = sample_query(&app);
+        app.apply(Action::SampleConnections(song.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![song]);
+        app.backend.shutdown();
+    }
+
+    /// What the song menu asks for the first song of the queue.
+    fn sample_query(app: &App) -> crate::sample_connections::Query {
+        let Loadable::Loaded(queue) = &app.queue else {
+            panic!("the demo has a queue")
+        };
+        queue
+            .queue
+            .iter()
+            .find_map(|item| match item {
+                PlayableItem::Track(track) => crate::sample_connections::Query::from_track(track),
+                _ => None,
+            })
+            .expect("a Spotify song")
+    }
+
+    #[test]
+    fn a_sample_view_opens_immediately_and_old_answers_cannot_replace_another_song() {
+        let (ctx, mut app) = accessible_app("sample-view");
+        let song = sample_query(&app);
+        app.apply(Action::SampleConnections(song.clone()), &ctx);
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("the view opens")
+        };
+        assert!(view.result.is_loading());
+        let old_request = view.request;
+        let (track, connections) = sliced_tomatoes();
+        let tomatoes = crate::sample_connections::Query::from_track(&track).unwrap();
+        app.apply(Action::SampleConnections(tomatoes.clone()), &ctx);
+        let Some(Dialog::SampleConnections(view)) = &mut app.dialog else {
+            panic!()
+        };
+        view.receive(old_request, Ok(connections));
+        assert!(view.result.is_loading());
+        assert_eq!(view.query, tomatoes);
+        // Trying again is no step back; Back returns to the song itself.
+        app.apply(Action::SampleConnections(tomatoes), &ctx);
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!()
+        };
+        assert_eq!(view.history.len(), 1);
+        assert!(view.request > old_request + 1);
+        app.apply(Action::SampleBack, &ctx);
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("Back keeps the view open")
+        };
+        assert!(view.history.is_empty());
+        assert_eq!(view.query, song);
+        assert!(view.result.is_loading());
+        app.apply(Action::SampleBack, &ctx);
+        assert!(matches!(app.dialog, Some(Dialog::SampleConnections(_))));
+        app.apply(Action::CloseDialog, &ctx);
+        assert!(app.dialog.is_none());
+        app.backend.shutdown();
+    }
+
+    /// A list that could not be read is said to be missing beside the ones
+    /// that were, and every sample has its name for a screen reader, on a
+    /// Spotify track or not.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_sample_view_says_what_is_missing_and_names_every_card() {
+        let (ctx, mut app) = accessible_app("sample-missing");
+        let mut labels = |surface| {
+            apply_flags(&mut app, None, Some(surface));
+            // Tall enough for the contributors, below the samples.
+            accessible_frame_height(&ctx, &mut app, vec![], 1200.0);
+            let tree = accessible_frame_height(&ctx, &mut app, vec![], 1200.0);
+            tree.nodes
+                .iter()
+                .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let has = |labels: &[String], text: &str| labels.iter().any(|label| label == text);
+        let note = "Some samples and covers couldn't be loaded. Please try again later.";
+        let whole = labels("sample-rockafeller");
+        assert!(!has(&whole, note) && !has(&whole, "Try again"));
+        for card in [
+            "Beat Girl (main title), The John Barry Orchestra",
+            "Explore samples: Sliced Tomatoes, Just Brothers",
+            "Fatboy Slim, Main artist · Producer · Composer",
+            "Winifred Terry, Composer",
+        ] {
+            assert!(has(&whole, card), "{card}: {whole:?}");
+        }
+        let partial = labels("sample-partial");
+        assert!(
+            has(&partial, note) && has(&partial, "Try again"),
+            "{partial:?}"
+        );
+        app.backend.shutdown();
+    }
+
+    /// A right click offers a song's album and its page on Spotify, for the
+    /// song the view is about as for those in its lists, and explores
+    /// nothing.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn right_clicking_a_song_in_a_sample_view_leads_to_its_album() {
+        let (ctx, mut app) = accessible_app("sample-menu");
+        for (title, song) in [("Sliced Tomatoes", 2), ("The Rockafeller Skank", 1)] {
+            apply_flags(&mut app, None, Some("sample-rockafeller"));
+            accessible_frame(&ctx, &mut app, vec![]);
+            let size = egui::vec2(1280.0, 800.0);
+            let view = |app: &mut App, ui: &mut egui::Ui| app.frame_ui(ui);
+            let text = view_frame_sized(&ctx, &mut app, vec![], view, size);
+            let shown = app.dialog_rect.expect("the view is open");
+            let pos = text
+                .iter()
+                .find(|(text, rect)| text == title && shown.contains_rect(*rect))
+                .expect("the song is shown")
+                .1
+                .center();
+            let click = pointer_click(pos, egui::PointerButton::Secondary);
+            accessible_frame(&ctx, &mut app, click);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+                panic!("{title}: the view stays open under its menu");
+            };
+            assert!(view.history.is_empty(), "{title} was explored");
+            for label in ["Copy link", "Open in Spotify"] {
+                accessible_node(&tree, label, egui::accesskit::Role::Button);
+            }
+            let album = accessible_node(&tree, "Go to album", egui::accesskit::Role::Button);
+            let click = accessible_action(album, egui::accesskit::Action::Click, None);
+            accessible_frame(&ctx, &mut app, vec![click]);
+            accessible_frame(&ctx, &mut app, vec![]);
+            assert!(app.dialog.is_none(), "{title}: the view gives way");
+            let uri = format!("spotify:track:{song:022}");
+            assert_eq!(app.pending_spotify_link(), Some(uri.as_str()));
+        }
+        app.backend.shutdown();
+    }
+
+    /// The box is whole inside the window in the very frame its answer comes
+    /// in, as no other frame may follow, and its last line is never cut.
+    #[cfg(feature = "demo")]
+    #[test]
+    fn the_sample_box_is_whole_in_the_window_at_every_stage() {
+        let (ctx, mut app) = accessible_app("sample-box");
+        for (width, height) in [(1240.0, 800.0), (760.0, 520.0), (507.0, 347.0)] {
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+            for surface in [
+                "sample-error",
+                "sample-loading",
+                "sample-crediting",
+                "sample-uncredited",
+                "sample-rockafeller",
+                "sample-empty",
+                "sample-incomplete",
+                "sample-partial",
+                "sample-tomatoes",
+            ] {
+                apply_flags(&mut app, None, Some(surface));
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(window),
+                        ..Default::default()
+                    },
+                    |ui| app.frame_ui(ui),
+                );
+                output.textures_delta.clear();
+                let case = format!("{surface} at {width}x{height}");
+                let shown = app.dialog_rect.expect("the box is drawn");
+                assert!(window.contains_rect(shown), "{case}: {shown:?}");
+                let middle = shown.center().y - window.center().y;
+                let again = output.viewport_output[&egui::ViewportId::ROOT]
+                    .repaint_delay
+                    .is_zero();
+                assert!(
+                    middle.abs() < 2.0 || again,
+                    "{case}: left {middle} off the middle"
+                );
+                // The smallest window has the last line in the list instead.
+                if height < 400.0 || matches!(surface, "sample-error" | "sample-loading") {
+                    continue;
+                }
+                let last = "Samples, covers and contributors from Spotify";
+                let (link, clip) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text.starts_with(last) => {
+                            let rect = text.galley.rect.translate(text.pos.to_vec2());
+                            Some((rect, shape.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{case}: no last line"));
+                assert!(
+                    shown.contains_rect(link) && clip.contains_rect(link),
+                    "{case}: the last line at {link:?} is cut by {clip:?}"
+                );
+            }
+        }
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn sample_views_render_in_both_themes_at_narrow_and_normal_sizes() {
+        let (ctx, mut app) = accessible_app("sample-sizes");
+        for dark in [false, true] {
+            app.settings.theme = if dark {
+                crate::settings::ThemeChoice::Dark
+            } else {
+                crate::settings::ThemeChoice::Light
+            };
+            app.apply(Action::SettingsChanged, &ctx);
+            for width in [640.0, 1280.0] {
+                for surface in [
+                    "sample-rockafeller",
+                    "sample-tomatoes",
+                    "sample-loading",
+                    "sample-crediting",
+                    "sample-uncredited",
+                    "sample-empty",
+                    "sample-incomplete",
+                    "sample-partial",
+                    "sample-error",
+                ] {
+                    apply_flags(&mut app, None, Some(surface));
+                    for pass in 0..3 {
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width, 800.0),
+                                )),
+                                ..Default::default()
+                            },
+                            |ui| app.frame_ui(ui),
+                        );
+                        output.textures_delta.clear();
+                        // The modal is the surface under test. Background text can
+                        // extend past a narrow window and be clipped by its panel.
+                        let modal_start = output.shapes.iter().rposition(|shape| matches!(&shape.shape,
+                            egui::Shape::Text(text) if text.galley.job.text == "Sample connections"
+                        ));
+                        if pass == 2 {
+                            let modal_start = modal_start.expect("the sample view is drawn");
+                            let outside: Vec<_> = output.shapes[modal_start..]
+                                .iter()
+                                .filter_map(|shape| match &shape.shape {
+                                    egui::Shape::Text(text)
+                                        if shape.clip_rect.intersects(
+                                            text.galley.rect.translate(text.pos.to_vec2()),
+                                        ) =>
+                                    {
+                                        let rect = text.galley.rect.translate(text.pos.to_vec2());
+                                        (rect.left() < -1.0 || rect.right() > width + 1.0)
+                                            .then(|| (text.galley.job.text.clone(), rect))
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            assert!(
+                                outside.is_empty(),
+                                "{surface} at {width}, dark={dark}: {outside:?}"
+                            );
+                        }
+                        if pass == 2 && width == 1280.0 && surface == "sample-rockafeller" {
+                            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                                egui::Shape::Text(text) if text.galley.job.text == "Sliced Tomatoes"
+                                    && shape.clip_rect.intersects(text.galley.rect.translate(text.pos.to_vec2()))
+                            )), "the sample list must be visible above the contributors");
+                        }
+                    }
+                }
+            }
+        }
+        app.backend.shutdown();
     }
 
     /// #576: the Library heading never runs under the header's buttons. It

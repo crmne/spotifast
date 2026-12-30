@@ -172,6 +172,12 @@ clients. Spotifast uses its session for:
   request. Spotify may change this response without notice; when the feed
   does not answer, the older buddy list stands in, which reports a song only
   after it ends.
+- **Sample connections**: what a song samples, what samples it and who covered
+  it, from the private lists behind Spotify's own SongDNA card, with the kind
+  of sample, the part used and its start where Spotify gives them. Its
+  contributors are the song's credits in Spotify's extended
+  metadata. The Web API has none of this, so there is no fallback: without
+  local playback the view says that it needs it.
 - **Google Cast speakers and groups.** librespot has no Cast sender, so
   Spotifast starts Spotify's receiver on the device itself. The session then
   obtains a token for that receiver, as Spotify's own apps do. See

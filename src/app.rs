@@ -21,6 +21,7 @@ use crate::model::QueueTab;
 use crate::model::*;
 use crate::paths::AppDirs;
 use crate::player::{EngineConfig, LoadSpec, LocalState, Playback, PlayerCommand, RepeatMode};
+use crate::sample_connections::SessionNeed;
 use crate::settings::{CachedRootlist, SessionState, Settings, ThemeChoice};
 use crate::single_instance::ControlCommand;
 use crate::theme::{self, Palette};
@@ -1022,6 +1023,9 @@ pub struct App {
     /// Duplicate confirmations waiting for the open one to be answered, as
     /// the heart's Done can raise one for each playlist it adds to.
     duplicate_prompts: std::collections::VecDeque<Dialog>,
+    sample_request: u64,
+    /// Sample connections answers kept so a view opens filled in.
+    sample_cache: crate::sample_connections::Cache,
     cover_request: u64,
     cover_uploads: HashMap<String, u64>,
     /// Successful uploads stay visible while Spotify propagates the new image.
@@ -1857,6 +1861,8 @@ impl App {
             accent_failed: HashMap::new(),
             dialog: None,
             duplicate_prompts: Default::default(),
+            sample_request: 0,
+            sample_cache: Default::default(),
             cover_request: 0,
             cover_uploads: HashMap::new(),
             uploaded_covers: Default::default(),
@@ -3808,6 +3814,20 @@ impl App {
                     }
                     Err(error) => log::warn!("rootlist unavailable: {error}"),
                 },
+                Event::SampleConnections {
+                    request,
+                    query,
+                    result,
+                } => {
+                    if let Ok(found) = &result
+                        && found.is_whole()
+                    {
+                        self.sample_cache.keep_found(query, (**found).clone());
+                    }
+                    if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
+                        view.receive(request, result.map(|found| *found));
+                    }
+                }
                 Event::Lyrics { uri, result } => {
                     if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
                         self.lyrics = match result {
@@ -3993,6 +4013,7 @@ impl App {
                 }
             }
         }
+        self.settle_sample_session();
     }
 
     fn clear_soloist_target(&mut self) {
@@ -4633,6 +4654,74 @@ impl App {
         }
     }
 
+    fn open_sample_connections(
+        &mut self,
+        query: crate::sample_connections::Query,
+        history: Vec<crate::sample_connections::Query>,
+        shown: Option<crate::sample_connections::Connections>,
+    ) {
+        self.sample_request = self.sample_request.wrapping_add(1);
+        // A song seen before opens filled in with no request at all.
+        let known = self.sample_cache.found(&query).cloned();
+        let session = if known.is_some() || self.playback_session_up() {
+            SessionNeed::None
+        } else if self.local_player_coming() {
+            SessionNeed::Awaited
+        } else {
+            SessionNeed::Missing
+        };
+        if known.is_none() && session != SessionNeed::Awaited {
+            self.backend.send(Command::SampleConnections {
+                request: self.sample_request,
+                query: query.clone(),
+                shown: shown.clone().map(Box::new),
+            });
+        }
+        let rereading = shown.as_ref().is_some_and(|shown| shown.links.incomplete());
+        self.dialog = Some(Dialog::SampleConnections(Box::new(
+            crate::sample_connections::View {
+                request: self.sample_request,
+                query,
+                history,
+                result: known.or(shown).map_or(Loadable::Loading, Loadable::Loaded),
+                rereading,
+                session,
+            },
+        )));
+    }
+
+    /// Whether the playback session can be asked something. Local playback
+    /// stays ready while its session is reconnecting, when it cannot.
+    fn playback_session_up(&self) -> bool {
+        self.local_ready
+            && !matches!(
+                self.local_playback,
+                LocalPlayback::Connecting
+                    | LocalPlayback::Authorizing
+                    | LocalPlayback::WaitingForNetwork
+            )
+    }
+
+    /// Asks again for an open view whose answer had no playback session to
+    /// come over, once there is one. While one is connecting the view waits
+    /// for it, and says so only when it turns out not to come.
+    fn settle_sample_session(&mut self) {
+        let up = self.playback_session_up();
+        let coming = self.local_player_coming();
+        let settled = match &self.dialog {
+            Some(Dialog::SampleConnections(view)) => match view.session {
+                SessionNeed::None => false,
+                SessionNeed::Missing => up && !view.is_pending(),
+                SessionNeed::Awaited => up || !coming,
+            },
+            _ => false,
+        };
+        if settled && let Some(Dialog::SampleConnections(view)) = self.dialog.take() {
+            let shown = view.retried();
+            self.open_sample_connections(view.query, view.history, shown);
+        }
+    }
+
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
         self.deferred_takeover = None;
@@ -4647,6 +4736,11 @@ impl App {
         self.liked_fill = false;
         self.liked_artist_counts.clear();
         self.liked_artist_counts_rev = u64::MAX;
+        if matches!(self.dialog, Some(Dialog::SampleConnections(_))) {
+            self.dialog = None;
+        }
+        self.backend.send(Command::CancelSampleConnections);
+        self.sample_cache.clear();
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.chosen_repeat = None;
@@ -16483,6 +16577,32 @@ impl App {
                     });
                 }
             }
+            Action::SampleConnections(query) => {
+                // Only the open view can ask for another song: the song menu
+                // sits behind it. Trying again is no step, and keeps the
+                // lists it already shows.
+                let (history, shown) = match self.dialog.take() {
+                    Some(Dialog::SampleConnections(view)) if view.query.is(&query) => {
+                        let shown = view.retried();
+                        (view.history, shown)
+                    }
+                    Some(Dialog::SampleConnections(view)) => {
+                        let mut history = view.history;
+                        history.push(view.query);
+                        (history, None)
+                    }
+                    _ => (Vec::new(), None),
+                };
+                self.open_sample_connections(query, history, shown);
+            }
+            Action::SampleBack => {
+                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
+                    && let Some(query) = view.history.pop()
+                {
+                    let history = std::mem::take(&mut view.history);
+                    self.open_sample_connections(query, history, None);
+                }
+            }
             Action::ShowDialog(mut dialog) => {
                 if let Dialog::EditPlaylist { id, cover, .. } = &mut dialog
                     && let Some(request) = self.cover_uploads.get(id)
@@ -16492,6 +16612,9 @@ impl App {
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
+                if matches!(self.dialog, Some(Dialog::SampleConnections(_))) {
+                    self.backend.send(Command::CancelSampleConnections);
+                }
                 if matches!(self.dialog, Some(Dialog::PersonalAppIntro)) {
                     self.intro_answered(jiff::Timestamp::now());
                 }
@@ -50168,5 +50291,143 @@ mod tests {
         assert!(app.change_liked_song(&popular.uri, true));
         app.sync_liked_songs();
         assert_eq!(app.liked_song_count_for_artist("a9"), 1);
+    }
+
+    /// A song seen before opens filled in, contributors included, with no
+    /// request at all. A failed retry never takes the shown answer away, and
+    /// an answer with parts left unread is asked for again.
+    #[test]
+    fn sample_connections_seen_before_open_filled_in() {
+        use crate::sample_connections::Query;
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        let (track, connections) = crate::demo::rockafeller_skank();
+        let query = Query::from_track(&track).unwrap();
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![query.clone()]);
+        let request = app.sample_request;
+        let mut unread = connections.clone();
+        unread.links.samples.unread = true;
+        let mut uncredited = connections.clone();
+        uncredited.credits = Loadable::Failed("busy".into());
+        for (found, asks_again) in [(unread, true), (uncredited, true), (connections, false)] {
+            app.handle_backend_events(vec![Event::SampleConnections {
+                request,
+                query: query.clone(),
+                result: Ok(Box::new(found)),
+            }]);
+            assert_eq!(app.sample_cache.found(&query).is_none(), asks_again);
+        }
+        app.apply(Action::CloseDialog, &ctx);
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert!(
+            app.backend.take_sample_lookups().is_empty(),
+            "the answer was here already"
+        );
+        let Some(Dialog::SampleConnections(view)) = &app.dialog else {
+            panic!("the view is open");
+        };
+        assert!(matches!(view.result, Loadable::Loaded(_)));
+
+        // Signing out forgets what was looked up.
+        app.reset_data();
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![query]);
+    }
+
+    /// The contributors failing leaves the lists, and trying again keeps
+    /// them on screen while it asks.
+    #[test]
+    fn trying_again_for_contributors_keeps_the_samples_shown() {
+        use crate::sample_connections::Query;
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        let (track, mut connections) = crate::demo::rockafeller_skank();
+        let query = Query::from_track(&track).unwrap();
+        connections.credits = Loadable::Failed("busy".into());
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        app.handle_backend_events(vec![Event::SampleConnections {
+            request: app.sample_request,
+            query: query.clone(),
+            result: Ok(Box::new(connections.clone())),
+        }]);
+        app.backend.take_sample_lookups();
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups(), vec![query.clone()]);
+        let shown = |app: &App| match &app.dialog {
+            Some(Dialog::SampleConnections(view)) => view.result.get().cloned().unwrap(),
+            _ => panic!("the view is open"),
+        };
+        assert_eq!(shown(&app).links, connections.links);
+        assert!(shown(&app).credits.is_loading());
+        app.handle_backend_events(vec![Event::SampleConnections {
+            request: app.sample_request,
+            query,
+            result: Err("offline".into()),
+        }]);
+        assert_eq!(shown(&app).links, connections.links);
+        assert!(matches!(shown(&app).credits, Loadable::Failed(_)));
+    }
+
+    /// A view opened before the playback session is up waits for it, one that
+    /// failed without it is asked for again once it is there, and one whose
+    /// session never comes says so.
+    #[test]
+    fn a_sample_view_opened_before_playback_is_ready_loads_once_it_is() {
+        use crate::sample_connections::Query;
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        let (track, _) = crate::demo::rockafeller_skank();
+        let query = Query::from_track(&track).unwrap();
+        let loading = |app: &App| match &app.dialog {
+            Some(Dialog::SampleConnections(view)) => view.result.is_loading(),
+            _ => panic!("the view is open"),
+        };
+        let fail = |app: &mut App| {
+            let request = app.sample_request;
+            app.handle_backend_events(vec![Event::SampleConnections {
+                request,
+                query: query.clone(),
+                result: Err("no session".into()),
+            }]);
+        };
+        let ready = || LocalPlayback::Ready {
+            device_id: "this".into(),
+        };
+
+        // Connecting for the first time, then again after losing the session.
+        for was_ready in [false, true] {
+            app.local_ready = was_ready;
+            app.handle_backend_events(vec![Event::Playback(LocalPlayback::Connecting)]);
+            app.apply(Action::SampleConnections(query.clone()), &ctx);
+            app.handle_backend_events(Vec::new());
+            assert!(app.backend.take_sample_lookups().is_empty());
+            assert!(loading(&app), "it waits rather than says it needs playback");
+            app.handle_backend_events(vec![Event::Playback(ready())]);
+            assert_eq!(app.backend.take_sample_lookups(), vec![query.clone()]);
+        }
+        // A failure with the session there is not asked about over and over.
+        fail(&mut app);
+        app.handle_backend_events(Vec::new());
+        assert!(app.backend.take_sample_lookups().is_empty() && !loading(&app));
+
+        app.handle_backend_events(vec![Event::Playback(LocalPlayback::Unavailable)]);
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert_eq!(app.backend.take_sample_lookups().len(), 1);
+        fail(&mut app);
+        assert!(!loading(&app));
+        app.handle_backend_events(vec![Event::Playback(ready())]);
+        assert_eq!(app.backend.take_sample_lookups().len(), 1);
+        assert!(loading(&app));
+
+        app.handle_backend_events(vec![Event::Playback(LocalPlayback::Unavailable)]);
+        app.local_playback = LocalPlayback::Connecting;
+        app.apply(Action::CloseDialog, &ctx);
+        app.apply(Action::SampleConnections(query.clone()), &ctx);
+        assert!(app.backend.take_sample_lookups().is_empty());
+        app.handle_backend_events(vec![Event::Playback(LocalPlayback::Unavailable)]);
+        assert_eq!(app.backend.take_sample_lookups().len(), 1);
+        fail(&mut app);
+        assert!(!loading(&app));
     }
 }

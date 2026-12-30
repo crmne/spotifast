@@ -812,6 +812,13 @@ pub enum Command {
         generation: u64,
         update: crate::soloist::Update,
     },
+    SampleConnections {
+        request: u64,
+        query: crate::sample_connections::Query,
+        /// What the view shows already. Only what it lacks is asked for.
+        shown: Option<Box<crate::sample_connections::Connections>>,
+    },
+    CancelSampleConnections,
     OpenThemesFolder,
     /// Create a folder if needed and open it in the file manager, off the UI
     /// thread: on Linux the launcher can wait until the file manager quits.
@@ -1103,6 +1110,11 @@ pub struct LyricsRequest {
 pub enum Event {
     Soloist(crate::soloist::Update),
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
+    SampleConnections {
+        request: u64,
+        query: crate::sample_connections::Query,
+        result: Result<Box<crate::sample_connections::Connections>, String>,
+    },
     /// The folder picked in the local files dialog; `None` when cancelled.
     LocalFilesFolderChosen(Option<std::path::PathBuf>),
     /// The songs in `folder`, by the `spotify:local:` URIs they play for.
@@ -1341,6 +1353,8 @@ pub struct Backend {
     #[cfg(test)]
     playlist_sample_requests: std::sync::Mutex<Vec<(String, u32, u64)>>,
     #[cfg(test)]
+    sample_lookups: std::sync::Mutex<Vec<crate::sample_connections::Query>>,
+    #[cfg(test)]
     playlist_add_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     remote_play_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1452,6 +1466,8 @@ impl Backend {
             #[cfg(test)]
             playlist_sample_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
+            sample_lookups: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
             playlist_add_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
@@ -1499,6 +1515,13 @@ impl Backend {
     }
 
     pub fn send(&self, command: Command) {
+        #[cfg(test)]
+        if let Command::SampleConnections { query, .. } = &command {
+            self.sample_lookups
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(query.clone());
+        }
         #[cfg(test)]
         if let Command::EpisodeAccess(uris) = &command {
             self.episode_access_requests
@@ -1791,6 +1814,16 @@ impl Backend {
         std::mem::take(
             &mut *self
                 .playlist_item_bulk
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn take_sample_lookups(&self) -> Vec<crate::sample_connections::Query> {
+        std::mem::take(
+            &mut *self
+                .sample_lookups
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
@@ -2142,6 +2175,7 @@ struct Worker {
     engine_proxy: Option<reqwest::Url>,
     web_client_id: Option<String>,
     http: Http,
+    sample_task: Option<tokio::task::JoinHandle<()>>,
     /// Friends' names and avatars and their playlists' names, kept between
     /// Friend activity polls.
     friend_names: Arc<tokio::sync::Mutex<session_reads::FriendNames>>,
@@ -2319,6 +2353,7 @@ impl Worker {
             receiver_discovery: None,
             background_session: Arc::new(tokio::sync::Semaphore::new(4)),
             http,
+            sample_task: None,
             friend_names: Arc::default(),
             art,
             events,
@@ -3093,6 +3128,14 @@ impl Worker {
                         waker.wake();
                     });
                 }
+                Command::SampleConnections {
+                    request,
+                    query,
+                    shown,
+                } => {
+                    self.fetch_sample_connections(request, query, shown);
+                }
+                Command::CancelSampleConnections => self.cancel_sample_connections(),
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
@@ -3936,6 +3979,7 @@ impl Worker {
 
     /// Cancels in-flight account work and drops cached Home data on sign-out.
     fn sign_out(&mut self) {
+        self.cancel_sample_connections();
         self.spotify_restore_started = true;
         self.cancel_search();
         self.signed_in = false;
@@ -5321,6 +5365,50 @@ impl Worker {
             self.emit(Event::AlbumType { uri, result });
         }
         self.start_album_type_lookup();
+    }
+
+    /// Reads a song's samples, covers and contributors over the playback
+    /// session.
+    fn fetch_sample_connections(
+        &mut self,
+        request: u64,
+        query: crate::sample_connections::Query,
+        shown: Option<Box<crate::sample_connections::Connections>>,
+    ) {
+        use crate::sample_connections::{credits, fetch, spotify};
+        self.cancel_sample_connections();
+        let engine = self.engine.clone();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        self.sample_task = Some(tokio::spawn(async move {
+            let session = || {
+                engine
+                    .as_deref()
+                    .map(|engine| engine.session())
+                    .ok_or_else(|| anyhow::anyhow!("Sample connections need playback enabled."))
+            };
+            let links = async { spotify::links(session()?, &query.uri).await };
+            let credits = async { credits::credits(session()?, &query.uri).await };
+            let result = fetch(shown.map(|shown| *shown), links, credits)
+                .await
+                .map(Box::new)
+                .map_err(|error| format!("{error:#}"));
+            if let Err(error) = &result {
+                log::debug!("sample connections unavailable: {error}");
+            }
+            let _ = events.send(Event::SampleConnections {
+                request,
+                query,
+                result,
+            });
+            waker.wake();
+        }));
+    }
+
+    fn cancel_sample_connections(&mut self) {
+        if let Some(task) = self.sample_task.take() {
+            task.abort();
+        }
     }
 
     fn fetch_lyrics(&self, request: LyricsRequest) {

@@ -357,6 +357,66 @@ song whose audio does not arrive is skipped as before.
   macOS security assessment. Apps running from a disk image or an App Translocation
   directory must be moved to a writable installation directory first.
 
+## Sample connections
+
+A song is looked up only when its view is opened, or a song in the view is
+clicked. Playing a song sends nothing.
+
+What a song samples, what samples it and its covers are the lists behind
+Spotify's own SongDNA card. `sample_connections::spotify` reads them over the
+playback session, with no other login or service:
+
+1. Three requests at once, to `/playlist/v2/list/track-samples/<id>`,
+   `track-sampled-in` and `track-covers`. Each answers a playlist-shaped
+   `SelectedListContent`. An entry's format attributes hold the `sample-type`
+   (sample or interpolation), the `musical-part-sampled` and the start in
+   seconds.
+2. Songs that sample or cover it are `spotify:track:` links. A sample is a
+   `spotify:sample:` link, so one more request per 100 asks for its
+   `IDENTITY_TRAIT` and `VISUAL_IDENTITY_TRAIT`, which name the recording, its
+   cover and the Spotify track it is on. librespot does not define these
+   messages, so they are read by their links and texts rather than by field
+   number.
+3. One `TRACK_V4` request per 100 songs for titles, artists, covers, years and
+   whether the account may play them.
+
+The first 500 entries of each list are read. A list Spotify cuts short is
+read on with `from` and `length`, as the library is. Up to four detail
+requests run at a time. The lists and the samples' identities may take 10
+seconds each and the songs' details 15; what came by then shows.
+
+A list, or an entry's details, that could not be read is not taken for
+missing: what was read shows, with a note and **Try again**, and the answer is
+not cached. Songs Spotify no longer has (404 or 451) are left out without a
+note. While the playback
+session is connecting the view waits for it. Without one it says that it needs
+one, and loads by itself once there is one.
+
+At the same time `sample_connections::credits` reads the contributors: the
+extended metadata kind `CREDITS_V2_TRAIT`, with one name, role and, for those
+who have one, artist page per row. A person's rows become one contributor with
+all their roles, in Spotify's order. librespot does not define this trait, so
+the app reads its fields by number, and an answer it does not understand is an
+error rather than a song without contributors. Photos come from the artists'
+`VISUAL_IDENTITY_TRAIT`, and from `ARTIST_V4` for those it has none for. They
+get 5 seconds in all, and a missing one leaves a placeholder.
+
+The lists and the contributors do without each other: either failing leaves
+the other on screen with **Try again**, which keeps all that was read and asks
+only for the rest. Only when both fail does the view have nothing but the
+error.
+
+A contributor with an artist page opens it in the app. A sample on no Spotify
+track has a button that runs an ordinary in-app search for its title and
+artist.
+
+Whole answers go to an app-side cache (32 songs, one hour each), so a song seen
+before opens filled in without a request. Requests run on the backend runtime.
+There is no new state file or setting. Closing the view, choosing another
+song, or signing out cancels its requests; signing out also empties the cache.
+Request serials reject late results, and a failure never replaces an answer
+the view already shows.
+
 ## Collection loading and artwork
 
 Since 0.9.0, opening a playlist, album, artist, or podcast keeps any
@@ -949,7 +1009,7 @@ The mode selects the protocol. Host and port are separate fields.
 These settings apply to Spotifast's requests. The external browser used
 for Spotify approval keeps its own network and proxy settings.
 
-The Web API, artwork, lyrics, update checks and downloads, and MilkDrop preset
+The Web API, artwork, lyrics, sample connections, update checks and downloads, and MilkDrop preset
 downloads follow that mode. Update downloads retain their release-host redirect
 restrictions and checksum verification. Local receivers on the LAN are never sent through a proxy.
 
