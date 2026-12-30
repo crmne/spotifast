@@ -5627,12 +5627,9 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
-                    let soloist_response = match (&soloist, &request) {
-                        (Some(soloist), ApiRequest::SkipTo { device_id, skips, .. }) => {
-                            soloist.skip_down(device_id.as_deref(), *skips, &place).await
-                        }
-                        (Some(soloist), _) => soloist.dispatch(&request).await,
-                        (None, _) => None,
+                    let soloist_response = match &soloist {
+                        Some(soloist) => soloist.answer(&request, &place).await,
+                        None => None,
                     };
                     if let Some(response) = soloist_response {
                         // Soloist describes only the first songs of its
