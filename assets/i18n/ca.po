@@ -171,7 +171,7 @@ msgstr "Reprodueix"
 
 #: src/ui/sidebar.rs:2103
 msgid "Unpin"
-msgstr "No fixis"
+msgstr "Deixa de fixar"
 
 #: src/ui/sidebar.rs:2105
 msgid "Pin to top"
@@ -382,11 +382,11 @@ msgstr "Buida la cua"
 
 #: src/ui/queue.rs:392
 msgid "Playing from"
-msgstr "Reproduint des de"
+msgstr "S'està reproduint des de"
 
 #: src/ui/queue.rs:412
 msgid "Now playing"
-msgstr "En reproducció"
+msgstr "Està sonant"
 
 #: src/ui/queue.rs:462
 msgid "Nothing queued"
@@ -499,7 +499,7 @@ msgstr "Reprodueix {song}"
 
 #: src/ui/friends.rs:239
 msgid "Listening now"
-msgstr "Escoltant ara"
+msgstr "Ho està escoltant ara"
 
 #: src/ui/widgets.rs:821 src/ui/widgets.rs:1330
 msgid "Play next"
@@ -1258,7 +1258,7 @@ msgid ""
 "again."
 msgstr ""
 "No s'ha trobat cap dispositiu de sortida d'àudio. Connecta'n o activa'n un i "
-"torna a prémer reprodueix."
+"torna a prémer «Reprodueix»."
 
 #: src/app.rs:19297
 msgid ""
@@ -1455,17 +1455,17 @@ msgstr "Aquest ordinador és un dispositiu de Spotify Connect."
 #: src/ui/settings.rs:717
 msgctxt "playback status"
 msgid "Setting up"
-msgstr "Configurant"
+msgstr "S'està configurant"
 
 #: src/ui/settings.rs:722
 msgctxt "playback status"
 msgid "Connecting"
-msgstr "Connectant"
+msgstr "S'està connectant"
 
 #: src/ui/settings.rs:727
 msgctxt "playback status"
 msgid "Waiting for network"
-msgstr "Esperant la xarxa"
+msgstr "S'està esperant la xarxa"
 
 #: src/ui/settings.rs:730
 msgid "Waiting for network connectivity to resume playback."
@@ -1512,7 +1512,7 @@ msgstr "Reproducció sense pauses"
 
 #: src/ui/settings.rs:759
 msgid "Keep music playing when the window closes"
-msgstr "Continua la música en tancar la finestra"
+msgstr "Continua reproduint música en tancar la finestra"
 
 #: src/ui/settings.rs:760
 msgid "Audio cache"
@@ -2278,16 +2278,16 @@ msgid ""
 "Starting in the menu bar needs Keep music playing when the window closes. "
 "Until then, the window opens."
 msgstr ""
-"Per iniciar-se a la barra de menús cal tenir activat «Continua la música en "
-"tancar la finestra». Fins llavors, s'obre la finestra."
+"Per iniciar-se a la barra de menús cal tenir activat «Continua reproduint "
+"música en tancar la finestra». Fins llavors, s'obre la finestra."
 
 #: src/ui/settings.rs:2662
 msgid ""
 "Starting in the tray needs Keep music playing when the window closes. Until "
 "then, the window opens."
 msgstr ""
-"Per iniciar-se a la safata cal tenir activat «Continua la música en tancar "
-"la finestra». Fins llavors, s'obre la finestra."
+"Per iniciar-se a la safata cal tenir activat «Continua reproduint música en "
+"tancar la finestra». Fins llavors, s'obre la finestra."
 
 #: src/ui/settings.rs:2668
 msgid "Open Spotifast when you log in, with its window or in the menu bar."
@@ -2508,7 +2508,7 @@ msgstr "Continua navegant. Si ara tries una cançó, començarà quan torni."
 
 #: src/ui/soloist.rs:761 src/ui/soloist.rs:770
 msgid "Soloist isn't running"
-msgstr "Soloist no s'està executant"
+msgstr "Soloist no està en marxa"
 
 #: src/ui/soloist.rs:779
 msgid "Soloist needs your key"
@@ -2540,8 +2540,8 @@ msgstr "Spotify encara no mostra Soloist"
 msgid ""
 "Soloist is running. Playing a song on it from the Spotify app usually helps."
 msgstr ""
-"Soloist s'està executant. Sol ajudar reproduir-hi una cançó des de "
-"l'aplicació de Spotify."
+"Soloist està en marxa. Sol ajudar reproduir-hi una cançó des de l'aplicació "
+"de Spotify."
 
 #: src/ui/soloist.rs:840
 msgid "Spotify's own player, running on this computer. Requires Premium."
@@ -2705,7 +2705,7 @@ msgstr "Recopilatori"
 
 #: src/api/models.rs:298 src/model.rs:1095
 msgid "Appears On"
-msgstr "Hi apareix"
+msgstr "Apareix a"
 
 #: src/milkdrop.rs:73
 msgid "Uncapped"
@@ -2837,7 +2837,7 @@ msgstr ""
 
 #: src/ui/artist.rs:54
 msgid "Popular"
-msgstr "Popular"
+msgstr "Populars"
 
 #: src/ui/artist.rs:111
 msgid "Show less"
@@ -2964,7 +2964,7 @@ msgstr "Disc {number}"
 
 #: src/ui/collection.rs:3058 src/ui/home.rs:931
 msgid "Your top songs"
-msgstr "Les teves cançons preferides"
+msgstr "Les cançons que més escoltes"
 
 #: src/ui/collection.rs:3676
 msgid "Collaborative Playlist"
@@ -3063,7 +3063,7 @@ msgstr "Aquest ordinador"
 
 #: src/ui/devices.rs:580
 msgid "Listening on this device"
-msgstr "S'escolta en aquest dispositiu"
+msgstr "Estàs escoltant en aquest dispositiu"
 
 #: src/ui/devices.rs:582
 msgid "Restricted"
@@ -3256,7 +3256,7 @@ msgstr "Novetats"
 #. Translators: {owner} is the name of the playlist's owner.
 #: src/ui/home.rs:476 src/ui/search.rs:638
 msgid "By {owner}"
-msgstr "Per {owner}"
+msgstr "De {owner}"
 
 #: src/ui/home.rs:705
 msgid "Your podcasts"
@@ -3279,11 +3279,11 @@ msgstr "Nou • {show}"
 
 #: src/ui/home.rs:778 src/ui/home.rs:789 src/ui/home.rs:805
 msgid "Your top artists"
-msgstr "Els teus artistes preferits"
+msgstr "Els artistes que més escoltes"
 
 #: src/ui/home.rs:932
 msgid "Show more top songs"
-msgstr "Mostra més cançons preferides"
+msgstr "Mostra més cançons de les que més escoltes"
 
 #: src/ui/home.rs:1010
 msgid "Recommended for you"
@@ -3688,7 +3688,7 @@ msgstr "Cerques recents"
 
 #: src/ui/prerelease.rs:143
 msgid "Releases"
-msgstr "Llançaments"
+msgstr "Es publica"
 
 #: src/ui/prerelease.rs:203
 msgid "Saving…"
@@ -3885,7 +3885,7 @@ msgstr "S'està baixant l'actualització…"
 #. Translators: {version} is a version number such as 1.2.0.
 #: src/ui/topbar.rs:380
 msgid "Update to {version}"
-msgstr "Actualitza a {version}"
+msgstr "Actualitza a la versió {version}"
 
 #: src/ui/topbar.rs:474
 msgid "What do you want to play?"
