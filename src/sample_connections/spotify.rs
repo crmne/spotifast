@@ -35,6 +35,8 @@ const SAMPLES_AT_ONCE: usize = 100;
 const LISTS_WITHIN: Duration = Duration::from_secs(10);
 const IDENTITIES_WITHIN: Duration = Duration::from_secs(10);
 const SONGS_WITHIN: Duration = Duration::from_secs(15);
+/// Play counts only add to the songs, so they get less time.
+const PLAYS_WITHIN: Duration = Duration::from_secs(6);
 
 /// Spotify's answer for one song.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,6 +51,26 @@ pub struct Links {
 impl Links {
     pub fn lists(&self) -> [&List; 3] {
         [&self.samples, &self.sampled_by, &self.covers]
+    }
+
+    fn rows_mut(&mut self) -> impl Iterator<Item = &mut Related> {
+        [&mut self.samples, &mut self.sampled_by, &mut self.covers]
+            .into_iter()
+            .flat_map(|list| &mut list.rows)
+    }
+
+    /// The answer when no list could be read.
+    pub fn unread() -> Self {
+        let unread = || List {
+            unread: true,
+            ..Default::default()
+        };
+        Self {
+            own: None,
+            samples: unread(),
+            sampled_by: unread(),
+            covers: unread(),
+        }
     }
 
     /// Whether part of the answer could not be read.
@@ -89,20 +111,76 @@ pub async fn links(session: &Session, uri: &str) -> Result<Links> {
     let answers = Answers::new([samples, sampled_by, covers])?;
     let borrowed: Vec<_> = answers.borrowed().map(str::to_owned).collect();
     let requests = borrowed.chunks(SAMPLES_AT_ONCE).map(|uris| async move {
-        let request = identity_request(uris);
+        let request = entity_request(
+            uris.iter().map(String::as_str),
+            &[
+                ExtensionKind::IDENTITY_TRAIT,
+                ExtensionKind::VISUAL_IDENTITY_TRAIT,
+            ],
+        );
         Ok(session.spclient().get_extended_metadata(request).await?)
     });
     let mut identities = Identities::default();
     for response in session_reads::answered(requests, Instant::now() + IDENTITIES_WITHIN).await {
         identities.read(&response);
     }
-    let songs = session_reads::songs(
-        session,
-        &answers.songs(uri, &identities),
-        Instant::now() + SONGS_WITHIN,
-    )
-    .await;
-    Ok(answers.assemble(uri, &identities, &songs))
+    let wanted = answers.songs(uri, &identities);
+    let deadline = Instant::now() + SONGS_WITHIN;
+    let (songs, plays) = tokio::join!(
+        session_reads::songs(session, &wanted, deadline),
+        plays(session, &wanted),
+    );
+    let mut links = answers.assemble(uri, &identities, &songs);
+    for related in links.rows_mut() {
+        related.plays = related
+            .song
+            .as_ref()
+            .and_then(|song| plays.get(&song.uri))
+            .copied();
+    }
+    Ok(links)
+}
+
+/// How often each song was played, where Spotify says in time. A count
+/// missing is no failure: the song shows without one.
+async fn plays(session: &Session, songs: &BTreeSet<String>) -> HashMap<String, u64> {
+    let songs: Vec<_> = songs.iter().map(String::as_str).collect();
+    let requests = songs.chunks(SAMPLES_AT_ONCE).map(|uris| async move {
+        let kinds = [ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT];
+        let request = entity_request(uris.iter().copied(), &kinds);
+        Ok(session.spclient().get_extended_metadata(request).await?)
+    });
+    session_reads::answered(requests, Instant::now() + PLAYS_WITHIN)
+        .await
+        .iter()
+        .flat_map(read_plays)
+        .collect()
+}
+
+fn read_plays(response: &BatchedExtensionResponse) -> Vec<(String, u64)> {
+    response
+        .extended_metadata
+        .iter()
+        .filter(|array| {
+            array.extension_kind.enum_value() == Ok(ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT)
+        })
+        .flat_map(|array| &array.extension_data)
+        .filter(|data| matches!(data.header.status_code, 0 | 200))
+        .filter_map(|data| {
+            // librespot does not define the trait; field 3 is a song's plays.
+            let message = Empty::parse_from_bytes(&data.extension_data.value).ok()?;
+            let plays = message
+                .special_fields
+                .unknown_fields()
+                .iter()
+                .find_map(|field| match field {
+                    (3, UnknownValueRef::Varint(plays)) => Some(plays),
+                    _ => None,
+                })
+                .filter(|plays| *plays > 0)?;
+            Some((data.entity_uri.clone(), plays))
+        })
+        .collect()
 }
 
 /// One of a song's lists.
@@ -384,6 +462,7 @@ fn related(row: &Row, identities: &Identities, songs: &Songs) -> (Option<Related
         interpolation: row.interpolation,
         part: row.part.clone(),
         starts: row.starts,
+        plays: None,
     };
     (Some(related), whole)
 }
@@ -406,20 +485,23 @@ struct Identities {
     gone: HashSet<String>,
 }
 
-fn identity_request(uris: &[String]) -> BatchedEntityRequest {
-    let query = |kind| ExtensionQuery {
-        extension_kind: EnumOrUnknown::new(kind),
-        ..Default::default()
-    };
+/// One request for `kinds` of details of each URI.
+pub(super) fn entity_request<'a>(
+    uris: impl IntoIterator<Item = &'a str>,
+    kinds: &[ExtensionKind],
+) -> BatchedEntityRequest {
     let mut request = BatchedEntityRequest::new();
     request.entity_request = uris
-        .iter()
+        .into_iter()
         .map(|uri| EntityRequest {
-            entity_uri: uri.clone(),
-            query: vec![
-                query(ExtensionKind::IDENTITY_TRAIT),
-                query(ExtensionKind::VISUAL_IDENTITY_TRAIT),
-            ],
+            entity_uri: uri.to_owned(),
+            query: kinds
+                .iter()
+                .map(|kind| ExtensionQuery {
+                    extension_kind: EnumOrUnknown::new(*kind),
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         })
         .collect();
@@ -468,10 +550,7 @@ impl Identities {
                         self.found.insert(uri.clone(), identity);
                     }
                     Ok(ExtensionKind::VISUAL_IDENTITY_TRAIT) => {
-                        let image = ["https://i.scdn.co/image/", "spotify:image:"]
-                            .iter()
-                            .find_map(|prefix| after(&any.value, prefix, is_image));
-                        covers.push((uri, image));
+                        covers.push((uri, image(&any.value)));
                     }
                     _ => {}
                 }
@@ -479,14 +558,14 @@ impl Identities {
         }
         for (uri, image) in covers {
             if let Some(identity) = self.found.get_mut(uri) {
-                identity.cover = image.map(|id| format!("https://i.scdn.co/image/{id}"));
+                identity.cover = image;
             }
         }
     }
 }
 
 /// The first run of letters and digits that follows `prefix` and is `valid`.
-fn after(bytes: &[u8], prefix: &str, valid: fn(&str) -> bool) -> Option<String> {
+pub(super) fn after(bytes: &[u8], prefix: &str, valid: fn(&str) -> bool) -> Option<String> {
     bytes
         .windows(prefix.len())
         .enumerate()
@@ -506,7 +585,7 @@ fn is_sample(uri: &str) -> bool {
     uri.starts_with("spotify:sample:")
 }
 
-fn is_id(id: &str) -> bool {
+pub(super) fn is_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
@@ -514,27 +593,46 @@ fn is_image(id: &str) -> bool {
     id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Every text in a protobuf message of unknown layout, nested ones included,
-/// in the order of their fields.
-fn texts(bytes: &[u8]) -> Vec<String> {
+/// The first picture linked anywhere in a message of unknown layout.
+pub(super) fn image(bytes: &[u8]) -> Option<String> {
+    ["https://i.scdn.co/image/", "spotify:image:"]
+        .iter()
+        .find_map(|prefix| after(bytes, prefix, is_image))
+        .map(|id| format!("https://i.scdn.co/image/{id}"))
+}
+
+/// The texts, bytes and nested messages in a protobuf message librespot has
+/// no definition for, in the order of their field numbers. Values of one
+/// field keep the order they came in.
+pub(super) fn fields(bytes: &[u8]) -> Vec<(u32, Vec<u8>)> {
     let Ok(message) = Empty::parse_from_bytes(bytes) else {
         return Vec::new();
     };
-    let mut fields: Vec<_> = message.special_fields.unknown_fields().iter().collect();
-    fields.sort_by_key(|(number, _)| *number);
-    fields
-        .into_iter()
-        .filter_map(|(_, value)| match value {
-            UnknownValueRef::LengthDelimited(bytes) => Some(bytes),
+    let mut fields: Vec<_> = message
+        .special_fields
+        .unknown_fields()
+        .iter()
+        .filter_map(|(number, value)| match value {
+            UnknownValueRef::LengthDelimited(bytes) => Some((number, bytes.to_vec())),
             _ => None,
         })
-        .flat_map(|bytes| match std::str::from_utf8(bytes) {
+        .collect();
+    fields.sort_by_key(|(number, _)| *number);
+    fields
+}
+
+/// Every text in a protobuf message of unknown layout, nested ones included,
+/// in the order of their fields.
+fn texts(bytes: &[u8]) -> Vec<String> {
+    fields(bytes)
+        .into_iter()
+        .flat_map(|(_, bytes)| match std::str::from_utf8(&bytes) {
             // A nested message starts with a tag and a length, which are
             // rarely both printable.
             Ok(text) if !text.is_empty() && !text.chars().any(char::is_control) => {
                 vec![text.to_owned()]
             }
-            _ => texts(bytes),
+            _ => texts(&bytes),
         })
         .collect()
 }
@@ -553,7 +651,7 @@ fn readable(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::api::models::{Album, ArtistRef, Image, Track};
     use crate::session_reads::DatedSong;
@@ -626,13 +724,13 @@ mod tests {
     }
 
     /// A length-delimited protobuf field.
-    fn field(number: u8, value: &[u8]) -> Vec<u8> {
+    pub(crate) fn field(number: u8, value: &[u8]) -> Vec<u8> {
         let mut bytes = vec![number << 3 | 2, value.len() as u8];
         bytes.extend(value);
         bytes
     }
 
-    fn trait_answer(
+    pub(crate) fn trait_answer(
         kind: ExtensionKind,
         answers: Vec<(&str, i32, Vec<u8>)>,
     ) -> EntityExtensionDataArray {
@@ -878,6 +976,26 @@ mod tests {
             found: found.into_iter().collect(),
             gone: BTreeSet::from([WITHDRAWN.to_owned()]),
         }
+    }
+
+    #[test]
+    fn play_counts_are_read_for_the_songs_that_have_one() {
+        let kind = ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT;
+        let mut response = BatchedExtensionResponse::new();
+        // Field 3 as a number: 300 plays, none, and an answer refused.
+        response.extended_metadata = vec![trait_answer(
+            kind,
+            vec![
+                (
+                    LINKED,
+                    200,
+                    [&field(1, b"x")[..], &[0x18, 0xac, 0x02]].concat(),
+                ),
+                (SAMPLER, 200, vec![0x18, 0]),
+                (OWN, 404, vec![0x18, 5]),
+            ],
+        )];
+        assert_eq!(read_plays(&response), [(LINKED.to_owned(), 300)]);
     }
 
     #[test]

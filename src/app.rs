@@ -3818,47 +3818,14 @@ impl App {
                     request,
                     query,
                     result,
-                    done,
                 } => {
-                    if done
-                        && let Ok(found) = &result
+                    if let Ok(found) = &result
                         && found.is_whole()
                     {
                         self.sample_cache.keep_found(query, (**found).clone());
                     }
                     if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
                         view.receive(request, result.map(|found| *found));
-                    }
-                }
-                Event::SamplePicture {
-                    request,
-                    artist,
-                    picture,
-                } => {
-                    if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
-                        view.receive_picture(request, &artist, picture.clone());
-                    }
-                    if let Some(picture) = picture {
-                        self.sample_cache.keep_picture(artist, picture);
-                    }
-                }
-                Event::SampleArtist { request, id, uri } => {
-                    if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
-                        // A contributor MusicBrainz links no page for is
-                        // found on Spotify by name instead.
-                        if uri.is_none()
-                            && let Some(name) = view.opening_artist(request, &id)
-                        {
-                            self.backend.api(ApiRequest::SampleArtist {
-                                request,
-                                id,
-                                name,
-                                open: true,
-                            });
-                        } else {
-                            let actions = view.receive_spotify(request, &id, uri);
-                            self.actions.extend(actions);
-                        }
                     }
                 }
                 Event::Lyrics { uri, result } => {
@@ -4696,8 +4663,7 @@ impl App {
         self.sample_request = self.sample_request.wrapping_add(1);
         // A song seen before opens filled in with no request at all.
         let known = self.sample_cache.found(&query).cloned();
-        let unread = known.is_none() && shown.as_ref().is_none_or(|shown| shown.links.incomplete());
-        let session = if !unread || self.playback_session_up() {
+        let session = if known.is_some() || self.playback_session_up() {
             SessionNeed::None
         } else if self.local_player_coming() {
             SessionNeed::Awaited
@@ -4711,15 +4677,13 @@ impl App {
                 shown: shown.clone().map(Box::new),
             });
         }
-        let rereading = unread && shown.is_some();
+        let rereading = shown.as_ref().is_some_and(|shown| shown.links.incomplete());
         self.dialog = Some(Dialog::SampleConnections(Box::new(
             crate::sample_connections::View {
                 request: self.sample_request,
                 query,
                 history,
                 result: known.or(shown).map_or(Loadable::Loading, Loadable::Loaded),
-                pictures: self.sample_cache.pictures(),
-                opening: None,
                 rereading,
                 session,
             },
@@ -4738,7 +4702,7 @@ impl App {
             )
     }
 
-    /// Asks again for an open view whose lists had no playback session to
+    /// Asks again for an open view whose answer had no playback session to
     /// come over, once there is one. While one is connecting the view waits
     /// for it, and says so only when it turns out not to come.
     fn settle_sample_session(&mut self) {
@@ -4747,7 +4711,7 @@ impl App {
         let settled = match &self.dialog {
             Some(Dialog::SampleConnections(view)) => match view.session {
                 SessionNeed::None => false,
-                SessionNeed::Missing => up && !view.result.is_loading() && !view.rereading,
+                SessionNeed::Missing => up && !view.is_pending(),
                 SessionNeed::Awaited => up || !coming,
             },
             _ => false,
@@ -11393,28 +11357,6 @@ impl App {
                     self.search.playlists_pending = split;
                 }
             }
-            ApiResponse::SampleArtist {
-                request,
-                id,
-                open,
-                result,
-            } => {
-                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog {
-                    // Without a match, or offline, their MusicBrainz page opens.
-                    let artist = result.ok().flatten();
-                    let actions = view.receive_spotify_artist(request, &id, open, artist);
-                    self.actions.extend(actions);
-                    if let Some(Some(picture)) = view.pictures.get(&id) {
-                        self.sample_cache.keep_picture(id, picture.clone());
-                    } else if !open && view.unpictured_artist(request, &id).is_some() {
-                        // Without a Spotify photo, MusicBrainz may link one.
-                        self.backend.send(Command::SamplePicture {
-                            request,
-                            artist: id,
-                        });
-                    }
-                }
-            }
             ApiResponse::PlaySearch {
                 query,
                 serial,
@@ -16659,32 +16601,6 @@ impl App {
                 {
                     let history = std::mem::take(&mut view.history);
                     self.open_sample_connections(query, history, None);
-                }
-            }
-            Action::SamplePicture { request, artist } => {
-                // Spotify is asked first: it answers at once, where
-                // MusicBrainz takes a second for each artist.
-                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
-                    && view.request_picture(request, &artist)
-                    && let Some(name) = view.unpictured_artist(request, &artist)
-                {
-                    self.backend.api(ApiRequest::SampleArtist {
-                        request,
-                        id: artist,
-                        name,
-                        open: false,
-                    });
-                }
-            }
-            Action::SampleArtist(id) => {
-                if let Some(Dialog::SampleConnections(view)) = &mut self.dialog
-                    && view.opening.is_none()
-                {
-                    view.opening = Some(id.clone());
-                    self.backend.send(Command::SampleArtist {
-                        request: view.request,
-                        id,
-                    });
                 }
             }
             Action::ShowDialog(mut dialog) => {
@@ -50377,12 +50293,12 @@ mod tests {
         assert_eq!(app.liked_song_count_for_artist("a9"), 1);
     }
 
-    /// A song seen before opens filled in, pictures included, with no
+    /// A song seen before opens filled in, contributors included, with no
     /// request at all. A failed retry never takes the shown answer away, and
     /// an answer with parts left unread is asked for again.
     #[test]
     fn sample_connections_seen_before_open_filled_in() {
-        use crate::sample_connections::{Query, images};
+        use crate::sample_connections::Query;
         let ctx = egui::Context::default();
         let mut app = headless_app();
         let (track, connections) = crate::demo::rockafeller_skank();
@@ -50390,14 +50306,6 @@ mod tests {
         app.apply(Action::SampleConnections(query.clone()), &ctx);
         assert_eq!(app.backend.take_sample_lookups(), vec![query.clone()]);
         let request = app.sample_request;
-        let portrait = connections.credits.get().unwrap().contributors[0]
-            .id
-            .clone();
-        let photo = images::Picture {
-            url: "https://i.scdn.co/image/ab676161portrait".into(),
-            source: "https://open.spotify.com/artist/x".into(),
-            credit: "Spotify".into(),
-        };
         let mut unread = connections.clone();
         unread.links.samples.unread = true;
         let mut uncredited = connections.clone();
@@ -50407,22 +50315,9 @@ mod tests {
                 request,
                 query: query.clone(),
                 result: Ok(Box::new(found)),
-                done: true,
             }]);
             assert_eq!(app.sample_cache.found(&query).is_none(), asks_again);
         }
-        app.handle_backend_events(vec![
-            Event::SamplePicture {
-                request,
-                artist: portrait.clone(),
-                picture: Some(photo.clone()),
-            },
-            Event::SamplePicture {
-                request,
-                artist: "unanswered".into(),
-                picture: None,
-            },
-        ]);
         app.apply(Action::CloseDialog, &ctx);
         app.apply(Action::SampleConnections(query.clone()), &ctx);
         assert!(
@@ -50433,11 +50328,6 @@ mod tests {
             panic!("the view is open");
         };
         assert!(matches!(view.result, Loadable::Loaded(_)));
-        assert_eq!(view.pictures.get(&portrait), Some(&Some(photo)));
-        assert!(
-            !view.pictures.contains_key("unanswered"),
-            "a failed lookup is asked again by the view"
-        );
 
         // Signing out forgets what was looked up.
         app.reset_data();
@@ -50460,7 +50350,6 @@ mod tests {
             request: app.sample_request,
             query: query.clone(),
             result: Ok(Box::new(connections.clone())),
-            done: true,
         }]);
         app.backend.take_sample_lookups();
         app.apply(Action::SampleConnections(query.clone()), &ctx);
@@ -50475,7 +50364,6 @@ mod tests {
             request: app.sample_request,
             query,
             result: Err("offline".into()),
-            done: true,
         }]);
         assert_eq!(shown(&app).links, connections.links);
         assert!(matches!(shown(&app).credits, Loadable::Failed(_)));
@@ -50501,7 +50389,6 @@ mod tests {
                 request,
                 query: query.clone(),
                 result: Err("no session".into()),
-                done: true,
             }]);
         };
         let ready = || LocalPlayback::Ready {

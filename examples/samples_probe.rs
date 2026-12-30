@@ -1,6 +1,6 @@
-//! Diagnostic, read only: what Spotify lists for a song's samples, as it
-//! answers and as Sample connections reads it, run with the stored playback
-//! credential.
+//! Diagnostic, read only: what Spotify lists for a song's samples and its
+//! contributors, as it answers and as Sample connections reads it, run with the
+//! stored playback credential.
 //!
 //!   cargo run --example samples_probe -- spotify:track:3n3Ppam7vgaVa1iaRUc9Lp
 
@@ -43,6 +43,34 @@ fn main() -> anyhow::Result<()> {
             for list in ["track-samples", "track-sampled-in", "track-covers"] {
                 if let Err(error) = raw(&session, list, id).await {
                     println!("{list}: {error:#}");
+                }
+            }
+            let own = [
+                ExtensionKind::CREDITS_V2_TRAIT,
+                ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT,
+            ];
+            if let Err(error) = traits(&session, &uri, &own).await {
+                println!("traits: {error:#}");
+            }
+            let start = Instant::now();
+            match spotifast::sample_connections::credits::credits(&session, &uri).await {
+                Err(error) => println!("credits as read: {error:#}"),
+                Ok(people) => {
+                    println!(
+                        "credits as read, in {} ms: {} people",
+                        start.elapsed().as_millis(),
+                        people.len()
+                    );
+                    for person in &people {
+                        println!("  {person:?}");
+                    }
+                    // Which of the two has an artist's photo.
+                    if let Some(artist) = people.iter().find_map(|person| person.uri.as_ref()) {
+                        let kinds = [ExtensionKind::VISUAL_IDENTITY_TRAIT];
+                        if let Err(error) = traits(&session, artist, &kinds).await {
+                            println!("{artist}: {error:#}");
+                        }
+                    }
                 }
             }
             let start = Instant::now();
@@ -97,33 +125,42 @@ async fn raw(session: &Session, list: &str, id: &str) -> anyhow::Result<()> {
         if !item.uri().starts_with("spotify:sample:") {
             continue;
         }
-        let mut request = BatchedEntityRequest::new();
-        request.entity_request.push(EntityRequest {
-            entity_uri: item.uri().into(),
-            query: [
-                ExtensionKind::IDENTITY_TRAIT,
-                ExtensionKind::VISUAL_IDENTITY_TRAIT,
-            ]
+        let kinds = [
+            ExtensionKind::IDENTITY_TRAIT,
+            ExtensionKind::VISUAL_IDENTITY_TRAIT,
+        ];
+        traits(session, item.uri(), &kinds).await?;
+    }
+    Ok(())
+}
+
+/// Prints what Spotify answers for `kinds` of details of `uri`.
+async fn traits(session: &Session, uri: &str, kinds: &[ExtensionKind]) -> anyhow::Result<()> {
+    let mut request = BatchedEntityRequest::new();
+    request.entity_request.push(EntityRequest {
+        entity_uri: uri.into(),
+        query: kinds
+            .iter()
             .map(|kind| ExtensionQuery {
-                extension_kind: EnumOrUnknown::new(kind),
+                extension_kind: EnumOrUnknown::new(*kind),
                 ..Default::default()
             })
-            .to_vec(),
-            ..Default::default()
-        });
-        for array in &client
-            .get_extended_metadata(request)
-            .await?
-            .extended_metadata
-        {
-            for data in &array.extension_data {
-                println!(
-                    "    {:?} {}: {}",
-                    array.extension_kind,
-                    data.header.status_code,
-                    data.extension_data.value.escape_ascii()
-                );
-            }
+            .collect(),
+        ..Default::default()
+    });
+    for array in &session
+        .spclient()
+        .get_extended_metadata(request)
+        .await?
+        .extended_metadata
+    {
+        for data in &array.extension_data {
+            println!(
+                "    {:?} {}: {}",
+                array.extension_kind,
+                data.header.status_code,
+                data.extension_data.value.escape_ascii()
+            );
         }
     }
     Ok(())

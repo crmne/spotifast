@@ -524,9 +524,9 @@ after each way Spotify can turn a sign-in down. `shared-grant` shows
 Settings for a listener still on a shared grant from before 0.14.2, and
 `own-app` for one using their own Client ID.
 The `sample-` surfaces play a song and open its **Sample connections** view,
-with example links and contributors from bundled MusicBrainz data: complete
+with example links and contributors: complete
 (`sample-rockafeller`, `sample-tomatoes`), while loading (`sample-loading`),
-while the contributors are still looked up (`sample-crediting`) or after that
+while the contributors are asked for again (`sample-crediting`) or after that
 failed (`sample-uncredited`), with nothing listed (`sample-empty`), with a list
 unread and the others empty (`sample-incomplete`) or not (`sample-partial`),
 or after the lookup failed (`sample-error`).

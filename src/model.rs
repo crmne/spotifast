@@ -1324,13 +1324,6 @@ pub enum Action {
     SampleConnections(crate::sample_connections::Query),
     /// Returns the sample view to the song explored before this one.
     SampleBack,
-    /// Finds a contributor's photo, by their MusicBrainz ID.
-    SamplePicture {
-        request: u64,
-        artist: String,
-    },
-    /// Opens a contributor's Spotify page, by their MusicBrainz ID.
-    SampleArtist(String),
     Open(Page),
     /// Opens the radio of a song shown in a list, after caching the row's
     /// song so the page has its name and cover (#644).

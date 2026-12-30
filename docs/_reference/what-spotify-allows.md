@@ -172,12 +172,12 @@ clients. Spotifast uses its session for:
   request. Spotify may change this response without notice; when the feed
   does not answer, the older buddy list stands in, which reports a song only
   after it ends.
-- **Samples and covers** in Sample connections: what a song samples, what
-  samples it and who covered it, from the private lists behind Spotify's own
-  SongDNA card, with the kind of sample, the part used and its start where
-  Spotify gives them. The Web API has none of this, so there is no fallback:
-  without local playback the view says that it needs it. The lists do not
-  name a song's contributors.
+- **Sample connections**: what a song samples, what samples it and who covered
+  it, from the private lists behind Spotify's own SongDNA card, with the kind
+  of sample, the part used, its start and play counts where Spotify gives
+  them. Its contributors are the song's credits in Spotify's extended
+  metadata. The Web API has none of this, so there is no fallback: without
+  local playback the view says that it needs it.
 - **Google Cast speakers and groups.** librespot has no Cast sender, so
   Spotifast starts Spotify's receiver on the device itself. The session then
   obtains a token for that receiver, as Spotify's own apps do. See
@@ -261,13 +261,6 @@ visualisers and an event for rejected audio keys. When Spotify refuses an
 audio key, nothing in Spotifast can fix it; see
 [Spotify refused the audio key](/troubleshooting/#audio-key). The patches are listed in
 `Cargo.toml` and dropped as librespot merges them.
-
-## External recording metadata
-
-**Contributors** in Sample connections come from the public
-[MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API). Coverage
-depends on the recording. Portraits come from an exact-name Web API artist
-search, Spotify's public link previews, or Wikimedia Commons.
 
 ## Not available
 

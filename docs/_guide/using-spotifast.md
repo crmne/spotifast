@@ -230,33 +230,25 @@ while it plays from a playlist you can edit.
 
 Right-click a Spotify song and choose **Sample connections**.
 
-The view lists what the song samples under **Samples used**, the songs that
-sample it under **Sampled by**, its **Covers**, and the people behind it under
-**Contributors**. Where Spotify says so, a sample shows whether it is an
-interpolation (played or sung again rather than taken from the recording), the
-part used, and when it starts. Click a song to explore its own samples, and
-use the back arrow to return. The play button plays it. A sample that is on no
-Spotify track has a search button instead, to look for it on Spotify.
+The people behind the song come first, under **Contributors**, each with their
+photo and what they did. Hover one to see all their roles, and click one to
+open their Spotify artist page. Not everyone has a page or a photo.
 
-Click a contributor to open their Spotify artist page in Spotifast: the one
-MusicBrainz links, or else the Spotify artist with exactly that name. Without
-either, their MusicBrainz profile opens in your browser. Hover a portrait for
-its source and credit. A missing picture keeps its placeholder.
+Below them are the songs it samples under **Samples used**, those it plays or
+sings again rather than takes from the recording under **Interpolations**, the
+songs that sample it under **Sampled by**, and its **Covers**. Where Spotify
+says so, a song shows how often it was played, the part used, and when the
+sample starts. Click a song to explore its own samples, and use the back arrow
+to return. The play button plays it. A sample that is on no Spotify track has a
+search button instead, to look for it on Spotify.
 
-Samples and covers are the ones Spotify lists, read over the playback session,
-so the view needs
+All of it comes from Spotify, over the playback session, so the view needs
 [playback on this computer](/getting-started/#enable-playback-on-this-computer).
 No samples listed does not mean a song has none. A song with thousands of
 entries shows the first 500 of each list. If Spotify can't answer for some of
-them, the view says so and offers **Try again**.
-
-Contributors come from MusicBrainz, which is community maintained, so coverage
-varies. They appear a few seconds after the samples, or later when MusicBrainz
-is busy. If it can't answer, the samples stay and the view offers
-**Try again**.
+it, the view says so and offers **Try again**.
 
 A song is looked up only when you open the view, never because it plays.
-What is sent, and to whom, is on the [privacy page](/privacy/).
 
 ## Viewing cover artwork
 

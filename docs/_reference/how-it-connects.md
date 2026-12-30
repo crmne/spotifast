@@ -388,64 +388,37 @@ seconds each and the songs' details 15; what came by then shows.
 A list, or an entry's details, that could not be read is not taken for
 missing: what was read shows, with a note and **Try again**, and the answer is
 not cached. Songs Spotify no longer has (404 or 451) are left out without a
-note. If no list can be read the view has only the error. While the playback
+note. While the playback
 session is connecting the view waits for it. Without one it says that it needs
 one, and loads by itself once there is one.
 
-The view shows these at once. Only then does `sample_connections::Provider`
-ask `https://musicbrainz.org/ws/2/` for the contributors, which those lists do
-not name. It uses the shared, credential-free `Http` handle and needs no key:
+Play counts are asked for with the songs' details, for at most 6 seconds. A
+song without one shows without it.
 
-1. The recordings with the song's ISRC. Without an ISRC or a match, one
-   escaped search for the title, without a version suffix Spotify adds such as
-   " - Remastered 2011", and the first credited artist. Among results with the
-   song's title and artist, a plain copy ranks before a noted version (an
-   "explicit", "clean" or "album version" note counts as plain), then a
-   length within three seconds, then the closest length.
-2. That recording's credits, including the writers of the performed work.
-   Work credits are read only from the performed work, not from works it is
-   based on. Artist identities merge contributor roles.
+At the same time `sample_connections::credits` reads the contributors: the
+extended metadata kind `CREDITS_V2_TRAIT`, with one name, role and, for those
+who have one, artist page per row. A person's rows become one contributor with
+all their roles, in Spotify's order. librespot does not define this trait, so
+the app reads its fields by number, and an answer it does not understand is an
+error rather than a song without contributors. Photos come from the artists'
+`VISUAL_IDENTITY_TRAIT`, and from `ARTIST_V4` for those it has none for. They
+get 5 seconds in all, and a missing one leaves a placeholder.
 
-If this fails the lists stay. **Try again** keeps all that was read on screen
-and asks only for the rest: MusicBrainz alone when the lists are whole, and
-Spotify alone when the contributors are.
+The lists and the contributors do without each other: either failing leaves
+the other on screen with **Try again**, which keeps all that was read and asks
+only for the rest. Only when both fail does the view have nothing but the
+error.
 
-MusicBrainz requests start at least 1.1 seconds apart, as it asks of every
-client, including cancelled ones; only the start is spaced. MusicBrainz often
-answers 503 when busy and asks for another try a second later. A 429 or 503
-whose `Retry-After` (seconds or HTTP date) is at most three seconds is tried
-again, up to six tries in all and for at most 20 seconds.
-A longer one is an error with **Try again**, and its cooldown is kept. The
-portrait hosts take at most two requests at a time, unspaced. Two asks for the
-same URL send one request. Each request times out after 20 seconds and
-response bodies are capped at 4 MiB.
+A contributor with an artist page opens it in the app. A sample on no Spotify
+track has a button that runs an ordinary in-app search for its title and
+artist.
 
-Answers go to an app-side cache (32 lookups and 512 portraits, one hour each),
-so a song seen before opens filled in without a request. Failures are not
-kept.
-
-A portrait first takes the photo of the Spotify artist whose name matches
-exactly, through the signed-in Web API's search. Without one, or when signed
-out, it uses the contributor's MusicBrainz artist ID and linked Spotify
-artist page, whose photo comes from Spotify's documented
-`https://open.spotify.com/oembed` link-preview API. Only a known Spotify
-artist-photo image ID is accepted. If that has no photo, the artist's linked
-Wikidata entity's non-deprecated P18 claim names a Commons file, and the
-Commons imageinfo API supplies a thumbnail, author, license and description
-page. Only HTTPS Wikimedia image hosts are accepted. Credits show on hover;
-HTML metadata is reduced to plain text and embed HTML is never rendered.
-
-A contributor opens the `open.spotify.com` artist page in the artist's
-`url-rels`. Without one, the same exact-name search is used, and then the
-MusicBrainz artist page in the browser. A sample on no Spotify track has a
-button that runs an ordinary in-app search for its title and artist.
-
-Requests run on the backend runtime and use the configured proxy. Those to
-MusicBrainz and the portrait hosts carry a contactable Spotifast User-Agent
-and no Spotify authorization. There is no new state file or setting. Closing
-the view, choosing another song, or signing out cancels its tasks; signing
-out also empties the app-side cache. Request serials reject late results, and
-a failure never replaces an answer the view already shows.
+Whole answers go to an app-side cache (32 songs, one hour each), so a song seen
+before opens filled in without a request. Requests run on the backend runtime.
+There is no new state file or setting. Closing the view, choosing another
+song, or signing out cancels its requests; signing out also empties the cache.
+Request serials reject late results, and a failure never replaces an answer
+the view already shows.
 
 ## Collection loading and artwork
 

@@ -1151,12 +1151,19 @@ fn sample_list(rows: Vec<crate::sample_connections::Related>) -> crate::sample_c
     }
 }
 
-fn sample_credits(body: &str) -> Loadable<crate::sample_connections::Credits> {
-    let value: serde_json::Value = serde_json::from_str(body).expect("a bundled recording");
-    Loadable::Loaded(crate::sample_connections::Credits {
-        recording: value["id"].as_str().map(str::to_owned),
-        contributors: crate::sample_connections::contributors(&value),
-    })
+/// A contributor of the demo. Those with a page have a photo too.
+fn sample_person(
+    n: u32,
+    name: &str,
+    roles: &[&str],
+    page: bool,
+) -> crate::sample_connections::Contributor {
+    crate::sample_connections::Contributor {
+        name: name.into(),
+        roles: roles.iter().map(|role| (*role).into()).collect(),
+        uri: page.then(|| format!("spotify:artist:{n:022}")),
+        photo: page.then(|| format!("https://picsum.photos/seed/spotifast-person{n}/300/300")),
+    }
 }
 
 fn rockafeller_skank_track() -> Track {
@@ -1188,6 +1195,7 @@ pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connecti
                 id: "spotify:sample:tomatoes".into(),
                 part: Some("Hook / Riff".into()),
                 starts: Some(32),
+                plays: Some(1_894_203),
                 ..sample_related(&sliced_tomatoes_track(), "1972")
             },
             // On no Spotify track, so it can only be searched for.
@@ -1236,7 +1244,27 @@ pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connecti
     };
     let connections = crate::sample_connections::Connections {
         links,
-        credits: sample_credits(include_str!("testdata/samples/rockafeller.json")),
+        // The last four, and some of the roles, are made up.
+        credits: Loadable::Loaded(vec![
+            sample_person(
+                1,
+                "Fatboy Slim",
+                &["Main Artist", "Producer", "Composer"],
+                true,
+            ),
+            sample_person(2, "Simon Thornton", &["Engineer", "Mixer"], true),
+            sample_person(3, "John Barry", &["Composer"], true),
+            sample_person(4, "Winifred Terry", &["Composer"], false),
+            sample_person(5, "Mara Lindholt", &["Bass Guitar"], true),
+            sample_person(
+                6,
+                "The Very Long Named Horn Section",
+                &["Trumpet", "Trombone"],
+                false,
+            ),
+            sample_person(7, "Teo Valdrani", &["Vocals"], true),
+            sample_person(8, "Ines Okparo", &["Mastering Engineer"], false),
+        ]),
     };
     (track, connections)
 }
@@ -1251,7 +1279,10 @@ pub(crate) fn sliced_tomatoes() -> (Track, crate::sample_connections::Connection
     };
     let connections = crate::sample_connections::Connections {
         links,
-        credits: sample_credits(include_str!("testdata/samples/tomatoes.json")),
+        credits: Loadable::Loaded(vec![
+            sample_person(9, "Just Brothers", &["Main Artist"], true),
+            sample_person(4, "Winifred Terry", &["Composer"], false),
+        ]),
     };
     (track, connections)
 }
@@ -1547,11 +1578,6 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                             "sample-error" => Loadable::Failed("Service unavailable".into()),
                             _ => Loadable::Loaded(connections),
                         },
-                        pictures: serde_json::from_str(include_str!(
-                            "testdata/samples/images.json"
-                        ))
-                        .expect("the bundled portraits"),
-                        opening: None,
                         rereading: false,
                         session: Default::default(),
                     },
@@ -2496,6 +2522,8 @@ mod tests {
         for card in [
             "Beat Girl (main title), The John Barry Orchestra",
             "Explore samples: Sliced Tomatoes, Just Brothers",
+            "Fatboy Slim, Main artist · Producer · Composer",
+            "Winifred Terry, Composer",
         ] {
             assert!(has(&whole, card), "{card}: {whole:?}");
         }
@@ -2550,12 +2578,7 @@ mod tests {
                 if height < 400.0 || matches!(surface, "sample-error" | "sample-loading") {
                     continue;
                 }
-                // The recording is only known with its contributors.
-                let last = if matches!(surface, "sample-crediting" | "sample-uncredited") {
-                    "Samples and covers from Spotify"
-                } else {
-                    "View recording on MusicBrainz"
-                };
+                let last = "Samples, covers and contributors from Spotify";
                 let (link, clip) = output
                     .shapes
                     .iter()
@@ -2643,7 +2666,7 @@ mod tests {
                             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                                 egui::Shape::Text(text) if text.galley.job.text == "Sliced Tomatoes"
                                     && shape.clip_rect.intersects(text.galley.rect.translate(text.pos.to_vec2()))
-                            )), "the sample list must be visible below the contributor cards");
+                            )), "the sample list must be visible below the contributors");
                         }
                     }
                 }

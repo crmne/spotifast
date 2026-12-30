@@ -3429,7 +3429,7 @@ fn keyboard_within(ui: &Ui, area: Rect) -> bool {
 /// over each edge with more beyond it glides the shelf a page that way. The
 /// cards also scroll when dragged, as on a touch screen, and with a sideways
 /// wheel, a trackpad, or Shift and the wheel.
-fn shelf_cards(
+pub(super) fn shelf_cards(
     ui: &mut Ui,
     palette: &Palette,
     locale: Locale,
