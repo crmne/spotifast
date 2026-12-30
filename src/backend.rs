@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use librespot_core::authentication::Credentials;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::api::models::*;
 use crate::api::{
@@ -467,6 +467,16 @@ pub enum ApiRequest {
 }
 
 impl ApiRequest {
+    fn is_remote_seek_or_skip(&self) -> bool {
+        matches!(
+            self,
+            Self::Remote {
+                action: RemoteAction::Seek | RemoteAction::Next | RemoteAction::Previous,
+                ..
+            }
+        )
+    }
+
     /// Identifies reads that share the background request concurrency limit.
     fn background(&self) -> bool {
         matches!(
@@ -1347,6 +1357,8 @@ pub struct Backend {
     #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    remote_seek_and_skip_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
     #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1457,6 +1469,8 @@ impl Backend {
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_seek_and_skip_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1618,6 +1632,13 @@ impl Backend {
             }
         ) {
             self.remote_shuffle_requests
+                .lock()
+                .unwrap()
+                .push(request.clone());
+        }
+        #[cfg(test)]
+        if request.is_remote_seek_or_skip() {
+            self.remote_seek_and_skip_requests
                 .lock()
                 .unwrap()
                 .push(request.clone());
@@ -1840,6 +1861,11 @@ impl Backend {
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_remote_seek_and_skip_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_seek_and_skip_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -2152,6 +2178,7 @@ struct Worker {
     /// Reopening or refreshing the picker reuses an in-flight browse.
     receiver_discovery: Option<tokio::task::JoinHandle<()>>,
     background_session: Arc<tokio::sync::Semaphore>,
+    remote_seek_or_skip: Option<oneshot::Receiver<()>>,
     art: ArtLoader,
     events: std::sync::mpsc::Sender<Event>,
     commands: mpsc::UnboundedSender<Command>,
@@ -2318,6 +2345,7 @@ impl Worker {
             connect: Arc::default(),
             receiver_discovery: None,
             background_session: Arc::new(tokio::sync::Semaphore::new(4)),
+            remote_seek_or_skip: None,
             http,
             friend_names: Arc::default(),
             art,
@@ -5523,22 +5551,31 @@ impl Worker {
             split,
         })));
         if split {
-            self.search_tasks
-                .push(self.dispatch(ApiRequest::SearchPlaylists {
-                    query: query.clone(),
-                    serial,
-                }));
+            let task = self.dispatch(ApiRequest::SearchPlaylists {
+                query: query.clone(),
+                serial,
+            });
+            self.search_tasks.push(task);
         }
         let request = if split {
             ApiRequest::SearchCatalogue { query, serial }
         } else {
             ApiRequest::Search { query, serial }
         };
-        self.search_tasks.push(self.dispatch(request));
+        let task = self.dispatch(request);
+        self.search_tasks.push(task);
     }
 
     /// Cancel requests on sign-out and report completion under their original generation.
-    fn dispatch(&self, request: ApiRequest) -> tokio::task::AbortHandle {
+    fn dispatch(&mut self, request: ApiRequest) -> tokio::task::AbortHandle {
+        // A second Previous can follow a restart before the seek is done.
+        // Send seeks and skips in click order so the seek reaches the old song.
+        let (earlier, finished) = if request.is_remote_seek_or_skip() {
+            let (finished, wait) = oneshot::channel();
+            (self.remote_seek_or_skip.replace(wait), Some(finished))
+        } else {
+            (None, None)
+        };
         let soloist = self
             .soloist
             .as_ref()
@@ -5573,6 +5610,9 @@ impl Worker {
             let (response, expired) = tokio::select! {
                 _ = session.changed() => return,
                 result = async {
+                    if let Some(earlier) = earlier {
+                        let _ = earlier.await;
+                    }
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
@@ -5605,6 +5645,7 @@ impl Worker {
                 shared_lease,
                 personal_lease,
             });
+            drop(finished);
         })
         .abort_handle()
     }

@@ -394,10 +394,14 @@ Winamp skins do not yet have equivalent accessibility coverage.
 On macOS, `Cmd` replaces `Ctrl`. A focused text field keeps its usual keys
 for its own text.
 
-In the built-in player, **Previous** restarts the current song when there
-is no earlier song in the play order. This works with Shuffle on too. On
-a restored, paused playlist, **Previous** at the first song returns it to
-0:00 and leaves it paused.
+**Previous** goes back a song in the first three seconds. Once three seconds
+have elapsed, it restarts the current song from 0:00. Press it again right
+away to go back a song. This works on this computer and on a Spotify Connect
+device when Spotifast knows its playback position.
+
+The built-in player also restarts the current song when there is no earlier
+song in the play order, including with Shuffle on. On a restored, paused
+playlist, **Previous** at the first song returns it to 0:00 and leaves it paused.
 
 Repeat cycles through off, the whole list, and one song. As in Spotify's own
 apps, choosing another song while one song repeats (Next, Previous, or playing

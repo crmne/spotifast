@@ -645,6 +645,10 @@ the two clocks close gradually, at up to 25% above or below normal speed.
 A seek or a difference of more than two seconds moves the clock straight
 to the new position. This needs no extra requests.
 
+**Previous** sends a seek to 0:00 once the device's current song has played
+for at least three seconds. When the position is unknown, Spotifast sends
+the device its ordinary skip-back command.
+
 ### Restricted devices and Sonos
 
 When a song starts on a restricted device or one Spotify reports without

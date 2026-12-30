@@ -13441,9 +13441,8 @@ impl App {
     }
 
     /// Only preview a step the engine's own history can account for.
-    /// After three seconds Previous restarts the current song.
     fn local_previous(&self) -> Option<usize> {
-        if self.target() != Target::Local || self.local.position_now() >= RESTART_BEFORE_PREVIOUS {
+        if self.target() != Target::Local {
             return None;
         }
         if let Some(step) = self.previewed_step() {
@@ -13994,6 +13993,27 @@ impl App {
         }
     }
 
+    fn previous_restarts(&self) -> bool {
+        if self.resume_only() {
+            return self.resume_position_ms >= RESTART_BEFORE_PREVIOUS;
+        }
+        self.now_playing().is_some_and(|now| {
+            now.position_ms >= RESTART_BEFORE_PREVIOUS
+                && match self.target() {
+                    Target::Local => now.local,
+                    Target::Remote(device_id) => {
+                        !now.local
+                            && self.remote_elsewhere().is_some_and(|remote| {
+                                remote.state.progress_ms.is_some()
+                                    && remote.state.device.as_ref().is_none_or(|device| {
+                                        device.id.is_none() || device.id == device_id
+                                    })
+                            })
+                    }
+                }
+        })
+    }
+
     /// Whether `action` is the listener choosing another song: Next, a
     /// Previous that steps back rather than restarting, or starting
     /// something to play. A play-search only counts once its match plays.
@@ -14012,14 +14032,7 @@ impl App {
             | Action::PlayFromRow { .. }
             | Action::ShufflePlay(_) => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
-            Action::Previous => {
-                let position = if self.resume_only() {
-                    self.resume_position_ms
-                } else {
-                    self.now_playing().map_or(0, |now| now.position_ms)
-                };
-                position <= RESTART_BEFORE_PREVIOUS
-            }
+            Action::Previous => !self.previous_restarts(),
             _ => false,
         }
     }
@@ -15769,8 +15782,8 @@ impl App {
             }
             return;
         }
+        let changes_song = self.changes_song_by_hand(&action);
         if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
-            let changes_song = self.changes_song_by_hand(&action);
             if changes_song || matches!(&action, Action::PlaySearch { .. }) {
                 self.sleep_timer = None;
             } else if matches!(
@@ -15805,7 +15818,7 @@ impl App {
             }
             self.leave_lyrics_fullscreen(ctx);
         }
-        if self.changes_song_by_hand(&action) {
+        if changes_song {
             self.leave_repeat_one();
         }
         // Pausing or skipping while a play-search is in flight is a newer
@@ -16046,30 +16059,21 @@ impl App {
                     Target::Remote(device_id) => self.remote(RemoteAction::Next, device_id),
                 }
             }
-            // Previous restarts after three seconds and otherwise steps back,
-            // matching librespot.
             Action::Previous if self.resume_only() => {
                 self.drop_held_play_for_resume();
-                if self.resume_position_ms > RESTART_BEFORE_PREVIOUS {
-                    self.resume_position_ms = 0;
-                    self.session_dirty = true;
-                } else {
+                if changes_song {
                     self.step_resume(false);
+                } else {
+                    self.seek(0);
                 }
             }
             Action::Previous => {
                 self.drop_held_play();
-                if matches!(self.sleep_timer, Some(SleepTimer::Track { .. }))
-                    && !self.changes_song_by_hand(&Action::Previous)
-                {
-                    match self.target() {
-                        Target::Local => self.pending_local_position = Some((0, Instant::now())),
-                        Target::Remote(_) => {
-                            self.pending_remote_position = Some((0, Instant::now()))
-                        }
-                    }
-                }
                 self.resume_load = None;
+                if !changes_song {
+                    self.seek(0);
+                    return;
+                }
                 let previous = self.local_previous();
                 // A quick Next then Previous must also discard Next's marker.
                 // A press past the start of the history keeps the song an
@@ -27998,6 +28002,66 @@ mod tests {
     }
 
     #[test]
+    fn previous_on_a_remote_device_restarts_then_steps_back() {
+        let ctx = egui::Context::default();
+        for device_id in [Some("speaker".to_owned()), None] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            let remote = app.remote.as_mut().unwrap();
+            remote.state.device.as_mut().unwrap().id = device_id.clone();
+            remote.state.progress_ms = Some(RESTART_BEFORE_PREVIOUS);
+            remote.state.is_playing = false;
+            remote.state.repeat_state = "track".into();
+            let uri = remote.state.item.as_ref().unwrap().uri().to_owned();
+
+            app.apply(Action::Previous, &ctx);
+            let shown = app.now_playing().unwrap();
+            assert_eq!(shown.uri, uri);
+            assert_eq!(shown.position_ms, 0);
+            assert_eq!(shown.repeat, RepeatMode::Track);
+            assert!(!shown.playing);
+            assert!(app.queue_start_pending.is_none());
+
+            // A second press uses the restart shown in the bar, even before
+            // Spotify reports the seek.
+            app.apply(Action::Previous, &ctx);
+            assert!(matches!(
+                app.backend.take_remote_seek_and_skip_requests().as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Seek,
+                    position_ms: 0,
+                    device_id: seek_device,
+                    ..
+                }, ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    device_id: skip_device,
+                    ..
+                }] if *seek_device == device_id && *skip_device == device_id
+            ));
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn previous_uses_skip_when_another_device_reported_the_position() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.selected_device = Some("another-device".into());
+
+        app.apply(Action::Previous, &egui::Context::default());
+
+        assert!(matches!(
+            app.backend.take_remote_seek_and_skip_requests().as_slice(),
+            [ApiRequest::Remote {
+                action: RemoteAction::Previous,
+                device_id: Some(id),
+                ..
+            }] if id == "another-device"
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn previous_on_this_computer_shows_where_it_goes_at_once() {
         let ctx = egui::Context::default();
         let mut app = headless_app();
@@ -28054,9 +28118,21 @@ mod tests {
 
         app.intent_track = None;
         app.local.position_ms = 60_000;
-        app.refresh_frame_now();
+        app.frame_now = None;
+        app.backend.take_player_commands();
         app.apply(Action::Previous, &ctx);
         assert!(app.intent_track.is_none());
+        assert_eq!(app.backend.take_player_commands(), [PlayerCommand::Seek(0)]);
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:c");
+        assert!(shown.position_ms < RESTART_BEFORE_PREVIOUS);
+
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:b");
+        assert_eq!(
+            app.backend.take_player_commands(),
+            [PlayerCommand::Previous]
+        );
         app.backend.shutdown();
     }
 
