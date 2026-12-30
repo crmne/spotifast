@@ -90,6 +90,11 @@ not consume a queue row or restore an older queue saved on this computer.
    of an album, Spotify may go round to the album's first song without
    showing where the album ends, so a few rows that will not play can stay.
 
+   The device that plays, this computer or another, can load the rest of a
+   playlist, and Autoplay's songs, shortly after a song starts. An open queue
+   is read again when they arrive, so it fills in without being closed and
+   reopened.
+
 2. **Add to queue adds a song to your part of the queue.** It goes after
    the songs you queued earlier and before the playlist's songs. Queue
    the same song twice and it plays twice. A double-click only counts
