@@ -728,6 +728,30 @@ resume playback directly from the notch.
 To turn on the notch overlay, check **MacBook notch widget** in
 Settings under **Playback on this computer**.
 
+## macOS desktop widgets
+
+On macOS 14 and later, Spotifast has widgets for the desktop and Notification
+Center. Right-click the desktop, choose **Edit Widgets** and search for
+Spotifast:
+
+- **Now Playing** shows the cover, title, artist and play/pause. The medium and
+  large sizes add progress, previous, next and like.
+- **Album Cover** fills the widget with the playing song's cover.
+- **Up Next** lists the next songs in the queue.
+- **Controls** has previous, play/pause, next and like.
+
+Except for Album Cover, they take the playing song's colour, as the rest of
+Spotifast does, and follow its light or dark theme. macOS can fade widgets
+while another window is in front; to keep their colours, set the widget style
+to **Full-color** in System Settings under **Desktop & Dock**.
+
+The widgets show what Spotifast is playing, so they are empty while it is
+closed. Clicking one opens it. While an Up Next widget is in use, Spotifast
+reads the queue from Spotify once for each song.
+
+A copy you build yourself has widgets only when it is signed with an Apple
+developer certificate.
+
 ## Where the music is playing from
 
 Above the current song, the queue panel says what it is playing from: the

@@ -209,6 +209,12 @@ native-packages build \
   --version 1.2.3 --target macos-universal --defer-recipes --output dist/macos-packages-test
 ```
 
+`packaging/macos/bundle.sh` adds the desktop widgets when it knows the signing
+team: from `APPLE_TEAM_ID`, as in the release job, or from the certificate in
+`CODESIGN_IDENTITY`. The app and its sandboxed widgets share an app group named
+after that team, so an app without one is built without widgets. Building them
+needs Xcode. The shared gem keeps their entitlements when it signs.
+
 Secret configuration applies to future builds. Existing published DMGs retain
 their original signatures; this setup does not replace release assets.
 

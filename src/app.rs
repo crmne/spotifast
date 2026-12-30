@@ -17899,6 +17899,8 @@ impl App {
         #[cfg(target_os = "macos")]
         self.sync_notch_widget(ctx);
         #[cfg(target_os = "macos")]
+        self.sync_desktop_widgets(ctx);
+        #[cfg(target_os = "macos")]
         self.sync_dock_icon(ctx);
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         self.note_close_request(close_requested, self.hides_to_tray());
@@ -18322,6 +18324,59 @@ impl App {
     }
 
     #[cfg(target_os = "macos")]
+    fn sync_desktop_widgets(&mut self, ctx: &egui::Context) {
+        use crate::mac_widget::{self, WidgetNext, WidgetSong};
+
+        if !mac_widget::available() {
+            return;
+        }
+        let Some(now) = self.now_playing() else {
+            mac_widget::clear();
+            return;
+        };
+        if self.is_connected() && mac_widget::wants_queue(&now.uri) {
+            self.refresh_queue(false);
+        }
+        let next = self
+            .queue
+            .get()
+            .filter(|_| mac_widget::shows_queue())
+            .map(|queue| queue.queue.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .take(mac_widget::NEXT_SONGS)
+            .map(|item| WidgetNext {
+                title: item.name().to_owned(),
+                artist: item.subtitle(),
+                art_path: item.image(64).and_then(|url| {
+                    let cached = self.backend.art().cached_file(url);
+                    if cached.is_none() && !self.metered() {
+                        self.backend.art().prefetch(ctx, url);
+                    }
+                    cached
+                }),
+            })
+            .collect();
+        let song = WidgetSong {
+            art_path: now
+                .art_url
+                .as_deref()
+                .and_then(|url| self.media_art_file(ctx, url)),
+            saved: self.is_saved(&now.uri),
+            uri: now.uri,
+            title: now.title,
+            artist: now.subtitle,
+            playing: now.playing,
+            can_control: now.can_control,
+            duration_ms: now.duration_ms,
+            dark: self.palette.dark,
+            colors: mac_widget::gradient(self.palette.window, self.now_playing_tint()),
+            next,
+        };
+        mac_widget::sync(song, now.position_ms);
+    }
+
+    #[cfg(target_os = "macos")]
     fn sync_notch_widget(&mut self, _ctx: &egui::Context) {
         let is_background = _ctx.input(|i| i.viewport().minimized.unwrap_or(false))
             || self.window_hidden
@@ -18654,6 +18709,8 @@ impl App {
             self.settings.winamp_window = true;
             self.settings_dirty = true;
         }
+        #[cfg(target_os = "macos")]
+        crate::mac_widget::clear();
         self.save_state();
         self.flush_files();
         self.backend.shutdown();
