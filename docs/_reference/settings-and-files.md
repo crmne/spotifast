@@ -499,7 +499,7 @@ and `--demo-show` adds surfaces on top of it: a comma separated list of
 `lyrics-fullscreen-view`, `lyrics-fullscreen-instrumental`, `signed-out`, `connecting`,
 `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`, `sign-in-shared-retired`,
 `sign-in-unknown-client`, `sign-in-not-allowed`, `shared-grant`, `own-app`,
-`sample-rockafeller`, `sample-tomatoes`, `sample-loading`, `sample-searching`, `sample-empty`,
+`sample-rockafeller`, `sample-tomatoes`, `sample-loading`, `sample-crediting`, `sample-uncredited`, `sample-empty`,
 `sample-incomplete`, and `sample-error`. The Library variants show the list or cover grid with
 a normal, narrow, or wide sidebar and collapsed artwork for matching captures.
 `shuffle-selected` and `shuffle-started` capture the selected-mode and
@@ -523,11 +523,11 @@ registering Spotifast, before and while the session connects;
 after each way Spotify can turn a sign-in down. `shared-grant` shows
 Settings for a listener still on a shared grant from before 0.14.2, and
 `own-app` for one using their own Client ID.
-The `sample-` surfaces play a recording from the bundled MusicBrainz fixtures
-and open its **Sample connections** view: with its samples, contributors and
-pictures (`sample-rockafeller`, `sample-tomatoes`), while loading
-(`sample-loading`), while the song's other copies are read for samples
-(`sample-searching`), with none found (`sample-empty`), with those copies
+The `sample-` surfaces play a song and open its **Sample connections** view,
+with example links and contributors from bundled MusicBrainz data: complete
+(`sample-rockafeller`, `sample-tomatoes`), while loading (`sample-loading`),
+while the contributors are still looked up (`sample-crediting`) or after that
+failed (`sample-uncredited`), with nothing listed (`sample-empty`), with a list
 unread (`sample-incomplete`), or after the lookup failed (`sample-error`).
 `system-light` and `system-dark` choose Follow system on a desktop that is
 light or dark (on Linux), to show the light and dark mode themes; with an

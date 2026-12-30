@@ -359,65 +359,60 @@ song whose audio does not arrive is skipped as before.
 
 ## Sample connections
 
-`sample_connections::Provider` uses the shared, credential-free `Http` handle
-for GETs to `https://musicbrainz.org/ws/2/` and
-`https://api.listenbrainz.org/1/metadata/recording/`. Neither needs a key.
+A song is looked up only when its view is opened, or a song in the view is
+clicked. Playing a song sends nothing.
 
-A song is looked up only when its view is opened, or a recording in the view
-is clicked. Playing a song sends nothing. A lookup reports each stage as it
-arrives, so the view fills in:
+What a song samples, what samples it and its covers are the lists behind
+Spotify's own SongDNA card. `sample_connections::spotify` reads them over the
+playback session, with no other login or service:
 
-1. The song's ISRC, asked for with its recording and artist relationships.
-   This one request brings the samples in both directions and the recording's
-   credits, and they show at once. A result with another title is ignored.
-   Without an ISRC or a match, an escaped search for the title, without a
-   version suffix Spotify adds such as " - Remastered 2011", and the first
-   credited artist, then for the title as it is. Among results with the
+1. Three requests at once, to `/playlist/v2/list/track-samples/<id>`,
+   `track-sampled-in` and `track-covers`. Each answers a playlist-shaped
+   `SelectedListContent`. An entry's format attributes hold the `sample-type`
+   (sample or interpolation), the `musical-part-sampled` and the start in
+   seconds.
+2. Songs that sample or cover it are `spotify:track:` links. A sample is a
+   `spotify:sample:` link, so one more request asks for its `IDENTITY_TRAIT`
+   and `VISUAL_IDENTITY_TRAIT`, which name the recording, its cover and the
+   Spotify track it is on. librespot does not define these messages, so they
+   are read by their links and texts rather than by field number.
+3. One `TRACK_V4` request per 100 songs for titles, artists, covers, years and
+   whether the account may play them.
+
+The first 500 entries of each list are read. If one list fails the others
+show, and the answer is not cached. If all of them or the song details fail,
+or nothing answers within 15 seconds, the view offers **Try again**. Without
+the playback session it says that it needs one.
+
+The view shows these at once. Only then does `sample_connections::Provider`
+ask `https://musicbrainz.org/ws/2/` for the contributors, which those lists do
+not name. It uses the shared, credential-free `Http` handle and needs no key:
+
+1. The recordings with the song's ISRC. Without an ISRC or a match, one
+   escaped search for the title, without a version suffix Spotify adds such as
+   " - Remastered 2011", and the first credited artist. Among results with the
    song's title and artist, a plain copy ranks before a noted version (an
    "explicit", "clean" or "album version" note counts as plain), then a
-   length within three seconds, then the closest length, then the search's
-   order. The listener never chooses one.
-2. The song's other copies. Sample links belong to one recording, and a
-   popular song has many, with its links spread over them. The copies share a
-   work: the one the recording performs, or, when it names none, the one found
-   by searching works for the recordings of step 1. Browsing that work's
-   recordings brings 100 copies and their sample links in each request, for up
-   to five requests. Samples of every copy with the song's title and artist
-   are merged; covers, remixes, live and other versions are not. If no work is
-   known, up to two more copies from the search are read on their own.
-3. The recording's full credits, including the writers of the performed work,
-   and one ListenBrainz request per 100 recordings for every year, cover and
-   linked Spotify track. If either fails, the samples stay.
+   length within three seconds, then the closest length.
+2. That recording's credits, including the writers of the performed work.
+   Work credits are read only from the performed work, not from works it is
+   based on. Artist identities merge contributor roles.
 
-If step 2 fails, the samples found so far show. With none found, the view says
-that they could not be loaded and offers **Try again**, rather than that none
-are listed. Such an answer is not cached.
+If this fails the lists stay, and **Try again** keeps them on screen.
 
-Relationships with type ID `9efd9ce9-e702-448b-8e76-641515e8fe62` populate
-the two sample directions. Remixes, covers, and interpolations are not
-presented as samples. Work credits are read only from the performed work, not
-from works it is based on. Artist identities merge contributor roles.
-
-MusicBrainz requests start at least 1.1 seconds apart, including cancelled
-ones; only the start is spaced. MusicBrainz often answers 503 when busy and
-asks for another try a second later. A 429 or 503 whose `Retry-After` (seconds
-or HTTP date) is at most three seconds is tried again, up to six tries in all
-and for at most 20 seconds.
+MusicBrainz requests start at least 1.1 seconds apart, as it asks of every
+client, including cancelled ones; only the start is spaced. MusicBrainz often
+answers 503 when busy and asks for another try a second later. A 429 or 503
+whose `Retry-After` (seconds or HTTP date) is at most three seconds is tried
+again, up to six tries in all and for at most 20 seconds.
 A longer one is an error with **Try again**, and its cooldown is kept. The
-other hosts take at most two requests at a time, unspaced. Two asks for the
+portrait hosts take at most two requests at a time, unspaced. Two asks for the
 same URL send one request. Each request times out after 20 seconds and
 response bodies are capped at 4 MiB.
 
-Answers go to an app-side cache (32 lookups and 512 pictures, one hour each),
+Answers go to an app-side cache (32 lookups and 512 portraits, one hour each),
 so a song seen before opens filled in without a request. Failures are not
 kept.
-
-A cover the bulk answer lacks is resolved only for a card in view: from a
-linked Spotify track's link preview, or by browsing up to 100 releases with
-that exact recording for one with front art, preferring official releases and
-original albums. Cover Art Archive supplies 250-pixel images, with redirects
-to Internet Archive storage. A Spotify song's own cover takes precedence in
-the header.
 
 A portrait first takes the photo of the Spotify artist whose name matches
 exactly, through the signed-in Web API's search. Without one, or when signed
@@ -432,16 +427,15 @@ HTML metadata is reduced to plain text and embed HTML is never rendered.
 
 A contributor opens the `open.spotify.com` artist page in the artist's
 `url-rels`. Without one, the same exact-name search is used, and then the
-MusicBrainz artist page in the browser. A recording plays only the exact
-Spotify track MusicBrainz links to it; otherwise its button runs an ordinary
-in-app search for the title and artist.
+MusicBrainz artist page in the browser. A sample on no Spotify track has a
+button that runs an ordinary in-app search for its title and artist.
 
-Requests run on the backend runtime, use the configured proxy, carry a
-contactable Spotifast User-Agent, and, apart from the Web API search, carry
-no Spotify authorization. There is no new state file or setting. Closing the
-view, choosing another recording, or signing out cancels its tasks; signing
-out also empties the app-side cache. Request serials reject late results, and a failure never replaces an
-answer the view already shows.
+Requests run on the backend runtime and use the configured proxy. Those to
+MusicBrainz and the portrait hosts carry a contactable Spotifast User-Agent
+and no Spotify authorization. There is no new state file or setting. Closing
+the view, choosing another song, or signing out cancels its tasks; signing
+out also empties the app-side cache. Request serials reject late results, and
+a failure never replaces an answer the view already shows.
 
 ## Collection loading and artwork
 

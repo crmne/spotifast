@@ -230,29 +230,31 @@ while it plays from a playlist you can edit.
 
 Right-click a Spotify song and choose **Sample connections**.
 
-The view lists the recordings the song samples under **Samples used**, the
-ones that sample it under **Sampled by**, and the people behind it under
-**Contributors**. Click a recording to explore its own samples, and use the
-back arrow to return. A recording MusicBrainz links to a Spotify track has a
-play button; for any other, the search button looks for it on Spotify, where
-you can pick an available version.
+The view lists what the song samples under **Samples used**, the songs that
+sample it under **Sampled by**, its **Covers**, and the people behind it under
+**Contributors**. Where Spotify says so, a sample shows whether it is an
+interpolation (played or sung again rather than taken from the recording), the
+part used, and when it starts. Click a song to explore its own samples, and
+use the back arrow to return. The play button plays it. A sample that is on no
+Spotify track has a search button instead, to look for it on Spotify.
 
 Click a contributor to open their Spotify artist page in Spotifast: the one
 MusicBrainz links, or else the Spotify artist with exactly that name. Without
-either, their MusicBrainz profile opens in your browser. Hover a picture for
+either, their MusicBrainz profile opens in your browser. Hover a portrait for
 its source and credit. A missing picture keeps its placeholder.
 
-MusicBrainz is community maintained and coverage varies. No samples listed
-does not mean a song has none. MusicBrainz keeps a separate entry for each
-release's copy of a song, and sample links may be on any of them, so
-Spotifast lists the samples of every copy with the same title and artist.
-Covers, remixes and live versions are left out. The view covers recording
-samples, not interpolations, and has no sample timestamps or play counts.
+Samples and covers are the ones Spotify lists, read over the playback session,
+so the view needs
+[playback on this computer](/getting-started/#enable-playback-on-this-computer).
+No samples listed does not mean a song has none. A song with thousands of
+entries shows the first 500 of each list.
+
+Contributors come from MusicBrainz, which is community maintained, so coverage
+varies. They appear a few seconds after the samples, or later when MusicBrainz
+is busy. If it can't answer, the samples stay and the view offers
+**Try again**.
 
 A song is looked up only when you open the view, never because it plays.
-MusicBrainz answers about one request a second, so a lookup takes a few
-seconds, or longer when it is busy; what is known so far shows meanwhile. If
-MusicBrainz is too busy to answer, the view says so and offers **Try again**.
 What is sent, and to whom, is on the [privacy page](/privacy/).
 
 ## Viewing cover artwork

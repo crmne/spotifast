@@ -172,6 +172,12 @@ clients. Spotifast uses its session for:
   request. Spotify may change this response without notice; when the feed
   does not answer, the older buddy list stands in, which reports a song only
   after it ends.
+- **Samples and covers** in Sample connections: what a song samples, what
+  samples it and who covered it, from the private lists behind Spotify's own
+  SongDNA card, with the kind of sample, the part used and its start where
+  Spotify gives them. The Web API has none of this, so there is no fallback:
+  without local playback the view says that it needs it. The lists do not
+  name a song's contributors.
 - **Google Cast speakers and groups.** librespot has no Cast sender, so
   Spotifast starts Spotify's receiver on the device itself. The session then
   obtains a token for that receiver, as Spotify's own apps do. See
@@ -258,18 +264,10 @@ audio key, nothing in Spotifast can fix it; see
 
 ## External recording metadata
 
-**Sample connections and contributors** come from the public
-[MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API), not Spotify's
-SongDNA service. Years, covers and Spotify links for the related recordings
-come from the same data through
-[ListenBrainz](https://listenbrainz.readthedocs.io), which answers for many
-recordings at once. Coverage depends on the recording. Playback remains on
-librespot: a related recording plays when MusicBrainz links it to a Spotify
-track, and otherwise opens an ordinary Spotify search. Portraits come from an
-exact-name Web API artist search, Spotify's public link previews, or Wikimedia
-Commons. The lookup supplies no sample timestamps, Spotify play counts, or
-Spotify collaborator counts. Interpolations are not inferred from sample or
-work relationships.
+**Contributors** in Sample connections come from the public
+[MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API). Coverage
+depends on the recording. Portraits come from an exact-name Web API artist
+search, Spotify's public link previews, or Wikimedia Commons.
 
 ## Not available
 
