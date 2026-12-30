@@ -648,19 +648,24 @@ const fn titlebar_spans_window(on_macos: bool, custom_titlebar: bool) -> bool {
 #[cfg(not(target_os = "macos"))]
 use fastframe_titlebar::drag as drag_titlebar;
 
-/// The Mac window has a hidden title bar. Recognize the double-click on
-/// empty header space in egui, even if AppKit has moved on to another event.
-/// Let the window manager remember the normal frame and keep the menu bar.
+#[cfg(target_os = "macos")]
+use crate::window::MacWindowAction;
+
 #[cfg(target_os = "macos")]
 fn drag_titlebar(ui: &mut egui::Ui, rect: Rect) {
-    let (fullscreen, maximized) = ui.input(|input| {
-        let viewport = input.viewport();
-        (
-            viewport.fullscreen == Some(true),
-            viewport.maximized == Some(true),
-        )
-    });
-    if fullscreen {
+    mac_titlebar(ui, rect, mac_double_click_action, MacWindowAction::perform);
+}
+
+/// The Mac window has a hidden title bar. Recognize the double-click in
+/// egui, even if AppKit has moved on to another event.
+#[cfg(target_os = "macos")]
+fn mac_titlebar(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    action: impl FnOnce() -> Option<MacWindowAction>,
+    perform: impl FnOnce(MacWindowAction),
+) {
+    if ui.input(|input| input.viewport().fullscreen == Some(true)) {
         return;
     }
     let header = ui.interact(
@@ -669,39 +674,33 @@ fn drag_titlebar(ui: &mut egui::Ui, rect: Rect) {
         egui::Sense::CLICK | egui::Sense::DRAG,
     );
     if header.double_clicked() {
-        use objc2_foundation::{NSUserDefaults, ns_string};
-        let defaults = NSUserDefaults::standardUserDefaults();
-        let action = defaults.stringForKey(ns_string!("AppleActionOnDoubleClick"));
-        let legacy_minimize = defaults.boolForKey(ns_string!("AppleMiniaturizeOnDoubleClick"));
-        match mac_titlebar_command(
-            action.as_ref().map(|s| s.to_string()).as_deref(),
-            legacy_minimize,
-            maximized,
-        ) {
-            Some(egui::ViewportCommand::Minimized(true)) => {
-                crate::window::minimize_window(ui.ctx())
-            }
-            Some(command) => ui.ctx().send_viewport_cmd(command),
-            None => {}
+        if let Some(action) = action() {
+            perform(action);
         }
     } else if header.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
 }
 
-/// Zoom uses the value "Maximize" in Desktop & Dock. AppKit still owns
-/// resizing the window and restoring its previous frame.
 #[cfg(target_os = "macos")]
-fn mac_titlebar_command(
-    action: Option<&str>,
-    legacy_minimize: bool,
-    maximized: bool,
-) -> Option<egui::ViewportCommand> {
-    use egui::ViewportCommand::{Maximized, Minimized};
+fn mac_double_click_action() -> Option<MacWindowAction> {
+    use objc2_foundation::{NSUserDefaults, ns_string};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let action = defaults.stringForKey(ns_string!("AppleActionOnDoubleClick"));
+    let legacy_minimize = defaults.boolForKey(ns_string!("AppleMiniaturizeOnDoubleClick"));
+    mac_titlebar_command(
+        action.as_ref().map(|s| s.to_string()).as_deref(),
+        legacy_minimize,
+    )
+}
+
+/// Desktop & Dock stores Zoom as "Maximize".
+#[cfg(target_os = "macos")]
+fn mac_titlebar_command(action: Option<&str>, legacy_minimize: bool) -> Option<MacWindowAction> {
     match action {
-        Some("Minimize") => Some(Minimized(true)),
-        None if legacy_minimize => Some(Minimized(true)),
-        Some("Fill" | "Maximize") | None => Some(Maximized(!maximized)),
+        Some("Minimize") => Some(MacWindowAction::Minimize),
+        None if legacy_minimize => Some(MacWindowAction::Minimize),
+        Some("Fill" | "Maximize") | None => Some(MacWindowAction::Zoom),
         Some(_) => None,
     }
 }
@@ -946,27 +945,75 @@ mod window_chrome_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn mac_header_fills_and_restores_without_entering_full_screen() {
-        use egui::ViewportCommand::{Maximized, Minimized};
+    fn mac_header_uses_the_system_preference() {
+        use MacWindowAction::{Minimize, Zoom};
         for action in [None, Some("Fill"), Some("Maximize")] {
-            assert_eq!(
-                mac_titlebar_command(action, false, false),
-                Some(Maximized(true))
-            );
-            assert_eq!(
-                mac_titlebar_command(action, false, true),
-                Some(Maximized(false))
-            );
+            assert_eq!(mac_titlebar_command(action, false), Some(Zoom));
         }
         assert_eq!(
-            mac_titlebar_command(Some("Minimize"), false, false),
-            Some(Minimized(true))
+            mac_titlebar_command(Some("Minimize"), false),
+            Some(Minimize)
         );
-        assert_eq!(
-            mac_titlebar_command(None, true, false),
-            Some(Minimized(true))
-        );
-        assert_eq!(mac_titlebar_command(Some("None"), false, false), None);
+        assert_eq!(mac_titlebar_command(None, true), Some(Minimize));
+        assert_eq!(mac_titlebar_command(Some("None"), true), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_header_fills_and_restores_without_entering_full_screen() {
+        use MacWindowAction::{Minimize, Zoom};
+        use egui::{Event, PointerButton, ViewportCommand, ViewportId, pos2};
+
+        // A manual resize can leave the cached flag true for a small window.
+        // Both values must send the same native toggle, exactly once.
+        for (setting, maximized, fullscreen, expected) in [
+            ("Fill", false, false, Some(Zoom)),
+            ("Fill", true, false, Some(Zoom)),
+            ("Minimize", false, false, Some(Minimize)),
+            ("None", false, false, None),
+            ("Fill", false, true, None),
+        ] {
+            let ctx = egui::Context::default();
+            let pos = pos2(180., 18.);
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut actions = Vec::new();
+            let mut frame = |events| {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 500.))),
+                    events,
+                    ..Default::default()
+                };
+                let viewport = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+                viewport.fullscreen = Some(fullscreen);
+                viewport.maximized = Some(maximized);
+                let mut output = ctx.run_ui(input, |ui| {
+                    mac_titlebar(
+                        ui,
+                        Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 48.)),
+                        || mac_titlebar_command(Some(setting), false),
+                        |action| actions.push(action),
+                    );
+                });
+                output.textures_delta.clear();
+                let commands = &output.viewport_output[&ViewportId::ROOT].commands;
+                assert!(!commands.iter().any(|cmd| matches!(
+                    cmd,
+                    ViewportCommand::Maximized(_) | ViewportCommand::Fullscreen(_)
+                )));
+                commands.contains(&ViewportCommand::StartDrag)
+            };
+            frame(vec![Event::PointerMoved(pos)]);
+            assert_eq!(frame(vec![button(true)]), !fullscreen);
+            assert!(!frame(vec![button(false)]));
+            // A quick second click can arrive entirely in one frame.
+            assert!(!frame(vec![button(true), button(false)]));
+            assert_eq!(actions.as_slice(), expected.as_slice(), "{setting}");
+        }
     }
 
     #[test]

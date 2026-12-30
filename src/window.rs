@@ -62,11 +62,18 @@ fn no_window_body(
     })
 }
 
-/// Minimize the active window without leaving egui's macOS viewport flag stale
-/// when the user later restores it from the Dock.
-pub fn minimize_window(ctx: &egui::Context) {
-    #[cfg(target_os = "macos")]
-    {
+/// AppKit chooses the direction of a zoom from the window's current frame.
+/// egui's maximized flag can be stale on macOS after a manual resize.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MacWindowAction {
+    Zoom,
+    Minimize,
+}
+
+#[cfg(target_os = "macos")]
+impl MacWindowAction {
+    pub(crate) fn perform(self) {
         use objc2::{MainThreadMarker, sel};
         use objc2_app_kit::NSApplication;
         use objc2_foundation::NSObjectNSDelayedPerforming;
@@ -77,17 +84,29 @@ pub fn minimize_window(ctx: &egui::Context) {
         let app = NSApplication::sharedApplication(mtm);
         let window = app.currentEvent().and_then(|event| event.window(mtm));
         if let Some(window) = window.or_else(|| app.keyWindow()) {
-            // Let egui finish this frame before AppKit minimizes the window.
-            // SAFETY: NSWindow's selector takes one optional sender argument.
+            let selector = match self {
+                Self::Zoom => sel!(zoom:),
+                Self::Minimize => sel!(miniaturize:),
+            };
+            // Finish drawing before AppKit resizes or minimizes the window.
+            // SAFETY: Both NSWindow selectors take one optional sender.
             unsafe {
-                window.performSelector_withObject_afterDelay(sel!(miniaturize:), None, 0.0);
+                window.performSelector_withObject_afterDelay(selector, None, 0.0);
             }
         }
     }
+}
+
+/// Minimize the active window without leaving egui's macOS viewport flag stale
+/// when the user later restores it from the Dock.
+pub fn minimize_window(ctx: &egui::Context) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = ctx;
+        MacWindowAction::Minimize.perform();
+    }
     #[cfg(not(target_os = "macos"))]
     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-    #[cfg(target_os = "macos")]
-    let _ = ctx;
 }
 
 /// The active backend matters: a Wayland session can also host X11 windows.
