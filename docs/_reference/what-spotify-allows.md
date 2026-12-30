@@ -174,8 +174,8 @@ clients. Spotifast uses its session for:
   after it ends.
 - **Sample connections**: what a song samples, what samples it and who covered
   it, from the private lists behind Spotify's own SongDNA card, with the kind
-  of sample, the part used, its start and play counts where Spotify gives
-  them. Its contributors are the song's credits in Spotify's extended
+  of sample, the part used and its start where Spotify gives them. Its
+  contributors are the song's credits in Spotify's extended
   metadata. The Web API has none of this, so there is no fallback: without
   local playback the view says that it needs it.
 - **Google Cast speakers and groups.** librespot has no Cast sender, so

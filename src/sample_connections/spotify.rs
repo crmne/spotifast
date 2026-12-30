@@ -35,8 +35,6 @@ const SAMPLES_AT_ONCE: usize = 100;
 const LISTS_WITHIN: Duration = Duration::from_secs(10);
 const IDENTITIES_WITHIN: Duration = Duration::from_secs(10);
 const SONGS_WITHIN: Duration = Duration::from_secs(15);
-/// Play counts only add to the songs, so they get less time.
-const PLAYS_WITHIN: Duration = Duration::from_secs(6);
 
 /// Spotify's answer for one song.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,12 +49,6 @@ pub struct Links {
 impl Links {
     pub fn lists(&self) -> [&List; 3] {
         [&self.samples, &self.sampled_by, &self.covers]
-    }
-
-    fn rows_mut(&mut self) -> impl Iterator<Item = &mut Related> {
-        [&mut self.samples, &mut self.sampled_by, &mut self.covers]
-            .into_iter()
-            .flat_map(|list| &mut list.rows)
     }
 
     /// The answer when no list could be read.
@@ -124,63 +116,13 @@ pub async fn links(session: &Session, uri: &str) -> Result<Links> {
     for response in session_reads::answered(requests, Instant::now() + IDENTITIES_WITHIN).await {
         identities.read(&response);
     }
-    let wanted = answers.songs(uri, &identities);
-    let deadline = Instant::now() + SONGS_WITHIN;
-    let (songs, plays) = tokio::join!(
-        session_reads::songs(session, &wanted, deadline),
-        plays(session, &wanted),
-    );
-    let mut links = answers.assemble(uri, &identities, &songs);
-    for related in links.rows_mut() {
-        related.plays = related
-            .song
-            .as_ref()
-            .and_then(|song| plays.get(&song.uri))
-            .copied();
-    }
-    Ok(links)
-}
-
-/// How often each song was played, where Spotify says in time. A count
-/// missing is no failure: the song shows without one.
-async fn plays(session: &Session, songs: &BTreeSet<String>) -> HashMap<String, u64> {
-    let songs: Vec<_> = songs.iter().map(String::as_str).collect();
-    let requests = songs.chunks(SAMPLES_AT_ONCE).map(|uris| async move {
-        let kinds = [ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT];
-        let request = entity_request(uris.iter().copied(), &kinds);
-        Ok(session.spclient().get_extended_metadata(request).await?)
-    });
-    session_reads::answered(requests, Instant::now() + PLAYS_WITHIN)
-        .await
-        .iter()
-        .flat_map(read_plays)
-        .collect()
-}
-
-fn read_plays(response: &BatchedExtensionResponse) -> Vec<(String, u64)> {
-    response
-        .extended_metadata
-        .iter()
-        .filter(|array| {
-            array.extension_kind.enum_value() == Ok(ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT)
-        })
-        .flat_map(|array| &array.extension_data)
-        .filter(|data| matches!(data.header.status_code, 0 | 200))
-        .filter_map(|data| {
-            // librespot does not define the trait; field 3 is a song's plays.
-            let message = Empty::parse_from_bytes(&data.extension_data.value).ok()?;
-            let plays = message
-                .special_fields
-                .unknown_fields()
-                .iter()
-                .find_map(|field| match field {
-                    (3, UnknownValueRef::Varint(plays)) => Some(plays),
-                    _ => None,
-                })
-                .filter(|plays| *plays > 0)?;
-            Some((data.entity_uri.clone(), plays))
-        })
-        .collect()
+    let songs = session_reads::songs(
+        session,
+        &answers.songs(uri, &identities),
+        Instant::now() + SONGS_WITHIN,
+    )
+    .await;
+    Ok(answers.assemble(uri, &identities, &songs))
 }
 
 /// One of a song's lists.
@@ -462,7 +404,6 @@ fn related(row: &Row, identities: &Identities, songs: &Songs) -> (Option<Related
         interpolation: row.interpolation,
         part: row.part.clone(),
         starts: row.starts,
-        plays: None,
     };
     (Some(related), whole)
 }
@@ -976,26 +917,6 @@ pub(super) mod tests {
             found: found.into_iter().collect(),
             gone: BTreeSet::from([WITHDRAWN.to_owned()]),
         }
-    }
-
-    #[test]
-    fn play_counts_are_read_for_the_songs_that_have_one() {
-        let kind = ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT;
-        let mut response = BatchedExtensionResponse::new();
-        // Field 3 as a number: 300 plays, none, and an answer refused.
-        response.extended_metadata = vec![trait_answer(
-            kind,
-            vec![
-                (
-                    LINKED,
-                    200,
-                    [&field(1, b"x")[..], &[0x18, 0xac, 0x02]].concat(),
-                ),
-                (SAMPLER, 200, vec![0x18, 0]),
-                (OWN, 404, vec![0x18, 5]),
-            ],
-        )];
-        assert_eq!(read_plays(&response), [(LINKED.to_owned(), 300)]);
     }
 
     #[test]

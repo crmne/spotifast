@@ -230,17 +230,16 @@ while it plays from a playlist you can edit.
 
 Right-click a Spotify song and choose **Sample connections**.
 
-The people behind the song come first, under **Contributors**, each with their
-photo and what they did. Hover one to see all their roles, and click one to
-open their Spotify artist page. Not everyone has a page or a photo.
+The view lists what the song samples under **Samples used**, the songs that
+sample it under **Sampled by**, its **Covers**, and the people behind it under
+**Contributors**. Where Spotify says so, a sample shows whether it is an
+interpolation (played or sung again rather than taken from the recording), the
+part used, and when it starts. Click a song to explore its own samples, and
+use the back arrow to return. The play button plays it. A sample that is on no
+Spotify track has a search button instead, to look for it on Spotify.
 
-Below them are the songs it samples under **Samples used**, those it plays or
-sings again rather than takes from the recording under **Interpolations**, the
-songs that sample it under **Sampled by**, and its **Covers**. Where Spotify
-says so, a song shows how often it was played, the part used, and when the
-sample starts. Click a song to explore its own samples, and use the back arrow
-to return. The play button plays it. A sample that is on no Spotify track has a
-search button instead, to look for it on Spotify.
+Click a contributor to open their Spotify artist page. Not everyone credited
+has a page or a photo.
 
 All of it comes from Spotify, over the playback session, so the view needs
 [playback on this computer](/getting-started/#enable-playback-on-this-computer).

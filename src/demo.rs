@@ -1118,7 +1118,7 @@ fn sample_song(n: u32, title: &str, artist: &str, cover: &str) -> Track {
         }],
         album: (!cover.is_empty()).then(|| Album {
             images: vec![Image {
-                url: format!("https://coverartarchive.org/release/{cover}/front-250"),
+                url: format!("https://picsum.photos/seed/{cover}/250/250"),
                 width: Some(250),
                 height: Some(250),
             }],
@@ -1195,7 +1195,6 @@ pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connecti
                 id: "spotify:sample:tomatoes".into(),
                 part: Some("Hook / Riff".into()),
                 starts: Some(32),
-                plays: Some(1_894_203),
                 ..sample_related(&sliced_tomatoes_track(), "1972")
             },
             // On no Spotify track, so it can only be searched for.
@@ -1203,10 +1202,7 @@ pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connecti
                 id: "spotify:sample:beat-girl".into(),
                 title: "Beat Girl (main title)".into(),
                 artist: "The John Barry Orchestra".into(),
-                cover: Some(
-                    "https://coverartarchive.org/release/5a75a173-5a17-4091-a250-c892087d4768/front-250"
-                        .into(),
-                ),
+                cover: Some("https://picsum.photos/seed/5a75a173/250/250".into()),
                 interpolation: true,
                 part: Some("Bass".into()),
                 starts: Some(125),
@@ -2508,8 +2504,9 @@ mod tests {
         let (ctx, mut app) = accessible_app("sample-missing");
         let mut labels = |surface| {
             apply_flags(&mut app, None, Some(surface));
-            accessible_frame(&ctx, &mut app, vec![]);
-            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            // Tall enough for the contributors, below the samples.
+            accessible_frame_height(&ctx, &mut app, vec![], 1200.0);
+            let tree = accessible_frame_height(&ctx, &mut app, vec![], 1200.0);
             tree.nodes
                 .iter()
                 .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
@@ -2666,7 +2663,7 @@ mod tests {
                             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                                 egui::Shape::Text(text) if text.galley.job.text == "Sliced Tomatoes"
                                     && shape.clip_rect.intersects(text.galley.rect.translate(text.pos.to_vec2()))
-                            )), "the sample list must be visible below the contributors");
+                            )), "the sample list must be visible above the contributors");
                         }
                     }
                 }

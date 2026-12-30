@@ -392,9 +392,6 @@ note. While the playback
 session is connecting the view waits for it. Without one it says that it needs
 one, and loads by itself once there is one.
 
-Play counts are asked for with the songs' details, for at most 6 seconds. A
-song without one shows without it.
-
 At the same time `sample_connections::credits` reads the contributors: the
 extended metadata kind `CREDITS_V2_TRAIT`, with one name, role and, for those
 who have one, artist page per row. A person's rows become one contributor with

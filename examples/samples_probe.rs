@@ -45,10 +45,7 @@ fn main() -> anyhow::Result<()> {
                     println!("{list}: {error:#}");
                 }
             }
-            let own = [
-                ExtensionKind::CREDITS_V2_TRAIT,
-                ExtensionKind::ON_PLATFORM_REPUTATION_TRAIT,
-            ];
+            let own = [ExtensionKind::CREDITS_V2_TRAIT];
             if let Err(error) = traits(&session, &uri, &own).await {
                 println!("traits: {error:#}");
             }
@@ -64,7 +61,7 @@ fn main() -> anyhow::Result<()> {
                     for person in &people {
                         println!("  {person:?}");
                     }
-                    // Which of the two has an artist's photo.
+                    // Whether the lighter answer has an artist's photo.
                     if let Some(artist) = people.iter().find_map(|person| person.uri.as_ref()) {
                         let kinds = [ExtensionKind::VISUAL_IDENTITY_TRAIT];
                         if let Err(error) = traits(&session, artist, &kinds).await {

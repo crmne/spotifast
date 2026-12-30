@@ -24,7 +24,6 @@ pub struct Query {
     /// Every credited artist, as the song shows them.
     pub artist: String,
     pub cover: Option<String>,
-    pub explicit: bool,
 }
 
 impl Query {
@@ -41,7 +40,6 @@ impl Query {
                 .as_ref()
                 .and_then(|album| crate::api::models::pick_image(&album.images, 300))
                 .map(str::to_owned),
-            explicit: track.explicit,
         })
     }
 
@@ -70,7 +68,6 @@ pub struct Related {
     pub part: Option<String>,
     /// Where the sample starts, in seconds.
     pub starts: Option<u32>,
-    pub plays: Option<u64>,
 }
 
 impl Related {

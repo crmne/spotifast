@@ -25,20 +25,18 @@ const SPARE: f32 = 136.0;
 /// of the box.
 const SHORT: f32 = 640.0;
 const GAP: f32 = 8.0;
-/// A related song's row, the least width two share a line at, and its cover.
-const ROW_HEIGHT: f32 = 72.0;
-const ROW_MIN: f32 = 320.0;
-const ROW_COVER: f32 = 56.0;
+/// A related recording's card, and the least width two share a row at.
+const CARD_HEIGHT: f32 = 72.0;
+const CARD_MIN: f32 = 270.0;
 /// A list left with less than this takes in the last line rather than have
 /// it stay below.
 const TIGHT_BODY: f32 = 100.0;
 /// The least the list takes while an answer comes in.
 const LEAST_BODY: f32 = 380.0;
-/// A contributor's tile, and their round photo in it.
-const PERSON: Vec2 = vec2(168.0, 156.0);
-const PORTRAIT: f32 = 96.0;
-/// The button that plays the song the view is about.
-const PLAY: f32 = 48.0;
+/// A contributor's tile.
+const CREDIT_HEIGHT: f32 = 60.0;
+const CREDIT_MIN: f32 = 210.0;
+const PORTRAIT: f32 = 44.0;
 
 pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
     let screen = ctx.content_rect();
@@ -63,7 +61,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
     let least = match view.result {
         Loadable::Failed(_) => 0.0,
         // The same at every stage of the answer, so the box does not jump
-        // while it comes in.
+        // while the samples, then the credits, come in.
         _ => LEAST_BODY,
     };
     let body_height = content.max(least).min(room - footer_height);
@@ -232,17 +230,8 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         Some(app.backend.art()),
     );
 
-    let button = Rect::from_center_size(
-        pos2(rect.right() - PADDING - PLAY / 2.0, cover_rect.center().y),
-        Vec2::splat(PLAY),
-    );
-    if own.is_none_or(|own| own.playable) {
-        let id = ui.scope_id().with("sample-play");
-        play_button(app, ui, id, button, PLAY, &view.query.uri);
-    }
-
     let left = cover_rect.right() + 20.0;
-    let room = (button.left() - 16.0 - left).max(0.0);
+    let room = (rect.right() - PADDING - left).max(0.0);
     let title = ellipsized(
         ui,
         &view.query.title,
@@ -252,13 +241,12 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         if cover < COVER { 1 } else { 2 },
     );
     let year = own.and_then(|own| own.year.as_deref());
-    let badge = if view.query.explicit { 21.0 } else { 0.0 };
     let artist = ellipsized(
         ui,
-        &joined([year, Some(&*view.query.artist)]),
+        &joined([Some(&*view.query.artist), year]),
         theme::regular(14.0),
         palette.text,
-        room - badge,
+        room,
         1,
     );
     let pending = view.result.is_loading() || view.rereading;
@@ -293,13 +281,8 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
         at.top() + height / 2.0
     };
     paint(title, 0.0, 4.0);
-    let credit = paint(artist, badge, 8.0);
+    paint(artist, 0.0, 8.0);
     let centre = paint(status, indent, 0.0);
-    if view.query.explicit {
-        let at = Rect::from_center_size(pos2(left + 7.5, credit), Vec2::splat(15.0));
-        let id = ui.scope_id().with("sample-explicit");
-        super::widgets::explicit_badge(&mut super::line::Line::new(ui, id, at, 0.0), &palette);
-    }
     if pending {
         let at = Rect::from_center_size(pos2(left + 7.0, centre), Vec2::splat(14.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(at));
@@ -339,15 +322,14 @@ fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
     let palette = app.palette;
     match &view.result {
         Loadable::NotLoaded | Loadable::Loading => {
-            people_skeleton(ui, &palette);
+            skeletons(ui, &palette, 4, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
             ui.add_space(28.0);
-            row_skeletons(ui, &palette);
+            credit_skeletons(ui, &palette);
         }
         Loadable::Failed(_) => samples_unread(app, ui, view),
         Loadable::Loaded(connections) => {
-            contributors(app, ui, view, &connections.credits);
-            ui.add_space(28.0);
             samples(app, ui, view, connections);
+            contributors(app, ui, view, &connections.credits);
         }
     }
 }
@@ -386,7 +368,7 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
     let locale = app.locale;
     if !connections.has_links() {
         if view.rereading {
-            row_skeletons(ui, &palette);
+            skeletons(ui, &palette, 4, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
         } else if connections.links.incomplete() {
             // Not that there are none: nobody knows yet.
             samples_unread(app, ui, view);
@@ -397,8 +379,13 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
                 &gettext(locale, "No samples are listed for this song yet."),
             );
         }
+        ui.add_space(28.0);
         return;
     }
+    let playing = app
+        .now_playing()
+        .map(|now| (now.uri, now.playing))
+        .unwrap_or_default();
     let links = &connections.links;
     if links.incomplete() && !view.rereading {
         // A list with nothing read of it would pass for an empty one.
@@ -409,50 +396,30 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
         unread(app, ui, view, &text);
         ui.add_space(28.0);
     }
-    let (replayed, sampled): (Vec<_>, Vec<_>) = links
-        .samples
-        .rows
-        .iter()
-        .partition(|related| related.interpolation);
-    let used = links.samples.total.saturating_sub(replayed.len());
-    let replays = replayed.len();
-    let sections = [
-        ("used", gettext(locale, "Samples used"), sampled, used),
-        (
-            "replayed",
-            // Translators: Heading over the songs this one plays or sings again, rather than samples from the recording.
-            gettext(locale, "Interpolations"),
-            replayed,
-            replays,
-        ),
-        (
-            "by",
-            gettext(locale, "Sampled by"),
-            links.sampled_by.rows.iter().collect(),
-            links.sampled_by.total,
-        ),
-        (
-            "covers",
-            gettext(locale, "Covers"),
-            links.covers.rows.iter().collect(),
-            links.covers.total,
-        ),
-    ];
-    // A section with nothing in it says nothing: the header counts them all.
-    let shown = sections
-        .into_iter()
-        .filter(|(.., rows, _)| !rows.is_empty());
-    for (index, (key, heading, rows, total)) in shown.enumerate() {
-        if index > 0 {
-            ui.add_space(24.0);
+    for (key, heading, list) in [
+        ("used", gettext(locale, "Samples used"), &links.samples),
+        ("by", gettext(locale, "Sampled by"), &links.sampled_by),
+        ("covers", gettext(locale, "Covers"), &links.covers),
+    ] {
+        // A list with nothing in it says nothing: the header counts them all.
+        if list.rows.is_empty() {
+            continue;
         }
-        section(ui, &palette, &heading, total);
-        // One song can be in two sections.
+        section(ui, &palette, &heading, list.total);
+        // One song can be in two lists.
         ui.push_id(key, |ui| {
-            grid(ui, &rows, |ui, rect, related| {
-                related_row(app, ui, related, rect);
-            });
+            grid(
+                ui,
+                &list.rows,
+                CARD_MIN,
+                2,
+                CARD_HEIGHT,
+                |ui, rect, related| {
+                    card(app, ui, related, rect, &playing);
+                },
+            );
         });
+        ui.add_space(28.0);
     }
 }
 
@@ -470,24 +437,35 @@ fn section(ui: &mut egui::Ui, palette: &Palette, heading: &str, count: usize) {
     ui.add_space(10.0);
 }
 
-/// Equal rows, two to a line where they fit. Only the ones in view are drawn,
-/// so a song sampled hundreds of times costs no more than one sampled ten
-/// times.
-fn grid<T>(ui: &mut egui::Ui, items: &[T], mut cell: impl FnMut(&mut egui::Ui, Rect, &T)) {
+/// How many cells of at least `least` points fit side by side, up to `most`.
+fn columns(width: f32, least: f32, most: usize) -> usize {
+    (((width + GAP) / (least + GAP)) as usize).clamp(1, most)
+}
+
+/// Equal cells in rows. Only the ones in view are drawn, so a song sampled
+/// hundreds of times costs no more than one sampled ten times.
+fn grid<T>(
+    ui: &mut egui::Ui,
+    items: &[T],
+    least: f32,
+    most: usize,
+    height: f32,
+    mut cell: impl FnMut(&mut egui::Ui, Rect, &T),
+) {
     let width = ui.available_width();
-    let columns = if width >= ROW_MIN * 2.0 + GAP { 2 } else { 1 };
+    let columns = columns(width, least, most);
     let cell_width = (width - GAP * (columns - 1) as f32) / columns as f32;
-    let lines = items.len().div_ceil(columns);
-    let total = lines as f32 * ROW_HEIGHT;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, total), Sense::hover());
+    let rows = items.len().div_ceil(columns);
+    let total = rows as f32 * (height + GAP) - GAP;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, total.max(0.0)), Sense::hover());
     for (index, item) in items.iter().enumerate() {
         let at = Rect::from_min_size(
             rect.min
                 + vec2(
                     (index % columns) as f32 * (cell_width + GAP),
-                    (index / columns) as f32 * ROW_HEIGHT,
+                    (index / columns) as f32 * (height + GAP),
                 ),
-            vec2(cell_width, ROW_HEIGHT),
+            vec2(cell_width, height),
         );
         if ui.is_rect_visible(at) {
             cell(ui, at, item);
@@ -495,110 +473,55 @@ fn grid<T>(ui: &mut egui::Ui, items: &[T], mut cell: impl FnMut(&mut egui::Ui, R
     }
 }
 
-/// Placeholders where the rows will be. They do not move.
-fn row_skeletons(ui: &mut egui::Ui, palette: &Palette) {
-    grid(ui, &[(); 4], |ui, rect, ()| {
-        let cover = row_cover(rect);
-        ui.painter().rect_filled(cover, 6.0, palette.surface_active);
-        let left = cover.right() + 12.0;
+fn credit_skeletons(ui: &mut egui::Ui, palette: &Palette) {
+    skeletons(ui, palette, 6, CREDIT_MIN, 3, CREDIT_HEIGHT, PORTRAIT, 22.0);
+}
+
+/// Placeholders where the cards or tiles will be. They do not move.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the grid's own measures and the picture's"
+)]
+fn skeletons(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    count: usize,
+    least: f32,
+    most: usize,
+    height: f32,
+    picture: f32,
+    radius: f32,
+) {
+    let fill = palette.surface_active;
+    let cells = vec![(); count];
+    grid(ui, &cells, least, most, height, |ui, rect, ()| {
+        let inset = (height - picture) / 2.0;
+        // Portraits line up with their heading; covers sit inside a card.
+        let left = if radius < picture / 2.0 { inset } else { 0.0 };
+        let at = Rect::from_min_size(rect.min + vec2(left, inset), Vec2::splat(picture));
+        ui.painter().rect_filled(at, radius, fill);
+        let left = at.right() + 12.0;
         let room = (rect.right() - left - 24.0).max(0.0);
         for (y, share) in [(-9.0, 0.7), (9.0, 0.45)] {
-            let size = vec2(room * share, 10.0);
-            let bar = Rect::from_min_size(pos2(left, rect.center().y + y - 5.0), size);
-            ui.painter().rect_filled(bar, 4.0, palette.surface_active);
+            let bar = Rect::from_min_size(
+                pos2(left, rect.center().y + y - 5.0),
+                vec2(room * share, 10.0),
+            );
+            ui.painter().rect_filled(bar, 4.0, fill);
         }
     });
 }
 
-/// Placeholders where the contributors will be.
-fn people_skeleton(ui: &mut egui::Ui, palette: &Palette) {
-    let size = vec2(ui.available_width(), PERSON.y);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let count = (rect.width() / PERSON.x) as usize;
-    for index in 0..count {
-        let tile = Rect::from_min_size(rect.min + vec2(index as f32 * PERSON.x, 0.0), PERSON);
-        let portrait = portrait_rect(tile);
-        ui.painter()
-            .circle_filled(portrait.center(), PORTRAIT / 2.0, palette.surface_active);
-        for (y, width) in [(18.0, 90.0), (36.0, 60.0)] {
-            let at = pos2(tile.center().x, portrait.bottom() + y);
-            let bar = Rect::from_center_size(at, vec2(width, 10.0));
-            ui.painter().rect_filled(bar, 4.0, palette.surface_active);
-        }
-    }
-}
-
-fn row_cover(rect: Rect) -> Rect {
-    Rect::from_min_size(
-        rect.min + vec2(0.0, (ROW_HEIGHT - ROW_COVER) / 2.0),
-        Vec2::splat(ROW_COVER),
-    )
-}
-
-/// The row under the pointer or the keyboard. It reaches past its cover,
-/// which lines up with the heading.
-fn highlight(ui: &egui::Ui, palette: &Palette, rect: Rect, response: &egui::Response) {
-    if ui.rect_contains_pointer(rect) || response.has_focus() {
-        ui.painter()
-            .rect_filled(rect, theme::RADIUS, palette.surface_hover);
-    }
-}
-
-/// Plays or pauses the song at `uri`.
-fn play_button(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    id: egui::Id,
-    cell: Rect,
-    diameter: f32,
-    uri: &str,
-) {
-    let palette = app.palette;
-    let locale = app.locale;
-    let current = app
-        .now_playing()
-        .filter(|now| now.uri == uri)
-        .map(|now| now.playing);
-    let (icon, label) = if current == Some(true) {
-        (Icon::PauseFilled, gettext(locale, "Pause"))
-    } else {
-        (Icon::PlayFilled, gettext(locale, "Play"))
-    };
-    let button = theme::circle_button_in_cell(
-        ui,
-        id,
-        cell,
-        icon,
-        diameter,
-        palette.accent,
-        palette.accent_hover,
-        palette.on_accent,
-        &label,
-    );
-    if button.clicked() {
-        app.actions.push(if current.is_some() {
-            Action::TogglePlay
-        } else {
-            Action::PlayUris {
-                uris: vec![uri.to_owned()],
-                index: 0,
-            }
-        });
-    }
-}
-
-/// A song in one of the lists. The row explores its own samples; the button
+/// A song in one of the lists. The card explores its own samples; the button
 /// plays it, or searches Spotify for a sample that is on no Spotify track.
-fn related_row(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect) {
+fn card(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect, playing: &(String, bool)) {
     let palette = app.palette;
     let locale = app.locale;
-    let id = ui.scope_id().with(("sample-row", &related.id));
+    let id = ui.scope_id().with(("sample-card", &related.id));
     let explore = related
         .song
         .as_ref()
         .map(|song| (song, gettext(locale, "Explore samples")));
-    let cover = row_cover(rect);
-    let rect = Rect::from_min_max(rect.min - vec2(8.0, 0.0), rect.max);
     let response = ui.interact(
         rect,
         id,
@@ -608,7 +531,7 @@ fn related_row(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect) 
             Sense::hover()
         },
     );
-    // The words are painted, so this is all a screen reader has of the row.
+    // The words are painted, so this is all a screen reader has of the card.
     response.widget_info(|| {
         let song = joined_name(related);
         let (role, label) = match &explore {
@@ -620,42 +543,24 @@ fn related_row(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect) 
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
-    highlight(ui, &palette, rect, &response);
+    let hovered = ui.rect_contains_pointer(rect) || response.has_focus();
+    fill(ui, &palette, rect, hovered);
+
+    let cover = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(56.0));
     super::widgets::paint_cover(
         ui,
         &palette,
         related.cover.as_deref(),
         cover,
-        6.0,
+        5.0,
         Icon::Music,
         Some(app.backend.art()),
     );
 
-    // An arrow says that the row leads on to another song's samples.
-    let arrow = Rect::from_center_size(
-        pos2(rect.right() - 16.0, rect.center().y),
-        Vec2::splat(16.0),
-    );
-    if explore.is_some() {
-        Icon::ChevronRight
-            .image(palette.secondary, 16.0)
-            .paint_at(ui, arrow);
-    }
     let button = Rect::from_center_size(
-        pos2(arrow.left() - 22.0, rect.center().y),
+        pos2(rect.right() - 26.0, rect.center().y),
         Vec2::splat(36.0),
     );
-    let plays = related.plays.map(|plays| {
-        ngettext(
-            locale,
-            // Translators: How often a song was played. {count} is a number.
-            "{count} play",
-            "{count} plays",
-            u32::try_from(plays).unwrap_or(u32::MAX),
-        )
-        .replace("{count}", &crate::util::format_count(plays))
-    });
-    let credit = joined([plays.as_deref(), Some(&*related.artist)]);
     let detail = usage(locale, related);
     words(
         ui,
@@ -663,10 +568,9 @@ fn related_row(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect) 
             pos2(cover.right() + 12.0, rect.top()),
             pos2(button.left() - 6.0, rect.bottom()),
         ),
-        Align::Min,
         [
-            (&related.title, theme::semibold(14.5), palette.text),
-            (&credit, theme::regular(13.0), palette.secondary),
+            (&related.title, theme::semibold(14.0), palette.text),
+            (&related.artist, theme::regular(13.0), palette.secondary),
             (&detail, theme::regular(12.0), palette.dim),
         ],
     );
@@ -674,7 +578,34 @@ fn related_row(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect) 
 
     let button_id = id.with("spotify");
     if let Some(song) = related.song.as_ref().filter(|_| related.playable) {
-        play_button(app, ui, button_id, button, 32.0, &song.uri);
+        let current = playing.0 == song.uri;
+        let (icon, label) = if current && playing.1 {
+            (Icon::PauseFilled, gettext(locale, "Pause"))
+        } else {
+            (Icon::PlayFilled, gettext(locale, "Play"))
+        };
+        if theme::circle_button_in_cell(
+            ui,
+            button_id,
+            button,
+            icon,
+            32.0,
+            palette.accent,
+            palette.accent_hover,
+            palette.on_accent,
+            &label,
+        )
+        .clicked()
+        {
+            app.actions.push(if current {
+                Action::TogglePlay
+            } else {
+                Action::PlayUris {
+                    uris: vec![song.uri.clone()],
+                    index: 0,
+                }
+            });
+        }
     } else if theme::icon_button_in_cell(
         ui,
         button_id,
@@ -698,7 +629,7 @@ fn related_row(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect) 
     } else {
         response
     };
-    // The row cuts long lines short; the tooltip has them whole.
+    // The card cuts long lines short; the tooltip has them whole.
     response.on_hover_ui(|ui| {
         ui.set_max_width(320.0);
         let song = joined([Some(&*related.title), Some(&*related.artist)]);
@@ -750,9 +681,9 @@ fn contributors(
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    let people = match credits {
+    let credits = match credits {
         Loadable::NotLoaded | Loadable::Loading => {
-            people_skeleton(ui, &palette);
+            credit_skeletons(ui, &palette);
             return;
         }
         Loadable::Failed(_) => {
@@ -763,9 +694,9 @@ fn contributors(
             unread(app, ui, view, &text);
             return;
         }
-        Loadable::Loaded(people) => people,
+        Loadable::Loaded(credits) => credits,
     };
-    if people.is_empty() {
+    if credits.is_empty() {
         note(
             ui,
             &palette,
@@ -773,105 +704,69 @@ fn contributors(
         );
         return;
     }
-    let heading = gettext(locale, "Contributors");
-    section(ui, &palette, &heading, people.len());
-    // More than fit side by side go in two rows, the lower one half a tile
-    // along, that scroll sideways together. Down one column and up to the
-    // next keeps Spotify's order from left to right.
-    let rows = if people.len() as f32 * PERSON.x > ui.available_width() {
-        2
-    } else {
-        1
-    };
-    let columns = people.len().div_ceil(rows) as f32;
-    let stagger = if rows == 2 { 0.5 } else { 0.0 };
-    // An odd last tile leaves the lower row without one there.
-    let width = if people.len().is_multiple_of(rows) {
-        columns + stagger
-    } else {
-        columns
-    } * PERSON.x;
-    super::widgets::shelf_cards(ui, &palette, locale, "sample-people", |ui| {
-        let size = vec2(width, rows as f32 * PERSON.y);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        for (index, contributor) in people.iter().enumerate() {
-            let (column, row) = ((index / rows) as f32, (index % rows) as f32);
-            let at = vec2((column + row * stagger) * PERSON.x, row * PERSON.y);
-            let tile = Rect::from_min_size(rect.min + at, PERSON);
-            if ui.is_rect_visible(tile) {
-                person(app, ui, index, contributor, tile);
-            }
-        }
-    });
-}
-
-fn portrait_rect(tile: Rect) -> Rect {
-    Rect::from_center_size(
-        pos2(tile.center().x, tile.top() + 10.0 + PORTRAIT / 2.0),
-        Vec2::splat(PORTRAIT),
-    )
+    section(
+        ui,
+        &palette,
+        &gettext(locale, "Contributors"),
+        credits.len(),
+    );
+    grid(
+        ui,
+        credits,
+        CREDIT_MIN,
+        3,
+        CREDIT_HEIGHT,
+        |ui, rect, credit| tile(app, ui, credit, rect),
+    );
 }
 
 /// A contributor: their photo, name and roles. It opens their Spotify page,
 /// for those who have one.
-fn person(app: &mut App, ui: &mut egui::Ui, index: usize, person: &Contributor, tile: Rect) {
+fn tile(app: &mut App, ui: &mut egui::Ui, credit: &Contributor, rect: Rect) {
     let palette = app.palette;
     let locale = app.locale;
-    let rect = tile.shrink2(vec2(4.0, 0.0));
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with(("sample-person", index)),
-        if person.uri.is_some() {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let roles: Vec<_> = person
+    let id = ui
+        .scope_id()
+        .with(("sample-credit", &credit.uri, &credit.name));
+    // The portrait lines up with the heading, and the highlight reaches past it.
+    let inset = (CREDIT_HEIGHT - PORTRAIT) / 2.0;
+    let portrait = Rect::from_min_size(rect.min + vec2(0.0, inset), Vec2::splat(PORTRAIT));
+    let rect = Rect::from_min_max(rect.min - vec2(inset, 0.0), rect.max);
+    let sense = if credit.uri.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    let roles = credit
         .roles
         .iter()
         .map(|role| role_name(locale, role))
-        .collect();
-    let every_role = roles.join(" · ");
-    let summary = match roles.as_slice() {
-        [first, _, ..] => {
-            let more = roles.len() - 1;
-            ngettext(
-                locale,
-                // Translators: What a contributor did, such as "Main artist + 2 roles". {role} is the first role and {count} how many more they have.
-                "{role} + {count} role",
-                "{role} + {count} roles",
-                count(more),
-            )
-            .replace("{count}", &more.to_string())
-            .replace("{role}", first)
-        }
-        _ => every_role.clone(),
-    };
+        .collect::<Vec<_>>()
+        .join(" · ");
     response.widget_info(|| {
-        let role = if person.uri.is_some() {
+        let role = if credit.uri.is_some() {
             egui::Role::Link
         } else {
             egui::Role::Label
         };
-        let label = if every_role.is_empty() {
-            person.name.clone()
+        let label = if roles.is_empty() {
+            credit.name.clone()
         } else {
-            format!("{}, {every_role}", person.name)
+            format!("{}, {roles}", credit.name)
         };
         egui::WidgetInfo::labeled(role, ui.is_enabled(), label)
     });
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
-    if person.uri.is_some() {
-        highlight(ui, &palette, rect, &response);
+    if credit.uri.is_some() && (ui.rect_contains_pointer(rect) || response.has_focus()) {
+        fill(ui, &palette, rect, true);
     }
-    let portrait = portrait_rect(tile);
     super::widgets::paint_cover(
         ui,
         &palette,
-        person.photo.as_deref(),
+        credit.photo.as_deref(),
         portrait,
         PORTRAIT / 2.0,
         Icon::User,
@@ -880,34 +775,30 @@ fn person(app: &mut App, ui: &mut egui::Ui, index: usize, person: &Contributor, 
     words(
         ui,
         Rect::from_min_max(
-            pos2(rect.left() + 6.0, portrait.bottom() + 4.0),
-            pos2(rect.right() - 6.0, rect.bottom() - 2.0),
+            pos2(portrait.right() + 12.0, rect.top()),
+            pos2(rect.right() - 8.0, rect.bottom()),
         ),
-        Align::Center,
         [
-            (&person.name, theme::semibold(14.0), palette.text),
-            (&summary, theme::regular(12.5), palette.secondary),
+            (&credit.name, theme::semibold(14.0), palette.text),
+            (&roles, theme::regular(12.5), palette.secondary),
         ],
     );
     theme::focus_ring(ui, &response);
-    if response.clicked()
-        && let Some(uri) = &person.uri
-    {
-        app.actions.push(Action::CloseDialog);
-        app.actions.push(Action::OpenLink(uri.clone()));
-    }
-    let response = if person.uri.is_some() {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
+    let response = match &credit.uri {
+        Some(uri) => {
+            if response.clicked() {
+                app.actions.push(Action::CloseDialog);
+                app.actions.push(Action::OpenLink(uri.clone()));
+            }
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        }
+        None => response,
     };
-    // The tile cuts long names short and counts roles; the tooltip has all.
+    // The tile cuts long names and roles short; the tooltip has them whole.
     response.on_hover_ui(|ui| {
         ui.set_max_width(320.0);
-        label(ui, &person.name, theme::semibold(13.0), palette.text);
-        if !every_role.is_empty() {
-            label(ui, &every_role, theme::regular(12.5), palette.secondary);
-        }
+        theme::text(ui, &credit.name, theme::semibold(13.0), palette.text);
+        label(ui, &roles, theme::regular(12.5), palette.secondary);
     });
 }
 
@@ -927,12 +818,25 @@ fn role_name(locale: Locale, role: &str) -> std::borrow::Cow<'static, str> {
     }
 }
 
+fn fill(ui: &egui::Ui, palette: &Palette, rect: Rect, hovered: bool) {
+    ui.painter().rect(
+        rect,
+        theme::RADIUS,
+        if hovered {
+            palette.surface_hover
+        } else {
+            palette.surface
+        },
+        Stroke::new(1.0, palette.outline),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// Lines of text, each cut to the width, centred in `rect`'s height. Empty
 /// ones take no room.
 fn words<const N: usize>(
     ui: &egui::Ui,
     rect: Rect,
-    align: Align,
     lines: [(&str, egui::FontId, egui::Color32); N],
 ) {
     const LEADING: f32 = 1.0;
@@ -944,10 +848,7 @@ fn words<const N: usize>(
     let height: f32 = lines.iter().map(|(line, _)| line.size().y + LEADING).sum();
     let mut top = rect.center().y - (height - LEADING) / 2.0;
     for (line, color) in lines {
-        let mut at = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), line.size().y));
-        if align == Align::Center {
-            at = Rect::from_center_size(at.center(), line.size());
-        }
+        let at = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), line.size().y));
         top = at.bottom() + LEADING;
         ui.painter()
             .galley(crate::bidi::galley_pos(at, &line), line, color);
