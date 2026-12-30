@@ -1107,6 +1107,155 @@ fn place_skin(source: &std::path::Path, folder: &std::path::Path) -> std::io::Re
     written.map(|()| name)
 }
 
+/// A song of the sample connections demo.
+fn sample_song(n: u32, title: &str, artist: &str, cover: &str) -> Track {
+    Track {
+        uri: format!("spotify:track:{n:022}"),
+        name: title.into(),
+        artists: vec![ArtistRef {
+            name: artist.into(),
+            ..Default::default()
+        }],
+        album: (!cover.is_empty()).then(|| Album {
+            images: vec![Image {
+                url: format!("https://coverartarchive.org/release/{cover}/front-250"),
+                width: Some(250),
+                height: Some(250),
+            }],
+            ..Default::default()
+        }),
+        duration_ms: 240_000,
+        ..Default::default()
+    }
+}
+
+fn sample_related(track: &Track, year: &str) -> crate::sample_connections::Related {
+    let song = crate::sample_connections::Query::from_track(track).expect("a Spotify song");
+    crate::sample_connections::Related {
+        id: song.uri.clone(),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        cover: song.cover.clone(),
+        year: (!year.is_empty()).then(|| year.into()),
+        playable: true,
+        song: Some(song),
+        ..Default::default()
+    }
+}
+
+fn sample_list(rows: Vec<crate::sample_connections::Related>) -> crate::sample_connections::List {
+    crate::sample_connections::List {
+        total: rows.len(),
+        rows,
+    }
+}
+
+fn sample_credits(body: &str) -> Loadable<crate::sample_connections::Credits> {
+    let value: serde_json::Value = serde_json::from_str(body).expect("a bundled recording");
+    Loadable::Loaded(crate::sample_connections::Credits {
+        recording: value["id"].as_str().map(str::to_owned),
+        contributors: crate::sample_connections::contributors(&value),
+    })
+}
+
+fn rockafeller_skank_track() -> Track {
+    sample_song(
+        1,
+        "The Rockafeller Skank",
+        "Fatboy Slim",
+        "056d71ea-4a8f-4374-8b4b-2579c1797e9f",
+    )
+}
+
+fn sliced_tomatoes_track() -> Track {
+    sample_song(
+        2,
+        "Sliced Tomatoes",
+        "Just Brothers",
+        "5d617966-5ef7-46ea-96c7-1e43ee7b5d5b",
+    )
+}
+
+/// A song with every kind of link. How each sample is used is made up.
+pub(crate) fn rockafeller_skank() -> (Track, crate::sample_connections::Connections) {
+    use crate::sample_connections::Related;
+    let track = rockafeller_skank_track();
+    let links = crate::sample_connections::spotify::Links {
+        own: Some(sample_related(&track, "1998")),
+        samples: sample_list(vec![
+            Related {
+                id: "spotify:sample:tomatoes".into(),
+                part: Some("Hook / Riff".into()),
+                starts: Some(32),
+                ..sample_related(&sliced_tomatoes_track(), "1972")
+            },
+            // On no Spotify track, so it can only be searched for.
+            Related {
+                id: "spotify:sample:beat-girl".into(),
+                title: "Beat Girl (main title)".into(),
+                artist: "The John Barry Orchestra".into(),
+                cover: Some(
+                    "https://coverartarchive.org/release/5a75a173-5a17-4091-a250-c892087d4768/front-250"
+                        .into(),
+                ),
+                interpolation: true,
+                part: Some("Bass".into()),
+                starts: Some(125),
+                ..Default::default()
+            },
+        ]),
+        sampled_by: sample_list(vec![
+            sample_related(
+                &sample_song(
+                    3,
+                    "check out my swing funk",
+                    "anosa",
+                    "7db3d0ce-eb1f-435d-b194-f2e36957e792",
+                ),
+                "2013",
+            ),
+            sample_related(
+                &sample_song(4, "No One Escapes Trucks", "かたぎり", ""),
+                "2019",
+            ),
+            sample_related(
+                &sample_song(
+                    5,
+                    "Más Que Feliz (More Than Happy) (Pharrell Williams vs. Sergio Mendes)",
+                    "MashMike",
+                    "",
+                ),
+                "",
+            ),
+        ]),
+        covers: sample_list(vec![sample_related(
+            &sample_song(6, "The Rockafeller Skank", "A Brass Band", ""),
+            "2005",
+        )]),
+        incomplete: false,
+    };
+    let connections = crate::sample_connections::Connections {
+        links,
+        credits: sample_credits(include_str!("testdata/samples/rockafeller.json")),
+    };
+    (track, connections)
+}
+
+/// A song that others sample, and that samples none.
+pub(crate) fn sliced_tomatoes() -> (Track, crate::sample_connections::Connections) {
+    let track = sliced_tomatoes_track();
+    let links = crate::sample_connections::spotify::Links {
+        own: Some(sample_related(&track, "1972")),
+        sampled_by: sample_list(vec![sample_related(&rockafeller_skank_track(), "1998")]),
+        ..Default::default()
+    };
+    let connections = crate::sample_connections::Connections {
+        links,
+        credits: sample_credits(include_str!("testdata/samples/tomatoes.json")),
+    };
+    (track, connections)
+}
+
 /// Select sample pages and UI states for deterministic, unauthenticated demos.
 /// The By You fixtures cover owned rows and an intentionally unmatched search.
 #[cfg(feature = "demo")]
@@ -1356,100 +1505,47 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                     page.tracks.revision += 1;
                 }
             }
-            "sample-rockafeller" | "sample-tomatoes" | "sample-loading" | "sample-searching"
-            | "sample-empty" | "sample-incomplete" | "sample-error" => {
-                let body = if surface == "sample-tomatoes" {
-                    include_str!("testdata/samples/tomatoes.json")
+            "sample-rockafeller" | "sample-tomatoes" | "sample-loading" | "sample-crediting"
+            | "sample-uncredited" | "sample-empty" | "sample-incomplete" | "sample-error" => {
+                let (track, mut connections) = if surface == "sample-tomatoes" {
+                    sliced_tomatoes()
                 } else {
-                    include_str!("testdata/samples/rockafeller.json")
+                    rockafeller_skank()
                 };
-                let mut connections = crate::sample_connections::parse_connections(
-                    &serde_json::from_str(body).unwrap(),
-                )
-                .unwrap();
-                connections.detailed = true;
-                for recording in connections
-                    .samples_from
-                    .iter_mut()
-                    .chain(&mut connections.sampled_by)
-                {
-                    // One with a linked track and some with a year, as the
-                    // bulk lookup answers for these recordings.
-                    match recording.title.as_str() {
-                        "Sliced Tomatoes" => {
-                            recording.spotify = Some("spotify:track:2gZUPNdnz5Y45eiGxpHGSc".into());
-                        }
-                        "check out my swing funk" => recording.year = Some("2013".into()),
-                        "No One Escapes Trucks" => recording.year = Some("2019".into()),
-                        _ => {}
-                    }
-                }
+                let query =
+                    crate::sample_connections::Query::from_track(&track).expect("a Spotify song");
                 if let Some(remote) = &mut app.remote {
-                    let track = Track {
-                        uri: "spotify:track:sample-demo".into(),
-                        name: connections.recording.title.clone(),
-                        artists: vec![ArtistRef {
-                            name: connections.recording.artist.clone(),
-                            ..Default::default()
-                        }],
-                        duration_ms: connections.recording.duration_ms.unwrap_or(240_000),
-                        ..Default::default()
-                    };
                     remote.state.item = Some(PlayableItem::Track(track.clone()));
                     remote.state.context = None;
                     if let Some(queue) = app.queue.get_mut() {
                         queue.currently_playing = Some(PlayableItem::Track(track));
                     }
                 }
-                let query =
-                    crate::sample_connections::Query::Recording(connections.recording.clone());
-                let result = match surface {
-                    "sample-loading" => Loadable::Loading,
-                    "sample-error" => Loadable::Failed("Service unavailable".into()),
-                    "sample-empty" | "sample-incomplete" | "sample-searching" => {
-                        Loadable::Loaded(crate::sample_connections::Found::Connections(Box::new(
-                            crate::sample_connections::Connections {
-                                samples_from: Vec::new(),
-                                sampled_by: Vec::new(),
-                                searching: surface == "sample-searching",
-                                incomplete: surface == "sample-incomplete",
-                                ..connections
-                            },
-                        )))
+                match surface {
+                    "sample-crediting" => connections.credits = Loadable::Loading,
+                    "sample-uncredited" => connections.credits = Loadable::Failed("Busy".into()),
+                    "sample-empty" | "sample-incomplete" => {
+                        connections.links = crate::sample_connections::spotify::Links {
+                            incomplete: surface == "sample-incomplete",
+                            ..Default::default()
+                        };
                     }
-                    _ => Loadable::Loaded(crate::sample_connections::Found::Connections(Box::new(
-                        connections,
-                    ))),
-                };
+                    _ => {}
+                }
                 app.dialog = Some(crate::model::Dialog::SampleConnections(Box::new(
                     crate::sample_connections::View {
                         request: 0,
                         query,
                         history: Vec::new(),
-                        result,
-                        pictures: {
-                            #[derive(serde::Deserialize)]
-                            struct ImageFixture {
-                                kind: String,
-                                id: String,
-                                #[serde(flatten)]
-                                picture: crate::sample_connections::images::Picture,
-                            }
-                            serde_json::from_str::<Vec<ImageFixture>>(include_str!(
-                                "testdata/samples/images.json"
-                            ))
-                            .unwrap()
-                            .into_iter()
-                            .map(|image| {
-                                let target = if image.kind == "artist" {
-                                    crate::sample_connections::images::Target::Artist(image.id)
-                                } else {
-                                    crate::sample_connections::images::Target::Recording(image.id)
-                                };
-                                (target, Some(image.picture))
-                            })
-                            .collect()
+                        result: match surface {
+                            "sample-loading" => Loadable::Loading,
+                            "sample-error" => Loadable::Failed("Service unavailable".into()),
+                            _ => Loadable::Loaded(connections),
                         },
+                        pictures: serde_json::from_str(include_str!(
+                            "testdata/samples/images.json"
+                        ))
+                        .expect("the bundled portraits"),
                         opening: None,
                     },
                 )));
@@ -2334,35 +2430,22 @@ mod tests {
     fn a_sample_view_opens_immediately_and_old_answers_cannot_replace_another_song() {
         let (ctx, mut app) = accessible_app("sample-view");
         let song = sample_query(&app);
-        app.apply(Action::SampleConnections(song), &ctx);
+        app.apply(Action::SampleConnections(song.clone()), &ctx);
         let Some(Dialog::SampleConnections(view)) = &app.dialog else {
             panic!("the view opens")
         };
         assert!(view.result.is_loading());
         let old_request = view.request;
-        let connections = crate::sample_connections::parse_connections(
-            &serde_json::from_str(include_str!("testdata/samples/tomatoes.json")).unwrap(),
-        )
-        .unwrap();
-        app.apply(
-            Action::SampleConnections(crate::sample_connections::Query::Recording(
-                connections.recording.clone(),
-            )),
-            &ctx,
-        );
+        let (track, connections) = sliced_tomatoes();
+        let tomatoes = crate::sample_connections::Query::from_track(&track).unwrap();
+        app.apply(Action::SampleConnections(tomatoes.clone()), &ctx);
         let Some(Dialog::SampleConnections(view)) = &mut app.dialog else {
             panic!()
         };
-        view.receive(
-            old_request,
-            Ok(crate::sample_connections::Found::Connections(Box::new(
-                connections,
-            ))),
-        );
+        view.receive(old_request, Ok(connections));
         assert!(view.result.is_loading());
-        assert_eq!(view.query.title(), "Sliced Tomatoes");
+        assert_eq!(view.query, tomatoes);
         // Trying again is no step back; Back returns to the song itself.
-        let tomatoes = view.query.clone();
         app.apply(Action::SampleConnections(tomatoes), &ctx);
         let Some(Dialog::SampleConnections(view)) = &app.dialog else {
             panic!()
@@ -2374,10 +2457,7 @@ mod tests {
             panic!("Back keeps the view open")
         };
         assert!(view.history.is_empty());
-        assert!(matches!(
-            view.query,
-            crate::sample_connections::Query::Song { .. }
-        ));
+        assert_eq!(view.query, song);
         assert!(view.result.is_loading());
         app.apply(Action::SampleBack, &ctx);
         assert!(matches!(app.dialog, Some(Dialog::SampleConnections(_))));
@@ -2397,7 +2477,8 @@ mod tests {
             for surface in [
                 "sample-error",
                 "sample-loading",
-                "sample-searching",
+                "sample-crediting",
+                "sample-uncredited",
                 "sample-rockafeller",
                 "sample-empty",
                 "sample-incomplete",
@@ -2427,22 +2508,26 @@ mod tests {
                 if height < 400.0 || matches!(surface, "sample-error" | "sample-loading") {
                     continue;
                 }
+                // The recording is only known with its contributors.
+                let last = if matches!(surface, "sample-crediting" | "sample-uncredited") {
+                    "Samples and covers from Spotify"
+                } else {
+                    "View recording on MusicBrainz"
+                };
                 let (link, clip) = output
                     .shapes
                     .iter()
                     .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text)
-                            if text.galley.job.text == "View recording on MusicBrainz" =>
-                        {
+                        egui::Shape::Text(text) if text.galley.job.text.starts_with(last) => {
                             let rect = text.galley.rect.translate(text.pos.to_vec2());
                             Some((rect, shape.clip_rect))
                         }
                         _ => None,
                     })
-                    .unwrap_or_else(|| panic!("{case}: no link"));
+                    .unwrap_or_else(|| panic!("{case}: no last line"));
                 assert!(
                     shown.contains_rect(link) && clip.contains_rect(link),
-                    "{case}: the link at {link:?} is cut by {clip:?}"
+                    "{case}: the last line at {link:?} is cut by {clip:?}"
                 );
             }
         }
@@ -2465,6 +2550,8 @@ mod tests {
                     "sample-rockafeller",
                     "sample-tomatoes",
                     "sample-loading",
+                    "sample-crediting",
+                    "sample-uncredited",
                     "sample-empty",
                     "sample-incomplete",
                     "sample-error",

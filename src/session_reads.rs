@@ -2061,6 +2061,66 @@ async fn metadata_tolerating(
     answers_tolerating(market, &asked, tolerated, response)
 }
 
+/// A song and the year its album came out, where Spotify says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DatedSong {
+    pub track: Track,
+    pub year: Option<i32>,
+}
+
+/// How many songs [`songs`] asks about in one request.
+const SONGS_AT_ONCE: usize = 100;
+
+/// The songs among `uris`, by URI. One Spotify has no details for is left
+/// out.
+pub async fn songs(
+    session: &Session,
+    uris: &BTreeSet<String>,
+) -> Result<HashMap<String, DatedSong>, Failure> {
+    let market = Market::of(session);
+    let uris: Vec<_> = uris
+        .iter()
+        .filter_map(|uri| SpotifyUri::from_uri(uri).ok())
+        .filter(|uri| matches!(uri, SpotifyUri::Track { .. }))
+        .collect();
+    let mut songs = HashMap::new();
+    for uris in uris.chunks(SONGS_AT_ONCE) {
+        let (request, asked) = batch(uris.iter());
+        let response = session.spclient().get_extended_metadata(request).await?;
+        songs.extend(dated_songs(market.as_ref(), &asked, response)?);
+    }
+    Ok(songs)
+}
+
+fn dated_songs(
+    market: Option<&Market>,
+    asked: &BTreeSet<String>,
+    response: BatchedExtensionResponse,
+) -> Result<HashMap<String, DatedSong>, Failure> {
+    let years: HashMap<String, i32> = response
+        .extended_metadata
+        .iter()
+        .filter(|array| array.extension_kind.enum_value() == Ok(ExtensionKind::TRACK_V4))
+        .flat_map(|array| &array.extension_data)
+        .filter_map(|data| {
+            let bytes = &data.extension_data.as_ref()?.value;
+            let song = librespot_protocol::metadata::Track::parse_from_bytes(bytes).ok()?;
+            let year = song.album.date.year();
+            (year > 0).then(|| (data.entity_uri.clone(), year))
+        })
+        .collect();
+    Ok(answers_tolerating(market, asked, asked, response)?
+        .into_iter()
+        .filter_map(|(uri, item)| match item {
+            PlayableItem::Track(track) => {
+                let year = years.get(&uri).copied();
+                Some((uri, DatedSong { track, year }))
+            }
+            PlayableItem::Episode(_) => None,
+        })
+        .collect())
+}
+
 /// Where the account listens and on which catalogue: what decides, as the
 /// Web API's market does, whether Spotify lets it play a song.
 #[derive(Clone, Debug, PartialEq)]

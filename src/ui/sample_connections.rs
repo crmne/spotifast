@@ -1,5 +1,5 @@
-//! A song's samples: the recordings it uses, the ones that use it, and the
-//! people behind it.
+//! A song's samples: the recordings it uses, the songs that use it, its
+//! covers, and the people behind it.
 
 use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, UiBuilder, Vec2, pos2, vec2};
 
@@ -7,8 +7,8 @@ use super::widgets::ellipsized;
 use crate::app::App;
 use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{Action, Loadable};
-use crate::sample_connections::images::{Picture, Target};
-use crate::sample_connections::{Connections, Contributor, Found, Query, Recording, View};
+use crate::sample_connections::images::Picture;
+use crate::sample_connections::{Connections, Contributor, Credits, List, Related, View};
 use crate::theme::{self, Icon, Palette};
 
 const WIDTH: f32 = 760.0;
@@ -48,7 +48,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
     };
     let hero_height = BAR + cover + if cover < COVER { 12.0 } else { 24.0 };
     let room = (screen.height() - SPARE - hero_height).max(0.0);
-    let answered = matches!(&view.result, Loadable::Loaded(Found::Connections(_)));
+    let answered = matches!(&view.result, Loadable::Loaded(_));
     let footer_below = answered && room - FOOTER >= TIGHT_BODY;
     let footer_height = if footer_below { FOOTER } else { 0.0 };
     // The box is as tall as what it holds, as far as the window allows, and
@@ -60,7 +60,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
         .data(|data| data.get_temp::<f32>(content_id))
         .unwrap_or(LEAST_BODY);
     let least = match view.result {
-        Loadable::Failed(_) | Loadable::Loaded(Found::Missing) => 0.0,
+        Loadable::Failed(_) => 0.0,
         // The same at every stage of the answer, so the box does not jump
         // while the samples, then the credits, come in.
         _ => LEAST_BODY,
@@ -95,10 +95,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
                             body(app, ui, view);
-                            if !footer_below
-                                && let Loadable::Loaded(Found::Connections(connections)) =
-                                    &view.result
-                            {
+                            if !footer_below && let Loadable::Loaded(connections) = &view.result {
                                 ui.add_space(20.0);
                                 let size = vec2(ui.available_width(), FOOTER);
                                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -119,8 +116,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context, view: &View) {
                 above,
                 now - body_height - above,
             );
-            if footer_below && let Loadable::Loaded(Found::Connections(connections)) = &view.result
-            {
+            if footer_below && let Loadable::Loaded(connections) = &view.result {
                 ui.painter().hline(
                     footer_rect.x_range(),
                     footer_rect.top(),
@@ -175,18 +171,21 @@ fn footer(app: &mut App, ui: &mut egui::Ui, connections: &Connections, rect: Rec
             .max_rect(rect)
             .layout(Layout::right_to_left(Align::Center)),
     );
-    let link = theme::link(
-        &mut row,
-        gettext(locale, "View recording on MusicBrainz"),
-        theme::semibold(12.5),
-        palette.text,
-    );
-    if link.clicked() {
-        app.actions
-            .push(Action::OpenUrl(connections.recording.source_url()));
+    let mut right = rect.right();
+    if let Some(url) = connections.credits.get().and_then(Credits::source_url) {
+        let link = theme::link(
+            &mut row,
+            gettext(locale, "View recording on MusicBrainz"),
+            theme::semibold(12.5),
+            palette.text,
+        );
+        if link.clicked() {
+            app.actions.push(Action::OpenUrl(url));
+        }
+        right = link.rect.left() - 16.0;
     }
     let left = rect.left();
-    let room = link.rect.left() - 16.0 - left;
+    let room = right - left;
     // A narrow window keeps the link and leaves the note out.
     if room < 120.0 {
         return;
@@ -195,7 +194,7 @@ fn footer(app: &mut App, ui: &mut egui::Ui, connections: &Connections, rect: Rec
         ui,
         &gettext(
             locale,
-            "Community metadata from MusicBrainz. Coverage varies by recording.",
+            "Samples and covers from Spotify. Contributors from MusicBrainz.",
         ),
         theme::regular(12.5),
         palette.secondary,
@@ -215,20 +214,13 @@ fn footer(app: &mut App, ui: &mut egui::Ui, connections: &Connections, rect: Rec
 fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
     let palette = app.palette;
     let locale = app.locale;
-    let connections = match &view.result {
-        Loadable::Loaded(Found::Connections(connections)) => Some(connections),
-        _ => None,
-    };
-    let art = match &view.query {
-        Query::Song { cover, .. } => cover.clone(),
-        Query::Recording(recording) => cover_url(view, recording),
-    }
-    .or_else(|| cover_url(view, &connections?.recording));
-    if art.is_none()
-        && let Some(connections) = connections
-    {
-        request_cover(app, view, &connections.recording);
-    }
+    let connections = view.result.get();
+    let own = connections.and_then(|connections| connections.links.own.as_ref());
+    let art = view
+        .query
+        .cover
+        .clone()
+        .or_else(|| own.and_then(|own| own.cover.clone()));
 
     let tint = app
         .tint_for(art.as_deref())
@@ -273,27 +265,27 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
     let room = (rect.right() - PADDING - left).max(0.0);
     let title = ellipsized(
         ui,
-        view.query.title(),
+        &view.query.title,
         theme::bold(if cover < COVER { 19.0 } else { 24.0 }),
         palette.text,
         room,
         if cover < COVER { 1 } else { 2 },
     );
-    let year = connections.and_then(|c| c.recording.year.as_deref());
+    let year = own.and_then(|own| own.year.as_deref());
     let artist = ellipsized(
         ui,
-        &joined([Some(view.query.artist()), year]),
+        &joined([Some(&*view.query.artist), year]),
         theme::regular(14.0),
         palette.text,
         room,
         1,
     );
-    let pending = view.result.is_loading() || connections.is_some_and(|c| c.searching);
+    let pending = view.result.is_loading();
     let status = if pending {
         gettext(locale, "Looking up sample information…").into_owned()
     } else {
         connections
-            .and_then(|c| summary(locale, c.samples_from.len(), c.sampled_by.len()))
+            .and_then(|c| summary(locale, c))
             .unwrap_or_default()
     };
     let indent = if pending { 22.0 } else { 0.0 };
@@ -329,7 +321,7 @@ fn hero(app: &mut App, ui: &mut egui::Ui, view: &View, rect: Rect, cover: f32) {
     }
 }
 
-/// Close, and Back once another recording has been explored.
+/// Close, and Back once another song has been explored.
 fn bar_buttons(app: &mut App, ui: &mut egui::Ui, view: &View) {
     let palette = app.palette;
     let locale = app.locale;
@@ -359,49 +351,42 @@ fn bar_buttons(app: &mut App, ui: &mut egui::Ui, view: &View) {
 
 fn body(app: &mut App, ui: &mut egui::Ui, view: &View) {
     let palette = app.palette;
-    let locale = app.locale;
     match &view.result {
         Loadable::NotLoaded | Loadable::Loading => {
             skeletons(ui, &palette, 4, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
             ui.add_space(28.0);
-            skeletons(
-                ui,
-                &palette,
-                6,
-                CREDIT_MIN,
-                3,
-                CREDIT_HEIGHT,
-                PORTRAIT,
-                22.0,
-            );
+            credit_skeletons(ui, &palette);
         }
-        Loadable::Failed(_) => unread(app, ui, view),
-        Loadable::Loaded(Found::Missing) => {
-            note(
-                ui,
-                &palette,
-                &gettext(locale, "No matching recording found on MusicBrainz."),
-            );
-        }
-        Loadable::Loaded(Found::Connections(connections)) => {
+        Loadable::Failed(_) => samples_unread(app, ui, view),
+        Loadable::Loaded(connections) => {
             samples(app, ui, view, connections);
-            contributors(app, ui, view, &connections.contributors);
+            contributors(app, ui, view, &connections.credits);
         }
     }
 }
 
+/// Says why there are no lists. They come over the playback session, so
+/// without one trying again is no use until there is.
+fn samples_unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
+    let text = if app.local_ready {
+        gettext(
+            app.locale,
+            "Couldn't load sample information. Please try again later.",
+        )
+    } else {
+        gettext(
+            app.locale,
+            "Sample connections need playback on this computer.",
+        )
+    };
+    unread(app, ui, view, &text);
+}
+
 /// Says that the lookup, or part of it, failed, with a way to try again.
-fn unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
+fn unread(app: &mut App, ui: &mut egui::Ui, view: &View, text: &str) {
     let palette = app.palette;
     let locale = app.locale;
-    note(
-        ui,
-        &palette,
-        &gettext(
-            locale,
-            "Couldn't load sample information. MusicBrainz may be busy. Please try again later.",
-        ),
-    );
+    note(ui, &palette, text);
     ui.add_space(14.0);
     if theme::pill_button(ui, &palette, &gettext(locale, "Try again"), false).clicked() {
         app.actions
@@ -412,12 +397,10 @@ fn unread(app: &mut App, ui: &mut egui::Ui, view: &View) {
 fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connections) {
     let palette = app.palette;
     let locale = app.locale;
-    if !connections.has_samples() {
-        if connections.searching {
-            skeletons(ui, &palette, 2, CARD_MIN, 2, CARD_HEIGHT, 56.0, 6.0);
-        } else if connections.incomplete {
+    if !connections.has_links() {
+        if connections.links.incomplete {
             // Not that there are none: nobody knows yet.
-            unread(app, ui, view);
+            samples_unread(app, ui, view);
         } else {
             note(
                 ui,
@@ -432,17 +415,29 @@ fn samples(app: &mut App, ui: &mut egui::Ui, view: &View, connections: &Connecti
         .now_playing()
         .map(|now| (now.uri, now.playing))
         .unwrap_or_default();
-    for (heading, list) in [
-        (gettext(locale, "Samples used"), &connections.samples_from),
-        (gettext(locale, "Sampled by"), &connections.sampled_by),
+    let links = &connections.links;
+    for (key, heading, list) in [
+        ("used", gettext(locale, "Samples used"), &links.samples),
+        ("by", gettext(locale, "Sampled by"), &links.sampled_by),
+        ("covers", gettext(locale, "Covers"), &links.covers),
     ] {
-        // A direction with nothing in it says nothing: the header counts both.
-        if list.is_empty() {
+        // A list with nothing in it says nothing: the header counts them all.
+        if list.rows.is_empty() {
             continue;
         }
-        section(ui, &palette, &heading, list.len());
-        grid(ui, list, CARD_MIN, 2, CARD_HEIGHT, |ui, rect, recording| {
-            card(app, ui, view, recording, rect, &playing);
+        section(ui, &palette, &heading, list.total);
+        // One song can be in two lists.
+        ui.push_id(key, |ui| {
+            grid(
+                ui,
+                &list.rows,
+                CARD_MIN,
+                2,
+                CARD_HEIGHT,
+                |ui, rect, related| {
+                    card(app, ui, related, rect, &playing);
+                },
+            );
         });
         ui.add_space(28.0);
     }
@@ -498,6 +493,10 @@ fn grid<T>(
     }
 }
 
+fn credit_skeletons(ui: &mut egui::Ui, palette: &Palette) {
+    skeletons(ui, palette, 6, CREDIT_MIN, 3, CREDIT_HEIGHT, PORTRAIT, 22.0);
+}
+
 /// Placeholders where the cards or tiles will be. They do not move.
 #[allow(
     clippy::too_many_arguments,
@@ -533,28 +532,34 @@ fn skeletons(
     });
 }
 
-/// A related recording. The card explores its own samples; the button plays
-/// the track MusicBrainz links, or searches Spotify for it without one.
-fn card(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    view: &View,
-    recording: &Recording,
-    rect: Rect,
-    playing: &(String, bool),
-) {
+/// A song in one of the lists. The card explores its own samples; the button
+/// plays it, or searches Spotify for a sample that is on no Spotify track.
+fn card(app: &mut App, ui: &mut egui::Ui, related: &Related, rect: Rect, playing: &(String, bool)) {
     let palette = app.palette;
     let locale = app.locale;
-    let id = ui.scope_id().with(("sample-card", &recording.id));
-    let response = ui.interact(rect, id, Sense::click());
-    let explore = gettext(locale, "Explore samples");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            ui.is_enabled(),
-            format!("{explore}: {}, {}", recording.title, recording.artist),
-        )
-    });
+    let id = ui.scope_id().with(("sample-card", &related.id));
+    let explore = related
+        .song
+        .as_ref()
+        .map(|song| (song, gettext(locale, "Explore samples")));
+    let response = ui.interact(
+        rect,
+        id,
+        if explore.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if let Some((_, explore)) = &explore {
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                ui.is_enabled(),
+                format!("{explore}: {}, {}", related.title, related.artist),
+            )
+        });
+    }
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
@@ -562,14 +567,10 @@ fn card(
     fill(ui, &palette, rect, hovered);
 
     let cover = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(56.0));
-    let url = cover_url(view, recording);
-    if url.is_none() {
-        request_cover(app, view, recording);
-    }
     super::widgets::paint_cover(
         ui,
         &palette,
-        url.as_deref(),
+        related.cover.as_deref(),
         cover,
         5.0,
         Icon::Music,
@@ -580,8 +581,7 @@ fn card(
         pos2(rect.right() - 26.0, rect.center().y),
         Vec2::splat(36.0),
     );
-    let duration = recording.duration_ms.map(crate::util::format_duration_ms);
-    let note = (!recording.disambiguation.is_empty()).then_some(&*recording.disambiguation);
+    let detail = usage(locale, related);
     words(
         ui,
         Rect::from_min_max(
@@ -589,20 +589,16 @@ fn card(
             pos2(button.left() - 6.0, rect.bottom()),
         ),
         [
-            (&recording.title, theme::semibold(14.0), palette.text),
-            (&recording.artist, theme::regular(13.0), palette.secondary),
-            (
-                &joined([recording.year.as_deref(), duration.as_deref(), note]),
-                theme::regular(12.0),
-                palette.dim,
-            ),
+            (&related.title, theme::semibold(14.0), palette.text),
+            (&related.artist, theme::regular(13.0), palette.secondary),
+            (&detail, theme::regular(12.0), palette.dim),
         ],
     );
     theme::focus_ring(ui, &response);
 
     let button_id = id.with("spotify");
-    if let Some(uri) = &recording.spotify {
-        let current = playing.0 == *uri;
+    if let Some(song) = related.song.as_ref().filter(|_| related.playable) {
+        let current = playing.0 == song.uri;
         let (icon, label) = if current && playing.1 {
             (Icon::PauseFilled, gettext(locale, "Pause"))
         } else {
@@ -625,7 +621,7 @@ fn card(
                 Action::TogglePlay
             } else {
                 Action::PlayUris {
-                    uris: vec![uri.clone()],
+                    uris: vec![song.uri.clone()],
                     index: 0,
                 }
             });
@@ -644,33 +640,69 @@ fn card(
     .clicked()
     {
         app.actions.push(Action::CloseDialog);
-        app.actions.push(Action::Search(recording.spotify_query()));
+        app.actions.push(Action::Search(related.spotify_query()));
     }
 
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let clicked = response.clicked();
-    let picture = recording.cover.as_ref().or_else(|| {
-        view.pictures
-            .get(&Target::Recording(recording.id.clone()))
-            .and_then(Option::as_ref)
-    });
+    let response = if explore.is_some() {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    // The card cuts long lines short; the tooltip has them whole.
     response.on_hover_ui(|ui| {
         ui.set_max_width(320.0);
-        let song = joined([Some(&*recording.title), Some(&*recording.artist)]);
+        let song = joined([Some(&*related.title), Some(&*related.artist)]);
         label(ui, &song, theme::semibold(13.0), palette.text);
-        label(ui, &explore, theme::regular(12.5), palette.secondary);
-        credit_line(ui, &palette, picture);
+        if !detail.is_empty() {
+            label(ui, &detail, theme::regular(12.5), palette.secondary);
+        }
+        if let Some((_, explore)) = &explore {
+            label(ui, explore, theme::regular(12.5), palette.secondary);
+        }
     });
-    if clicked {
-        app.actions.push(Action::SampleConnections(Query::Recording(
-            recording.clone(),
-        )));
+    if clicked && let Some((song, _)) = explore {
+        app.actions.push(Action::SampleConnections(song.clone()));
     }
 }
 
-fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &[Contributor]) {
+/// How the song was used, as far as Spotify says, and its year.
+fn usage(locale: Locale, related: &Related) -> String {
+    let kind = related
+        .interpolation
+        // Translators: A sample played or sung again, not taken from the recording.
+        .then(|| gettext(locale, "Interpolation"));
+    let starts = related.starts.map(|seconds| {
+        let time = crate::util::format_duration_ms(seconds.saturating_mul(1000));
+        // Translators: Where in a song a sample is. {time} is a time such as 0:32.
+        gettext(locale, "At {time}").replace("{time}", &time)
+    });
+    joined([
+        kind.as_deref(),
+        related.part.as_deref(),
+        starts.as_deref(),
+        related.year.as_deref(),
+    ])
+}
+
+fn contributors(app: &mut App, ui: &mut egui::Ui, view: &View, credits: &Loadable<Credits>) {
     let palette = app.palette;
     let locale = app.locale;
+    let credits = match credits {
+        Loadable::NotLoaded | Loadable::Loading => {
+            credit_skeletons(ui, &palette);
+            return;
+        }
+        Loadable::Failed(_) => {
+            let text = gettext(
+                locale,
+                "Couldn't load contributors. MusicBrainz may be busy. Please try again later.",
+            );
+            unread(app, ui, view, &text);
+            return;
+        }
+        Loadable::Loaded(credits) => &credits.contributors,
+    };
     if credits.is_empty() {
         note(
             ui,
@@ -724,12 +756,11 @@ fn tile(app: &mut App, ui: &mut egui::Ui, view: &View, credit: &Contributor, rec
     if ui.rect_contains_pointer(rect) || response.has_focus() {
         fill(ui, &palette, rect, true);
     }
-    let target = Target::Artist(credit.id.clone());
-    let picture = view.pictures.get(&target).and_then(Option::as_ref);
-    if !view.pictures.contains_key(&target) {
+    let picture = view.pictures.get(&credit.id).and_then(Option::as_ref);
+    if !view.pictures.contains_key(&credit.id) {
         app.actions.push(Action::SamplePicture {
             request: view.request,
-            target,
+            artist: credit.id.clone(),
         });
     }
     super::widgets::paint_cover(
@@ -846,8 +877,15 @@ fn joined<const N: usize>(parts: [Option<&str>; N]) -> String {
         .join(" · ")
 }
 
-/// "Uses 2 samples · Sampled by 4 songs", or nothing without either.
-fn summary(locale: Locale, used: usize, by: usize) -> Option<String> {
+/// "Uses 2 samples · Sampled by 4 songs · 3 covers", or nothing without any.
+fn summary(locale: Locale, connections: &Connections) -> Option<String> {
+    let total = |list: &List| if list.rows.is_empty() { 0 } else { list.total };
+    let links = &connections.links;
+    let (used, by, covers) = (
+        total(&links.samples),
+        total(&links.sampled_by),
+        total(&links.covers),
+    );
     let used_text = ngettext(
         locale,
         // Translators: How many recordings a song samples. {count} is a number.
@@ -864,42 +902,24 @@ fn summary(locale: Locale, used: usize, by: usize) -> Option<String> {
         count(by),
     )
     .replace("{count}", &by.to_string());
+    let covers_text = ngettext(
+        locale,
+        // Translators: How many covers a song has. {count} is a number.
+        "{count} cover",
+        "{count} covers",
+        count(covers),
+    )
+    .replace("{count}", &covers.to_string());
     let text = joined([
         (used > 0).then_some(used_text.as_str()),
         (by > 0).then_some(by_text.as_str()),
+        (covers > 0).then_some(covers_text.as_str()),
     ]);
     (!text.is_empty()).then_some(text)
 }
 
 fn count(number: usize) -> u32 {
     u32::try_from(number).unwrap_or(u32::MAX)
-}
-
-fn cover_url(view: &View, recording: &Recording) -> Option<String> {
-    recording
-        .cover
-        .as_ref()
-        .or_else(|| {
-            view.pictures
-                .get(&Target::Recording(recording.id.clone()))?
-                .as_ref()
-        })
-        .map(|picture| picture.url.clone())
-}
-
-/// Asks for a cover the bulk lookup did not have, once per view and only for
-/// a card in view. Like any request, it is applied after drawing.
-fn request_cover(app: &mut App, view: &View, recording: &Recording) {
-    let Loadable::Loaded(Found::Connections(connections)) = &view.result else {
-        return;
-    };
-    let target = Target::Recording(recording.id.clone());
-    if connections.detailed && !view.pictures.contains_key(&target) {
-        app.actions.push(Action::SamplePicture {
-            request: view.request,
-            target,
-        });
-    }
 }
 
 fn credit_line(ui: &mut egui::Ui, palette: &Palette, picture: Option<&Picture>) {

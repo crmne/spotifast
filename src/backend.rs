@@ -835,11 +835,10 @@ pub enum Command {
         query: crate::sample_connections::Query,
     },
     CancelSampleConnections,
+    /// A contributor's photo, by their MusicBrainz ID.
     SamplePicture {
         request: u64,
-        target: crate::sample_connections::images::Target,
-        /// A recording's `spotify:track:` URI, where one is linked.
-        track: Option<String>,
+        artist: String,
     },
     SampleArtist {
         request: u64,
@@ -1138,7 +1137,7 @@ pub enum Event {
     AudioCacheCleared(Result<crate::storage::AudioCleared, crate::storage::ClearAudioError>),
     SamplePicture {
         request: u64,
-        target: crate::sample_connections::images::Target,
+        artist: String,
         picture: Option<crate::sample_connections::images::Picture>,
     },
     /// The Spotify page of the contributor `id` on MusicBrainz.
@@ -1148,11 +1147,11 @@ pub enum Event {
         /// The `spotify:` URI, or `None` when MusicBrainz links none.
         uri: Option<String>,
     },
-    /// A stage of the answer, which later ones add to until `done`.
+    /// Spotify's lists first, then once more, `done`, with the contributors.
     SampleConnections {
         request: u64,
         query: crate::sample_connections::Query,
-        result: Result<crate::sample_connections::Found, String>,
+        result: Result<Box<crate::sample_connections::Connections>, String>,
         done: bool,
     },
     /// The folder picked in the local files dialog; `None` when cancelled.
@@ -3173,56 +3172,20 @@ impl Worker {
                     });
                 }
                 Command::SampleConnections { request, query } => {
-                    self.cancel_sample_connections();
-                    let provider = Arc::clone(&self.sample_connections);
-                    let events = self.events.clone();
-                    let waker = self.waker.clone();
-                    self.sample_task = Some(tokio::spawn(async move {
-                        let stage = |connections: &crate::sample_connections::Connections| {
-                            let found = crate::sample_connections::Found::Connections(Box::new(
-                                connections.clone(),
-                            ));
-                            let _ = events.send(Event::SampleConnections {
-                                request,
-                                query: query.clone(),
-                                result: Ok(found),
-                                done: false,
-                            });
-                            waker.wake();
-                        };
-                        let result = provider
-                            .fetch(&query, stage)
-                            .await
-                            .map_err(|error| format!("{error:#}"));
-                        let _ = events.send(Event::SampleConnections {
-                            request,
-                            query,
-                            result,
-                            done: true,
-                        });
-                        waker.wake();
-                    }));
+                    self.fetch_sample_connections(request, query);
                 }
                 Command::CancelSampleConnections => self.cancel_sample_connections(),
-                Command::SamplePicture {
-                    request,
-                    target,
-                    track,
-                } => {
+                Command::SamplePicture { request, artist } => {
                     while self.sample_images.try_join_next().is_some() {}
                     let provider = Arc::clone(&self.sample_connections);
                     let events = self.events.clone();
                     let waker = self.waker.clone();
                     self.sample_images.spawn(async move {
-                        // Missing artwork never replaces the recording's metadata with an error.
-                        let picture = provider
-                            .picture(&target, track.as_deref())
-                            .await
-                            .ok()
-                            .flatten();
+                        // A missing photo never replaces the song's connections with an error.
+                        let picture = provider.portrait(&artist).await.ok().flatten();
                         let _ = events.send(Event::SamplePicture {
                             request,
-                            target,
+                            artist,
                             picture,
                         });
                         waker.wake();
@@ -5468,6 +5431,47 @@ impl Worker {
             self.emit(Event::AlbumType { uri, result });
         }
         self.start_album_type_lookup();
+    }
+
+    /// Reads what a song samples and what samples it over the playback
+    /// session, then who made it.
+    fn fetch_sample_connections(&mut self, request: u64, query: crate::sample_connections::Query) {
+        self.cancel_sample_connections();
+        let provider = Arc::clone(&self.sample_connections);
+        let engine = self.engine.clone();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        self.sample_task = Some(tokio::spawn(async move {
+            let send = |result, done| {
+                let _ = events.send(Event::SampleConnections {
+                    request,
+                    query: query.clone(),
+                    result,
+                    done,
+                });
+                waker.wake();
+            };
+            let links = async {
+                let engine = engine
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("Sample connections need playback enabled."))?;
+                let read = crate::sample_connections::spotify::links(engine.session(), &query.uri);
+                tokio::time::timeout(Duration::from_secs(15), read)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("Spotify took too long to answer."))?
+            };
+            let result = provider
+                .fetch(&query, links, |lists| {
+                    send(Ok(Box::new(lists.clone())), false)
+                })
+                .await
+                .map(Box::new)
+                .map_err(|error| format!("{error:#}"));
+            if let Err(error) = &result {
+                log::debug!("sample connections unavailable: {error}");
+            }
+            send(result, true);
+        }));
     }
 
     fn cancel_sample_connections(&mut self) {

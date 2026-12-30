@@ -58,7 +58,7 @@ struct Cli {
     /// `library-grid-wide`, `waiting-for-browser`, `sign-in-returning`, `sign-in-malformed`,
     /// `sign-in-shared-retired`, `sign-in-unknown-client`, `sign-in-not-allowed`,
     /// `shared-grant`, `own-app`, `sample-rockafeller`, `sample-tomatoes`,
-    /// `sample-loading`, `sample-searching`, `sample-empty`, `sample-incomplete`, or `sample-error`. `wmp-skin=PATH` wears a Windows Media
+    /// `sample-loading`, `sample-crediting`, `sample-uncredited`, `sample-empty`, `sample-incomplete`, or `sample-error`. `wmp-skin=PATH` wears a Windows Media
     /// Player skin, and `wmp-run=SCRIPT` runs script in it once it starts
     /// (`|` for a comma), to open a drawer or view for a capture.
     #[cfg(feature = "demo")]

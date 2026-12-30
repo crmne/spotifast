@@ -1,15 +1,9 @@
-//! Images resolved by MusicBrainz identity, never by an ambiguous name search.
+//! Portraits resolved by MusicBrainz identity, never by an ambiguous name search.
 
 use anyhow::Result;
 use serde_json::Value;
 
 use super::{Provider, valid_id};
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Target {
-    Recording(String),
-    Artist(String),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Picture {
@@ -19,90 +13,59 @@ pub struct Picture {
 }
 
 impl Provider {
-    /// One image on its own: a contributor's photo, or a cover the bulk
-    /// lookup did not have. `track` is the recording's Spotify URI, if known.
-    pub async fn picture(&self, target: &Target, track: Option<&str>) -> Result<Option<Picture>> {
-        match target {
-            Target::Recording(id) if valid_id(id) => {
-                // The linked track's cover needs no MusicBrainz turn.
-                if let Some(track) = track.and_then(|uri| uri.strip_prefix("spotify:track:"))
-                    && let Some(picture) = self
-                        .spotify_preview(
-                            &format!("https://open.spotify.com/track/{track}"),
-                            ALBUM_COVER,
-                        )
-                        .await
-                {
-                    return Ok(Some(picture));
-                }
-                // Browse releases containing this exact recording, not a title match.
-                let value = self
-                    .get(
-                        "release",
-                        &[
-                            ("recording", id.clone()),
-                            ("inc", "release-groups".into()),
-                            ("limit", "100".into()),
-                            ("fmt", "json".into()),
-                        ],
-                    )
-                    .await?;
-                Ok(release_picture(&value))
-            }
-            Target::Artist(id) if valid_id(id) => {
-                let value = self
-                    .get(
-                        &format!("artist/{id}"),
-                        &[("inc", "url-rels".into()), ("fmt", "json".into())],
-                    )
-                    .await?;
-                if value.get("id").and_then(Value::as_str) != Some(id) {
-                    return Ok(None);
-                }
-                if let Some(artist) = spotify_artist_page(&value)
-                    && let Some(picture) = self.spotify_preview(&artist, ARTIST_PHOTO).await
-                {
-                    return Ok(Some(picture));
-                }
-                // Only follow a verified Wikidata relationship for this artist.
-                let Some(entity) = wikidata_entity(&value) else {
-                    return Ok(None);
-                };
-                let url = format!("https://www.wikidata.org/wiki/Special:EntityData/{entity}.json");
-                let value = self.get_url(url.parse()?).await?;
-                let Some(filename) = portrait_filename(&value, &entity) else {
-                    return Ok(None);
-                };
-                let mut url = reqwest::Url::parse("https://commons.wikimedia.org/w/api.php")?;
-                url.query_pairs_mut().extend_pairs([
-                    ("action", "query"),
-                    ("prop", "imageinfo"),
-                    ("titles", &format!("File:{filename}")),
-                    ("iiprop", "url|extmetadata"),
-                    ("iiurlwidth", "256"),
-                    ("format", "json"),
-                    ("formatversion", "2"),
-                ]);
-                Ok(commons_picture(&self.get_url(url).await?))
-            }
-            _ => Ok(None),
+    /// A contributor's photo, by their MusicBrainz ID.
+    pub async fn portrait(&self, id: &str) -> Result<Option<Picture>> {
+        if !valid_id(id) {
+            return Ok(None);
         }
+        let value = self
+            .get(
+                &format!("artist/{id}"),
+                &[("inc", "url-rels".into()), ("fmt", "json".into())],
+            )
+            .await?;
+        if value.get("id").and_then(Value::as_str) != Some(id) {
+            return Ok(None);
+        }
+        if let Some(artist) = spotify_artist_page(&value)
+            && let Some(picture) = self.spotify_preview(&artist).await
+        {
+            return Ok(Some(picture));
+        }
+        // Only follow a verified Wikidata relationship for this artist.
+        let Some(entity) = wikidata_entity(&value) else {
+            return Ok(None);
+        };
+        let url = format!("https://www.wikidata.org/wiki/Special:EntityData/{entity}.json");
+        let value = self.get_url(url.parse()?).await?;
+        let Some(filename) = portrait_filename(&value, &entity) else {
+            return Ok(None);
+        };
+        let mut url = reqwest::Url::parse("https://commons.wikimedia.org/w/api.php")?;
+        url.query_pairs_mut().extend_pairs([
+            ("action", "query"),
+            ("prop", "imageinfo"),
+            ("titles", &format!("File:{filename}")),
+            ("iiprop", "url|extmetadata"),
+            ("iiurlwidth", "256"),
+            ("format", "json"),
+            ("formatversion", "2"),
+        ]);
+        Ok(commons_picture(&self.get_url(url).await?))
     }
 
     /// The thumbnail of a Spotify page, through Spotify's documented
     /// link-preview API, which needs no grant or browser. Only the thumbnail
     /// is read; the returned embed HTML is never rendered.
-    async fn spotify_preview(&self, page: &str, family: &str) -> Option<Picture> {
+    async fn spotify_preview(&self, page: &str) -> Option<Picture> {
         let mut url = reqwest::Url::parse("https://open.spotify.com/oembed").ok()?;
         url.query_pairs_mut().append_pair("url", page);
-        spotify_picture(&self.get_url(url).await.ok()?, page, family)
+        spotify_picture(&self.get_url(url).await.ok()?, page)
     }
 }
 
 /// Spotify's image ID prefix for an artist photo.
 const ARTIST_PHOTO: &str = "ab676161";
-/// Spotify's image ID prefix for an album cover.
-const ALBUM_COVER: &str = "ab67616d";
 
 /// The Spotify artist page an artist's streaming relationship names.
 pub(super) fn spotify_artist_page(value: &Value) -> Option<String> {
@@ -115,42 +78,30 @@ pub(super) fn spotify_artist_page(value: &Value) -> Option<String> {
         {
             return None;
         }
-        spotify_page(r.pointer("/url/resource")?.as_str()?, "artist")
+        artist_page(r.pointer("/url/resource")?.as_str()?)
     })
 }
 
-/// `url` in its plain form, if it is a Spotify page of `kind`, such as
-/// "artist" or "track".
-pub(super) fn spotify_page(url: &str, kind: &str) -> Option<String> {
+/// `url` in its plain form, if it is a Spotify artist page.
+fn artist_page(url: &str) -> Option<String> {
     let url = reqwest::Url::parse(url).ok()?;
-    let id = url.path().strip_prefix(&*format!("/{kind}/"))?;
+    let id = url.path().strip_prefix("/artist/")?;
     (url.host_str() == Some("open.spotify.com")
         && matches!(url.scheme(), "https" | "http")
         && id.len() == 22
         && id.bytes().all(|b| b.is_ascii_alphanumeric()))
-    .then(|| format!("https://open.spotify.com/{kind}/{id}"))
+    .then(|| format!("https://open.spotify.com/artist/{id}"))
 }
 
-/// The front cover of the release the bulk lookup picked for a recording.
-pub(super) fn release_cover(release: Option<&Value>) -> Option<Picture> {
-    let release = release?;
-    let image = release.get("caa_id")?.as_u64()?;
-    let id = release
-        .get("caa_release_mbid")?
-        .as_str()
-        .filter(|id| valid_id(id))?;
-    Some(Picture {
-        url: format!("https://coverartarchive.org/release/{id}/{image}-250.jpg"),
-        source: format!("https://musicbrainz.org/release/{id}/cover-art"),
-        credit: "Cover Art Archive".into(),
-    })
-}
-
-fn spotify_picture(value: &Value, page: &str, family: &str) -> Option<Picture> {
+fn spotify_picture(value: &Value, page: &str) -> Option<Picture> {
     let url = reqwest::Url::parse(value.get("thumbnail_url")?.as_str()?).ok()?;
     // Artist link previews sometimes use an album cover when no portrait exists.
-    // Accept only the image family asked for, not that album fallback.
-    if !url.path().strip_prefix("/image/")?.starts_with(family) {
+    // Accept only an artist photo, not that album fallback.
+    if !url
+        .path()
+        .strip_prefix("/image/")?
+        .starts_with(ARTIST_PHOTO)
+    {
         return None;
     }
     if url.scheme() != "https"
@@ -170,40 +121,6 @@ fn spotify_picture(value: &Value, page: &str, family: &str) -> Option<Picture> {
         url: url.into(),
         source: page.into(),
         credit: "Spotify".into(),
-    })
-}
-
-fn release_picture(value: &Value) -> Option<Picture> {
-    let releases = value.get("releases")?.as_array()?;
-    let release = releases
-        .iter()
-        .filter(|r| {
-            r.get("id").and_then(Value::as_str).is_some_and(valid_id)
-                && r.pointer("/cover-art-archive/front")
-                    .and_then(Value::as_bool)
-                    == Some(true)
-        })
-        .min_by_key(|r| {
-            // Prefer an original official release over a later compilation.
-            let compilation = r
-                .pointer("/release-group/secondary-types")
-                .and_then(Value::as_array)
-                .is_some_and(|types| types.iter().any(|t| t == "Compilation"));
-            (
-                r.get("status").and_then(Value::as_str) != Some("Official"),
-                compilation,
-                r.get("date")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("9999"),
-                r.get("id").and_then(Value::as_str).unwrap_or_default(),
-            )
-        })?;
-    let id = release.get("id")?.as_str()?;
-    Some(Picture {
-        url: format!("https://coverartarchive.org/release/{id}/front-250"),
-        source: format!("https://musicbrainz.org/release/{id}/cover-art"),
-        credit: "Cover Art Archive".into(),
     })
 }
 
@@ -306,51 +223,26 @@ mod tests {
             assert!(spotify_artist_page(&linked(bad)).is_none());
         }
         let preview = json!({"thumbnail_url":"https://image-cdn-fa.spotifycdn.com/image/ab67616100005174c20ed3229eeced918966a009", "html":"<iframe>never rendered</iframe>"});
-        let photo = spotify_picture(&preview, artist, ARTIST_PHOTO).unwrap();
+        let photo = spotify_picture(&preview, artist).unwrap();
         assert_eq!(photo.source, artist);
         assert_eq!(photo.credit, "Spotify");
         assert!(
             spotify_picture(
                 &json!({"html":"<img src='https://example.com/photo'>"}),
-                artist,
-                ARTIST_PHOTO
+                artist
             )
             .is_none()
         );
         assert!(
             spotify_picture(
                 &json!({"thumbnail_url":"https://example.com/photo"}),
-                artist,
-                ARTIST_PHOTO
+                artist
             )
             .is_none()
         );
-        // An album cover stands in for a missing artist photo, but is a
-        // track's own cover.
+        // An album cover stands in for a missing artist photo.
         let cover = json!({"thumbnail_url":"https://i.scdn.co/image/ab67616d00001e02d959dca6f179a6387de63066"});
-        assert!(spotify_picture(&cover, artist, ARTIST_PHOTO).is_none());
-        let track = "https://open.spotify.com/track/5L7VBYoosmkmiiDlzumdCe";
-        assert_eq!(
-            spotify_picture(&cover, track, ALBUM_COVER).unwrap().source,
-            track
-        );
-    }
-
-    #[test]
-    fn cover_uses_a_release_of_the_exact_recording_and_prefers_original_art() {
-        let id = "5d617966-5ef7-46ea-96c7-1e43ee7b5d5b";
-        let value = json!({"releases": [
-            {"id": "../../elsewhere", "cover-art-archive": {"front": true}},
-            {"id": "22c78c44-0ec6-4fb6-a96e-233eca4ed07a", "status":"Official", "date":"2006", "cover-art-archive":{"front":true}, "release-group":{"secondary-types":["Compilation"]}},
-            {"id":id, "status":"Official", "date":"1972", "cover-art-archive":{"front":true}}
-        ]});
-        let picture = release_picture(&value).unwrap();
-        assert!(picture.url.ends_with(&format!("{id}/front-250")));
-        assert!(release_picture(&json!({"releases":[]})).is_none());
-        assert!(
-            release_picture(&json!({"releases":[{"id":id,"cover-art-archive":{"front":false}}]}))
-                .is_none()
-        );
+        assert!(spotify_picture(&cover, artist).is_none());
     }
 
     #[test]

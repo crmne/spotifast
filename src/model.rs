@@ -1319,14 +1319,15 @@ pub enum LyricsPosition {
 /// Actions emitted while drawing and applied afterward to avoid borrow conflicts.
 #[derive(Clone, Debug)]
 pub enum Action {
-    /// Opens a song's or recording's sample connections. From inside the
-    /// view, a different recording keeps the one left behind for Back.
+    /// Opens a song's sample connections. From inside the view, a different
+    /// song keeps the one left behind for Back.
     SampleConnections(crate::sample_connections::Query),
-    /// Returns the sample view to the recording explored before this one.
+    /// Returns the sample view to the song explored before this one.
     SampleBack,
+    /// Finds a contributor's photo, by their MusicBrainz ID.
     SamplePicture {
         request: u64,
-        target: crate::sample_connections::images::Target,
+        artist: String,
     },
     /// Opens a contributor's Spotify page, by their MusicBrainz ID.
     SampleArtist(String),
