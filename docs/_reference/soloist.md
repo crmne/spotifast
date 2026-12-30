@@ -251,12 +251,13 @@ account, Spotifast looks those songs up there in one batched read and keeps
 them for later reads, so every queued song shows its title, artist and
 length. Without that session, the unnamed songs show as they arrive.
 
-Soloist exposes queue additions and reads, but no public command to remove,
-reorder, clear or insert at the front of its queue. Those editing controls
-remain available with the built-in player. Spotifast does not pretend to
-edit a Soloist queue by replacing the playing playlist. Spotify's Connect
-queue-write mechanisms may offer a future route, but have not been verified
-for Soloist's queue identities and concurrent updates.
+When Soloist is the active player and **Spotify access** is connected, its
+Spotify Connect queue can offer **Remove from queue**, **Clear queue**,
+drag to reorder or insert, and **Play next**. Each control depends on the
+current queue and the actions the player allows. Spotifast sends positional
+edits through the separately approved Spotify connection and waits for the
+player to publish the change. These edits keep the current song and
+playlist playing. Soloist's local API still supplies playback and queue reads.
 
 On Linux with PipeWire, Spotifast routes its own Soloist process through a
 private audio input, using Soloist's documented `--pipewire-device` option.
@@ -332,8 +333,8 @@ input is silent until it has gone. The second lets programs that try every
 output at startup, as Wine and Proton games do, finish their test.
 
 Linux without PipeWire keeps Soloist's direct output, without EQ or visualizers.
-The Mac and Windows routes are described below. Local files and full queue
-editing still require the built-in player on every platform.
+The Mac and Windows routes are described below. Local files still require the
+built-in player on every platform.
 The Soloist API itself provides no PCM stream. OS audio processing does not
 establish which Spotify format was delivered, and is not advertised as
 bit-perfect or as a DRM workaround.
@@ -400,8 +401,8 @@ refers to endpoint volume, which affects other apps as well. Spotifast leaves
 that system control alone.
 
 Spotify lists capabilities such as Smart Shuffle, Jam and crossfade for its
-player. Spotifast only offers controls exposed by the documented Soloist API;
-those names alone do not establish an integration.
+player. Spotifast uses the documented Soloist API and the existing Spotify
+Connect route. The listed features need support in one of those connections.
 
 ## Credentials, privacy and terms
 

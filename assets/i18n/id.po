@@ -4381,3 +4381,52 @@ msgstr ""
 "atau mesin virtual ini tidak menyediakannya. Pasang driver grafis, atau "
 "aktifkan akselerasi GPU untuk mesin virtual. Buka {url} untuk membaca lebih "
 "lanjut?"
+
+#. Translators: Songs added manually, before the current playlist or album continues.
+#: src/ui/queue.rs:583
+msgid "Next in queue"
+msgstr "Berikutnya dalam antrean"
+
+#. Translators: Followed by the name of the playlist, album or radio the next songs come from.
+#: src/ui/queue.rs:669
+msgid "Next from:"
+msgstr "Berikutnya dari:"
+
+#. Translators: Shown when the playing song is dragged from the queue's Now playing row onto the queue.
+#: src/app.rs:8390
+msgid "This song is already playing"
+msgstr "Lagu ini sudah diputar"
+
+#: src/app.rs:8420
+msgid "Play a song to reorder the queue"
+msgstr "Putar lagu untuk mengurutkan ulang antrean"
+
+#: src/app.rs:8424 src/app.rs:8449
+msgid "The queue is still updating. Try again in a moment."
+msgstr "Antrean masih diperbarui. Coba lagi sebentar lagi."
+
+#: src/app.rs:8429
+msgid "Spotifast has not seen this device's queue yet. Try again in a moment."
+msgstr "Spotifast belum melihat antrean perangkat ini. Coba lagi sebentar lagi."
+
+#: src/app.rs:8444
+msgid "The songs just added are still on their way. Try again in a moment."
+msgstr "Lagu yang baru ditambahkan masih dalam proses. Coba lagi sebentar lagi."
+
+#: src/app.rs:8439
+msgid "This device does not let Spotifast reorder its queue"
+msgstr "Perangkat ini tidak mengizinkan Spotifast mengurutkan ulang antreannya"
+
+#: src/app.rs:8434
+msgid "This device does not let Spotifast insert into its queue"
+msgstr "Perangkat ini tidak mengizinkan Spotifast menyisipkan lagu ke antreannya"
+
+#: src/app.rs:7885
+msgid "The queue changed. Drag the song again."
+msgstr "Antrean berubah. Seret lagu itu lagi."
+
+#. Translators: {error} is the reason the queue edit failed.
+#: src/app.rs:11267
+#, rust-format
+msgid "Couldn't change the queue: {error}"
+msgstr "Tidak dapat mengubah antrean: {error}"

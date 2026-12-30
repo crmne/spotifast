@@ -119,6 +119,70 @@ impl Client {
         *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
     }
 
+    /// Answers a request meant for Soloist. A skip or a new play waits for
+    /// a queue edit still on its way over Connect, or it would act on the
+    /// order from before the edit. `None` when the request takes another
+    /// route, which waits for its own turn.
+    pub async fn answer(
+        &self,
+        request: &ApiRequest,
+        place: &crate::sonos::Place,
+    ) -> Option<ApiResponse> {
+        let controller = &place.controller;
+        let _turn = match request {
+            ApiRequest::SkipTo { device_id, .. } | ApiRequest::ShufflePlay { device_id, .. }
+                if self.is_own(device_id.as_deref()) =>
+            {
+                Some(controller.queue_skip_turn().await)
+            }
+            ApiRequest::Remote {
+                action, device_id, ..
+            } if self.is_own(device_id.as_deref()) => controller.command_turn(*action).await,
+            _ => None,
+        };
+        match request {
+            ApiRequest::SkipTo {
+                device_id, skips, ..
+            } => self.skip_down(device_id.as_deref(), *skips, place).await,
+            _ => self.dispatch(request).await,
+        }
+    }
+
+    fn is_own(&self, device_id: Option<&str>) -> bool {
+        let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        let own = state
+            .device
+            .as_ref()
+            .and_then(|device| device.id.as_deref());
+        own.is_some() && own == device_id
+    }
+
+    /// A Next up click meant for Soloist: one skip per row, in turn, since
+    /// its own commands have no skip that names a song. `None` when the
+    /// click is for another device.
+    pub async fn skip_down(
+        &self,
+        device_id: Option<&str>,
+        skips: usize,
+        place: &crate::sonos::Place,
+    ) -> Option<ApiResponse> {
+        let port = {
+            let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+            let own = state.device.as_ref()?.id.as_deref()?;
+            (device_id == Some(own)).then_some(state.port?)?
+        };
+        let _guard = self.serial.lock().await;
+        let next = |_| async {
+            let command = json!({"command":"skip_next"});
+            self.rpc_unlocked(port, command, None).await.map(drop)
+        };
+        let (_, result) = place.step_down(skips.max(1), next).await;
+        Some(ApiResponse::Remote {
+            action: RemoteAction::Next,
+            result: result.map_err(failure),
+        })
+    }
+
     pub async fn dispatch(&self, request: &ApiRequest) -> Option<ApiResponse> {
         let (port, device, active) = {
             let state = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
@@ -671,6 +735,101 @@ mod tests {
                 assert!(!error.to_string().contains("private-server-detail"));
             }
             server.await.unwrap();
+        }
+    }
+    /// A Next up click on Soloist sends one skip per row, and a song
+    /// started meanwhile ends the ones left.
+    #[tokio::test]
+    async fn a_next_up_click_skips_per_row_until_a_song_is_started() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connect = std::sync::Arc::new(crate::sonos::Controller::default());
+        let starts = std::sync::Arc::clone(&connect);
+        let server = tokio::spawn(async move {
+            for skip in 0..2 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let message = socket.next().await.unwrap().unwrap();
+                let command: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                assert_eq!(command["command"], "skip_next");
+                if skip == 1 {
+                    starts.place(true);
+                }
+                let result = json!({"type":"command_result", "command":"skip_next"});
+                socket
+                    .send(Message::Text(result.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = Client::default();
+        client.listening(Some(port));
+        client.bind(Some(Device {
+            id: Some("soloist".into()),
+            ..Default::default()
+        }));
+        let place = connect.place(false);
+        let other = client.skip_down(Some("speaker"), 5, &place).await;
+        assert!(other.is_none());
+        let Some(ApiResponse::Remote { action, result }) =
+            client.skip_down(Some("soloist"), 5, &place).await
+        else {
+            panic!("the click did not reach Soloist");
+        };
+        assert_eq!(action, RemoteAction::Next);
+        assert!(result.is_ok(), "a third skip would find no server");
+        server.await.unwrap();
+    }
+    /// Next and a Next up click pressed right after a reorder reach Soloist
+    /// once the edit is done, so they follow the new order. Pause does not
+    /// depend on the order and goes at once.
+    #[tokio::test]
+    async fn skips_wait_for_a_queue_edit_still_on_its_way() {
+        async fn acknowledge(listener: &tokio::net::TcpListener) -> Value {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let message = socket.next().await.unwrap().unwrap();
+            let command: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            let result = json!({"type":"command_result", "command":command["command"]});
+            socket
+                .send(Message::Text(result.to_string().into()))
+                .await
+                .unwrap();
+            command["command"].clone()
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::default();
+        client.listening(Some(listener.local_addr().unwrap().port()));
+        client.bind(Some(Device {
+            id: Some("soloist".into()),
+            ..Default::default()
+        }));
+        let controller = Arc::new(crate::sonos::Controller::default());
+        let place = controller.place(false);
+        let click = ApiRequest::SkipTo {
+            device_id: Some("soloist".into()),
+            uri: "spotify:track:a".into(),
+            occurrence: 0,
+            skips: 1,
+        };
+        for request in [remote(RemoteAction::Next), click] {
+            let edit = controller.queue_skip_turn().await;
+            let pause = remote(RemoteAction::Pause);
+            let (paused, _) = tokio::join!(client.answer(&pause, &place), acknowledge(&listener));
+            assert!(paused.is_some(), "a pause does not wait");
+            let mut skip = Box::pin(client.answer(&request, &place));
+            tokio::select! {
+                _ = &mut skip => panic!("the skip did not wait for the edit"),
+                _ = listener.accept() => panic!("the skip went out during the edit"),
+                () = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+            drop(edit);
+            let (skipped, command) = tokio::join!(skip, acknowledge(&listener));
+            assert_eq!(command, "skip_next");
+            assert!(matches!(
+                skipped,
+                Some(ApiResponse::Remote { result: Ok(()), .. })
+            ));
         }
     }
     #[tokio::test]
