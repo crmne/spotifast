@@ -386,7 +386,7 @@ msgstr "S'està reproduint des de"
 
 #: src/ui/queue.rs:412
 msgid "Now playing"
-msgstr "Està sonant"
+msgstr "Ara sona"
 
 #: src/ui/queue.rs:462
 msgid "Nothing queued"
@@ -499,7 +499,7 @@ msgstr "Reprodueix {song}"
 
 #: src/ui/friends.rs:239
 msgid "Listening now"
-msgstr "Ho està escoltant ara"
+msgstr "Escolta ara mateix"
 
 #: src/ui/widgets.rs:821 src/ui/widgets.rs:1330
 msgid "Play next"
@@ -1512,7 +1512,7 @@ msgstr "Reproducció sense pauses"
 
 #: src/ui/settings.rs:759
 msgid "Keep music playing when the window closes"
-msgstr "Continua reproduint música en tancar la finestra"
+msgstr "Continua reproduint en tancar la finestra"
 
 #: src/ui/settings.rs:760
 msgid "Audio cache"
@@ -2278,16 +2278,16 @@ msgid ""
 "Starting in the menu bar needs Keep music playing when the window closes. "
 "Until then, the window opens."
 msgstr ""
-"Per iniciar-se a la barra de menús cal tenir activat «Continua reproduint "
-"música en tancar la finestra». Fins llavors, s'obre la finestra."
+"Per iniciar-se a la barra de menús cal tenir activat «Continua reproduint en "
+"tancar la finestra». Fins llavors, s'obre la finestra."
 
 #: src/ui/settings.rs:2662
 msgid ""
 "Starting in the tray needs Keep music playing when the window closes. Until "
 "then, the window opens."
 msgstr ""
-"Per iniciar-se a la safata cal tenir activat «Continua reproduint música en "
-"tancar la finestra». Fins llavors, s'obre la finestra."
+"Per iniciar-se a la safata cal tenir activat «Continua reproduint en tancar "
+"la finestra». Fins llavors, s'obre la finestra."
 
 #: src/ui/settings.rs:2668
 msgid "Open Spotifast when you log in, with its window or in the menu bar."
@@ -3283,7 +3283,7 @@ msgstr "Els artistes que més escoltes"
 
 #: src/ui/home.rs:932
 msgid "Show more top songs"
-msgstr "Mostra més cançons de les que més escoltes"
+msgstr "Mostra'n més"
 
 #: src/ui/home.rs:1010
 msgid "Recommended for you"
@@ -3688,7 +3688,7 @@ msgstr "Cerques recents"
 
 #: src/ui/prerelease.rs:143
 msgid "Releases"
-msgstr "Es publica"
+msgstr "Surt el"
 
 #: src/ui/prerelease.rs:203
 msgid "Saving…"
