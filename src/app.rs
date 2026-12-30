@@ -1031,6 +1031,8 @@ pub struct App {
     /// Friend activity takes the right panel's place, so at most one of the
     /// Queue, Lyrics and Friend activity is open.
     pub show_friends_panel: bool,
+    /// The width the sidebar had before it collapsed to its strip.
+    pub(crate) sidebar_full_width: Option<f32>,
     /// What friends last played. A refresh keeps the last answer on screen.
     pub friends: Loadable<Vec<crate::session_reads::FriendActivity>>,
     friends_in_flight: bool,
@@ -1863,6 +1865,7 @@ impl App {
             show_queue_panel: session.queue_open.unwrap_or(false),
             show_lyrics_panel: false,
             show_friends_panel: false,
+            sidebar_full_width: None,
             friends: Loadable::NotLoaded,
             friends_in_flight: false,
             friends_fetched_at: None,
@@ -15669,6 +15672,12 @@ impl App {
 
     // ---- actions -----------------------------------------------------------------
 
+    fn remember_sidebar_width(&mut self) {
+        if !crate::ui::sidebar_is_strip(self.settings.sidebar_width) {
+            self.sidebar_full_width = Some(self.settings.sidebar_width);
+        }
+    }
+
     fn apply_actions(&mut self, ctx: &egui::Context) {
         for cover in self.uploaded_covers.values() {
             ctx.include_bytes(cover.cover.uri.clone(), cover.cover.jpeg.clone());
@@ -16761,6 +16770,22 @@ impl App {
                 self.settings.sidebar_visible = !self.settings.sidebar_visible;
                 self.settings_dirty = true;
             }
+            Action::SetSidebarStrip(strip) => {
+                if !strip {
+                    self.settings.sidebar_width = self
+                        .sidebar_full_width
+                        .unwrap_or_else(|| Settings::default().sidebar_width);
+                } else {
+                    self.remember_sidebar_width();
+                    self.settings.sidebar_width = crate::ui::SIDEBAR_STRIP_WIDTH;
+                }
+                self.settings_dirty = true;
+            }
+            Action::SetSidebarWidth(width) => {
+                self.settings.sidebar_width = width;
+                self.settings_dirty = true;
+            }
+            Action::RememberSidebarWidth => self.remember_sidebar_width(),
             Action::ToggleQueuePanel => {
                 self.show_queue_panel = !self.show_queue_panel;
                 if self.show_queue_panel {

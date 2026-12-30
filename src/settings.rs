@@ -1336,6 +1336,21 @@ mod tests {
         assert_eq!(real, (144, 144), "a real rate stays");
     }
 
+    /// The collapsed strip is saved as its width, with no field of its own,
+    /// so the file stays readable both ways.
+    #[test]
+    fn a_collapsed_sidebar_is_saved_as_its_width() {
+        let collapsed = Settings {
+            sidebar_width: crate::ui::SIDEBAR_STRIP_WIDTH,
+            ..Settings::default()
+        };
+        let restored: Settings = serde_json::from_str(&collapsed.encode().unwrap()).unwrap();
+        assert!(restored.sidebar_visible);
+        assert!(crate::ui::sidebar_is_strip(restored.sidebar_width));
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!crate::ui::sidebar_is_strip(older.sidebar_width));
+    }
+
     #[test]
     fn older_settings_keep_the_sidebar_visible() {
         let settings: Settings = serde_json::from_str("{}").unwrap();

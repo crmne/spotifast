@@ -14,16 +14,16 @@ use crate::theme::{self, Icon, Palette};
 const DEFAULT_ROW_HEIGHT: f32 = 60.0;
 const COMPACT_ROW_HEIGHT: f32 = 32.0;
 
-struct Entry {
-    image: Option<String>,
+pub(super) struct Entry {
+    pub(super) image: Option<String>,
     grid_image: Option<String>,
-    name: String,
-    subtitle: String,
+    pub(super) name: String,
+    pub(super) subtitle: String,
     grid_subtitle: String,
-    page: Page,
-    uri: String,
-    round: bool,
-    liked: bool,
+    pub(super) page: Page,
+    pub(super) uri: String,
+    pub(super) round: bool,
+    pub(super) liked: bool,
     /// The account's own playlist: the one it may rename and delete.
     owned: bool,
     /// A playlist the account may drop songs on.
@@ -31,14 +31,14 @@ struct Entry {
     playlist_index: Option<usize>,
     /// A folder row: its rootlist id, whether it is rolled up, and how
     /// many playlists it holds.
-    folder: Option<(String, bool, usize)>,
+    pub(super) folder: Option<(String, bool, usize)>,
     /// How deep inside folders the row sits, for the indent.
-    depth: u8,
+    pub(super) depth: u8,
     added_at: Option<i64>,
 }
 
 impl Entry {
-    fn ordering_key(&self) -> &str {
+    pub(super) fn ordering_key(&self) -> &str {
         if self.liked {
             LIKED_SONGS_KEY
         } else {
@@ -231,7 +231,7 @@ fn grid_play_button(
     true
 }
 
-fn finish_entry_interaction(
+pub(super) fn finish_entry_interaction(
     app: &mut App,
     ui: &mut egui::Ui,
     response: &egui::Response,
@@ -309,7 +309,8 @@ fn finish_entry_interaction(
             app.actions.push(Action::Open(entry.page.clone()));
         }
     }
-    if !app.settings.sidebar_grid
+    // The grid's cards only navigate; the strip shows covers either way.
+    if (!app.settings.sidebar_grid || super::sidebar_is_strip(app.settings.sidebar_width))
         && response.double_clicked()
         && entry.folder.is_none()
         && !cover_took_click
@@ -559,7 +560,8 @@ fn permute<T>(entries: &mut [T], order: &[usize]) {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let expanded_art = has_expanded_art(app);
+    let strip = super::sidebar_is_strip(app.settings.sidebar_width);
+    let expanded_art = !strip && has_expanded_art(app);
     let floating_art = app.settings.sidebar_grid && expanded_art;
     // The traffic lights float over the top-left of the sidebar now, so the
     // first nav row has to start below them.
@@ -571,10 +573,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         0.0
     };
+    let range = if strip {
+        super::SIDEBAR_STRIP_WIDTH..=super::SIDEBAR_STRIP_WIDTH
+    } else {
+        super::SIDEBAR_MIN_WIDTH..=super::SIDEBAR_MAX_WIDTH
+    };
     let fit = super::yielding_panel(
         ui,
         "sidebar",
-        super::SIDEBAR_MIN_WIDTH..=600.0,
+        range,
         app.settings.sidebar_width,
         ui.available_width() - super::topbar::least_width(ui.ctx()) - beside,
     );
@@ -584,12 +591,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .size_range(fit.range.clone())
         .show_separator_line(false)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
-            left: 12,
+            left: if strip { 8 } else { 12 },
             right: 8,
             top,
             bottom: if expanded_art { 0 } else { 8 },
         }));
     let response = panel.show(ui, |ui| {
+        if strip {
+            super::sidebar_strip::contents(app, ui);
+            return;
+        }
         let art_rect = expanded_art.then(|| expanded_art_rect(ui));
         if let Some(rect) = art_rect.filter(|_| !floating_art) {
             reserve_expanded_art(ui, rect);
@@ -602,12 +613,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint_expanded_art(app, ui, rect);
         }
     });
+    // Opening the strip returns to the width the sidebar rested at before
+    // this drag, not one it passes through on the way.
+    if super::panel_drag_started(ui, "sidebar") {
+        app.actions.push(Action::RememberSidebarWidth);
+    }
+    // Dragging the edge far enough swaps between the sidebar and the strip.
+    if let Some(snapped) = super::panel_drag_width(ui, "sidebar", response.response.rect.left())
+        .and_then(|reach| super::snapped_sidebar_width(app.settings.sidebar_width, reach))
+    {
+        app.actions.push(Action::SetSidebarWidth(snapped));
+        ui.ctx().request_repaint();
+        return;
+    }
     let width = response.response.rect.width();
-    if (width - app.settings.sidebar_width).abs() > 1.0
+    if !strip
+        && (width - app.settings.sidebar_width).abs() > 1.0
         && super::panel_width_chosen(ui, "sidebar", &fit)
     {
-        app.settings.sidebar_width = width;
-        app.actions.push(Action::SettingsChanged);
+        app.actions.push(Action::SetSidebarWidth(width));
     }
 }
 
@@ -1049,6 +1073,342 @@ fn nav_row(
     response
 }
 
+fn shelf_filter_id() -> egui::Id {
+    egui::Id::unique("sidebar-filter")
+}
+
+/// The Library section chosen above the rows.
+pub(super) fn shelf_filter(ui: &egui::Ui) -> Filter {
+    ui.data(|data| data.get_temp::<Filter>(shelf_filter_id()))
+        .unwrap_or_default()
+}
+
+/// Make sure the selected shelf is loading.
+pub(super) fn load_shelf(app: &mut App, filter: Filter, sort: LibrarySort) {
+    match filter {
+        Filter::Playlists => {}
+        Filter::Albums => {
+            if !app.library.albums.loading
+                && app.library.albums.error.is_none()
+                && (!app.library.albums.loaded_once
+                    || (sort != LibrarySort::Library && app.library.albums.can_load_more()))
+            {
+                app.actions.push(Action::LoadMore(Page::Albums));
+            }
+        }
+        Filter::Artists => {
+            if !app.library.artists.loading
+                && app.library.artists.error.is_none()
+                && (!app.library.artists.loaded_once
+                    || (sort != LibrarySort::Library && app.library.artists.can_load_more()))
+            {
+                app.actions.push(Action::LoadMore(Page::Artists));
+            }
+        }
+        Filter::Podcasts => {
+            if !app.library.shows.loading
+                && app.library.shows.error.is_none()
+                && (!app.library.shows.loaded_once
+                    || (sort != LibrarySort::Library && app.library.shows.can_load_more()))
+            {
+                app.actions.push(Action::LoadMore(Page::Podcasts));
+            }
+        }
+    }
+}
+
+/// What one section of the Library shows, in the order it shows it.
+pub(super) struct Listing {
+    pub(super) entries: Vec<Entry>,
+    pub(super) loading: bool,
+    pub(super) error: Option<String>,
+    /// The section's next page, while there is one to ask for.
+    pub(super) more_page: Option<Page>,
+}
+
+/// The rows of a section, filtered by `needle`, sorted and with pins first.
+pub(super) fn library_listing(
+    app: &App,
+    filter: Filter,
+    sort: LibrarySort,
+    needle: &str,
+) -> Listing {
+    let locale = app.locale;
+    let mut entries: Vec<Entry> = Vec::new();
+    let art = EntryArt::of(app);
+    let mut loading = false;
+    let mut error: Option<String> = None;
+    let mut more_page: Option<Page> = None;
+    match filter {
+        Filter::Playlists => {
+            playlist_rows(app, sort, needle, &mut entries);
+            match &app.library.playlists {
+                Loadable::Loaded(_) => {}
+                Loadable::Loading | Loadable::NotLoaded => loading = true,
+                Loadable::Failed(message) => error = Some(message.clone()),
+            }
+        }
+        Filter::Albums => {
+            for saved in &app.library.albums.items {
+                let album = &saved.album;
+                if !needle.is_empty()
+                    && !album.name.to_lowercase().contains(needle)
+                    && !album
+                        .artists
+                        .iter()
+                        .any(|a| a.name.to_lowercase().contains(needle))
+                {
+                    continue;
+                }
+                let artists = crate::api::models::join_names(
+                    album.artists.iter().map(|artist| artist.name.as_str()),
+                );
+                entries.push(Entry {
+                    image: pick_image(&album.images, art.row).map(str::to_string),
+                    grid_image: pick_image(&album.images, art.grid).map(str::to_string),
+                    name: album.name.clone(),
+                    subtitle: format!("{} • {artists}", app.album_kind_label(album)),
+                    grid_subtitle: artists,
+                    page: Page::Album(album.id.clone()),
+                    uri: album.uri.clone(),
+                    round: false,
+                    liked: false,
+                    owned: false,
+                    editable: false,
+                    playlist_index: None,
+                    folder: None,
+                    depth: 0,
+                    added_at: saved_time(saved.added_at.as_deref()),
+                });
+            }
+            loading = app.library.albums.loading && app.library.albums.items.is_empty();
+            error = app.library.albums.error.clone();
+            if app.library.albums.error.is_none() && app.library.albums.can_load_more() {
+                more_page = Some(Page::Albums);
+            }
+        }
+        Filter::Artists => {
+            for artist in &app.library.artists.items {
+                if !needle.is_empty() && !artist.name.to_lowercase().contains(needle) {
+                    continue;
+                }
+                entries.push(Entry {
+                    image: pick_image(&artist.images, art.row).map(str::to_string),
+                    grid_image: pick_image(&artist.images, art.grid).map(str::to_string),
+                    name: artist.name.clone(),
+                    subtitle: gettext(locale, "Artist").into_owned(),
+                    grid_subtitle: String::new(),
+                    page: Page::Artist(artist.id.clone()),
+                    uri: artist.uri.clone(),
+                    round: true,
+                    liked: false,
+                    owned: false,
+                    editable: false,
+                    playlist_index: None,
+                    folder: None,
+                    depth: 0,
+                    added_at: None,
+                });
+            }
+            loading = app.library.artists.loading && app.library.artists.items.is_empty();
+            error = app.library.artists.error.clone();
+            if app.library.artists.error.is_none() && app.library.artists.can_load_more() {
+                more_page = Some(Page::Artists);
+            }
+        }
+        Filter::Podcasts => {
+            for saved in &app.library.shows.items {
+                let show = &saved.show;
+                // Audiobooks arrive as shows, but librespot can't play them.
+                if app.audiobook_shows.contains(&show.uri) {
+                    continue;
+                }
+                if !needle.is_empty() && !show.name.to_lowercase().contains(needle) {
+                    continue;
+                }
+                entries.push(Entry {
+                    image: pick_image(&show.images, art.row).map(str::to_string),
+                    grid_image: pick_image(&show.images, art.grid).map(str::to_string),
+                    name: show.name.clone(),
+                    // Translators: {publisher} is the podcast's publisher.
+                    subtitle: gettext(locale, "Podcast • {publisher}")
+                        .replace("{publisher}", &show.publisher),
+                    grid_subtitle: show.publisher.clone(),
+                    page: Page::Show(show.id.clone()),
+                    uri: show.uri.clone(),
+                    round: false,
+                    liked: false,
+                    owned: false,
+                    editable: false,
+                    playlist_index: None,
+                    folder: None,
+                    depth: 0,
+                    added_at: saved_time(saved.added_at.as_deref()),
+                });
+            }
+            loading = app.library.shows.loading && app.library.shows.items.is_empty();
+            error = app.library.shows.error.clone();
+            if app.library.shows.error.is_none() && app.library.shows.can_load_more() {
+                more_page = Some(Page::Podcasts);
+            }
+        }
+    }
+    order_entries(app, filter, sort, &mut entries);
+    Listing {
+        entries,
+        loading,
+        error,
+        more_page,
+    }
+}
+
+/// A row keeps its id as the rows around it change.
+pub(super) fn row_id(ui: &egui::Ui, entry: &Entry) -> egui::Id {
+    ui.scope_id().with((
+        "library-row",
+        &entry.uri,
+        entry.liked,
+        entry.folder.as_ref().map(|(id, _, _)| id),
+    ))
+}
+
+/// The name a screen reader gives a row.
+pub(super) fn row_label(locale: Locale, entry: &Entry) -> String {
+    match &entry.folder {
+        Some((_, collapsed, _)) => locale.folder_state_label(&entry.name, *collapsed),
+        None => entry.name.clone(),
+    }
+}
+
+/// Where a song, album or Library entry held over the rows would land.
+pub(super) struct RowDrag {
+    top: f32,
+    row_height: f32,
+    adding: bool,
+    /// The playlist a held song or album would be added to.
+    target: Option<usize>,
+    /// The gap a held Library entry would move to.
+    slot: Option<usize>,
+    /// The row under the pointer that would take what is held.
+    over: Option<usize>,
+}
+
+impl RowDrag {
+    /// Call before the rows are drawn, at the top of the first one.
+    pub(super) fn new(ui: &egui::Ui, entries: &[Entry], row_height: f32) -> Self {
+        // Calculate drop positions from fixed row height because rows shift
+        // before drawing.
+        let top = ui.cursor().top();
+        let pointer = ui.ctx().pointer_latest_pos().filter(|pos| {
+            ui.clip_rect().contains(*pos) && ui.rect_contains_pointer(ui.clip_rect())
+        });
+        let adding = dragging_playlist_add(ui.ctx());
+        let hovered = pointer
+            .map(|pos| ((pos.y - top) / row_height).floor())
+            .filter(|row| *row >= 0.0 && *row < entries.len() as f32)
+            .map(|row| row as usize);
+        let target = hovered.filter(|row| accepts_playlist_add_drop(ui.ctx(), &entries[*row]));
+        // Sidebar entries, including Liked Songs, drop between rows.
+        let reordering = egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx());
+        let slot = reordering
+            .then_some(pointer)
+            .flatten()
+            .map(|pos| (((pos.y - top) / row_height).round().max(0.0) as usize).min(entries.len()));
+        Self {
+            top,
+            row_height,
+            adding,
+            target,
+            slot,
+            over: target.or_else(|| hovered.filter(|_| reordering)),
+        }
+    }
+
+    /// Whether a held song, album or entry is over this row and would be
+    /// taken there.
+    pub(super) fn is_over(&self, index: usize) -> bool {
+        self.over == Some(index)
+    }
+
+    /// Animate rows around the current track or entry drop target.
+    pub(super) fn shift(&self, ui: &egui::Ui, index: usize) -> f32 {
+        ui.ctx().animate_value_with_time(
+            ui.scope_id().with(("drop-shift", index)),
+            if let Some(slot) = self.slot {
+                if index < slot { -4.0 } else { 4.0 }
+            } else {
+                match self.target {
+                    Some(target) if index < target => -4.0,
+                    Some(target) if index > target => 4.0,
+                    _ => 0.0,
+                }
+            },
+            crate::motion::seconds(ui.ctx(), 0.12),
+        )
+    }
+
+    /// Frame the row a drop would add to. Paint it before the row's cover
+    /// and text, so it does not tint them.
+    pub(super) fn paint_target(&self, ui: &egui::Ui, palette: &Palette, index: usize, rect: Rect) {
+        if self.target == Some(index) {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(6),
+                palette.accent.gamma_multiply(0.18),
+            );
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                egui::Stroke::new(1.5, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    /// Step back a row that cannot accept a song or album. Paint it after
+    /// the row's content.
+    pub(super) fn paint_over(&self, ui: &egui::Ui, palette: &Palette, entry: &Entry, rect: Rect) {
+        if self.adding && !accepts_playlist_add_drop(ui.ctx(), entry) {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(6),
+                palette.panel.gamma_multiply(0.5),
+            );
+        }
+    }
+
+    /// Call after the rows: draw the gap and take a released entry.
+    pub(super) fn finish(
+        &self,
+        app: &mut App,
+        ui: &egui::Ui,
+        entries: &[Entry],
+        filter: Filter,
+        pinned_rows: usize,
+    ) {
+        let Some(slot) = self.slot else {
+            return;
+        };
+        // A line in the gap the rows opened, so the eye lands where the
+        // row will.
+        let y = self.top + slot as f32 * self.row_height;
+        ui.painter().hline(
+            ui.max_rect().x_range().shrink(6.0),
+            y,
+            egui::Stroke::new(2.0, app.palette.accent),
+        );
+        if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
+            && let Some(drag) = egui::DragAndDrop::take_payload::<DragEntry>(ui.ctx())
+        {
+            if filter == Filter::Playlists {
+                drop_playlist_row(app, entries, pinned_rows, slot, &drag.uri);
+            } else {
+                drop_row(app, entries, pinned_rows, slot, &drag.uri);
+            }
+        }
+    }
+}
+
 /// Draw Library navigation, shelf controls, search, and the visible rows.
 /// Playlist ownership and text filters are applied before ordering and pin placement.
 fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
@@ -1086,10 +1446,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     );
     ui.add_space(10.0);
 
-    let filter_id = egui::Id::unique("sidebar-filter");
-    let mut filter = ui
-        .data(|data| data.get_temp::<Filter>(filter_id))
-        .unwrap_or_default();
+    let mut filter = shelf_filter(ui);
     let show_search_id = egui::Id::unique("sidebar-show-search");
     let mut show_search = ui
         .data(|data| data.get_temp::<bool>(show_search_id))
@@ -1109,14 +1466,11 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 16.0,
                 palette.secondary,
                 palette.text,
-                super::keys::platform_shortcut(
-                    &gettext(locale, "Hide sidebar (Ctrl+B)"),
-                    &gettext(locale, "Hide sidebar (Cmd+B)"),
-                ),
+                &gettext(locale, "Collapse Library"),
             )
             .clicked()
             {
-                app.actions.push(Action::ToggleSidebar);
+                app.actions.push(Action::SetSidebarStrip(true));
             }
             let grid = app.settings.sidebar_grid;
             let (icon, label) = if grid {
@@ -1215,7 +1569,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
         }
     });
     ui.data_mut(|data| {
-        data.insert_temp(filter_id, filter);
+        data.insert_temp(shelf_filter_id(), filter);
         data.insert_temp(show_search_id, show_search);
     });
     if show_search {
@@ -1235,160 +1589,15 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     }
     ui.add_space(6.0);
 
-    // Make sure the selected shelf is loading.
-    match filter {
-        Filter::Playlists => {}
-        Filter::Albums => {
-            if !app.library.albums.loading
-                && app.library.albums.error.is_none()
-                && (!app.library.albums.loaded_once
-                    || (sort != LibrarySort::Library && app.library.albums.can_load_more()))
-            {
-                app.actions.push(Action::LoadMore(Page::Albums));
-            }
-        }
-        Filter::Artists => {
-            if !app.library.artists.loading
-                && app.library.artists.error.is_none()
-                && (!app.library.artists.loaded_once
-                    || (sort != LibrarySort::Library && app.library.artists.can_load_more()))
-            {
-                app.actions.push(Action::LoadMore(Page::Artists));
-            }
-        }
-        Filter::Podcasts => {
-            if !app.library.shows.loading
-                && app.library.shows.error.is_none()
-                && (!app.library.shows.loaded_once
-                    || (sort != LibrarySort::Library && app.library.shows.can_load_more()))
-            {
-                app.actions.push(Action::LoadMore(Page::Podcasts));
-            }
-        }
-    }
-
+    load_shelf(app, filter, sort);
     let needle = app.library.filter.trim().to_lowercase();
-    let mut entries: Vec<Entry> = Vec::new();
-    let art = EntryArt::of(app);
-    let mut loading = false;
-    let mut error: Option<String> = None;
-    let mut more_page: Option<Page> = None;
-    match filter {
-        Filter::Playlists => {
-            playlist_rows(app, sort, &needle, &mut entries);
-            match &app.library.playlists {
-                Loadable::Loaded(_) => {}
-                Loadable::Loading | Loadable::NotLoaded => loading = true,
-                Loadable::Failed(message) => error = Some(message.clone()),
-            }
-        }
-        Filter::Albums => {
-            for saved in &app.library.albums.items {
-                let album = &saved.album;
-                if !needle.is_empty()
-                    && !album.name.to_lowercase().contains(&needle)
-                    && !album
-                        .artists
-                        .iter()
-                        .any(|a| a.name.to_lowercase().contains(&needle))
-                {
-                    continue;
-                }
-                let artists = crate::api::models::join_names(
-                    album.artists.iter().map(|artist| artist.name.as_str()),
-                );
-                entries.push(Entry {
-                    image: pick_image(&album.images, art.row).map(str::to_string),
-                    grid_image: pick_image(&album.images, art.grid).map(str::to_string),
-                    name: album.name.clone(),
-                    subtitle: format!("{} • {artists}", app.album_kind_label(album)),
-                    grid_subtitle: artists,
-                    page: Page::Album(album.id.clone()),
-                    uri: album.uri.clone(),
-                    round: false,
-                    liked: false,
-                    owned: false,
-                    editable: false,
-                    playlist_index: None,
-                    folder: None,
-                    depth: 0,
-                    added_at: saved_time(saved.added_at.as_deref()),
-                });
-            }
-            loading = app.library.albums.loading && app.library.albums.items.is_empty();
-            error = app.library.albums.error.clone();
-            if app.library.albums.error.is_none() && app.library.albums.can_load_more() {
-                more_page = Some(Page::Albums);
-            }
-        }
-        Filter::Artists => {
-            for artist in &app.library.artists.items {
-                if !needle.is_empty() && !artist.name.to_lowercase().contains(&needle) {
-                    continue;
-                }
-                entries.push(Entry {
-                    image: pick_image(&artist.images, art.row).map(str::to_string),
-                    grid_image: pick_image(&artist.images, art.grid).map(str::to_string),
-                    name: artist.name.clone(),
-                    subtitle: gettext(locale, "Artist").into_owned(),
-                    grid_subtitle: String::new(),
-                    page: Page::Artist(artist.id.clone()),
-                    uri: artist.uri.clone(),
-                    round: true,
-                    liked: false,
-                    owned: false,
-                    editable: false,
-                    playlist_index: None,
-                    folder: None,
-                    depth: 0,
-                    added_at: None,
-                });
-            }
-            loading = app.library.artists.loading && app.library.artists.items.is_empty();
-            error = app.library.artists.error.clone();
-            if app.library.artists.error.is_none() && app.library.artists.can_load_more() {
-                more_page = Some(Page::Artists);
-            }
-        }
-        Filter::Podcasts => {
-            for saved in &app.library.shows.items {
-                let show = &saved.show;
-                // Audiobooks arrive as shows, but librespot can't play them.
-                if app.audiobook_shows.contains(&show.uri) {
-                    continue;
-                }
-                if !needle.is_empty() && !show.name.to_lowercase().contains(&needle) {
-                    continue;
-                }
-                entries.push(Entry {
-                    image: pick_image(&show.images, art.row).map(str::to_string),
-                    grid_image: pick_image(&show.images, art.grid).map(str::to_string),
-                    name: show.name.clone(),
-                    // Translators: {publisher} is the podcast's publisher.
-                    subtitle: gettext(locale, "Podcast • {publisher}")
-                        .replace("{publisher}", &show.publisher),
-                    grid_subtitle: show.publisher.clone(),
-                    page: Page::Show(show.id.clone()),
-                    uri: show.uri.clone(),
-                    round: false,
-                    liked: false,
-                    owned: false,
-                    editable: false,
-                    playlist_index: None,
-                    folder: None,
-                    depth: 0,
-                    added_at: saved_time(saved.added_at.as_deref()),
-                });
-            }
-            loading = app.library.shows.loading && app.library.shows.items.is_empty();
-            error = app.library.shows.error.clone();
-            if app.library.shows.error.is_none() && app.library.shows.can_load_more() {
-                more_page = Some(Page::Podcasts);
-            }
-        }
-    }
+    let Listing {
+        entries,
+        loading,
+        error,
+        more_page,
+    } = library_listing(app, filter, sort, &needle);
 
-    order_entries(app, filter, sort, &mut entries);
     let custom_order = filter == Filter::Playlists && sort == LibrarySort::Local;
     let pins = app.settings.library_pins();
     let pinned_rows = entries
@@ -1452,25 +1661,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
             } else {
                 DEFAULT_ROW_HEIGHT
             };
-            // Calculate drop positions from fixed row height because rows shift
-            // before drawing.
-            let list_top = ui.cursor().top();
-            let pointer = ui.ctx().pointer_latest_pos().filter(|pos| {
-                ui.clip_rect().contains(*pos) && ui.rect_contains_pointer(ui.clip_rect())
-            });
-            let dragging_addition = dragging_playlist_add(ui.ctx());
-            let drop_target = dragging_addition
-                .then_some(pointer)
-                .flatten()
-                .map(|pos| ((pos.y - list_top) / row_height).floor())
-                .filter(|row| *row >= 0.0 && *row < entries.len() as f32)
-                .map(|row| row as usize)
-                .filter(|row| accepts_playlist_add_drop(ui.ctx(), &entries[*row]));
-            // Sidebar entries, including Liked Songs, drop between rows.
-            let reordering = egui::DragAndDrop::has_payload_of_type::<DragEntry>(ui.ctx());
-            let reorder_slot = reordering.then_some(pointer).flatten().map(|pos| {
-                (((pos.y - list_top) / row_height).round().max(0.0) as usize).min(entries.len())
-            });
+            let drag = RowDrag::new(ui, &entries, row_height);
             let art = app.backend.art().clone();
             super::widgets::virtual_rows(ui, entries.len(), row_height, |ui, index| {
                 let entry = &entries[index];
@@ -1480,8 +1671,6 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     // Prepare the enlarged preview before this row is opened.
                     app.softened_covers.texture(ui.ctx(), &art, image);
                 }
-                let droppable = accepts_playlist_add_drop(ui.ctx(), entry);
-                let drop_hover = drop_target == Some(index);
                 let active = entry.folder.is_none() && entry.page == current_page;
                 // Liked Songs has no URI of its own here; Spotify plays it
                 // as the account's collection context.
@@ -1489,40 +1678,16 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 let playing = context_playing && current;
                 let pinned = pins.iter().any(|key| key == entry.ordering_key());
                 let (_, rect) = ui.allocate_space(vec2(ui.available_width(), row_height));
-                let id = ui.scope_id().with((
-                    "library-row",
-                    &entry.uri,
-                    entry.liked,
-                    entry.folder.as_ref().map(|(id, _, _)| id),
-                ));
-                let response = ui.interact(rect, id, Sense::click_and_drag());
+                let response = ui.interact(rect, row_id(ui, entry), Sense::click_and_drag());
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::Role::Button,
                         ui.is_enabled(),
                         active,
-                        if let Some((_, collapsed, _)) = &entry.folder {
-                            app.locale.folder_state_label(&entry.name, *collapsed)
-                        } else {
-                            entry.name.clone()
-                        },
+                        row_label(app.locale, entry),
                     )
                 });
-                // Animate rows around the current track or entry drop target.
-                let shift = ui.ctx().animate_value_with_time(
-                    ui.scope_id().with(("drop-shift", index)),
-                    if let Some(slot) = reorder_slot {
-                        if index < slot { -4.0 } else { 4.0 }
-                    } else {
-                        match drop_target {
-                            Some(target) if index < target => -4.0,
-                            Some(target) if index > target => 4.0,
-                            _ => 0.0,
-                        }
-                    },
-                    crate::motion::seconds(ui.ctx(), 0.12),
-                );
-                let rect = rect.translate(vec2(0.0, shift));
+                let rect = rect.translate(vec2(0.0, drag.shift(ui, index)));
                 // Set when the cover play button takes a click, so a double
                 // click on it does not also play from the row.
                 let mut cover_took_click = false;
@@ -1537,19 +1702,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             palette.surface_hover.gamma_multiply(0.6),
                         );
                     }
-                    if drop_hover {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(6),
-                            palette.accent.gamma_multiply(0.18),
-                        );
-                        ui.painter().rect_stroke(
-                            rect,
-                            CornerRadius::same(6),
-                            egui::Stroke::new(1.5, palette.accent),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    drag.paint_target(ui, &palette, index, rect);
                     let name_color = if playing {
                         palette.accent
                     } else {
@@ -1696,14 +1849,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                             .image(palette.secondary, 13.0)
                             .paint_at(ui, icon_rect);
                     }
-                    // Rows that cannot accept a song or album step back a little.
-                    if dragging_addition && !droppable {
-                        ui.painter().rect_filled(
-                            rect,
-                            CornerRadius::same(6),
-                            palette.panel.gamma_multiply(0.5),
-                        );
-                    }
+                    drag.paint_over(ui, &palette, entry, rect);
                 }
                 finish_entry_interaction(
                     app,
@@ -1715,25 +1861,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     true,
                 );
             });
-            if let Some(slot) = reorder_slot {
-                // A line in the gap the rows opened, so the eye lands
-                // where the row will.
-                let y = list_top + slot as f32 * row_height;
-                ui.painter().hline(
-                    ui.max_rect().x_range().shrink(6.0),
-                    y,
-                    egui::Stroke::new(2.0, palette.accent),
-                );
-                if ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary))
-                    && let Some(drag) = egui::DragAndDrop::take_payload::<DragEntry>(ui.ctx())
-                {
-                    if filter == Filter::Playlists {
-                        drop_playlist_row(app, &entries, pinned_rows, slot, &drag.uri);
-                    } else {
-                        drop_row(app, &entries, pinned_rows, slot, &drag.uri);
-                    }
-                }
-            }
+            drag.finish(app, ui, &entries, filter, pinned_rows);
             if let Some(page) = more_page {
                 super::widgets::load_more_when_near_end(ui, app, page, true);
             }
@@ -1744,7 +1872,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
 const EXPANDED_ART_GAP: f32 = 10.0;
 const LIBRARY_ITEM_PADDING: f32 = 8.0;
 /// The cover of a list row.
-const ROW_ART: f32 = 44.0;
+pub(super) const ROW_ART: f32 = 44.0;
 const GRID_MIN_CARD_WIDTH: f32 = 108.0;
 const GRID_MAX_COLUMNS: usize = 4;
 const GRID_TEXT_HEIGHT: f32 = 44.0;
