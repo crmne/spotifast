@@ -1735,6 +1735,15 @@ fn apply_event(state: &mut LocalState, event: PlayerEvent) -> bool {
         }
         PlayerEvent::TrackChanged { audio_item } => {
             let track = local_track(&audio_item);
+            let leaving_local_file = state.track.as_ref().is_some_and(|previous| {
+                previous.uri.starts_with("spotify:local:") && previous.uri != track.uri
+            });
+            if leaving_local_file {
+                // Do not carry a local file's playback position into the
+                // different track that replaces it.
+                state.position_ms = 0;
+                state.position_at = None;
+            }
             state.replay_pending = state
                 .track
                 .as_ref()
@@ -2424,6 +2433,31 @@ mod tests {
         );
         assert_eq!(state.seek_sequence, first_play + 1, "reported once");
     }
+    #[test]
+    fn leaving_a_local_file_resets_its_old_playback_position() {
+        let mut state = LocalState {
+            playback: Playback::Playing,
+            track: Some(LocalTrack {
+                uri: "spotify:local:Artist:Album:Uploaded%20Song:180".into(),
+                ..LocalTrack::default()
+            }),
+            position_ms: 47_000,
+            position_at: Some(Instant::now()),
+            ..LocalState::default()
+        };
+
+        apply_event(
+            &mut state,
+            PlayerEvent::TrackChanged {
+                audio_item: Box::new(interlude()),
+            },
+        );
+
+        assert_eq!(state.track.as_ref().unwrap().uri, uri().to_uri());
+        assert_eq!(state.position_ms, 0);
+        assert_eq!(state.position_at, None);
+    }
+
     #[test]
     fn position_interpolates_only_while_playing() {
         let mut state = LocalState {

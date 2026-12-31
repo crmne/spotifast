@@ -271,8 +271,14 @@ fn single_song(play: &crate::api::PlayRequest, autoplay: bool) -> Option<&str> {
         ([], Some(context)) => context,
         _ => return None,
     };
-    let id = uri.strip_prefix("spotify:track:")?;
-    (autoplay
+    let (id, is_episode) = if let Some(id) = uri.strip_prefix("spotify:track:") {
+        (id, false)
+    } else if let Some(id) = uri.strip_prefix("spotify:episode:") {
+        (id, true)
+    } else {
+        return None;
+    };
+    ((autoplay || is_episode)
         && !id.is_empty()
         && !id.contains(':')
         && play.position_ms == 0
@@ -591,7 +597,6 @@ mod tests {
         // the chosen row and a resumed position.
         for play in [
             crate::api::PlayRequest::context("spotify:album:album"),
-            crate::api::PlayRequest::context("spotify:episode:episode"),
             crate::api::PlayRequest::context("spotify:track:one").starting_at_index(3),
             crate::api::PlayRequest {
                 position_ms: 10_000,
@@ -601,7 +606,6 @@ mod tests {
                 "spotify:track:one".into(),
                 "spotify:track:two".into(),
             ]),
-            crate::api::PlayRequest::tracks(vec!["spotify:episode:episode".into()]),
             crate::api::PlayRequest {
                 position_ms: 10_000,
                 ..song()
@@ -611,6 +615,13 @@ mod tests {
         ] {
             assert!(commands(&remote_play(play.clone()), true).is_none());
             assert!(shuffle_play_commands(&play, true).is_none());
+        }
+        for play in [
+            crate::api::PlayRequest::context("spotify:episode:episode"),
+            crate::api::PlayRequest::tracks(vec!["spotify:episode:episode".into()]),
+        ] {
+            assert!(commands(&remote_play(play.clone()), false).is_some());
+            assert!(commands(&remote_play(play), true).is_some());
         }
     }
 

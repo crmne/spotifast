@@ -7578,6 +7578,8 @@ impl App {
             Page::Search => {}
             Page::LikedSongs => {
                 self.ensure_liked_songs();
+                self.ensure_liked_uploads();
+
                 // An artist's page may have left a sorted list half loaded.
                 if self.liked_songs.cache_checked
                     && self.table_sorts.contains_key(&Page::LikedSongs)
@@ -15942,6 +15944,14 @@ impl App {
                         }
                         None => PlayRequest::context(context_uri.clone()).starting_at_uri(&uri),
                     };
+                    let request = if self.targets_own_soloist()
+                        && uri.starts_with("spotify:episode:")
+                        && plays_liked_songs(&request)
+                    {
+                        PlayRequest::tracks(vec![uri.clone()]).starting_at_index(0)
+                    } else {
+                        request
+                    };
                     self.play_request(request, false);
                     self.played_row = Some(PlayedRow {
                         context: context_uri,
@@ -18660,6 +18670,8 @@ impl App {
     }
 }
 
+const LIKED_FILES_PLAYLIST_ID: &str = "37i9dQZF1F5p3rmiWPIYgZ";
+
 impl App {
     fn ensure_liked_songs(&mut self) {
         self.liked_check_only = false;
@@ -18683,6 +18695,112 @@ impl App {
         {
             self.refresh_liked_songs();
         }
+    }
+
+    pub(crate) fn ensure_liked_uploads(&mut self) {
+        let id = LIKED_FILES_PLAYLIST_ID.to_string();
+        let needs_generation = self
+            .playlist_pages
+            .get(&id)
+            .is_none_or(|page| page.generation == 0);
+        if needs_generation {
+            self.load_generation = self.load_generation.wrapping_add(1);
+            self.playlist_pages
+                .entry(id.clone())
+                .or_default()
+                .generation = self.load_generation;
+        }
+        let page = self.playlist_pages.entry(id.clone()).or_default();
+        let generation = page.generation;
+        if page.playlist.needs_load() && self.network_reachable {
+            page.playlist = Loadable::Loading;
+            self.backend.api(ApiRequest::Playlist {
+                id: id.clone(),
+                generation,
+            });
+        }
+        if !page.items.loaded_once && page.items.can_load_more() {
+            if self.network_reachable {
+                page.items.loading = true;
+                self.backend.api(ApiRequest::PlaylistItems {
+                    id: id.clone(),
+                    offset: 0,
+                    generation,
+                    bulk: false,
+                });
+            }
+            let page = self.playlist_pages.entry(id.clone()).or_default();
+            if !page.cache_checked && page.cache_requested != Some(generation) {
+                page.cache_requested = Some(generation);
+                self.backend.send(Command::LoadPlaylistCache {
+                    id: id.clone(),
+                    generation,
+                });
+            }
+        } else if self.network_reachable
+            && !page.items.loading
+            && page.items.error.is_none()
+            && let Some(offset) = page
+                .items
+                .next_offset
+                .filter(|_| page.items.can_load_more())
+        {
+            page.items.loading = true;
+            self.backend.api(ApiRequest::PlaylistItems {
+                id,
+                offset,
+                generation,
+                bulk: false,
+            });
+        }
+    }
+
+    pub(crate) fn refresh_liked_uploads(&mut self) {
+        if !self.network_reachable || self.liked_songs.refreshing() {
+            return;
+        }
+        if self
+            .playlist_pages
+            .get(LIKED_FILES_PLAYLIST_ID)
+            .is_some_and(|page| page.items.loading)
+        {
+            return;
+        }
+        if self.playlist_pages.contains_key(LIKED_FILES_PLAYLIST_ID) {
+            self.load_playlist_items_at(LIKED_FILES_PLAYLIST_ID, 0);
+        } else {
+            self.ensure_liked_uploads();
+        }
+    }
+
+    pub(crate) fn liked_upload_rows(&self) -> Vec<crate::model::TableItem> {
+        let Some(page) = self.playlist_pages.get(LIKED_FILES_PLAYLIST_ID) else {
+            return Vec::new();
+        };
+        let mut seen: std::collections::HashSet<&str> = self
+            .library
+            .liked
+            .items
+            .iter()
+            .map(|saved| saved.track.uri.as_str())
+            .collect();
+        let mut rows = Vec::new();
+        for item in &page.items.items {
+            let Some(playable) = item.playable() else {
+                continue;
+            };
+            let PlayableItem::Episode(episode) = playable else {
+                continue;
+            };
+            let is_local_upload = episode
+                .show
+                .as_ref()
+                .is_some_and(|show| show.name == "Local Files");
+            if is_local_upload && !episode.uri.is_empty() && seen.insert(episode.uri.as_str()) {
+                rows.push((playable.clone(), item.added_at.clone(), None));
+            }
+        }
+        rows
     }
 
     /// Reads the Liked Songs cache for an artist's page and, when it is not
@@ -18772,6 +18890,7 @@ impl App {
     }
 
     fn refresh_liked_songs(&mut self) {
+        self.refresh_liked_uploads();
         if !self.liked_songs.cache_checked {
             self.ensure_liked_songs();
             return;

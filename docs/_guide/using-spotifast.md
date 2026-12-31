@@ -204,6 +204,15 @@ Local songs show readable titles, artists, and albums, including spaces and
 accented characters. Names saved in older playlist caches are corrected
 automatically when the cache is read.
 
+Cloud-uploaded files stored by Spotify as `Local Files` episodes in playlist
+`37i9dQZF1F5p3rmiWPIYgZ` appear in Liked Songs, deduplicated against saved
+tracks, included in the item count, and sorted inline by `added_at` alongside
+saved tracks (newest first). Spotify's playlist items endpoint returns episode
+metadata only (`name`, `duration_ms`, `images`, `added_at`, `show.name`,
+`show.publisher`), not track artist or album fields. This relies on playlist ID
+`37i9dQZF1F5p3rmiWPIYgZ` and `show.name == "Local Files"`, and adds no new
+settings or cache files.
+
 A song that is no longer available, or not available in your country, stays
 in its playlist with its whole row greyed out and does not play. A removed
 song often keeps only its cover and album, without a title or length. On an
@@ -212,6 +221,7 @@ the [play counts](#play-counts), so it needs playback on this computer.
 When Spotify leaves playability unknown, a song in an owned or followed
 playlist is also dimmed if its title, artist credit or positive duration is
 missing. You can still try to play it.
+
 
 Sorted and filtered views omit unavailable songs and local files from playback.
 The rows stay visible, and selecting a repeated song starts that occurrence. Filtering a playlist or Liked Songs plays only the matching songs,

@@ -47,6 +47,15 @@ pub enum ThemeChoice {
     System,
 }
 
+/// Shape of the native interface's corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CornerStyle {
+    #[default]
+    Rounded,
+    Square,
+}
+
 /// How the tray icon is drawn on Linux and Windows: in colour, or white or
 /// black to match the panel. The macOS menu bar always gets the template
 /// image, which it draws black or white to match itself.
@@ -478,6 +487,8 @@ pub struct Settings {
     /// Legacy JSON copies remain until protected migration succeeds.
     #[serde(default, skip_serializing)]
     pub proxy_password: String,
+    /// Use rounded or square corners throughout the native interface.
+    pub corner_style: CornerStyle,
     /// Legacy settings and their password must survive until protected migration
     /// succeeds. This flag is only in memory and is never persisted.
     #[serde(skip)]
@@ -594,6 +605,7 @@ impl Default for Settings {
             proxy_port: String::new(),
             proxy_username: String::new(),
             proxy_password: String::new(),
+            corner_style: CornerStyle::Rounded,
             proxy_password_legacy: false,
         }
     }

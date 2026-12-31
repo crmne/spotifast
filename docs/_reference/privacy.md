@@ -37,6 +37,12 @@ current release.
 to delete. **Sign out** in Settings removes the stored credentials and the
 cached library metadata: playlists, Home and Liked Songs.
 
+Loading or refreshing Liked Songs also fetches playlist metadata and
+paginated items for `37i9dQZF1F5p3rmiWPIYgZ` from Spotify's Web API to look
+for cloud-uploaded `Local Files` episodes. Those entries reuse the existing
+playlist cache (no new files or settings) and are cleared with the other
+cached playlists when you sign out.
+
 ## What is sent, and to whom
 
 Spotifast connects only to the services below.

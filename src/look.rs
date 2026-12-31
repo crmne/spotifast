@@ -171,7 +171,11 @@ impl ButtonStyle for SoftStyle {
         } else {
             theme.foreground
         };
-        button.paint_frame(button.rect.height() / 2.0, fill, None);
+        button.paint_frame(
+            crate::theme::capsule_radius(button.rect.height()),
+            fill,
+            None,
+        );
         button.paint_content(ui, text, false);
         focus_ring(ui, button);
     }
@@ -192,7 +196,7 @@ fn focus_ring(ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
     if button.state.focused {
         button.painter().rect_stroke(
             button.rect.expand(2.0),
-            4.0,
+            crate::theme::corner_radius(4),
             ui.visuals().selection.stroke,
             StrokeKind::Outside,
         );

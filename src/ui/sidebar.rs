@@ -98,9 +98,14 @@ fn cover_play_button(
         } else {
             6
         };
+        let overlay_radius = if entry.round {
+            CornerRadius::same(radius)
+        } else {
+            theme::corner_radius(radius)
+        };
         ui.painter().rect_filled(
             cover_rect,
-            CornerRadius::same(radius),
+            overlay_radius,
             egui::Color32::from_black_alpha(120),
         );
         let icon = if playing {
@@ -413,7 +418,7 @@ fn sort_menu(app: &mut App, ui: &mut egui::Ui, shelf: Filter, selected: LibraryS
         )
         .wrap()
         .fill(app.palette.surface)
-        .corner_radius(12)
+        .corner_radius(theme::corner_radius(12))
         .min_size(vec2(0.0, 28.0)),
     );
     fastframe_ui::Menu::new().show(&response, |ui| {
@@ -684,7 +689,7 @@ fn paint_expanded_art(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
             spread: 0,
             color: egui::Color32::from_black_alpha(if palette.dark { 120 } else { 40 }),
         }
-        .as_shape(rect, egui::CornerRadius::same(8)),
+        .as_shape(rect, theme::corner_radius(8)),
     );
     super::widgets::playing_cover(
         ui,
@@ -1529,23 +1534,23 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 if ui.is_rect_visible(rect) {
                     if active {
                         ui.painter()
-                            .rect_filled(rect, CornerRadius::same(6), palette.surface);
+                            .rect_filled(rect, theme::corner_radius(6), palette.surface);
                     } else if response.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
+                            theme::corner_radius(6),
                             palette.surface_hover.gamma_multiply(0.6),
                         );
                     }
                     if drop_hover {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
+                            theme::corner_radius(6),
                             palette.accent.gamma_multiply(0.18),
                         );
                         ui.painter().rect_stroke(
                             rect,
-                            CornerRadius::same(6),
+                            theme::corner_radius(6),
                             egui::Stroke::new(1.5, palette.accent),
                             egui::StrokeKind::Inside,
                         );
@@ -1700,7 +1705,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                     if dragging_addition && !droppable {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
+                            theme::corner_radius(6),
                             palette.panel.gamma_multiply(0.5),
                         );
                     }
@@ -1885,13 +1890,13 @@ fn library_grid(
                             if active {
                                 ui.painter().rect_filled(
                                     rect,
-                                    CornerRadius::same(6),
+                                    theme::corner_radius(6),
                                     palette.surface,
                                 );
                             } else if response.hovered() {
                                 ui.painter().rect_filled(
                                     rect,
-                                    CornerRadius::same(6),
+                                    theme::corner_radius(6),
                                     palette.surface_hover.gamma_multiply(0.6),
                                 );
                             }
@@ -1900,7 +1905,7 @@ fn library_grid(
                             } else if entry.folder.is_some() {
                                 ui.painter().rect_filled(
                                     cover_rect,
-                                    CornerRadius::same(6),
+                                    theme::corner_radius(6),
                                     palette.surface,
                                 );
                                 Icon::Library
@@ -1979,7 +1984,7 @@ fn library_grid(
                             if dragging_addition && !droppable {
                                 ui.painter().rect_filled(
                                     rect,
-                                    CornerRadius::same(6),
+                                    theme::corner_radius(6),
                                     palette.panel.gamma_multiply(0.5),
                                 );
                             } else if dragging_addition
@@ -1988,7 +1993,7 @@ fn library_grid(
                             {
                                 ui.painter().rect_stroke(
                                     cover_rect,
-                                    CornerRadius::same(6),
+                                    theme::corner_radius(6),
                                     egui::Stroke::new(2.0, palette.accent),
                                     egui::StrokeKind::Inside,
                                 );
@@ -2275,7 +2280,7 @@ pub fn liked_cover(ui: &egui::Ui, rect: Rect, radius: f32) {
             texture
         });
     egui::Image::new(&texture)
-        .corner_radius(CornerRadius::same(radius.min(127.0) as u8))
+        .corner_radius(theme::corner_radius(radius.min(127.0) as u8))
         .paint_at(ui, rect);
     let size = rect.width() * 0.45;
     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(size));
