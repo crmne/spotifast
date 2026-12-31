@@ -306,13 +306,12 @@ const COVER_FADE: f32 = 0.5;
 const COVER_LAYERS: usize = 4;
 
 /// A cover in one place in full screen, which fades in over the ones before
-/// it since `since`, from `drift` points to the right.
+/// it since `since`.
 #[derive(Clone)]
 struct CoverLayer {
     cover: ShownCover,
     song: egui::Id,
     since: f64,
-    drift: f32,
 }
 
 /// Where a cover in full screen goes. `key` tells the places apart.
@@ -326,15 +325,13 @@ pub(super) struct FullscreenCover<'a> {
     /// is made for a size between.
     pub resting: Vec2,
     pub radius: f32,
-    /// How far to the right a new song's cover sets out, negative for the
-    /// left. Taken when it does, so it cannot change sides on the way.
-    pub drift: f32,
 }
 
 /// Paints the playing song's cover in full screen, as [`playing_cover`]
-/// does, but a new song's cover drifts and fades in over the last one once
-/// it has a copy. A further song during a fade comes in over it at once, up
-/// to [`COVER_LAYERS`].
+/// does, but a new song's cover fades in over the last one once it has a
+/// copy. A further song during a fade comes in over it at once, up to
+/// [`COVER_LAYERS`]. All of them share one place, even on the way to another,
+/// so no edge of a cover beneath shows.
 pub(super) fn fullscreen_cover(
     ui: &Ui,
     art: &crate::images::ArtLoader,
@@ -347,7 +344,6 @@ pub(super) fn fullscreen_cover(
         rect,
         resting,
         radius,
-        drift,
     } = place;
     let id = egui::Id::unique(("fullscreen-cover", key));
     let now = ui.input(|input| input.time);
@@ -399,7 +395,6 @@ pub(super) fn fullscreen_cover(
                     },
                     song,
                     since: if fades { now } else { f64::NEG_INFINITY },
-                    drift,
                 });
             }
         }
@@ -424,10 +419,9 @@ pub(super) fn fullscreen_cover(
         let Some(texture) = texture else { continue };
         // The lowest one is whole, so what is behind never shows through.
         let progress = if index == 0 { 1.0 } else { progress(layer) };
-        let offset = vec2(layer.drift * (1.0 - progress), 0.0);
         fitted_cover(texture, rect, corner, false)
             .tint(Color32::WHITE.gamma_multiply(progress))
-            .paint_at(ui, rect.translate(offset));
+            .paint_at(ui, rect);
         painted = true;
     }
     if !painted {
@@ -4607,8 +4601,8 @@ mod playing_cover_tests {
     }
 
     /// Full screen keeps the last cover whole while the next one loads and
-    /// then drifts and fades in over it. A song skipped to meanwhile does the
-    /// same over both, and nothing is painted twice once it is over.
+    /// then fades in over it, in the same place. A song skipped to meanwhile
+    /// does so over both, and nothing is painted twice once it is over.
     #[test]
     fn full_screen_covers_fade_over_the_last_one_in_turn() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -4632,7 +4626,7 @@ mod playing_cover_tests {
         // The song playing, one for each cover unless it is set.
         let song = std::cell::Cell::new(None);
         // Each cover painted: its copy, its left edge and its opacity.
-        let drifting = |time: f64, url: Option<&str>, drift: f32| {
+        let frame = |time: f64, url: Option<&str>| {
             let input = egui::RawInput {
                 time: Some(time),
                 ..Default::default()
@@ -4644,7 +4638,6 @@ mod playing_cover_tests {
                     rect,
                     resting: rect.size(),
                     radius: 4.0,
-                    drift,
                 };
                 fullscreen_cover(ui, &art, url, place);
             });
@@ -4665,7 +4658,6 @@ mod playing_cover_tests {
             let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             (painted, delay)
         };
-        let frame = |time: f64, url: Option<&str>| drifting(time, url, 24.0);
         let whole = |url: &str| vec![(copy(url), 100.0, 255)];
 
         copies.0.lock().unwrap().push(copy(a));
@@ -4675,25 +4667,22 @@ mod playing_cover_tests {
         assert_eq!(frame(0.2, Some(b)).0, whole(a), "the last one stays");
         copies.0.lock().unwrap().extend([copy(b), copy(c)]);
         frame(1.0, Some(b));
-        // The side it comes from is the one it set out from.
-        let (painted, delay) = drifting(1.1, Some(b), -24.0);
+        let (painted, delay) = frame(1.1, Some(b));
         assert_eq!(painted[0], whole(a)[0], "the last one is whole beneath");
         let (name, left, alpha) = &painted[1];
         assert_eq!(*name, copy(b));
-        assert!(*left > 100.0 && *left < 124.0, "from the right: {left}");
+        assert_eq!(*left, 100.0, "right over the last one");
         assert!((1..255).contains(alpha), "it fades in: {alpha}");
         assert_eq!(delay, std::time::Duration::ZERO);
 
         // A further song does not wait, and what is there stays as it is.
-        drifting(1.2, Some(c), -24.0);
+        frame(1.2, Some(c));
         let (painted, _) = frame(1.3, Some(c));
         assert_eq!(painted[0], whole(a)[0], "still whole beneath");
         assert_eq!(painted[1].0, copy(b));
-        assert!(painted[1].1 < *left, "it nears its place");
         assert!(painted[1].2 > *alpha, "its fade goes on");
         assert_eq!(painted[2].0, copy(c), "over both of them");
-        let left = painted[2].1;
-        assert!(left > 76.0 && left < 100.0, "from the left: {left}");
+        assert!(painted.iter().all(|(_, left, _)| *left == 100.0));
         assert!((1..255).contains(&painted[2].2));
         let (painted, _) = frame(1.55, Some(c));
         assert_eq!(painted.len(), 2, "the first is gone once covered");
