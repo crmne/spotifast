@@ -65,6 +65,38 @@ unsafe extern "C" {
     fn glewInit() -> u32;
 }
 
+#[cfg(windows)]
+#[link(name = "opengl32")]
+unsafe extern "system" {
+    fn wglGetProcAddress(name: *const c_char) -> *mut c_void;
+}
+
+/// Finds an OpenGL function for libprojectM in Windows' own OpenGL.
+///
+/// Left to itself, libprojectM loads any `libEGL.dll` it finds, and looks in
+/// the `libGLESv2.dll` that comes with it before `opengl32.dll`. Some drivers
+/// put both in System32, and their functions know nothing of this window's
+/// context, so projectM would not start (#885).
+#[cfg(windows)]
+unsafe extern "C" fn find_gl(name: *const c_char, _user_data: *mut c_void) -> *mut c_void {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    // SAFETY: projectM hands over a C string that lives for the call, and
+    // opengl32 is linked into this program, so it stays loaded.
+    unsafe {
+        let opengl32 = GetModuleHandleW(windows_sys::w!("opengl32.dll"));
+        // OpenGL 1.1 is exported; everything newer comes from the driver.
+        if let Some(function) = GetProcAddress(opengl32, name.cast()) {
+            return function as *mut c_void;
+        }
+        let function = wglGetProcAddress(name);
+        // Some drivers say "not found" with 1, 2, 3 or -1 instead of null.
+        match function as isize {
+            -1..=3 => std::ptr::null_mut(),
+            _ => function,
+        }
+    }
+}
+
 impl Engine {
     /// Starts projectM in the current context, looking for presets'
     /// textures in `texture_dirs`. `None` when it cannot start, which means
@@ -80,6 +112,11 @@ impl Engine {
         }
         // SAFETY: the context is current; a null handle is the documented
         // way projectM says it cannot work in it.
+        #[cfg(windows)]
+        let handle = unsafe {
+            pm::projectm_create_with_opengl_load_proc(Some(find_gl), std::ptr::null_mut())
+        };
+        #[cfg(not(windows))]
         let handle = unsafe { pm::projectm_create() };
         if handle.is_null() {
             log::warn!("projectM could not start: MilkDrop needs OpenGL 3.3");
@@ -366,6 +403,31 @@ impl Drop for Engine {
                 self.gl.delete_framebuffer(copy.framebuffer);
                 self.gl.delete_texture(copy.texture);
             }
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[test]
+    fn opengl_functions_come_from_windows_own_opengl() {
+        // SAFETY: a system library, and names that live for the calls.
+        unsafe {
+            let opengl32 = LoadLibraryW(windows_sys::w!("opengl32.dll"));
+            // What projectM asks first, to check the OpenGL version (#885).
+            for name in [c"glGetString", c"glGetError", c"glGetIntegerv"] {
+                let expected = GetProcAddress(opengl32, name.as_ptr().cast())
+                    .expect("opengl32 exports OpenGL 1.1");
+                assert_eq!(
+                    find_gl(name.as_ptr(), std::ptr::null_mut()),
+                    expected as *mut c_void
+                );
+            }
+            let unknown = find_gl(c"glNoSuchFunction".as_ptr(), std::ptr::null_mut());
+            assert!(unknown.is_null());
         }
     }
 }
