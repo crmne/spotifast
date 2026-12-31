@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::api::models::*;
 
@@ -1315,6 +1315,69 @@ pub enum LyricsPosition {
     Clock { position_ms: u32, duration_ms: u32 },
 }
 
+/// How long after Previous a change of song can still be its doing.
+const WENT_BACK: Duration = Duration::from_secs(2);
+
+/// Which way full screen lyrics went to the song it shows. Each Previous
+/// accounts for one change of song, so the one after it goes forward again.
+#[derive(Default)]
+pub struct Travel {
+    /// Whether the song shown is one gone back to.
+    pub back: bool,
+    /// The changes of song Previous still has to bring.
+    pub steps: u32,
+    asked: Option<Instant>,
+    song: Option<ShownSong>,
+}
+
+struct ShownSong {
+    uri: String,
+    title: String,
+    subtitle: String,
+}
+
+impl Travel {
+    /// Previous was used, and goes to another song.
+    pub fn previous(&mut self, now: Instant) {
+        if !self.recent(now) {
+            self.steps = 0;
+        }
+        self.steps += 1;
+        self.asked = Some(now);
+    }
+
+    /// Something other than Previous picked the song.
+    pub fn forward(&mut self) {
+        self.steps = 0;
+    }
+
+    /// Notes the song now shown. The same text under another address is no
+    /// new song.
+    pub fn arrive(&mut self, uri: &str, title: &str, subtitle: &str, now: Instant) {
+        if let Some(song) = &mut self.song {
+            if song.uri == uri {
+                return;
+            }
+            if song.title == title && song.subtitle == subtitle {
+                song.uri = uri.to_owned();
+                return;
+            }
+        }
+        self.song = Some(ShownSong {
+            uri: uri.to_owned(),
+            title: title.to_owned(),
+            subtitle: subtitle.to_owned(),
+        });
+        self.back = self.steps > 0 && self.recent(now);
+        self.steps = self.steps.saturating_sub(1);
+    }
+
+    fn recent(&self, now: Instant) -> bool {
+        self.asked
+            .is_some_and(|asked| now.saturating_duration_since(asked) < WENT_BACK)
+    }
+}
+
 /// Actions emitted while drawing and applied afterward to avoid borrow conflicts.
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -1717,6 +1780,48 @@ pub enum Action {
     /// in the list.
     DownloadMilkdropPack(usize),
     Quit,
+}
+
+#[cfg(test)]
+mod travel_tests {
+    use super::*;
+
+    /// Previous turns only the changes of song it brings, and only when they
+    /// come soon.
+    #[test]
+    fn previous_accounts_for_one_change_of_song() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut travel = Travel::default();
+        let arrive = |travel: &mut Travel, song: &str, ms: u64| {
+            travel.arrive(song, song, "", at(ms));
+            travel.back
+        };
+        assert!(!arrive(&mut travel, "c", 0));
+
+        travel.previous(at(100));
+        assert!(arrive(&mut travel, "b", 200));
+        assert!(arrive(&mut travel, "b", 300), "still the one gone back to");
+        travel.arrive("b-elsewhere", "b", "", at(400));
+        assert!(travel.back, "the same song under another address");
+        assert!(!arrive(&mut travel, "c", 500), "it ended by itself");
+
+        travel.previous(at(1_000));
+        travel.previous(at(1_100));
+        assert!(arrive(&mut travel, "b", 1_200));
+        assert!(arrive(&mut travel, "a", 1_300), "the second one too");
+        assert!(!arrive(&mut travel, "b", 1_400));
+
+        travel.previous(at(2_000));
+        travel.forward();
+        assert!(
+            !arrive(&mut travel, "c", 2_100),
+            "something else was picked"
+        );
+
+        travel.previous(at(3_000));
+        assert!(!arrive(&mut travel, "d", 9_000), "too late");
+    }
 }
 
 #[cfg(test)]

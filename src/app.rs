@@ -1059,6 +1059,8 @@ pub struct App {
     /// itself for, so it moves once per change; `None` until it has positioned
     /// itself at all for this track.
     pub lyrics_line_shown: Option<crate::model::LyricsPosition>,
+    /// Which side a new song comes into full screen lyrics from.
+    pub travel: Travel,
     pub show_devices: bool,
     pub toasts: Vec<Toast>,
     pub actions: Vec<Action>,
@@ -1879,6 +1881,7 @@ impl App {
             lyrics: Loadable::NotLoaded,
             lyrics_following: true,
             lyrics_line_shown: None,
+            travel: Travel::default(),
             show_devices: false,
             toasts: Vec::new(),
             actions: Vec::new(),
@@ -15698,6 +15701,7 @@ impl App {
             self.lyrics_fullscreen_restoring = Some(was_fullscreen);
             self.lyrics_fullscreen_seen = false;
             self.lyrics_line_shown = None;
+            self.lyrics_backdrop.end_fade();
             if std::mem::take(&mut self.skin_return) {
                 self.milkdrop_backdrop = self.settings.lyrics_milkdrop;
                 self.keep_skin = true;
@@ -15806,7 +15810,17 @@ impl App {
             self.leave_lyrics_fullscreen(ctx);
         }
         if self.changes_song_by_hand(&action) {
+            // Previous that only starts the song again goes nowhere.
+            if matches!(&action, Action::Previous) {
+                self.travel.previous(Instant::now());
+            } else {
+                self.travel.forward();
+            }
             self.leave_repeat_one();
+        } else if matches!(&action, Action::Seek(_) | Action::SeekBy(_)) {
+            // Only a seek ends a song this soon after Previous, and the next
+            // one is then no song gone back to.
+            self.travel.forward();
         }
         // Pausing or skipping while a play-search is in flight is a newer
         // choice; seeking and volume leave the search to play its match.
@@ -18424,6 +18438,12 @@ impl App {
             } else if self.lyrics_fullscreen_seen {
                 self.leave_lyrics_fullscreen(ctx);
             }
+        }
+        if self.lyrics_fullscreen.is_some()
+            && let Some(now) = self.now_playing()
+        {
+            self.travel
+                .arrive(&now.uri, &now.title, &now.subtitle, drawn_from);
         }
         // Switch to the main window when sign-in is required.
         let needs_sign_in = !(self.is_connected() && self.user.is_some())
