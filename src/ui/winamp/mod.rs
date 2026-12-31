@@ -447,6 +447,11 @@ impl View<'_> {
 /// The whole window, drawn into the root.
 pub fn show(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
+    crate::theme::apply_corner_style(
+        &ctx,
+        &app.palette,
+        app.settings.corner_style == crate::settings::CornerStyle::Square,
+    );
     if app.winamp.skin.wmp.is_some() {
         wmp::show(app, ui);
         return;

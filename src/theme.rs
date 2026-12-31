@@ -7,6 +7,9 @@
 use crate::i18n::{Locale, gettext};
 use egui::{Color32, CornerRadius, Rect, Response, Sense, Stroke, Vec2};
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SQUARE_CORNERS: AtomicBool = AtomicBool::new(false);
 
 /// A palette file from the themes directory.
 pub type CustomTheme = fastframe_theme::CustomTheme<Palette>;
@@ -409,6 +412,32 @@ impl egui::load::TextureLoader for SvgIconTextureLoader {
 
 /// Applies the palette to egui's own widgets so dialogs, menus, and text
 /// fields agree with the custom views.
+/// Update the global corner preference and reapply widget visuals only
+/// when the preference changes.
+pub fn apply_corner_style(ctx: &egui::Context, palette: &Palette, square: bool) {
+    if SQUARE_CORNERS.swap(square, Ordering::Relaxed) != square {
+        apply(ctx, palette);
+    }
+}
+
+/// A shared radius that respects the rounded/square appearance setting.
+pub fn corner_radius(radius: u8) -> CornerRadius {
+    CornerRadius::same(if SQUARE_CORNERS.load(Ordering::Relaxed) {
+        0
+    } else {
+        radius
+    })
+}
+
+/// A capsule radius that becomes a square edge in square-corner mode.
+pub fn capsule_radius(height: f32) -> f32 {
+    if SQUARE_CORNERS.load(Ordering::Relaxed) {
+        0.0
+    } else {
+        height / 2.0
+    }
+}
+
 pub fn apply(ctx: &egui::Context, palette: &Palette) {
     let mut style = (*ctx.global_style()).clone();
     apply_to_style(&mut style, palette);
@@ -444,8 +473,8 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.35);
     visuals.selection.stroke = Stroke::new(1.0, palette.accent);
     visuals.window_stroke = Stroke::new(1.0, palette.outline);
-    visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
-    visuals.menu_corner_radius = CornerRadius::same(RADIUS);
+    visuals.window_corner_radius = corner_radius(RADIUS + 2);
+    visuals.menu_corner_radius = corner_radius(RADIUS);
     visuals.window_shadow = egui::epaint::Shadow {
         offset: [0, 6],
         blur: 24,
@@ -458,7 +487,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette) {
         spread: 0,
         color: palette.shadow,
     };
-    let corner = CornerRadius::same(RADIUS_SMALL + 2);
+    let corner = corner_radius(RADIUS_SMALL + 2);
     for widget in [
         &mut visuals.widgets.inactive,
         &mut visuals.widgets.hovered,
@@ -1101,7 +1130,8 @@ fn soft_button_inner(
         } else {
             palette.surface
         };
-        ui.painter().rect_filled(rect, rect.height() / 2.0, fill);
+        ui.painter()
+            .rect_filled(rect, capsule_radius(rect.height()), fill);
         let mut x = rect.left() + padding.x;
         if let Some(icon) = icon {
             let icon = if dismiss.is_some() && hovered {
@@ -1683,7 +1713,7 @@ pub(crate) mod tests {
             assert!(style.visuals.dark_mode);
             assert_eq!(
                 style.visuals.widgets.inactive.corner_radius,
-                CornerRadius::same(RADIUS_SMALL + 2)
+                corner_radius(RADIUS_SMALL + 2)
             );
             assert_eq!(
                 style.visuals.selection.stroke,

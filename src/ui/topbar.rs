@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use egui::{Align, CornerRadius, Galley, Layout, Sense, Vec2, pos2, vec2};
+use egui::{Align, Galley, Layout, Sense, Vec2, pos2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -194,7 +194,7 @@ fn badge(
     });
     ui.painter().rect_filled(
         rect,
-        CornerRadius::same(14),
+        theme::corner_radius(14),
         palette.accent.gamma_multiply(0.16),
     );
     let icon_center = if labels {
@@ -241,7 +241,8 @@ fn nav_button(
         } else {
             egui::Color32::from_black_alpha(20)
         };
-        ui.painter().circle_filled(rect.center(), 16.0, fill);
+        ui.painter()
+            .rect_filled(rect, theme::corner_radius(127), fill);
         let color = if !enabled {
             palette.dim
         } else if response.hovered() || response.has_focus() {

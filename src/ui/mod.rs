@@ -30,7 +30,7 @@ mod update;
 pub mod widgets;
 pub mod winamp;
 
-use egui::{Align2, Color32, Context, CornerRadius, Frame, Id, Margin, Rect, Stroke, vec2};
+use egui::{Align2, Color32, Context, Frame, Id, Margin, Rect, Stroke, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -41,6 +41,11 @@ use crate::theme::{self, Icon};
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
+    theme::apply_corner_style(
+        ctx,
+        &app.palette,
+        app.settings.corner_style == crate::settings::CornerStyle::Square,
+    );
     keys::handle(app, ctx);
     for path in winamp::dropped_skins(ctx) {
         app.actions.push(Action::InstallSkin(path));
@@ -535,7 +540,7 @@ fn banner(
         })
         .fill(palette.surface)
         .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .corner_radius(theme::corner_radius(theme::RADIUS))
         .inner_margin(Margin {
             left: 16,
             right: 6,
@@ -809,7 +814,7 @@ fn toasts(app: &mut App, ctx: &egui::Context, bottom_offset: f32) {
                 Frame::new()
                     .fill(palette.overlay)
                     .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
+                    .corner_radius(theme::corner_radius(theme::RADIUS))
                     .inner_margin(Margin::symmetric(14, 10))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 4],

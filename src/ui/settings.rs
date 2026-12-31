@@ -1,6 +1,6 @@
 //! The Settings page.
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, Vec2, vec2};
+use egui::{Align, Frame, Layout, Margin, Stroke, Vec2, vec2};
 
 use crate::api::models::pick_image;
 use crate::app::App;
@@ -76,7 +76,7 @@ fn eq_preset_controls(app: &mut App, ui: &mut egui::Ui, current: Option<&str>) {
         ui.spacing_mut().item_spacing = Vec2::splat(8.0);
         let field = Frame::new()
             .fill(palette.surface)
-            .corner_radius(CornerRadius::same(6))
+            .corner_radius(theme::corner_radius(6))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 widgets::text_edit(
@@ -207,7 +207,7 @@ fn slider_value_style(style: &mut egui::Style, palette: &Palette) {
     style.visuals.widgets.inactive.bg_fill = palette.surface;
     style.visuals.widgets.hovered.bg_fill = palette.surface_hover;
     style.visuals.widgets.active.bg_fill = palette.surface_active;
-    let pill = CornerRadius::same(14);
+    let pill = theme::corner_radius(14);
     for widget in [
         &mut style.visuals.widgets.inactive,
         &mut style.visuals.widgets.hovered,
@@ -350,7 +350,7 @@ fn skin_part(
     ui.horizontal(|ui| {
         let (bar, _) = ui.allocate_exact_size(vec2(4.0, 22.0), egui::Sense::hover());
         ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), palette.accent);
+            .rect_filled(bar, theme::corner_radius(2), palette.accent);
         theme::text(ui, title, theme::bold(18.0), palette.text);
     });
     ui.add_space(6.0);
@@ -374,7 +374,7 @@ fn section(
                 .gamma_multiply(if palette.dark { 0.7 } else { 1.0 }),
         )
         .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
+        .corner_radius(theme::corner_radius(theme::RADIUS + 2))
         // Every row leaves 10 points below itself for the next one, so the
         // bottom margin is that much less than the top one (#1037).
         .inner_margin(Margin {
@@ -646,7 +646,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             filtered_row(ui, &palette, &needle, &account, &account_rows[0], |ui| {
                 let response = Frame::new()
                     .fill(palette.surface)
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(theme::corner_radius(6))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         widgets::text_edit(
@@ -879,7 +879,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             filtered_row(ui, &palette, &needle, &playback, &playback_rows[1], |ui| {
                 let response = Frame::new()
                     .fill(palette.surface)
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(theme::corner_radius(6))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         widgets::text_edit(
@@ -1325,6 +1325,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ),
         pair_row(fastframe_theme::Base::Light),
         pair_row(fastframe_theme::Base::Dark),
+        RowText::new(
+            gettext(locale, "Corner style"),
+            gettext(locale, "Choose rounded or square corners for the interface."),
+        ),
     ];
     for index in [8, 9, 10] {
         appearance_rows[index].available &= visualizers;
@@ -1441,6 +1445,46 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 filtered_row(ui, &palette, &needle, &appearance, row, |ui| {
                     pair_picker(app, ui, base, &row.title);
                 });
+            }
+            {
+                use crate::settings::CornerStyle;
+                let choices = [
+                    (CornerStyle::Rounded, gettext(locale, "Rounded")),
+                    (CornerStyle::Square, gettext(locale, "Square")),
+                ];
+                let width = choices
+                    .iter()
+                    .map(|(_, label)| theme::soft_button_width(ui, label))
+                    .sum::<f32>()
+                    + 6.0;
+                filtered_row_sized(
+                    ui,
+                    &palette,
+                    &needle,
+                    &appearance,
+                    &appearance_rows[13],
+                    width,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for (choice, label) in choices {
+                                if theme::soft_button(
+                                    ui,
+                                    &palette,
+                                    None,
+                                    &label,
+                                    app.settings.corner_style == choice,
+                                )
+                                .clicked()
+                                    && app.settings.corner_style != choice
+                                {
+                                    app.settings.corner_style = choice;
+                                    changed = true;
+                                }
+                            }
+                        });
+                    },
+                );
             }
             filtered_row(
                 ui,
@@ -3246,7 +3290,7 @@ mod tests {
             super::slider_value_style(&mut style, &palette);
             assert_eq!(
                 style.visuals.widgets.inactive.corner_radius,
-                egui::CornerRadius::same(14)
+                crate::theme::corner_radius(14)
             );
         });
         output.textures_delta.clear();
