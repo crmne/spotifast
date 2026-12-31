@@ -6201,7 +6201,20 @@ impl App {
             let playing = self.now_playing().is_some_and(|now| now.playing);
             let action = match command {
                 MediaCommand::Play => (!playing).then_some(Action::TogglePlay),
-                MediaCommand::Pause | MediaCommand::Stop => playing.then_some(Action::TogglePlay),
+                MediaCommand::Pause => playing.then_some(Action::TogglePlay),
+                // Spotify has no stopped state for local playlist files.
+                // Match a Stop command by pausing, then rewinding to the start.
+                MediaCommand::Stop
+                    if self
+                        .now_playing()
+                        .is_some_and(|now| now.uri.starts_with("spotify:local:")) =>
+                {
+                    if playing {
+                        self.actions.push(Action::TogglePlay);
+                    }
+                    Some(Action::Seek(0))
+                }
+                MediaCommand::Stop => playing.then_some(Action::TogglePlay),
                 MediaCommand::PlayPause => Some(Action::TogglePlay),
                 MediaCommand::Next => Some(Action::Next),
                 MediaCommand::Previous => Some(Action::Previous),
