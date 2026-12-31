@@ -850,6 +850,31 @@ pub struct HomeData {
     pub podcasts_answered: bool,
 }
 
+impl HomeData {
+    /// Gives one of Spotify's own playlists the name, description and cover
+    /// its Home card has. Home is read in the app's language; a playlist's
+    /// own header always comes in English.
+    pub fn localize(&self, playlist: &mut Playlist) {
+        if playlist.owner.id.as_deref() != Some("spotify") {
+            return;
+        }
+        let card = [&self.made_for_you, &self.top_mixes]
+            .into_iter()
+            .filter_map(Loadable::get)
+            .flatten()
+            .find(|card| card.id == playlist.id);
+        if let Some(card) = card {
+            playlist.name.clone_from(&card.name);
+            if card.description.is_some() {
+                playlist.description.clone_from(&card.description);
+            }
+            if !card.images.is_empty() {
+                playlist.images.clone_from(&card.images);
+            }
+        }
+    }
+}
+
 /// What the top bar's spinner says the app is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackgroundActivity {

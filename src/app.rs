@@ -7952,6 +7952,7 @@ impl App {
         }
         self.backend.api(ApiRequest::MadeForYou {
             generation: self.home.made_for_you_generation,
+            locale: self.locale,
             force,
         });
     }
@@ -9728,6 +9729,7 @@ impl App {
                     .get(id)
                     .is_some_and(|page| page.generation == *generation)
                 {
+                    self.home.localize(playlist);
                     self.reconcile_playlist_cover(id, &mut playlist.images);
                 }
             }
@@ -10241,6 +10243,11 @@ impl App {
                 }
                 self.home.made_for_you.refresh(result);
                 self.home.top_mixes.refresh(top_mixes);
+                for page in self.playlist_pages.values_mut() {
+                    if let Some(playlist) = page.playlist.get_mut() {
+                        self.home.localize(playlist);
+                    }
+                }
                 if self.home.made_for_you_loading {
                     self.home.made_for_you_loading = false;
                     self.home_answered(changed);
@@ -16956,7 +16963,15 @@ impl App {
             }
             Action::SetLanguage(choice) => {
                 self.settings.language = choice;
-                self.locale = choice.resolve();
+                let locale = choice.resolve();
+                let changed = self.locale != locale;
+                self.locale = locale;
+                // Spotify writes these shelves' titles and descriptions.
+                if changed
+                    && (self.home.made_for_you_loading || self.home.made_for_you.get().is_some())
+                {
+                    self.load_made_for_you(false);
+                }
                 self.mark_settings_dirty();
                 ctx.request_repaint();
             }
@@ -47186,6 +47201,64 @@ mod tests {
         assert!(matches!(app.target(), Target::Remote(None)));
         let (_, position) = app.shuffle_start("spotify:playlist:unopened");
         assert!(position.is_some_and(|position| position < 57));
+    }
+
+    /// A mix opened from Home keeps the words and cover its card had, whether
+    /// the page or the shelf is read first, and other playlists keep theirs.
+    #[test]
+    fn a_mix_page_shows_what_its_home_card_says() {
+        let playlist =
+            |id: &str, owner: &str, name: &str, description: &str| crate::api::models::Playlist {
+                id: id.into(),
+                name: name.into(),
+                description: Some(description.into()),
+                owner: crate::api::models::Owner {
+                    id: Some(owner.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+        let mut app = headless_app();
+        app.home.made_for_you_generation = 1;
+        for id in ["mix", "own"] {
+            app.playlist_pages.insert(
+                id.into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+        }
+        let shelf = |name: &str, more: &str| ApiResponse::MadeForYou {
+            personalized: true,
+            generation: 1,
+            result: Ok(vec![
+                playlist("mix", "spotify", name, more),
+                playlist("own", "spotify", "Wrong", "Wrong"),
+            ]),
+            top_mixes: Ok(vec![]),
+        };
+        let header = |list: crate::api::models::Playlist| ApiResponse::Playlist {
+            id: list.id.clone(),
+            generation: 1,
+            result: Ok(list),
+        };
+        let shown = |app: &App, id: &str| {
+            let list = app.playlist_pages[id].playlist.get().unwrap();
+            (list.name.clone(), list.description.clone().unwrap())
+        };
+        let english = || header(playlist("mix", "spotify", "Daily Mix 6", "Queen and more"));
+
+        app.handle_api(english());
+        assert_eq!(shown(&app, "mix").0, "Daily Mix 6");
+        app.handle_api(shelf("Mix diario 6", "Queen y más"));
+        let spanish = ("Mix diario 6".to_owned(), "Queen y más".to_owned());
+        assert_eq!(shown(&app, "mix"), spanish);
+        app.handle_api(english());
+        assert_eq!(shown(&app, "mix"), spanish);
+
+        app.handle_api(header(playlist("own", "alice", "Mine", "My songs")));
+        assert_eq!(shown(&app, "own").0, "Mine");
     }
 
     /// A failed refresh retains visible cards and stale responses cannot replace them.
