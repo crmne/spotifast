@@ -15,6 +15,7 @@ src/milkdrop.rs
 src/model.rs
 src/settings.rs
 src/theme.rs
+src/thumbbar.rs
 src/ui/artist.rs
 src/ui/collection.rs
 src/ui/devices.rs

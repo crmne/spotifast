@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: Spotifast\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/spotifast/issues/new?"
 "template=translation.yml\n"
-"POT-Creation-Date: 2026-12-31 11:42+0000\n"
+"POT-Creation-Date: 2026-12-31 12:05+0000\n"
 "PO-Revision-Date: 2026-09-09 13:30+0000\n"
 "Last-Translator: Spotifast contributors\n"
 "Language-Team: Traditional Chinese\n"
@@ -168,9 +168,9 @@ msgid "Sort by recently played"
 msgstr "依最近播放排序"
 
 #: src/ui/sidebar.rs:2085 src/ui/player_bar.rs:909 src/ui/widgets.rs:1652
-#: src/app.rs:1497 src/ui/artist.rs:863 src/ui/collection.rs:384
-#: src/ui/new_releases.rs:117 src/ui/prerelease.rs:373 src/ui/search.rs:417
-#: src/ui/show.rs:396
+#: src/app.rs:1497 src/thumbbar.rs:117 src/ui/artist.rs:863
+#: src/ui/collection.rs:384 src/ui/new_releases.rs:117 src/ui/prerelease.rs:373
+#: src/ui/search.rs:417 src/ui/show.rs:396
 msgid "Play"
 msgstr "播放"
 
@@ -251,7 +251,7 @@ msgstr "完成"
 msgid "Shuffle"
 msgstr "隨機播放"
 
-#: src/ui/player_bar.rs:872 src/app.rs:1508
+#: src/ui/player_bar.rs:872 src/app.rs:1508 src/thumbbar.rs:104
 msgid "Previous"
 msgstr "上一首"
 
@@ -262,11 +262,11 @@ msgid "Loading…"
 msgstr "載入中…"
 
 #: src/ui/player_bar.rs:907 src/ui/friends.rs:208 src/app.rs:1495
-#: src/ui/collection.rs:382
+#: src/thumbbar.rs:115 src/ui/collection.rs:382
 msgid "Pause"
 msgstr "暫停"
 
-#: src/ui/player_bar.rs:928 src/app.rs:1507
+#: src/ui/player_bar.rs:928 src/app.rs:1507 src/thumbbar.rs:124
 msgid "Next"
 msgstr "下一首"
 
