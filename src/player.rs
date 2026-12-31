@@ -274,6 +274,14 @@ pub enum PlaybackResume {
     Track(LoadSpec),
 }
 
+impl PlaybackResume {
+    /// Returns this resume record updated with the carried player's current
+    /// position and playing state, or unchanged when `now` is `None`.
+    pub fn from_interrupted(self, now: Option<&Interrupted>) -> Self {
+        resume_from(self, now)
+    }
+}
+
 impl LoadSpec {
     fn context_options(&self, current_repeat: RepeatMode) -> LoadContextOptions {
         if self.autoplay {
@@ -292,6 +300,8 @@ impl LoadSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerCommand {
     Toggle,
+    /// Idempotently pause local playback (e.g. before system suspend).
+    Pause,
     Next,
     Previous,
     /// Remove manually queued tracks and keep context tracks.
@@ -579,30 +589,57 @@ impl KeptPlayer {
     }
 
     /// Pauses the song or plays it again, while there is no session to ask.
-    /// False when it has no song left to pause or play.
-    pub fn toggle(&self) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if state.track.is_none() {
-            return false;
+    /// Returns the updated state snapshot when handled, or `None` when it has
+    /// no song left to pause or play.
+    pub fn toggle(&self) -> Option<LocalState> {
+        let (snapshot, play) = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.track.as_ref()?;
+            // Shown at once, and a second toggle before the player answers
+            // undoes the first instead of repeating it.
+            let play = match state.playback {
+                Playback::Playing => {
+                    state.position_ms = state.position_now();
+                    state.position_at = None;
+                    state.playback = Playback::Paused;
+                    false
+                }
+                Playback::Paused => {
+                    // A song held for the next session stays where it is.
+                    state.position_at = (!lock(&self.watch).stalled).then(Instant::now);
+                    state.playback = Playback::Playing;
+                    true
+                }
+                Playback::Stopped | Playback::Loading => return None,
+            };
+            (state.clone(), play)
+        };
+        if play {
+            self.player.play();
+        } else {
+            self.player.pause();
         }
-        // Shown at once, and a second toggle before the player answers
-        // undoes the first instead of repeating it.
-        match state.playback {
-            Playback::Playing => {
-                state.position_ms = state.position_now();
-                state.position_at = None;
-                state.playback = Playback::Paused;
-                self.player.pause();
+        Some(snapshot)
+    }
+
+    /// Idempotently pauses the retained song while there is no session to ask.
+    /// Returns the state snapshot when handled (including a pending first-track
+    /// load whose metadata has not arrived yet), or `None` when there is
+    /// nothing left to pause.
+    pub fn pause(&self) -> Option<LocalState> {
+        let (snapshot, send_pause) = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let watch = lock(&self.watch);
+            let (handled, send_pause) = pause_kept_state(&mut state, &watch);
+            if !handled {
+                return None;
             }
-            Playback::Paused => {
-                // A song held for the next session stays where it is.
-                state.position_at = (!lock(&self.watch).stalled).then(Instant::now);
-                state.playback = Playback::Playing;
-                self.player.play();
-            }
-            Playback::Stopped | Playback::Loading => return false,
+            (state.clone(), send_pause)
+        };
+        if send_pause {
+            self.player.pause();
         }
-        true
+        Some(snapshot)
     }
 
     /// Whether the player still has a song, playing or paused.
@@ -612,9 +649,28 @@ impl KeptPlayer {
 
     /// Where the song is now and whether it plays, or `None` once the
     /// player has nothing left.
-    fn now(&self) -> Option<Interrupted> {
+    pub fn now(&self) -> Option<Interrupted> {
         let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         lock(&self.watch).pickup(&state)
+    }
+}
+
+/// Applies an idempotent pause to a retained player's state, including a
+/// first-track load tracked only in `watch.loading`. Returns
+/// `(handled, send_player_pause)`.
+fn pause_kept_state(state: &mut LocalState, watch: &Watch) -> (bool, bool) {
+    if state.track.is_none() && watch.loading.is_none() {
+        return (false, false);
+    }
+    match state.playback {
+        Playback::Playing | Playback::Loading => {
+            state.position_ms = state.position_now();
+            state.position_at = None;
+            state.playback = Playback::Paused;
+            (true, true)
+        }
+        Playback::Paused => (true, false),
+        Playback::Stopped => (false, false),
     }
 }
 
@@ -1113,12 +1169,16 @@ impl Engine {
             // Something else chosen replaces the song a dropped session left.
             self.stop_carrying();
         }
-        if command == PlayerCommand::Toggle {
+        if matches!(command, PlayerCommand::Toggle | PlayerCommand::Pause) {
             let held = {
                 let mut state = lock(&self.state);
                 let watch = lock(&self.watch);
                 (watch.stalled || watch.reloading.is_some()).then(|| {
-                    toggle_held(&mut state);
+                    if command == PlayerCommand::Toggle {
+                        toggle_held(&mut state);
+                    } else {
+                        pause_held(&mut state);
+                    }
                     state.clone()
                 })
             };
@@ -1144,6 +1204,7 @@ impl Engine {
         let spirc = &self.spirc;
         match command {
             PlayerCommand::Toggle => spirc.play_pause()?,
+            PlayerCommand::Pause => spirc.pause()?,
             PlayerCommand::Next => spirc.next()?,
             PlayerCommand::Previous => {
                 let state = spirc.watch_player_state();
@@ -1652,6 +1713,18 @@ fn toggle_held(state: &mut LocalState) {
         Playback::Stopped => return,
     };
     state.position_at = None;
+}
+
+/// Idempotent pause while the song is held for the next session: leaves an
+/// already-paused song paused instead of resuming it.
+fn pause_held(state: &mut LocalState) {
+    match state.playback {
+        Playback::Playing | Playback::Loading => {
+            state.playback = Playback::Paused;
+            state.position_at = None;
+        }
+        Playback::Paused | Playback::Stopped => {}
+    }
 }
 
 fn set<T: PartialEq>(target: &mut T, value: T) -> bool {
@@ -2294,6 +2367,39 @@ mod tests {
             panic!("a track pickup stays one");
         };
         assert_eq!(untouched, spec);
+    }
+
+    #[test]
+    fn pause_kept_state_pauses_retained_first_track_load() {
+        let mut watch = Watch {
+            loading: Some(("spotify:track:first".into(), 12_500)),
+            ..Watch::default()
+        };
+        let mut state = LocalState {
+            track: None,
+            playback: Playback::Loading,
+            loading: true,
+            position_ms: 12_500,
+            ..LocalState::default()
+        };
+
+        assert_eq!(pause_kept_state(&mut state, &watch), (true, true));
+        assert_eq!(state.playback, Playback::Paused);
+        assert_eq!(state.position_at, None);
+        assert_eq!(
+            watch.pickup(&state),
+            Some(Interrupted {
+                uri: "spotify:track:first".into(),
+                position_ms: 12_500,
+                playing: false,
+            })
+        );
+
+        assert_eq!(pause_kept_state(&mut state, &watch), (true, false));
+
+        watch.loading = None;
+        state.playback = Playback::Loading;
+        assert_eq!(pause_kept_state(&mut state, &watch), (false, false));
     }
 
     fn uri() -> SpotifyUri {

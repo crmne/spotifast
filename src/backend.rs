@@ -1345,6 +1345,8 @@ pub struct Backend {
     #[cfg(test)]
     remote_play_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    remote_pause_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
@@ -1455,6 +1457,8 @@ impl Backend {
             playlist_add_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_pause_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1607,6 +1611,19 @@ impl Backend {
             self.remote_play_requests
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(request.clone());
+        }
+        #[cfg(test)]
+        if matches!(
+            request,
+            ApiRequest::Remote {
+                action: RemoteAction::Pause,
+                ..
+            }
+        ) {
+            self.remote_pause_requests
+                .lock()
+                .unwrap()
                 .push(request.clone());
         }
         #[cfg(test)]
@@ -1835,6 +1852,11 @@ impl Backend {
     #[cfg(test)]
     pub(crate) fn take_saved_tracks_requests(&self) -> Vec<u32> {
         std::mem::take(&mut *self.saved_tracks_requests.lock().unwrap())
+    }
+
+    #[cfg(test)]
+    pub fn take_remote_pause_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_pause_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -2801,30 +2823,56 @@ impl Worker {
                     if matches!(&command, PlayerCommand::Load(_)) {
                         self.resume = None;
                     }
-                    match &self.engine {
+                    let retained = match &self.engine {
                         // Until the new session picks the song up, it has
                         // nothing to pause: the player does it (#268).
-                        Some(engine)
-                            if command == PlayerCommand::Toggle
-                                && engine.carrying()
-                                && engine.keep_player().toggle() => {}
-                        Some(engine) => {
-                            if let Err(error) = engine.command(command) {
-                                self.emit(Event::Error(format!("Playback error: {error}")));
-                            }
-                        }
+                        Some(engine) if engine.carrying() => Some(engine.keep_player()),
+                        Some(_) => None,
                         // While the session reconnects, the song it left
                         // pauses and plays on its own player (#268).
-                        None if command == PlayerCommand::Toggle
-                            && self.kept_player.as_ref().is_some_and(KeptPlayer::toggle) => {}
-                        None => {
-                            if matches!(&command, PlayerCommand::Load(_)) {
-                                // Something else chosen: the old song stops.
-                                self.stop_kept_player();
+                        None => self.kept_player.clone(),
+                    };
+                    let handled_kept =
+                        if matches!(command, PlayerCommand::Toggle | PlayerCommand::Pause) {
+                            if let Some(kept) = retained {
+                                let snapshot = if command == PlayerCommand::Toggle {
+                                    kept.toggle()
+                                } else {
+                                    kept.pause()
+                                };
+                                if let Some(state) = snapshot {
+                                    self.emit(Event::Local(Box::new(state)));
+                                    update_resume_from_interrupted(
+                                        &mut self.resume,
+                                        &mut self.resume_verify,
+                                        kept.now().as_ref(),
+                                    );
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
                             }
-                            self.emit(Event::Error(
-                                "Local playback isn't set up on this computer yet".into(),
-                            ))
+                        } else {
+                            false
+                        };
+                    if !handled_kept {
+                        match &self.engine {
+                            Some(engine) => {
+                                if let Err(error) = engine.command(command) {
+                                    self.emit(Event::Error(format!("Playback error: {error}")));
+                                }
+                            }
+                            None => {
+                                if matches!(&command, PlayerCommand::Load(_)) {
+                                    // Something else chosen: the old song stops.
+                                    self.stop_kept_player();
+                                }
+                                self.emit(Event::Error(
+                                    "Local playback isn't set up on this computer yet".into(),
+                                ))
+                            }
                         }
                     }
                 }
@@ -4316,12 +4364,20 @@ impl Worker {
         self.playlist_header_lookup.requeue_active_for_new_engine();
         self.carry_volume();
         if let Some(engine) = self.engine.take() {
+            let kept = engine.keep_player();
             // A replacement that dropped before picking the song up has no
-            // playback of its own to give: the first pickup stands.
+            // playback of its own to give: the first pickup stands, updated
+            // with any pause or toggle made on the kept player while carrying.
             if !engine.carrying() || self.resume.is_none() {
                 self.resume = engine.resume_point();
+            } else {
+                update_resume_from_interrupted(
+                    &mut self.resume,
+                    &mut self.resume_verify,
+                    kept.now().as_ref(),
+                );
             }
-            self.kept_player = Some(engine.keep_player());
+            self.kept_player = Some(kept);
         }
     }
 
@@ -4332,7 +4388,27 @@ impl Worker {
             player.stop();
         }
     }
+}
 
+/// Applies the retained player's current position and playing state to any
+/// pending reconnect resume or verification retry record.
+fn update_resume_from_interrupted(
+    resume: &mut Option<PlaybackResume>,
+    resume_verify: &mut Option<(PlaybackResume, u8)>,
+    now: Option<&crate::player::Interrupted>,
+) {
+    if now.is_none() {
+        return;
+    }
+    if let Some(spec) = resume.take() {
+        *resume = Some(spec.from_interrupted(now));
+    }
+    if let Some((spec, attempts)) = resume_verify.take() {
+        *resume_verify = Some((spec.from_interrupted(now), attempts));
+    }
+}
+
+impl Worker {
     /// Set up playback on this computer. A saved playback grant for this
     /// account is tried first; the browser opens only when there is none or
     /// Spotify rejects it (#818, #824).
@@ -4902,6 +4978,11 @@ impl Worker {
             "restoring playback on the new session (try {})",
             attempts + 1
         );
+        let spec = if engine.carrying() {
+            spec.from_interrupted(engine.keep_player().now().as_ref())
+        } else {
+            spec
+        };
         if let Err(error) = engine.resume(spec.clone()) {
             log::warn!("unable to pick playback up again: {error}");
         }
@@ -11320,6 +11401,37 @@ mod tests {
             events
                 .try_iter()
                 .all(|event| !matches!(event, Event::Playback(LocalPlayback::Failed(_))))
+        );
+    }
+
+    #[test]
+    fn pausing_kept_player_updates_resume_and_verify_retry_records() {
+        let playing = PlaybackResume::Track(crate::player::LoadSpec {
+            uris: vec!["spotify:track:left".into()],
+            position_ms: 42_000,
+            play: true,
+            ..Default::default()
+        });
+        let mut resume = Some(playing.clone());
+        let mut resume_verify = Some((playing, 1));
+        let paused = crate::player::Interrupted {
+            uri: "spotify:track:left".into(),
+            position_ms: 47_500,
+            playing: false,
+        };
+
+        update_resume_from_interrupted(&mut resume, &mut resume_verify, Some(&paused));
+
+        let Some(PlaybackResume::Track(spec)) = resume else {
+            panic!("resume should remain a track spec");
+        };
+        assert_eq!((spec.position_ms, spec.play), (47_500, false));
+        let Some((PlaybackResume::Track(retry), attempts)) = resume_verify else {
+            panic!("resume_verify should remain a track spec");
+        };
+        assert_eq!(
+            (retry.position_ms, retry.play, attempts),
+            (47_500, false, 1)
         );
     }
 

@@ -1174,6 +1174,8 @@ pub struct App {
     /// A local seek position set here that the engine has not confirmed yet.
     pending_local_position: Option<(u32, Instant)>,
     optimistic_playing: Option<(bool, Instant)>,
+    /// When a play was sent to our own Soloist before a fresh snapshot names it.
+    optimistic_soloist_play: Option<Instant>,
     /// Track shown immediately after a play or skip, until playback reports.
     intent_track: Option<TrackIntent>,
     /// The row the current song was started from, while it still plays.
@@ -1938,6 +1940,7 @@ impl App {
             pending_local_volume: None,
             pending_local_position: None,
             optimistic_playing: None,
+            optimistic_soloist_play: None,
             intent_track: None,
             played_row: None,
             local_files: None,
@@ -12984,6 +12987,7 @@ impl App {
                     self.backend.player(PlayerCommand::Shuffle(true));
                 }
                 self.optimistic_playing = Some((true, Instant::now()));
+                self.optimistic_soloist_play = None;
             }
             // Wait for this computer's connecting player. With no remote
             // device the play goes to it, and a device the Web API reports
@@ -13037,6 +13041,7 @@ impl App {
                     return;
                 }
                 self.remember_remote_play(device_id.as_deref(), Some(&request));
+                let to_own_soloist = self.targets_own_soloist();
                 if shuffle {
                     self.backend.api(ApiRequest::ShufflePlay {
                         device_id,
@@ -13053,7 +13058,9 @@ impl App {
                         repeat: String::new(),
                     });
                 }
-                self.optimistic_playing = Some((true, Instant::now()));
+                let now = Instant::now();
+                self.optimistic_playing = Some((true, now));
+                self.optimistic_soloist_play = to_own_soloist.then_some(now);
             }
         }
     }
@@ -13533,17 +13540,20 @@ impl App {
                     }
                     return;
                 }
+                let to_own_soloist = self.targets_own_soloist();
                 if playing == Some(true) {
                     // A pause cancels a play still waiting for the engine,
                     // so the engine connecting afterwards must not start it.
                     self.cancel_queued_play();
                     self.set_play_pending(vec!["::toggle".into()]);
+                    self.optimistic_soloist_play = None;
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
                     self.set_play_pending(vec!["::toggle".into()]);
                     if device_id.is_some() || self.remote_fresh().is_some() {
                         self.remember_remote_play(device_id.as_deref(), None);
                     }
+                    self.optimistic_soloist_play = to_own_soloist.then(Instant::now);
                     self.remote(RemoteAction::Play, device_id);
                 }
             }
@@ -18079,18 +18089,53 @@ impl App {
         }
         for event in self.power.events() {
             use crate::power::Event;
-            match event {
-                Event::Suspending(ack) | Event::EndingSession(ack) => {
-                    self.save_state();
-                    self.plays.save(&self.files, &self.dirs.history_file());
-                    // The system may stop for good after this: the writes
-                    // reach the disk before it is told to go ahead, within
-                    // the time the system is held for.
-                    self.files.flush(SUSPEND_FLUSH_TIMEOUT);
-                    ack.done();
-                }
-                Event::Resumed | _ => {}
+            let (ack, suspending) = match event {
+                Event::Suspending(ack) => (ack, true),
+                Event::EndingSession(ack) => (ack, false),
+                Event::Resumed | _ => continue,
+            };
+            if suspending {
+                self.pause_for_sleep();
             }
+            self.save_state();
+            self.plays.save(&self.files, &self.dirs.history_file());
+            // The system may stop for good after this: the writes
+            // reach the disk before it is told to go ahead, within
+            // the time the system is held for.
+            self.files.flush(SUSPEND_FLUSH_TIMEOUT);
+            ack.done();
+        }
+    }
+
+    /// Pauses local playback before the device sleeps so waking up does not
+    /// resume audio unexpectedly. Leaves remote Connect devices alone.
+    fn pause_for_sleep(&mut self) {
+        // Cancel any cold-start play waiting for the engine even when local
+        // playback still reads Stopped so waking up does not replay it.
+        self.cancel_queued_play();
+        // Cancel any Liked Songs play still waiting for its rows so waking up
+        // does not replay it either.
+        if self.liked_play_wait.take().is_some() {
+            self.clear_play_pending();
+        }
+        let pending_local_play = matches!(self.target(), Target::Local)
+            && self
+                .optimistic_playing
+                .is_some_and(|(playing, at)| playing && at.elapsed() < PLAYBACK_HOLD);
+        let pending_soloist_play = self.soloist_device_id.is_some()
+            && self
+                .optimistic_soloist_play
+                .is_some_and(|at| at.elapsed() < PLAYBACK_HOLD);
+        if matches!(self.local.playback, Playback::Playing | Playback::Loading)
+            || pending_local_play
+        {
+            self.backend.player(PlayerCommand::Pause);
+            self.optimistic_playing = Some((false, Instant::now()));
+            self.optimistic_soloist_play = None;
+        } else if self.own_soloist_plays() || pending_soloist_play {
+            self.remote(RemoteAction::Pause, self.soloist_device_id.clone());
+            self.optimistic_playing = Some((false, Instant::now()));
+            self.optimistic_soloist_play = None;
         }
     }
 
@@ -49774,6 +49819,152 @@ mod tests {
         assert!(plays("soloist", true));
         assert!(!plays("soloist", false), "a paused computer may sleep");
         assert!(!plays("speaker", true), "music in another room");
+    }
+
+    /// #1728: suspending pauses active local playback with an idempotent
+    /// command so waking up does not resume audio on wake, and leaves paused
+    /// local state and remote Connect speakers alone.
+    #[test]
+    fn suspending_pauses_local_playback_without_touching_paused_or_remote() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+
+        // Paused local playback: nothing sent on suspend.
+        app.local.connected = true;
+        app.local.playback = Playback::Paused;
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+        assert!(ack.is_done());
+        assert!(app.backend.take_player_commands().is_empty());
+
+        // Playing local playback: idempotent Pause sent before ack.
+        app.local.playback = Playback::Playing;
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+        assert!(ack.is_done());
+        assert_eq!(
+            app.backend.take_player_commands(),
+            vec![PlayerCommand::Pause]
+        );
+        assert!(matches!(app.optimistic_playing, Some((false, _))));
+
+        // Remote speaker playing elsewhere: untouched.
+        app.local.playback = Playback::Stopped;
+        app.optimistic_playing = None;
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("speaker".into()),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+        assert!(ack.is_done());
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(app.optimistic_playing.is_none());
+    }
+
+    #[test]
+    fn suspending_clears_deferred_liked_play_and_pending_indicator() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        let liked = "spotify:collection:tracks".to_string();
+        app.local.connected = true;
+        app.local.playback = Playback::Paused;
+        app.liked_play_wait = Some((PlayRequest::context(liked.clone()), false));
+        app.set_play_pending(vec![liked.clone()]);
+        assert!(app.play_pending(&liked));
+
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+
+        assert!(ack.is_done());
+        assert!(app.liked_play_wait.is_none());
+        assert!(!app.any_play_pending());
+        assert!(!app.play_pending(&liked));
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(app.backend.take_remote_pause_requests().is_empty());
+    }
+
+    #[test]
+    fn suspending_pauses_recent_optimistic_local_play() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.local.connected = true;
+        app.local.playback = Playback::Paused;
+        app.selected_device = None;
+        app.soloist_device_id = None;
+        app.optimistic_playing = Some((true, Instant::now()));
+        assert!(matches!(app.target(), Target::Local));
+
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+
+        assert!(ack.is_done());
+        assert_eq!(
+            app.backend.take_player_commands(),
+            vec![PlayerCommand::Pause]
+        );
+        assert!(app.backend.take_remote_pause_requests().is_empty());
+        assert!(matches!(app.optimistic_playing, Some((false, _))));
+    }
+
+    #[test]
+    fn suspending_pauses_recent_optimistic_soloist_play_remotely() {
+        use crate::power::{Ack, Event};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.local.playback = Playback::Stopped;
+        app.soloist_device_id = Some("soloist".into());
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("soloist".into()),
+                    ..Default::default()
+                }),
+                is_playing: false,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.optimistic_playing = Some((true, Instant::now()));
+        assert!(matches!(
+            app.target(),
+            Target::Remote(Some(ref id)) if id == "soloist"
+        ));
+
+        let ack = Ack::default();
+        app.power.send(Event::Suspending(ack.clone()));
+        app.sync_power(&ctx);
+
+        assert!(ack.is_done());
+        assert!(app.backend.take_player_commands().is_empty());
+        assert!(matches!(
+            app.backend.take_remote_pause_requests().as_slice(),
+            [ApiRequest::Remote {
+                action: RemoteAction::Pause,
+                device_id: Some(device),
+                ..
+            }] if device == "soloist"
+        ));
+        assert!(matches!(app.optimistic_playing, Some((false, _))));
     }
 
     #[test]
