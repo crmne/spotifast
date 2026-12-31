@@ -20,6 +20,10 @@
 //! Windows' own surface, so a Spotifast set to Light on a dark desktop
 //! still needs light icons there.
 
+use std::borrow::Cow;
+
+use crate::i18n::{Locale, gettext};
+
 #[cfg(windows)]
 mod win;
 
@@ -74,14 +78,16 @@ pub struct ThumbState {
     pub can_control: bool,
     /// The system's theme, so the icons are visible against the flyout.
     pub dark: bool,
+    /// The app's language, for the tooltips.
+    pub locale: Locale,
 }
 
 /// One button, as the toolbar should show it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button {
     pub id: u32,
     pub icon: Icon,
-    pub tip: &'static str,
+    pub tip: Cow<'static, str>,
     pub enabled: bool,
 }
 
@@ -95,7 +101,7 @@ pub fn buttons(state: &ThumbState) -> [Button; COUNT] {
         Button {
             id: ID_PREVIOUS,
             icon: Icon::Previous,
-            tip: "Previous",
+            tip: gettext(state.locale, "Previous"),
             enabled: transport,
         },
         Button {
@@ -105,13 +111,17 @@ pub fn buttons(state: &ThumbState) -> [Button; COUNT] {
             } else {
                 Icon::Play
             },
-            tip: if state.playing { "Pause" } else { "Play" },
+            tip: if state.playing {
+                gettext(state.locale, "Pause")
+            } else {
+                gettext(state.locale, "Play")
+            },
             enabled: transport,
         },
         Button {
             id: ID_NEXT,
             icon: Icon::Next,
-            tip: "Next",
+            tip: gettext(state.locale, "Next"),
             enabled: transport,
         },
     ]
@@ -217,6 +227,21 @@ mod tests {
         assert_eq!(buttons(&paused)[1].tip, "Play");
         assert_eq!(buttons(&playing)[1].icon, Icon::Pause);
         assert_eq!(buttons(&playing)[1].tip, "Pause");
+    }
+
+    /// The tooltips follow the app's language, like the player's own buttons.
+    #[test]
+    fn the_tooltips_are_translated() {
+        let tips = |playing| {
+            buttons(&ThumbState {
+                playing,
+                locale: Locale::Spanish,
+                ..Default::default()
+            })
+            .map(|button| button.tip)
+        };
+        assert_eq!(tips(true), ["Anterior", "Pausar", "Siguiente"]);
+        assert_eq!(tips(false), ["Anterior", "Reproducir", "Siguiente"]);
     }
 
     #[test]

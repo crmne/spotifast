@@ -951,6 +951,7 @@ mod tests {
             playing: true,
             can_control: true,
             dark: true,
+            ..Default::default()
         };
         // #given a toolbar standing on the first taskbar button
         let mut attached = Attached {
