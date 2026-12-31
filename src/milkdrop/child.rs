@@ -1003,6 +1003,118 @@ fn report(event: &Event) {
     }
 }
 
+/// Centres the window on the primary screen when its middle is on none of
+/// the screens connected now, as after the screen its saved spot was on is
+/// unplugged or moved. It measures the window where the system put it, in
+/// physical pixels like the screens, so screens with different scales
+/// compare in the same units.
+fn keep_on_a_screen(window: &Window) {
+    // Wayland does not say where a window is; it places windows itself.
+    let Ok(at) = window.outer_position() else {
+        return;
+    };
+    let size = window.outer_size();
+    let screens = window.available_monitors().map(|monitor| {
+        let (at, extent) = (monitor.position(), monitor.size());
+        (
+            [at.x as f32, at.y as f32],
+            [extent.width as f32, extent.height as f32],
+        )
+    });
+    let pos = [at.x as f32, at.y as f32];
+    if middle_on_a_screen(pos, [size.width as f32, size.height as f32], screens) {
+        return;
+    }
+    let Some(screen) = window
+        .primary_monitor()
+        .or_else(|| window.available_monitors().next())
+    else {
+        return;
+    };
+    let (screen_at, screen_size) = (screen.position(), screen.size());
+    window.set_outer_position(PhysicalPosition::new(
+        screen_at.x + (screen_size.width as i32 - size.width as i32) / 2,
+        screen_at.y + (screen_size.height as i32 - size.height as i32) / 2,
+    ));
+}
+
+/// Whether a window at `pos` of `size` has its middle on one of `screens`,
+/// each given as its top-left corner and its size, all in physical pixels.
+fn middle_on_a_screen(
+    pos: [f32; 2],
+    size: [f32; 2],
+    screens: impl IntoIterator<Item = ([f32; 2], [f32; 2])>,
+) -> bool {
+    let middle = [pos[0] + size[0] / 2.0, pos[1] + size[1] / 2.0];
+    screens.into_iter().any(|(at, extent)| {
+        (at[0]..at[0] + extent[0]).contains(&middle[0])
+            && (at[1]..at[1] + extent[1]).contains(&middle[1])
+    })
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::middle_on_a_screen;
+
+    const WINDOW: [f32; 2] = [640.0, 480.0];
+    /// Two 1920x1080 screens side by side, the primary on the left.
+    const SIDE_BY_SIDE: [([f32; 2], [f32; 2]); 2] = [
+        ([0.0, 0.0], [1920.0, 1080.0]),
+        ([1920.0, 0.0], [1920.0, 1080.0]),
+    ];
+
+    #[test]
+    fn a_spot_left_of_every_screen_is_dropped() {
+        assert!(!middle_on_a_screen([-807.0, 93.0], WINDOW, SIDE_BY_SIDE));
+    }
+
+    #[test]
+    fn a_spot_on_the_second_screen_is_kept() {
+        assert!(middle_on_a_screen([2100.0, 100.0], WINDOW, SIDE_BY_SIDE));
+        assert!(!middle_on_a_screen(
+            [2100.0, 100.0],
+            WINDOW,
+            [SIDE_BY_SIDE[0]]
+        ));
+    }
+
+    #[test]
+    fn a_screen_left_of_the_primary_counts() {
+        let left = [([-1920.0, 0.0], [1920.0, 1080.0]), SIDE_BY_SIDE[0]];
+        assert!(middle_on_a_screen([-807.0, 93.0], WINDOW, left));
+    }
+
+    #[test]
+    fn a_window_partly_off_the_edge_is_kept_by_its_middle() {
+        // The corner is off the screen, but the middle (220, 333) is on it.
+        assert!(middle_on_a_screen([-100.0, 93.0], WINDOW, SIDE_BY_SIDE));
+        // Here the corner is on the screen, but the middle (2160, 333) is not.
+        assert!(!middle_on_a_screen(
+            [1840.0, 93.0],
+            WINDOW,
+            [SIDE_BY_SIDE[0]]
+        ));
+    }
+
+    #[test]
+    fn a_window_across_screens_of_different_scales_is_kept() {
+        // A 200% 4K primary and a 100% 1080p screen to its right. The window
+        // is mostly on the primary, but its middle (3850, 960) is on the
+        // other screen; in logical points at either scale it would be on
+        // neither.
+        let mixed = [
+            ([0.0, 0.0], [3840.0, 2160.0]),
+            ([3840.0, 0.0], [1920.0, 1080.0]),
+        ];
+        assert!(middle_on_a_screen([3210.0, 0.0], [1280.0, 1920.0], mixed));
+    }
+
+    #[test]
+    fn no_screens_drops_any_spot() {
+        assert!(!middle_on_a_screen([0.0, 0.0], WINDOW, []));
+    }
+}
+
 /// Builds the window, a GL context and surface for it, and projectM. With
 /// frames to publish, the window only exists to hold the context, and never
 /// shows.
@@ -1031,6 +1143,11 @@ pub(super) fn build(
         })
         .map_err(|error| format!("no GL config: {error}"))?;
     let window = window.ok_or_else(|| "the window was not created".to_string())?;
+    // A saved spot on a screen that has since been unplugged or moved would
+    // leave the window where nobody can see it.
+    if args.pos.is_some() && args.frames.is_none() {
+        keep_on_a_screen(&window);
+    }
 
     let raw = window
         .window_handle()

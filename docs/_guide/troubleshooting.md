@@ -9,9 +9,14 @@ can search this page for them.
 
 ## Spotify refused the audio key {#audio-key}
 
-You may see this banner when you press play:
+You may see this banner when you press play, or as a playlist moves on to
+its next song:
 
 > **Spotify won't let this computer play this song right now.**
+>
+> Spotify refused the key that unlocks the audio. Spotifast can't fix that,
+> but it sometimes clears up on its own. You can still play on your phone or
+> another Spotify device.
 
 Or you may find lines like these in the log:
 
@@ -27,8 +32,10 @@ Spotify sends music to your computer locked. To play a song, the player has
 to ask Spotify for that song's key and use it to unlock the audio. Spotifast's
 built-in player uses [librespot](https://github.com/librespot-org/librespot),
 and librespot asks for a key every time a song starts. Here, Spotify said no.
-Your sign-in works and your library looks normal, but without the key there
-is nothing to turn into sound.
+Spotifast asks again after 3, 5 and 10 seconds before it shows the banner,
+and the song you picked stays on screen while it waits. Your sign-in works
+and your library looks normal, but without the key there is nothing to turn
+into sound.
 
 This comes from Spotify, not from your computer. Other apps built on
 librespot run into it too.
@@ -42,8 +49,7 @@ summed up in
 
 - **Newer accounts, refused every time.** If your Spotify username is a long
   string of random letters and numbers that Spotify made up for you, Spotify
-  may refuse every key. Nothing in Spotifast or librespot can change that
-  today.
+  may refuse every key. The built-in player cannot change that today.
 - **Older accounts, refused in bursts.** Some older accounts play fine for a
   long time, then get a run of refusals. It looks like Spotify limits how fast
   keys can be asked for. It clears up after a while, so trying again later
@@ -126,6 +132,13 @@ having an outage and to try again in a moment, instead of blaming the device
 you chose. Otherwise the hint still asks you to choose a device. A rate limit
 on the track change itself shows no device hint.
 
+When Play gets "Device not found" for a device you chose, Spotifast first
+checks Spotify's device list. If the device has left it, for example a phone
+whose Spotify app closed while Spotifast waited in the tray, Spotifast forgets
+it and plays on this computer when its player is ready and no other device
+is active. A device still on the list keeps your choice, and the message
+shows. A Sonos still found on the network keeps your choice too.
+
 Repeating the same failure shows one message only while the newest toast
 carries it and is under three seconds old; the same error more than three
 seconds apart can appear separately.
@@ -160,3 +173,32 @@ your Client ID has used up the allowance Spotify gives it. Requests with it
 fail until Spotify resets it, so try again later. If you registered several,
 they share one allowance for your account, so another registration doesn't
 help.
+
+## The window stays black {#black-window}
+
+On Windows, Spotifast opens and shows its title bar, but everything below it
+stays black. The log shows no error: Spotifast draws each frame, but the
+graphics driver never shows them.
+
+This has happened on laptops with two graphics cards, when Windows starts
+Spotifast on the AMD integrated one with an older driver
+([#306](https://github.com/crmne/spotifast/issues/306),
+[#1293](https://github.com/crmne/spotifast/issues/1293)). The line starting
+with `OpenGL renderer:` in `spotifast.log` (see
+[where things live](/settings-and-files/#where-things-live)) names the card
+Spotifast draws with.
+
+Either of these fixes it:
+
+- **Update the AMD graphics driver** from
+  [AMD's driver page](https://www.amd.com/en/support/download/drivers.html).
+  The driver Windows Update installs can be years old. If the window is still
+  black after updating, remove the old driver with Display Driver Uninstaller,
+  then install the new one.
+- **Run Spotifast on the other graphics card.** In Windows, open
+  **Settings → System → Display → Graphics**, add `spotifast.exe` (the
+  installer puts it in `%LOCALAPPDATA%\Programs\Spotifast`; for a portable
+  copy, pick the one in its folder), and choose **High performance**, then
+  **Save** if Windows shows that button. Quit Spotifast from the tray icon,
+  then start it again. The `OpenGL renderer:` line now names the other card.
+  That card uses more battery.

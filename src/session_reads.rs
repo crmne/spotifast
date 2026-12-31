@@ -3,7 +3,7 @@
 //! no per-app quota, so a playlist someone else owns opens without waiting on
 //! the shared app's rate limit.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use base64::Engine as _;
 use librespot_core::{FileId, Session, SpotifyUri, error::ErrorKind, spotify_id::SpotifyId};
@@ -24,8 +24,8 @@ use protobuf::{EnumOrUnknown, Message as _};
 
 use crate::api::ApiError;
 use crate::api::models::{
-    Album, Artist, ArtistRef, Episode, Image, Owner, Page, PlayableItem, Playlist, PlaylistItem,
-    Show, Track, TrackCount, UserRef,
+    Album, Artist, ArtistRef, BlendMember, Episode, ExternalIds, Image, Owner, Page, PlayableItem,
+    Playlist, PlaylistItem, Show, Track, TrackCount, UserRef,
 };
 
 const IMAGE_HOST: &str = "https://i.scdn.co/image/";
@@ -387,12 +387,16 @@ pub struct PageMetadata {
     /// Songs' play counts by track URI, and an artist's monthly listeners
     /// under the artist's own URI.
     pub play_counts: HashMap<String, u64>,
+    /// An album's songs that Spotify says this account cannot play, by the
+    /// album's own track URI. The Web API's album answer carries no market,
+    /// so it never says.
+    pub unplayable: HashSet<String>,
     pub upcoming: Option<crate::prerelease::UpcomingRelease>,
 }
 
-/// Read song play counts and, for artists, monthly listeners and the
-/// upcoming release. None of them is available through the Web API. Songs
-/// without counts are left out.
+/// Read song play counts and, for albums, which songs cannot play, and for
+/// artists, monthly listeners and the upcoming release. None of them is
+/// available through the Web API. Songs without counts are left out.
 pub async fn page_metadata(
     session: &Session,
     web: &crate::api::ApiClient,
@@ -401,6 +405,7 @@ pub async fn page_metadata(
     let login = session.login5().auth_token().await?;
     let client_token = session.spclient().client_token().await?;
     let mut counts = HashMap::new();
+    let mut unplayable = HashSet::new();
     let mut upcoming = None;
     match crate::util::uri_kind(uri) {
         Some("album") => {
@@ -422,6 +427,7 @@ pub async fn page_metadata(
                     .pointer("/data/albumUnion/tracksV2")
                     .ok_or_else(|| anyhow::anyhow!("Spotify answered without the album's songs"))?;
                 let rows = play_counts_from(page, &mut counts);
+                unplayable_from(page, &mut unplayable);
                 let total = page
                     .get("totalCount")
                     .and_then(|total| total.as_u64())
@@ -465,6 +471,7 @@ pub async fn page_metadata(
     }
     Ok(PageMetadata {
         play_counts: counts,
+        unplayable,
         upcoming,
     })
 }
@@ -500,6 +507,31 @@ fn play_counts_from(list: &serde_json::Value, counts: &mut HashMap<String, u64>)
         }
     }
     rows.len()
+}
+
+/// Adds the songs of a Pathfinder album page whose `playability` says this
+/// account cannot play them. A song Spotify plays through a relinked
+/// recording is playable; rows that do not say are left out.
+fn unplayable_from(list: &serde_json::Value, unplayable: &mut HashSet<String>) {
+    let rows = list
+        .get("items")
+        .and_then(|items| items.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for row in rows {
+        let Some(track) = row.get("track") else {
+            continue;
+        };
+        let playable = track
+            .pointer("/playability/playable")
+            .and_then(|playable| playable.as_bool());
+        if let Some(uri) = track.get("uri").and_then(|uri| uri.as_str())
+            && uri.starts_with("spotify:track:")
+            && playable == Some(false)
+        {
+            unplayable.insert(uri.to_string());
+        }
+    }
 }
 
 /// An artist's monthly listeners in its `queryArtistOverview` answer.
@@ -585,22 +617,70 @@ async fn write_collection(
     Ok(())
 }
 
+/// Stores playback settings, such as the audio quality, for a Connect device,
+/// as the device menu in Spotify's apps does (#1630).
+pub async fn store_device_settings(
+    session: &Session,
+    http: &reqwest::Client,
+    settings: &serde_json::Value,
+) -> anyhow::Result<()> {
+    // Not sent by SpClient: this service answers 404 to the query it adds.
+    let endpoint = format!(
+        "{}/playback-settings/spotify.playbacksettings.PlaybackSettingsService/WriteDeviceValue",
+        session.spclient().base_url().await?
+    );
+    let login = session.login5().auth_token().await?;
+    let client_token = session.spclient().client_token().await?;
+    write_device_settings(
+        http,
+        &endpoint,
+        &login.access_token,
+        &client_token,
+        settings,
+    )
+    .await
+}
+
+async fn write_device_settings(
+    http: &reqwest::Client,
+    endpoint: &str,
+    bearer: &str,
+    client_token: &str,
+    settings: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let response = http
+        .post(endpoint)
+        .bearer_auth(bearer)
+        .header("client-token", client_token)
+        .json(settings)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "HTTP {}",
+        response.status().as_u16()
+    );
+    Ok(())
+}
+
 /// One playlist row picked for removal: its song, its position among the
-/// rows the app holds, and how many copies of the song sit before it there.
+/// rows the app holds when known, and how many copies of the song sit
+/// before it there when loaded from the start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemovedRow {
     pub uri: String,
-    pub position: u32,
-    pub copy: u32,
+    pub position: Option<u32>,
+    pub copy: Option<u32>,
 }
 
-/// Removes exactly the picked rows, so the other copies of a song a list
-/// holds more than once stay, with their dates (#937). The Web API removes
-/// by URI, every copy at once, and ignores positions; the playlist service
-/// Spotify's own clients edit removes by index. The indices come from the
-/// list as it stands now, and the change is based on that revision, so a
-/// list edited meanwhile refuses it rather than losing another row. Returns
-/// the new snapshot when Spotify reports it.
+/// Removes `rows` through Spotify's playlist service instead of the Web API:
+/// for one copy of a repeated song (#937), where the Web API would remove
+/// every copy, and for `spotify:local:` files (#1535), which the Web API
+/// rejects with "Invalid base62 id". The indices come from the list as it
+/// stands now, and the change is based on that revision, so a list edited
+/// meanwhile refuses it rather than losing another row. Returns the new
+/// snapshot when Spotify reports it.
 pub async fn remove_playlist_rows(
     session: &Session,
     id: &str,
@@ -631,6 +711,31 @@ pub async fn remove_playlist_rows(
         .map(|revision| snapshot(&revision)))
 }
 
+/// The requested songs a playlist already holds, in the order asked. The
+/// session reads the list's URIs a thousand rows at a time with no song
+/// details, where the Web API pages fifty rows with every field.
+pub async fn playlist_duplicates(
+    session: &Session,
+    id: &str,
+    uris: &[String],
+) -> anyhow::Result<Vec<String>> {
+    if uris.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, present) = playlist_uris(session, id).await?;
+    Ok(duplicates_among(&present, uris))
+}
+
+/// The entries of `wanted` found in `present`, in `wanted`'s order.
+fn duplicates_among(present: &[String], wanted: &[String]) -> Vec<String> {
+    let present: std::collections::HashSet<&str> = present.iter().map(String::as_str).collect();
+    wanted
+        .iter()
+        .filter(|uri| present.contains(uri.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// The list's revision and every row's URI, read page by page from the
 /// same revision.
 async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, Vec<String>)> {
@@ -653,36 +758,112 @@ async fn playlist_uris(session: &Session, id: &str) -> anyhow::Result<(Vec<u8>, 
         }
         let page = rows(&list, from, PAGE);
         uris.extend(page.iter().map(|row| row.id.to_uri()));
-        if page.is_empty() || uris.len() as u32 >= total(&list) {
+        if scan_done(page.len(), uris.len(), total(&list))? {
             break;
         }
     }
     Ok((revision.unwrap_or_default(), uris))
 }
 
+/// Whether two playlist row URIs name the same item. Local files compare by
+/// decoded fields as well as literally, because the Web API and playlist
+/// service can spell spaces differently (`%20` vs `+`).
+pub(crate) fn same_playlist_uri(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (local_uri_parts(a), local_uri_parts(b)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct LocalUriParts {
+    artist: Vec<u8>,
+    album: Vec<u8>,
+    track: Vec<u8>,
+    duration: std::time::Duration,
+}
+
+fn local_uri_parts(uri: &str) -> Option<LocalUriParts> {
+    if !uri.starts_with("spotify:local:") {
+        return None;
+    }
+    let SpotifyUri::Local {
+        artist,
+        album_title,
+        track_title,
+        duration,
+    } = SpotifyUri::from_uri(uri).ok()?
+    else {
+        return None;
+    };
+    let decode = |part: &str| {
+        let spaced = part.replace('+', " ");
+        percent_encoding::percent_decode_str(&spaced).collect::<Vec<u8>>()
+    };
+    Some(LocalUriParts {
+        artist: decode(&artist),
+        album: decode(&album_title),
+        track: decode(&track_title),
+        duration,
+    })
+}
+
+/// Whether a scan holding `read` rows has the whole list. A window Spotify
+/// answers empty short of the end fails the scan: a duplicate check would
+/// otherwise call a song in the unread rows absent.
+fn scan_done(answered: usize, read: usize, total: u32) -> anyhow::Result<bool> {
+    if read as u32 >= total {
+        return Ok(true);
+    }
+    anyhow::ensure!(answered > 0, "window at {read} answered no rows of {total}");
+    Ok(false)
+}
+
 /// Where each picked row sits in `uris`, the list as Spotify holds it: at
 /// its own position when that row holds its song, as when every row before
 /// it is one both sources count, or else the same copy of the song counted
-/// from the start. `None` when a row is not there any more, so nothing is
-/// removed on a guess. Highest index first, so each removal leaves the
-/// indices of the next ones in place.
+/// from the start when that copy number is known. A row without a position
+/// matches every copy of its URI. `None` when a row is not there any more,
+/// so nothing is removed on a guess. Highest index first, so each removal
+/// leaves the indices of the next ones in place.
 fn removal_indices(uris: &[String], rows: &[RemovedRow]) -> Option<Vec<(u32, String)>> {
-    let mut indices = rows
-        .iter()
-        .map(|row| {
-            let at = row.position as usize;
-            let index = if uris.get(at) == Some(&row.uri) {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut indices = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(position) = row.position {
+            let at = position as usize;
+            let index = if uris
+                .get(at)
+                .is_some_and(|uri| same_playlist_uri(uri, &row.uri))
+            {
                 at
             } else {
+                let copy = row.copy? as usize;
                 uris.iter()
                     .enumerate()
-                    .filter(|(_, uri)| **uri == row.uri)
-                    .nth(row.copy as usize)?
+                    .filter(|(_, uri)| same_playlist_uri(uri, &row.uri))
+                    .nth(copy)?
                     .0
             };
-            Some((u32::try_from(index).ok()?, row.uri.clone()))
-        })
-        .collect::<Option<Vec<_>>>()?;
+            indices.push((u32::try_from(index).ok()?, uris[index].clone()));
+        } else {
+            let mut matched = false;
+            for (index, uri) in uris.iter().enumerate() {
+                if same_playlist_uri(uri, &row.uri) {
+                    indices.push((u32::try_from(index).ok()?, uri.clone()));
+                    matched = true;
+                }
+            }
+            if !matched {
+                return None;
+            }
+        }
+    }
     indices.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
     indices.dedup_by_key(|(index, _)| *index);
     Some(indices)
@@ -816,13 +997,22 @@ fn page(items: Vec<PlaylistItem>, total: u32, offset: u32, limit: u32) -> Page<P
 /// The account's rootlist, page by page in Spotify's order: one request per
 /// 500 rows, each row decorated with its playlist's name, cover, owner,
 /// length, and what the account may do to it.
+///
+/// librespot's own `get_rootlist` puts the account's name in the path as it
+/// is, which Spotify refuses with 400 when the name is not plain ASCII, so
+/// the request is made here (#1540).
 pub async fn rootlist(session: &Session) -> anyhow::Result<Vec<ListItems>> {
     let mut pages = Vec::new();
     let mut from = 0usize;
     loop {
         let bytes = session
             .spclient()
-            .get_rootlist(from, Some(ROOTLIST_PAGE))
+            .request(
+                &reqwest::Method::GET,
+                &rootlist_endpoint(&session.username(), from),
+                None,
+                None,
+            )
             .await
             .map_err(|error| anyhow::anyhow!("rootlist: {error}"))?;
         let Some((contents, more)) =
@@ -841,6 +1031,14 @@ pub async fn rootlist(session: &Session) -> anyhow::Result<Vec<ListItems>> {
 }
 
 const ROOTLIST_PAGE: usize = 500;
+
+/// Where the page of `username`'s rootlist that starts at `from` is read.
+fn rootlist_endpoint(username: &str, from: usize) -> String {
+    let user = crate::link::user_id_segment(username);
+    format!(
+        "/playlist/v2/user/{user}/rootlist?decorate=revision,attributes,length,owner,capabilities,status_code&from={from}&length={ROOTLIST_PAGE}"
+    )
+}
 
 /// One rootlist answer read at `from`: its page, and whether rows follow
 /// it; `None` when the list ends before `from`. An answer that leaves rows
@@ -992,13 +1190,18 @@ pub async fn station(session: &Session, station: &str) -> anyhow::Result<Vec<Tra
         .map(|seed| seed.to_uri())
         .into_iter()
         .collect();
-    let found = metadata_tolerating(session, uris.iter(), &tolerated)
+    let market = Market::of(session);
+    let found = metadata_tolerating(session, market.as_ref(), uris.iter(), &tolerated)
         .await
         .map_err(|failure| match failure {
             Failure::Definitive(error) => anyhow::anyhow!("{error}"),
             Failure::Retry(error) => error,
         })?;
-    Ok(resolved_station(&uris, &found))
+    Ok(resolved_station(
+        &uris,
+        &found,
+        station_songs(&context).len(),
+    ))
 }
 
 /// The station's songs, with its song seed first, or an error when Spotify
@@ -1035,15 +1238,24 @@ fn track_seed(station: &str) -> Option<SpotifyUri> {
     }
 }
 
-/// The station's usable songs in resolved order. A song Spotify has no
-/// details for, such as a seed which is gone or withheld, is left out.
-fn resolved_station(uris: &[SpotifyUri], found: &HashMap<String, PlayableItem>) -> Vec<Track> {
+/// The station's usable songs in resolved order, no more than `length`, the
+/// number of songs Spotify's station holds. Spotify's own song radio counts
+/// its seed among them, while the songs the station returns leave it out, so
+/// a seed put in front takes the last song's place; a station of one other
+/// song keeps it after the seed. A song Spotify has no details for, such as
+/// a seed which is gone or withheld, is left out.
+fn resolved_station(
+    uris: &[SpotifyUri],
+    found: &HashMap<String, PlayableItem>,
+    length: usize,
+) -> Vec<Track> {
     uris.iter()
         .map(SpotifyUri::to_uri)
         .filter_map(|uri| match found.get(&uri) {
             Some(PlayableItem::Track(track)) => Some(track.clone()),
             _ => None,
         })
+        .take(length.max(2))
         .collect()
 }
 
@@ -1119,6 +1331,97 @@ fn audiobooks_in(response: &BatchedExtensionResponse) -> Vec<String> {
     audiobooks
 }
 
+/// Which of the given episode URIs only a podcast's paying subscribers can
+/// play, and this account does not subscribe to (#1361). librespot is refused
+/// their audio key. Spotify answers only for episodes behind a paywall, so
+/// an episode it does not answer for stays playable.
+pub async fn subscriber_only_episodes(
+    session: &Session,
+    uris: &[String],
+) -> anyhow::Result<Vec<String>> {
+    let request = episode_access_request(uris);
+    if request.entity_request.is_empty() {
+        return Ok(Vec::new());
+    }
+    let response = session.spclient().get_extended_metadata(request).await?;
+    Ok(subscriber_only_in(&response, uris))
+}
+
+fn episode_access_request(uris: &[String]) -> BatchedEntityRequest {
+    let mut request = BatchedEntityRequest::new();
+    for uri in uris
+        .iter()
+        .filter(|uri| uri.starts_with("spotify:episode:"))
+    {
+        request.entity_request.push(EntityRequest {
+            entity_uri: uri.clone(),
+            query: vec![ExtensionQuery {
+                extension_kind: EnumOrUnknown::new(ExtensionKind::EPISODE_ACCESS),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    request
+}
+
+/// The episodes among `asked` that a good answer locks. An answer that failed,
+/// is empty, does not parse, or names something else locks nothing.
+fn subscriber_only_in(response: &BatchedExtensionResponse, asked: &[String]) -> Vec<String> {
+    let mut locked = Vec::new();
+    for array in &response.extended_metadata {
+        if array.extension_kind.enum_value() != Ok(ExtensionKind::EPISODE_ACCESS)
+            || !matches!(array.header.provider_error_status, 0 | 200)
+        {
+            continue;
+        }
+        for data in &array.extension_data {
+            if !matches!(data.header.status_code, 0 | 200) {
+                continue;
+            }
+            if asked.contains(&data.entity_uri)
+                && data
+                    .extension_data
+                    .as_ref()
+                    .is_some_and(|any| locked_by_paywall(&any.value))
+            {
+                locked.push(data.entity_uri.clone());
+            }
+        }
+    }
+    locked
+}
+
+/// Reads Spotify's `spotify.podcast_paywalls.PodcastSubscription`, which
+/// librespot does not compile: `bool is_paywalled = 1; bool
+/// is_user_subscribed = 2;`. A message that does not parse leaves the
+/// episode playable.
+fn locked_by_paywall(bytes: &[u8]) -> bool {
+    use protobuf::rt::WireType;
+    let mut input = protobuf::CodedInputStream::from_bytes(bytes);
+    let mut paywalled = false;
+    let mut subscribed = false;
+    loop {
+        let tag = match input.read_raw_tag_or_eof() {
+            Ok(Some(tag)) => tag,
+            Ok(None) => break,
+            Err(_) => return false,
+        };
+        let read = match (tag >> 3, WireType::new(tag & 7)) {
+            // Field number zero is not valid protobuf.
+            (0, _) => return false,
+            (1, Some(WireType::Varint)) => input.read_bool().map(|value| paywalled = value),
+            (2, Some(WireType::Varint)) => input.read_bool().map(|value| subscribed = value),
+            (_, Some(wire_type)) => input.skip_field(wire_type),
+            (_, None) => return false,
+        };
+        if read.is_err() {
+            return false;
+        }
+    }
+    paywalled && !subscribed
+}
+
 /// What the profile view says about a user: their display name and avatar,
 /// each when Spotify gives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1132,7 +1435,7 @@ pub struct UserProfile {
 pub async fn user_profile(session: &Session, user_id: &str) -> Option<UserProfile> {
     let bytes = session
         .spclient()
-        .get_user_profile(user_id, Some(0), Some(0))
+        .get_user_profile(&crate::link::user_id_segment(user_id), Some(0), Some(0))
         .await
         .ok()?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -1544,8 +1847,37 @@ fn header(id: &str, list: &SessionPlaylist) -> Playlist {
         collaborative: attributes.is_collaborative,
         snapshot_id: Some(snapshot(&list.revision)),
         items_count: Some(TrackCount { total: total(list) }),
+        blend_members: blend_members(attributes),
         ..Default::default()
     }
+}
+
+/// The members a Blend's header names, keyed `blend.userinfo-<id>` with a
+/// `.name` and `.profileimage` beside each id. The list carries them, so
+/// the table need not look anyone up.
+fn blend_members(attributes: &PlaylistAttributes) -> Vec<BlendMember> {
+    let mut members: BTreeMap<&str, BlendMember> = BTreeMap::new();
+    for (key, value) in attributes.format_attributes.iter() {
+        let Some((id, field)) = key
+            .strip_prefix("blend.userinfo-")
+            .and_then(|member| member.rsplit_once('.'))
+        else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let member = members.entry(id).or_insert_with(|| BlendMember {
+            id: id.to_string(),
+            ..Default::default()
+        });
+        match field {
+            "name" => member.name = non_empty(value),
+            "profileimage" => member.image = image_url(value),
+            _ => {}
+        }
+    }
+    members.into_values().collect()
 }
 
 /// The Web API's snapshot id is the playlist revision in base64, so a
@@ -1586,15 +1918,17 @@ fn playlist_images(attributes: &PlaylistAttributes) -> Vec<Image> {
     }]
 }
 
-/// A picture reference as the list gives it: a web address, or an image
-/// URI naming a file on Spotify's image host.
+/// A picture reference as the list gives it: a web address, an image URI,
+/// or a bare image id, naming a file on Spotify's image host.
 fn image_url(reference: &str) -> Option<String> {
     if reference.starts_with("https://") || reference.starts_with("http://") {
         return Some(reference.to_string());
     }
-    reference
-        .strip_prefix("spotify:image:")
-        .map(|hex| format!("{IMAGE_HOST}{hex}"))
+    if let Some(hex) = reference.strip_prefix("spotify:image:") {
+        return Some(format!("{IMAGE_HOST}{hex}"));
+    }
+    let bare = !reference.is_empty() && reference.bytes().all(|byte| byte.is_ascii_hexdigit());
+    bare.then(|| format!("{IMAGE_HOST}{reference}"))
 }
 
 /// The rows at `offset`, at most `limit` of them, within rows that start at
@@ -1705,14 +2039,17 @@ async fn metadata(
     session: &Session,
     uris: impl Iterator<Item = &SpotifyUri>,
 ) -> Result<HashMap<String, PlayableItem>, Failure> {
-    metadata_tolerating(session, uris, &BTreeSet::new()).await
+    let market = Market::of(session);
+    metadata_tolerating(session, market.as_ref(), uris, &BTreeSet::new()).await
 }
 
 /// As `metadata`, but a URI in `tolerated` may be left unanswered, refused,
 /// or carry unreadable details without failing the whole batch. A provider
-/// error over the batch still fails it.
+/// error over the batch still fails it. Playability is judged for `market`,
+/// the one the caller read before asking.
 async fn metadata_tolerating(
     session: &Session,
+    market: Option<&Market>,
     uris: impl Iterator<Item = &SpotifyUri>,
     tolerated: &BTreeSet<String>,
 ) -> Result<HashMap<String, PlayableItem>, Failure> {
@@ -1721,14 +2058,105 @@ async fn metadata_tolerating(
         return Ok(HashMap::new());
     }
     let response = session.spclient().get_extended_metadata(request).await?;
-    answers_tolerating(&asked, tolerated, response)
+    answers_tolerating(market, &asked, tolerated, response)
 }
 
-/// Song details looked up for queues, by URI. Bounded: a long session
-/// starts over rather than grow without end.
-static DETAILS: std::sync::Mutex<Option<HashMap<String, PlayableItem>>> =
-    std::sync::Mutex::new(None);
+/// Where the account listens and on which catalogue: what decides, as the
+/// Web API's market does, whether Spotify lets it play a song.
+#[derive(Clone, Debug, PartialEq)]
+struct Market {
+    country: String,
+    catalogue: String,
+}
+
+impl Market {
+    /// The signed-in session's market; `None` before Spotify names the
+    /// account's country.
+    fn of(session: &Session) -> Option<Self> {
+        let data = session.user_data();
+        let catalogue = data
+            .attributes
+            .get("catalogue")
+            .cloned()
+            .unwrap_or_else(|| "premium".to_string());
+        (!data.country.is_empty()).then_some(Self {
+            country: data.country,
+            catalogue,
+        })
+    }
+
+    /// Whether the account may play `track` here, judged as librespot's
+    /// player judges it before playing: released, and not withheld from this
+    /// country on this catalogue. A withheld song with other releases of the
+    /// same recording is left unknown: librespot refuses it, while players
+    /// that follow Spotify's relinking may play one of those releases.
+    fn plays(&self, track: &SessionTrack) -> Option<bool> {
+        let now = librespot_core::date::Date::now_utc();
+        let released = now >= track.earliest_live_timestamp
+            && (track.availability.is_empty()
+                || track.availability.iter().any(|window| now >= window.start));
+        if released && self.allows(&track.restrictions) {
+            Some(true)
+        } else if track.alternatives.is_empty() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// The first restriction on this catalogue decides: an allow list must
+    /// name the country, a deny list must not.
+    fn allows(&self, restrictions: &[librespot_metadata::restriction::Restriction]) -> bool {
+        let applies = |restriction: &&librespot_metadata::restriction::Restriction| {
+            restriction.catalogue_strs.contains(&self.catalogue)
+        };
+        for restriction in restrictions.iter().filter(applies) {
+            if let Some(allowed) = &restriction.countries_allowed {
+                return allowed.contains(&self.country);
+            }
+            if let Some(forbidden) = &restriction.countries_forbidden {
+                return !forbidden.contains(&self.country);
+            }
+        }
+        true
+    }
+}
+
+/// Song details looked up for queues, by URI, for one market: whether a
+/// song plays depends on it, so another account's market starts over.
+/// Bounded: a long session starts over rather than grow without end.
+struct Details {
+    market: Option<Market>,
+    items: HashMap<String, PlayableItem>,
+}
+
+static DETAILS: std::sync::Mutex<Option<Details>> = std::sync::Mutex::new(None);
+
+/// The cached details for `market`, emptied when they were read for another.
+fn details_for(
+    cache: &mut Option<Details>,
+    market: Option<Market>,
+) -> &mut HashMap<String, PlayableItem> {
+    if cache
+        .as_ref()
+        .is_some_and(|details| details.market != market)
+    {
+        *cache = None;
+    }
+    &mut cache
+        .get_or_insert_with(|| Details {
+            market,
+            items: HashMap::new(),
+        })
+        .items
+}
 const DETAILS_LIMIT: usize = 2000;
+
+/// Whether details can be reused for the rest of the session. A song that
+/// cannot play now may be released or allowed later, so it is read again.
+fn lasting(details: &PlayableItem) -> bool {
+    !matches!(details, PlayableItem::Track(track) if track.is_playable == Some(false))
+}
 
 /// Whether an item is only a URI: Soloist sends its later queue entries
 /// without names or lengths.
@@ -1744,15 +2172,17 @@ fn bare(item: &PlayableItem) -> bool {
 pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Queue) {
     let mut found: HashMap<String, PlayableItem> = HashMap::new();
     let mut missing = Vec::new();
+    let market = Market::of(session);
     {
-        let cache = DETAILS
+        let mut cache = DETAILS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = details_for(&mut cache, market.clone());
         for item in queue.currently_playing.iter().chain(&queue.queue) {
             if !bare(item) || found.contains_key(item.uri()) {
                 continue;
             }
-            match cache.as_ref().and_then(|cache| cache.get(item.uri())) {
+            match cache.get(item.uri()) {
                 Some(details) => {
                     found.insert(item.uri().to_string(), details.clone());
                 }
@@ -1762,17 +2192,19 @@ pub async fn fill_details(session: &Session, queue: &mut crate::api::models::Que
     }
     if !missing.is_empty() {
         let tolerated = missing.iter().map(SpotifyUri::to_uri).collect();
-        match metadata_tolerating(session, missing.iter(), &tolerated).await {
+        match metadata_tolerating(session, market.as_ref(), missing.iter(), &tolerated).await {
             Ok(read) => {
                 let mut cache = DETAILS
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let cache = cache.get_or_insert_with(HashMap::new);
+                let cache = details_for(&mut cache, market);
                 if cache.len() + read.len() > DETAILS_LIMIT {
                     cache.clear();
                 }
                 for (uri, details) in read {
-                    cache.insert(uri.clone(), details.clone());
+                    if lasting(&details) {
+                        cache.insert(uri.clone(), details.clone());
+                    }
                     found.insert(uri, details);
                 }
             }
@@ -1839,29 +2271,10 @@ pub async fn album_tracks(session: &Session, albums: &[Album]) -> Result<Vec<Tra
 fn album_track_lists(
     response: &BatchedExtensionResponse,
 ) -> Result<HashMap<String, Vec<SpotifyUri>>, Failure> {
-    let retry = |reason: String| Failure::Retry(anyhow::anyhow!(reason));
-    let mut lists = HashMap::new();
-    for array in &response.extended_metadata {
-        let provider = array.header.provider_error_status;
-        if !matches!(provider, 0 | 200) {
-            return Err(retry(format!("metadata provider answered {provider}")));
-        }
-        if array.extension_kind.enum_value() != Ok(ExtensionKind::ALBUM_V4) {
-            continue;
-        }
-        for data in &array.extension_data {
-            match data.header.status_code {
-                0 | 200 => {}
-                404 | 451 => continue,
-                code => return Err(retry(format!("{} answered {code}", data.entity_uri))),
-            }
-            let album = data
-                .extension_data
-                .as_ref()
-                .and_then(|any| {
-                    librespot_protocol::metadata::Album::parse_from_bytes(&any.value).ok()
-                })
-                .ok_or_else(|| retry(format!("unreadable metadata for {}", data.entity_uri)))?;
+    answered_albums(response)?
+        .into_iter()
+        .map(|(uri, album)| {
+            let album = album.map_err(|reason| Failure::Retry(anyhow::anyhow!(reason)))?;
             let songs = album
                 .disc
                 .iter()
@@ -1869,10 +2282,96 @@ fn album_track_lists(
                 .filter_map(|track| SpotifyId::from_raw(track.gid()).ok())
                 .map(|id| SpotifyUri::Track { id })
                 .collect();
-            lists.insert(data.entity_uri.clone(), songs);
+            Ok((uri, songs))
+        })
+        .collect()
+}
+
+/// Whether each of `uris` is an EP, as Spotify's own metadata types it,
+/// from one batched read rather than one read per album. An album the
+/// answer has no usable entry for is left out, so only that album goes
+/// untyped; a refused read fails them all.
+pub async fn album_types(
+    session: &Session,
+    uris: &[String],
+) -> Result<HashMap<String, bool>, Failure> {
+    let request = album_request(uris.iter().map(String::as_str));
+    if request.entity_request.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let response = session.spclient().get_extended_metadata(request).await?;
+    album_eps(&response)
+}
+
+/// Which albums of an `ALBUM_V4` metadata answer are EPs, by album URI.
+/// An entry Spotify refused or sent unreadable is left out.
+fn album_eps(response: &BatchedExtensionResponse) -> Result<HashMap<String, bool>, Failure> {
+    Ok(answered_albums(response)?
+        .into_iter()
+        .filter_map(|(uri, album)| match album {
+            Ok(album) => {
+                let ep = album.type_() == librespot_protocol::metadata::album::Type::EP;
+                Some((uri, ep))
+            }
+            Err(reason) => {
+                log::debug!("album type unavailable: {reason}");
+                None
+            }
+        })
+        .collect())
+}
+
+/// One `ALBUM_V4` metadata request for `uris`, in their order.
+fn album_request<'a>(uris: impl Iterator<Item = &'a str>) -> BatchedEntityRequest {
+    let mut request = BatchedEntityRequest::new();
+    for uri in uris {
+        request.entity_request.push(EntityRequest {
+            entity_uri: uri.to_string(),
+            query: vec![ExtensionQuery {
+                extension_kind: EnumOrUnknown::new(ExtensionKind::ALBUM_V4),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    request
+}
+
+/// An album entry of an `ALBUM_V4` metadata answer: the album, or why
+/// Spotify did not give it.
+type AlbumEntry = (String, Result<librespot_protocol::metadata::Album, String>);
+
+/// The albums an `ALBUM_V4` metadata answer holds, with their URIs. An
+/// album Spotify no longer has is left out, and an entry it refused or sent
+/// unreadable carries the reason; a refusal of the whole read is a retry.
+fn answered_albums(response: &BatchedExtensionResponse) -> Result<Vec<AlbumEntry>, Failure> {
+    let mut albums = Vec::new();
+    for array in &response.extended_metadata {
+        let provider = array.header.provider_error_status;
+        if !matches!(provider, 0 | 200) {
+            return Err(Failure::Retry(anyhow::anyhow!(
+                "metadata provider answered {provider}"
+            )));
+        }
+        if array.extension_kind.enum_value() != Ok(ExtensionKind::ALBUM_V4) {
+            continue;
+        }
+        for data in &array.extension_data {
+            let album = match data.header.status_code {
+                0 | 200 => data
+                    .extension_data
+                    .as_ref()
+                    .and_then(|any| {
+                        librespot_protocol::metadata::Album::parse_from_bytes(&any.value).ok()
+                    })
+                    .ok_or_else(|| format!("unreadable metadata for {}", data.entity_uri)),
+                404 | 451 => continue,
+                code => Err(format!("{} answered {code}", data.entity_uri)),
+            };
+            albums.push((data.entity_uri.clone(), album));
         }
     }
-    Ok(lists)
+    Ok(albums)
 }
 
 /// One request for the details of every track and episode among `uris`,
@@ -1914,6 +2413,7 @@ fn batch<'a>(
 /// unanswered, refused, or unreadable without failing the page. Kinds the
 /// request never asked for are passed over.
 fn answers_tolerating(
+    market: Option<&Market>,
     asked: &BTreeSet<String>,
     tolerated: &BTreeSet<String>,
     response: BatchedExtensionResponse,
@@ -1944,7 +2444,7 @@ fn answers_tolerating(
             let Some(item) = data
                 .extension_data
                 .as_ref()
-                .and_then(|any| playable(kind, &any.value))
+                .and_then(|any| playable(kind, &any.value, market))
             else {
                 if optional {
                     continue;
@@ -1960,12 +2460,13 @@ fn answers_tolerating(
     Ok(playables)
 }
 
-fn playable(kind: ExtensionKind, bytes: &[u8]) -> Option<PlayableItem> {
+fn playable(kind: ExtensionKind, bytes: &[u8], market: Option<&Market>) -> Option<PlayableItem> {
     match kind {
         ExtensionKind::TRACK_V4 => {
             let message = librespot_protocol::metadata::Track::parse_from_bytes(bytes).ok()?;
             Some(PlayableItem::Track(track(
                 SessionTrack::try_from(&message).ok()?,
+                market,
             )))
         }
         ExtensionKind::EPISODE_V4 => {
@@ -1984,8 +2485,18 @@ fn playable(kind: ExtensionKind, bytes: &[u8]) -> Option<PlayableItem> {
     }
 }
 
-fn track(track: SessionTrack) -> Track {
+/// A song as the Web API gives it. With the account's market known, the
+/// song says whether the account may play it, as the Web API's does.
+fn track(track: SessionTrack, market: Option<&Market>) -> Track {
     Track {
+        is_playable: market.and_then(|market| market.plays(&track)),
+        external_ids: ExternalIds {
+            isrc: track
+                .external_ids
+                .iter()
+                .find(|id| id.external_type.eq_ignore_ascii_case("isrc") && !id.id.is_empty())
+                .map(|id| id.id.clone()),
+        },
         id: Some(track.id.to_id()),
         uri: track.id.to_uri(),
         name: track.name,
@@ -2065,6 +2576,35 @@ fn iso8601(timestamp_ms: i64) -> Option<String> {
 #[cfg(test)]
 mod tests {
 
+    /// A scan ends with the last row, goes on after a short window, and
+    /// fails on an empty window short of the end rather than miss rows.
+    #[test]
+    fn a_scan_reads_to_the_end_or_fails() {
+        assert!(scan_done(500, 1500, 1500).unwrap());
+        assert!(scan_done(0, 0, 0).unwrap());
+        assert!(!scan_done(1000, 1000, 1500).unwrap());
+        assert!(!scan_done(400, 1400, 1500).unwrap());
+        assert!(scan_done(0, 1000, 1500).is_err());
+    }
+
+    /// A duplicate check names the asked songs the list holds, once each and
+    /// in the order asked; a song the list lacks is not one.
+    #[test]
+    fn duplicates_are_the_asked_songs_the_list_holds() {
+        let present: Vec<String> = ["spotify:track:a", "spotify:track:b", "spotify:track:a"]
+            .map(String::from)
+            .to_vec();
+        let wanted: Vec<String> = ["spotify:track:c", "spotify:track:b", "spotify:track:a"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            duplicates_among(&present, &wanted),
+            vec!["spotify:track:b".to_string(), "spotify:track:a".to_string()]
+        );
+        assert!(duplicates_among(&present, &["spotify:track:z".into()]).is_empty());
+        assert!(duplicates_among(&[], &wanted).is_empty());
+    }
+
     #[test]
     fn only_queue_entries_without_a_name_are_looked_up() {
         let bare_track = PlayableItem::Track(Track {
@@ -2111,6 +2651,23 @@ mod tests {
             super::play_counts_from(&serde_json::json!({}), &mut counts),
             0
         );
+    }
+
+    /// Only a row that says it cannot play is greyed out; a missing answer
+    /// leaves the song as it was.
+    #[test]
+    fn unplayable_album_songs_read_pathfinder_rows() {
+        let list = serde_json::json!({"items": [
+            {"track": {"uri": "spotify:track:a", "playability": {"playable": false, "reason": "COUNTRY_RESTRICTED"}}},
+            {"track": {"uri": "spotify:track:b", "playability": {"playable": true}}},
+            {"track": {"uri": "spotify:track:c"}},
+            {"track": {"uri": "spotify:episode:d", "playability": {"playable": false}}},
+            {"track": {"playability": {"playable": false}}},
+            {"uid": "no track"},
+        ]});
+        let mut unplayable = HashSet::new();
+        super::unplayable_from(&list, &mut unplayable);
+        assert_eq!(unplayable, HashSet::from(["spotify:track:a".to_string()]));
     }
 
     #[test]
@@ -2233,8 +2790,8 @@ mod tests {
     fn removed(uri: &str, position: u32, copy: u32) -> RemovedRow {
         RemovedRow {
             uri: uri.into(),
-            position,
-            copy,
+            position: Some(position),
+            copy: Some(copy),
         }
     }
 
@@ -2266,6 +2823,72 @@ mod tests {
             removal_indices(&list, &[removed("b", 1, 0), removed("d", 5, 0)]),
             None
         );
+        assert_eq!(removal_indices(&list, &[]), None);
+    }
+
+    /// Local files match across `%20` / `+` spelling differences, emit
+    /// Spotify's own URI string, and support both windowed and URI-only
+    /// removals (#1535).
+    #[test]
+    fn removal_matches_local_files_and_unpositioned_rows() {
+        let session_local = "spotify:local:The+Artist:An+Album:A+Song:215";
+        let web_local = "spotify:local:The%20Artist:An%20Album:A%20Song:215";
+        let literal_plus = "spotify:local:The%2BArtist:An+Album:A+Song:215";
+        let list = vec![
+            TRACK.to_string(),
+            session_local.to_string(),
+            literal_plus.to_string(),
+            session_local.to_string(),
+        ];
+
+        // Exact position with different space encoding emits the session's URI.
+        assert_eq!(
+            removal_indices(&list, &[removed(web_local, 1, 0)]),
+            Some(vec![(1, session_local.to_string())])
+        );
+        // `%2B` (literal '+') must not match '+' (space).
+        assert_eq!(removal_indices(&list, &[removed(literal_plus, 1, 1)]), None);
+        // Distinct non-UTF-8 byte sequences must not collapse together.
+        assert!(!same_playlist_uri(
+            "spotify:local:%FE:Album:Song:10",
+            "spotify:local:%FF:Album:Song:10",
+        ));
+        // A distant window has a position without a copy count: accept an exact
+        // match and refuse a shifted list.
+        let windowed = RemovedRow {
+            uri: web_local.into(),
+            position: Some(3),
+            copy: None,
+        };
+        assert_eq!(
+            removal_indices(&list, &[windowed]),
+            Some(vec![(3, session_local.to_string())])
+        );
+        let shifted = RemovedRow {
+            uri: web_local.into(),
+            position: Some(2),
+            copy: None,
+        };
+        assert_eq!(removal_indices(&list, &[shifted]), None);
+        // Without a position, every matching copy is removed highest first.
+        let by_uri = RemovedRow {
+            uri: web_local.into(),
+            position: None,
+            copy: None,
+        };
+        assert_eq!(
+            removal_indices(&list, &[by_uri]),
+            Some(vec![
+                (3, session_local.to_string()),
+                (1, session_local.to_string()),
+            ])
+        );
+        let missing = RemovedRow {
+            uri: "spotify:local:No:Match:Here:10".into(),
+            position: None,
+            copy: None,
+        };
+        assert_eq!(removal_indices(&list, &[missing]), None);
     }
 
     #[test]
@@ -2515,6 +3138,11 @@ mod tests {
             image_url("https://mosaic.scdn.co/300/x").as_deref(),
             Some("https://mosaic.scdn.co/300/x")
         );
+        assert_eq!(
+            image_url("ab12").as_deref(),
+            Some("https://i.scdn.co/image/ab12"),
+            "a bare image id is a file on the image host"
+        );
         assert_eq!(image_url("spotify:mosaic:x"), None);
     }
 
@@ -2530,6 +3158,8 @@ mod tests {
 
     #[test]
     fn the_header_reads_as_a_web_api_playlist() {
+        use librespot_protocol::playlist4_external::FormatListAttribute;
+
         let mut message = SelectedListContent::new();
         message.set_revision(vec![0, 0, 0, 7]);
         message.set_length(3);
@@ -2538,6 +3168,21 @@ mod tests {
         attributes.set_name("Road trip".into());
         attributes.set_collaborative(true);
         attributes.set_picture(vec![0xab, 0xcd]);
+        for (key, value) in [
+            ("blend.userinfo-alice.name", "Alice"),
+            ("blend.userinfo-alice.profileimage", "ab12"),
+            ("blend.userinfo-bob.name", "Bob"),
+            (
+                "blend.userinfo-bob.profileimage",
+                "https://i.scdn.co/image/cd34",
+            ),
+            ("something.else", "ignored"),
+        ] {
+            let mut attribute = FormatListAttribute::new();
+            attribute.set_key(key.into());
+            attribute.set_value(value.into());
+            attributes.format_attributes.push(attribute);
+        }
         let list = SessionPlaylist::parse(&message, &playlist_uri()).unwrap();
 
         let playlist = header("pl1", &list);
@@ -2559,6 +3204,21 @@ mod tests {
         assert_eq!(playlist.track_total(), 3);
         assert_eq!(playlist.snapshot_id.as_deref(), Some("AAAABw"));
         assert!(playlist.images[0].url.starts_with(IMAGE_HOST));
+        assert_eq!(
+            playlist.blend_members,
+            vec![
+                BlendMember {
+                    id: "alice".into(),
+                    name: Some("Alice".into()),
+                    image: Some(format!("{IMAGE_HOST}ab12")),
+                },
+                BlendMember {
+                    id: "bob".into(),
+                    name: Some("Bob".into()),
+                    image: Some("https://i.scdn.co/image/cd34".into()),
+                },
+            ]
+        );
     }
 
     #[test]
@@ -2712,6 +3372,130 @@ mod tests {
         image
     }
 
+    /// A song with one streaming restriction on the premium catalogue,
+    /// shaped by `rule`.
+    fn restricted_message(
+        rule: impl FnOnce(&mut librespot_protocol::metadata::Restriction),
+    ) -> librespot_protocol::metadata::Track {
+        let mut message = librespot_protocol::metadata::Track::new();
+        message.set_gid(GID.to_vec());
+        message
+            .album
+            .mut_or_insert_default()
+            .set_gid(vec![0x03; 16]);
+        let mut restriction = librespot_protocol::metadata::Restriction::new();
+        restriction.catalogue_str.push("premium".into());
+        rule(&mut restriction);
+        message.restriction.push(restriction);
+        message
+    }
+
+    fn restricted(
+        rule: impl FnOnce(&mut librespot_protocol::metadata::Restriction),
+    ) -> SessionTrack {
+        SessionTrack::try_from(&restricted_message(rule)).unwrap()
+    }
+
+    fn india() -> Market {
+        Market {
+            country: "IN".into(),
+            catalogue: "premium".into(),
+        }
+    }
+
+    /// A song plays where its restriction on the account's catalogue lets
+    /// it: an allow list must name the country, a deny list must not, and a
+    /// restriction on another catalogue does not apply.
+    #[test]
+    fn a_song_plays_only_where_its_restrictions_allow() {
+        let market = india();
+        assert_eq!(Some(true), market.plays(&restricted(|_| {})));
+        assert_eq!(
+            Some(true),
+            market.plays(&restricted(|r| r.set_countries_forbidden("USGB".into())))
+        );
+        assert_eq!(
+            Some(false),
+            market.plays(&restricted(|r| r.set_countries_forbidden("USIN".into())))
+        );
+        assert_eq!(
+            Some(true),
+            market.plays(&restricted(|r| r.set_countries_allowed("GBIN".into())))
+        );
+        assert_eq!(
+            Some(false),
+            market.plays(&restricted(|r| r.set_countries_allowed("USGB".into())))
+        );
+        assert_eq!(
+            Some(true),
+            market.plays(&restricted(|r| {
+                r.catalogue_str = vec!["free".into()];
+                r.set_countries_allowed("US".into());
+            }))
+        );
+    }
+
+    /// A song that cannot play today may tomorrow, so its details are read
+    /// again rather than remembered.
+    #[test]
+    fn songs_that_cannot_play_yet_are_not_kept() {
+        let song = |is_playable| {
+            PlayableItem::Track(Track {
+                is_playable,
+                ..Default::default()
+            })
+        };
+        assert!(lasting(&song(Some(true))));
+        assert!(lasting(&song(None)));
+        assert!(!lasting(&song(Some(false))), "read again once released");
+    }
+
+    /// Cached queue details belong to the market they were read for: a
+    /// sign-in elsewhere starts over instead of reusing what another
+    /// account may play.
+    #[test]
+    fn queue_details_start_over_in_another_market() {
+        let mut cache = None;
+        details_for(&mut cache, Some(india())).insert(
+            "spotify:track:a".into(),
+            PlayableItem::Track(Track::default()),
+        );
+        assert!(details_for(&mut cache, Some(india())).contains_key("spotify:track:a"));
+        let elsewhere = Market {
+            country: "US".into(),
+            catalogue: "premium".into(),
+        };
+        assert!(details_for(&mut cache, Some(elsewhere)).is_empty());
+    }
+
+    /// A song withheld here that Spotify relinks to another recording is
+    /// neither greyed out nor promised: librespot refuses the original, while
+    /// Spotify's own players may play the other release.
+    #[test]
+    fn a_withheld_song_with_other_releases_is_unknown() {
+        let mut message = restricted_message(|r| r.set_countries_forbidden("IN".into()));
+        let mut alternative = librespot_protocol::metadata::Track::new();
+        alternative.set_gid(vec![0x09; 16]);
+        message.alternative.push(alternative);
+        assert_eq!(
+            india().plays(&SessionTrack::try_from(&message).unwrap()),
+            None
+        );
+    }
+
+    /// Rows say whether the account may play the song once the session
+    /// knows its market, and say nothing before then.
+    #[test]
+    fn rows_say_whether_the_song_plays_once_the_market_is_known() {
+        let withheld = || restricted(|r| r.set_countries_forbidden("IN".into()));
+        assert_eq!(track(withheld(), Some(&india())).is_playable, Some(false));
+        assert_eq!(
+            track(restricted(|_| {}), Some(&india())).is_playable,
+            Some(true)
+        );
+        assert_eq!(track(withheld(), None).is_playable, None);
+    }
+
     /// A track as the metadata service describes it, mapped to what the
     /// Web API would have said: uris, the album cover on the image host,
     /// and the numbers the rows show.
@@ -2725,6 +3509,10 @@ mod tests {
         message.set_disc_number(1);
         message.set_popularity(150);
         message.set_explicit(true);
+        let mut isrc = librespot_protocol::metadata::ExternalId::new();
+        isrc.set_type("isrc".into());
+        isrc.set_id("GBARL9300135".into());
+        message.external_id.push(isrc);
         let mut artist = librespot_protocol::metadata::Artist::new();
         artist.set_gid(vec![0x02; 16]);
         artist.set_name("Rick Astley".into());
@@ -2737,7 +3525,7 @@ mod tests {
         covers.image.push(cover(0xab, 300));
         covers.image.push(cover(0xcd, 0));
 
-        let track = track(SessionTrack::try_from(&message).unwrap());
+        let track = track(SessionTrack::try_from(&message).unwrap(), None);
         assert_eq!(track.uri, format!("spotify:track:{}", id_of(&GID)));
         assert_eq!(track.id.as_deref(), Some(id_of(&GID).as_str()));
         assert_eq!(track.name, "Never Gonna Give You Up");
@@ -2751,6 +3539,11 @@ mod tests {
             "the session says nothing of the market"
         );
         assert_eq!(track.artist_names(), "Rick Astley");
+        assert_eq!(
+            track.recording_key().as_deref(),
+            Some("isrc:GBARL9300135"),
+            "the recording other releases of the song share"
+        );
         assert_eq!(
             track.artists[0].uri.as_deref(),
             Some(format!("spotify:artist:{}", id_of(&[0x02; 16])).as_str())
@@ -2977,6 +3770,109 @@ mod tests {
         array
     }
 
+    fn album_bytes(kind: librespot_protocol::metadata::album::Type) -> Vec<u8> {
+        let mut album = librespot_protocol::metadata::Album::new();
+        album.set_gid(vec![0x03; 16]);
+        album.set_type(kind);
+        album.write_to_bytes().unwrap()
+    }
+
+    /// One batched answer types every album it holds: an EP is one, a
+    /// single is not, and an album Spotify no longer has, refused or sent
+    /// unreadable is left out for the caller to report as unavailable. Only
+    /// a refusal of the whole read fails the batch.
+    #[test]
+    fn a_batch_says_which_albums_are_eps() {
+        use librespot_protocol::metadata::album::Type;
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![
+            answer(
+                ExtensionKind::ALBUM_V4,
+                "spotify:album:ep",
+                200,
+                Some(album_bytes(Type::EP)),
+            ),
+            answer(
+                ExtensionKind::ALBUM_V4,
+                "spotify:album:single",
+                200,
+                Some(album_bytes(Type::SINGLE)),
+            ),
+            answer(ExtensionKind::ALBUM_V4, "spotify:album:gone", 404, None),
+        ];
+        response.extended_metadata.push(answer(
+            ExtensionKind::ALBUM_V4,
+            "spotify:album:busy",
+            503,
+            None,
+        ));
+        response.extended_metadata.push(answer(
+            ExtensionKind::ALBUM_V4,
+            "spotify:album:garbled",
+            200,
+            Some(vec![0xff, 0xff]),
+        ));
+        let types = album_eps(&response).unwrap();
+        assert_eq!(
+            types.get("spotify:album:ep"),
+            Some(&true),
+            "a bad neighbour costs nothing"
+        );
+        assert_eq!(types.get("spotify:album:single"), Some(&false));
+        for left_out in ["gone", "busy", "garbled"] {
+            assert!(!types.contains_key(&format!("spotify:album:{left_out}")));
+        }
+
+        response.extended_metadata[0]
+            .header
+            .mut_or_insert_default()
+            .provider_error_status = 500;
+        assert!(
+            album_eps(&response).is_err(),
+            "a refused read fails the batch"
+        );
+    }
+
+    /// Album songs stay strict: an album entry Spotify refused fails the
+    /// read rather than leave its songs out.
+    #[test]
+    fn album_songs_fail_on_a_refused_entry() {
+        use librespot_protocol::metadata::album::Type;
+        let mut response = BatchedExtensionResponse::new();
+        response.extended_metadata = vec![
+            answer(
+                ExtensionKind::ALBUM_V4,
+                "spotify:album:ep",
+                200,
+                Some(album_bytes(Type::EP)),
+            ),
+            answer(ExtensionKind::ALBUM_V4, "spotify:album:gone", 404, None),
+        ];
+        assert!(album_track_lists(&response).is_ok());
+        response.extended_metadata.push(answer(
+            ExtensionKind::ALBUM_V4,
+            "spotify:album:busy",
+            503,
+            None,
+        ));
+        assert!(album_track_lists(&response).is_err());
+    }
+
+    /// The batch asks for each album as metadata, in the order given.
+    #[test]
+    fn an_album_batch_asks_for_each_album_in_order() {
+        let request = album_request(["spotify:album:a", "spotify:album:b"].into_iter());
+        let asked: Vec<&str> = request
+            .entity_request
+            .iter()
+            .map(|entity| entity.entity_uri.as_str())
+            .collect();
+        assert_eq!(asked, ["spotify:album:a", "spotify:album:b"]);
+        assert!(request.entity_request.iter().all(|entity| {
+            entity.query[0].extension_kind.enum_value() == Ok(ExtensionKind::ALBUM_V4)
+        }));
+    }
+
     fn track_bytes() -> Vec<u8> {
         let mut track = librespot_protocol::metadata::Track::new();
         track.set_gid(GID.to_vec());
@@ -3028,6 +3924,80 @@ mod tests {
         assert_eq!(request.entity_request[0].entity_uri, book);
     }
 
+    /// The bytes Spotify sent for a subscriber-only episode (#1361) lock
+    /// it. A subscriber, an episode outside the paywall, an episode Spotify
+    /// does not answer for, and a garbled answer all stay playable.
+    #[test]
+    fn only_paywalled_episodes_without_a_subscription_are_locked() {
+        // is_paywalled = true, field 5 = 1 (as sent by Spotify).
+        assert!(locked_by_paywall(&[0x08, 0x01, 0x28, 0x01]));
+        // ... and is_user_subscribed = true.
+        assert!(!locked_by_paywall(&[0x08, 0x01, 0x10, 0x01]));
+        assert!(!locked_by_paywall(&[0x08, 0x00]));
+        assert!(!locked_by_paywall(&[]));
+        assert!(!locked_by_paywall(&[0x08]));
+        assert!(!locked_by_paywall(&[0x08, 0x01, 0x00, 0x00]));
+
+        let locked = "spotify:episode:locked";
+        let answers = response([
+            answer(
+                ExtensionKind::EPISODE_ACCESS,
+                locked,
+                200,
+                Some(vec![0x08, 0x01, 0x28, 0x01]),
+            ),
+            answer(
+                ExtensionKind::EPISODE_ACCESS,
+                "spotify:episode:subscribed",
+                200,
+                Some(vec![0x08, 0x01, 0x10, 0x01]),
+            ),
+            answer(
+                ExtensionKind::EPISODE_ACCESS,
+                "spotify:episode:free",
+                404,
+                None,
+            ),
+            answer(
+                ExtensionKind::SHOW_V4,
+                "spotify:episode:odd",
+                200,
+                Some(vec![0x08, 0x01]),
+            ),
+        ]);
+        let asked: Vec<String> = ["locked", "subscribed", "free", "odd"]
+            .map(|id| format!("spotify:episode:{id}"))
+            .to_vec();
+        assert_eq!(
+            subscriber_only_in(&answers, &asked),
+            vec![locked.to_string()]
+        );
+        // Neither an answer nobody asked for nor an empty one locks anything.
+        assert!(subscriber_only_in(&answers, &asked[1..]).is_empty());
+        assert!(subscriber_only_in(&BatchedExtensionResponse::new(), &asked).is_empty());
+        let empty = [None, Some(Vec::new())]
+            .map(|bytes| answer(ExtensionKind::EPISODE_ACCESS, locked, 200, bytes));
+        assert!(subscriber_only_in(&response(empty), &asked).is_empty());
+
+        // A failed metadata provider locks nothing.
+        let mut failed = answer(
+            ExtensionKind::EPISODE_ACCESS,
+            locked,
+            200,
+            Some(vec![0x08, 0x01]),
+        );
+        failed.header.mut_or_insert_default().provider_error_status = 503;
+        assert!(subscriber_only_in(&response([failed]), &asked).is_empty());
+
+        let request = episode_access_request(&[locked.into(), "spotify:track:song".into()]);
+        assert_eq!(
+            request.entity_request.len(),
+            1,
+            "only episodes are asked about"
+        );
+        assert_eq!(request.entity_request[0].entity_uri, locked);
+    }
+
     fn asked(uris: &[&str]) -> BTreeSet<String> {
         let uris: Vec<_> = uris
             .iter()
@@ -3050,7 +4020,7 @@ mod tests {
         asked: &BTreeSet<String>,
         response: BatchedExtensionResponse,
     ) -> Result<HashMap<String, PlayableItem>, Failure> {
-        answers_tolerating(asked, &BTreeSet::new(), response)
+        answers_tolerating(None, asked, &BTreeSet::new(), response)
     }
 
     /// Spotify's answer is read by URI and kind, whether it marks the batch
@@ -3182,8 +4152,8 @@ mod tests {
     /// Bytes that are not the kind asked for read as nothing.
     #[test]
     fn bytes_of_the_wrong_kind_read_as_nothing() {
-        assert!(playable(ExtensionKind::TRACK_V4, b"not a track").is_none());
-        assert!(playable(ExtensionKind::ALBUM_V4, &track_bytes()).is_none());
+        assert!(playable(ExtensionKind::TRACK_V4, b"not a track", None).is_none());
+        assert!(playable(ExtensionKind::ALBUM_V4, &track_bytes(), None).is_none());
     }
 
     #[test]
@@ -3362,7 +4332,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            resolved_station(&uris, &found)
+            resolved_station(&uris, &found, 3)
                 .iter()
                 .map(|track| track.uri.as_str())
                 .collect::<Vec<_>>(),
@@ -3379,12 +4349,65 @@ mod tests {
             }),
         );
         assert_eq!(
-            resolved_station(&uris, &found)
+            resolved_station(&uris, &found, 3)
                 .iter()
                 .map(|track| track.uri.as_str())
                 .collect::<Vec<_>>(),
             [STATION_SEED, STATION_OTHER, STATION_THIRD]
         );
+    }
+
+    fn numbered_song(n: usize) -> String {
+        format!("spotify:track:{n:022}")
+    }
+
+    fn station_track(uri: &str) -> PlayableItem {
+        PlayableItem::Track(Track {
+            uri: uri.into(),
+            ..Default::default()
+        })
+    }
+
+    /// Spotify's own song radio is as long as the station, its seed
+    /// counted, while the songs the station returns leave the seed out. The
+    /// seed put in front takes the last song's place, so 50 stay 50.
+    #[test]
+    fn a_song_radio_keeps_the_length_of_spotifys_station() {
+        let station = format!("spotify:station:track:{STATION_SEED_ID}");
+        let others: Vec<String> = (0..50).map(numbered_song).collect();
+        let raw: Vec<&str> = others.iter().map(String::as_str).collect();
+        let uris = station_uris(&station, &station_context(&raw)).unwrap();
+        let mut found: HashMap<String, PlayableItem> = others
+            .iter()
+            .map(|uri| (uri.clone(), station_track(uri)))
+            .collect();
+        found.insert(STATION_SEED.into(), station_track(STATION_SEED));
+        let resolved = |found: &HashMap<String, PlayableItem>| -> Vec<String> {
+            resolved_station(&uris, found, raw.len())
+                .into_iter()
+                .map(|track| track.uri)
+                .collect()
+        };
+        let songs = resolved(&found);
+        assert_eq!(songs.len(), 50);
+        assert_eq!(songs[0], STATION_SEED);
+        assert_eq!(songs[1..], others[..49], "the last song makes way");
+
+        // A seed Spotify cannot play leaves all of the station's songs.
+        found.remove(STATION_SEED);
+        assert_eq!(resolved(&found), others);
+
+        // A station of one other song keeps it after the seed.
+        let uris = station_uris(&station, &station_context(&[STATION_OTHER])).unwrap();
+        let found = HashMap::from([
+            (STATION_SEED.to_string(), station_track(STATION_SEED)),
+            (STATION_OTHER.to_string(), station_track(STATION_OTHER)),
+        ]);
+        let songs: Vec<String> = resolved_station(&uris, &found, 1)
+            .into_iter()
+            .map(|track| track.uri)
+            .collect();
+        assert_eq!(songs, [STATION_SEED, STATION_OTHER]);
     }
 
     /// The seed joins the station's one metadata batch, but an answer Spotify
@@ -3422,6 +4445,7 @@ mod tests {
             answer(ExtensionKind::TRACK_V4, STATION_SEED, 500, None),
         ] {
             let found = answers_tolerating(
+                None,
                 &asked,
                 &tolerated,
                 response([seed_answer, other(), third()]),
@@ -3435,7 +4459,8 @@ mod tests {
         }
 
         // An unanswered seed is tolerated the same way.
-        let found = answers_tolerating(&asked, &tolerated, response([other(), third()])).unwrap();
+        let found =
+            answers_tolerating(None, &asked, &tolerated, response([other(), third()])).unwrap();
         assert_eq!(found.len(), 2);
     }
 
@@ -3458,6 +4483,7 @@ mod tests {
         ] {
             assert!(
                 answers_tolerating(
+                    None,
                     &asked,
                     &tolerated,
                     response([seed_answer.clone(), other_answer]),
@@ -3466,7 +4492,7 @@ mod tests {
             );
         }
         assert!(
-            answers_tolerating(&asked, &tolerated, response([seed_answer])).is_err(),
+            answers_tolerating(None, &asked, &tolerated, response([seed_answer])).is_err(),
             "an unanswered other song"
         );
 
@@ -3481,9 +4507,21 @@ mod tests {
             .mut_or_insert_default()
             .provider_error_status = 500;
         assert!(
-            answers_tolerating(&asked, &tolerated, response([failed_batch])).is_err(),
+            answers_tolerating(None, &asked, &tolerated, response([failed_batch])).is_err(),
             "a provider error over the batch"
         );
+    }
+
+    /// An account name that is not plain ASCII is encoded in the rootlist's
+    /// path: Spotify answers the raw name with 400, which left Spotify's own
+    /// playlists out of the library (#1540).
+    #[test]
+    fn the_rootlist_is_asked_for_by_an_encoded_account_name() {
+        assert_eq!(
+            rootlist_endpoint("jürgen", 500),
+            "/playlist/v2/user/j%C3%BCrgen/rootlist?decorate=revision,attributes,length,owner,capabilities,status_code&from=500&length=500"
+        );
+        assert!(rootlist_endpoint("alice", 0).starts_with("/playlist/v2/user/alice/rootlist?"));
     }
 
     /// A rootlist row and the details Spotify decorates it with.
@@ -3734,5 +4772,41 @@ mod tests {
         assert_eq!(friends[0].album_uri, None);
         assert_eq!(friends[1].context_name.as_deref(), Some("Mix"));
         assert!(friends_from_json(&serde_json::json!({})).is_empty());
+    }
+
+    /// The request spotatui found the service to take: a JSON body, both
+    /// tokens, and nothing added to the address (#1630).
+    #[tokio::test]
+    async fn device_settings_are_sent_as_the_service_takes_them() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let settings = serde_json::json!({"device_descriptor": {"device_id": "own"}});
+        for (status, stored) in [("200 OK", true), ("404 Not Found", false)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}/write", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"}}") {
+                    let mut chunk = [0; 1024];
+                    let read = stream.read(&mut chunk).await.unwrap();
+                    assert_ne!(read, 0);
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                let answer =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                String::from_utf8(request).unwrap()
+            });
+            let http = crate::http::build_collection_client(&Default::default()).unwrap();
+            let result =
+                write_device_settings(&http, &endpoint, "bearer", "client", &settings).await;
+            assert_eq!(result.is_ok(), stored, "{result:?}");
+            let request = server.await.unwrap();
+            assert!(request.starts_with("POST /write HTTP/1.1\r\n"), "{request}");
+            assert!(request.contains("authorization: Bearer bearer\r\n"));
+            assert!(request.contains("client-token: client\r\n"));
+            assert!(request.contains("content-type: application/json\r\n"));
+            assert!(request.ends_with(&settings.to_string()));
+        }
     }
 }

@@ -70,25 +70,40 @@ clients. Spotifast uses its session for:
   own when there is no personal app, so they open without a Web API quota. Whether a
   playlist is public, the owner's name when the session gives none, and the
   mosaic of a playlist without a cover of its own, come from the Web API's
-  library list. These rows carry
-  no per-market availability flag. A song the Web API had already greyed
-  out, on an earlier page or in the cache of an earlier visit, stays greyed
-  out when the session reads the rows. This knowledge belongs to the signed-in
+  library list. Once songs have been added to an owned playlist with no
+  cover, Spotifast asks for the cover even while the header is catching
+  up. It checks the playlist, the first page of the library, then the
+  playlist again if needed. Once Spotify has named the account's country, these rows say
+  whether the account may play each song, judged from the song's release date
+  and its country restrictions on the account's catalogue, as librespot's
+  player judges a track before playing it. A song withheld here that Spotify
+  links to another release of the same recording stays unknown: librespot
+  refuses it, while Spotify's own players may play the other release. Rows
+  also carry the recording's ISRC, so a song liked on another release shows
+  as liked. A song the Web API had already greyed out, on
+  an earlier page or in the cache of an earlier visit, stays greyed out when
+  the session reads the rows. This knowledge belongs to the signed-in
   account, and a newer Web API answer takes precedence over an older disk
-  cache. A song the session reads first has unknown availability; if it cannot
-  play, it is skipped when reached, as it would be anywhere else.
+  cache. A song read before the session knows the country has unknown
+  availability; if it cannot play, it is skipped when reached, as it would be
+  anywhere else.
+- **Sorted and filtered playlists.** While a sort or a filter waits on a
+  playlist's remaining rows, the account's own playlists included, they are
+  read over the session 500 at a time instead of 50, with the Web API as
+  fallback.
 - **Library playlists the Web API lists blank.** The library list gives
   some of Spotify's own playlists, "This Is" ones among them, no name,
   cover, description, or songs. Spotifast reads each one's header over the
   session once per sign-in to fill its row. Without local playback those
   rows stay blank.
-- **Removing one copy of a repeated song.** The Web API removes a song from
-  a playlist by URI, every copy at once, and ignores positions. When a list
-  holds a song more than once and one copy is removed, Spotifast reads the
-  list over the session and removes that row by index through the playlist
-  service Spotify's own clients edit, so the other copies keep their place
-  and dates. Without local playback it refuses that removal instead of taking
-  every copy.
+- **Removing repeated songs and local files.** The Web API removes a song from
+  a playlist by URI, every copy at once, ignores positions, and rejects
+  `spotify:local:` URIs. When a list holds a song more than once and one copy
+  is removed, or when a removal includes a local file, Spotifast reads the
+  list over the session and removes those rows by index through the playlist
+  service Spotify's own clients edit, so other copies keep their place and
+  dates and local files can be removed. Without local playback it refuses the
+  removal instead of failing or taking every copy.
 - **Lyrics** when Spotify has them.
 - **Artist popular tracks.** The account's market-specific ranking and batched
   track details, with the Web API as fallback when the session cannot
@@ -105,9 +120,11 @@ clients. Spotifast uses its session for:
   user presses the button. No Web API grant implements this operation.
 - **Display names and avatars** for the user IDs attached to songs in a
   playlist and for a playlist's owner, from the profile view Spotify's own
-  clients read. A lookup Spotify does not answer, such as one it rate limits,
-  is asked again after one minute, then two, four and eight, five asks in
-  all; the ID shows until a name arrives.
+  clients read. A Blend's header already carries its members' names and
+  avatars, so those are taken from the playlist without a lookup. A lookup
+  Spotify does not answer, such as one it rate limits, is asked again after
+  one minute, then two, four and eight, five asks in all; the ID shows until
+  a name arrives.
 - **Precise EP types** for releases that the Web API groups with singles.
 - **Made for you** through Spotify's personalized Home section. This private
   request uses the playback session and an already verified Web API grant;
@@ -134,9 +151,20 @@ clients. Spotifast uses its session for:
   by a song, playlist, album, or artist. Each resolution is a fresh mix of 50
   songs, so a radio page plays the songs it shows rather than asking again.
 - **Audiobook detection** for saved shows, which the Web API lists as podcasts.
+- **Subscriber-only episodes**, which only a podcast's paying subscribers can
+  play, from the session's `EPISODE_ACCESS` metadata, one batched read per
+  page of episodes and at most one per episode while signed in. Spotify
+  refuses librespot their audio key, so for an account that does not
+  subscribe they show a lock and do not start. Until the read answers, or
+  when it fails, they look and play like any other episode.
 - **Play counts** on album pages and an artist's popular songs, from the
   Pathfinder queries Spotify's own pages make. The Web API has none. When
   the read fails, the lists leave the counts out.
+- **Unavailable songs on album pages**, from the same album query: a song
+  this account cannot play is greyed out. The Web API says so only for a
+  request tied to one market, which replaces a relinked song's ID. The
+  `linked_from` field that names the album's own song is deprecated, and
+  Spotify's February 2026 changes removed it for apps in Development Mode.
 - **Monthly listeners** on an artist page, from the same artist query. The
   Web API has no such number.
 - **Listening activity**: what the people the account follows are playing,
@@ -199,6 +227,10 @@ librespot provides:
   in Settings and its subfolders. Spotify keeps only a local file's artist,
   album, title and length, so the player matches each `spotify:local:` entry
   to the MP3, MP4, M4P or FLAC file whose tags and length give the same.
+  Without an exact match it takes the one file that differs only in blanks
+  around a name or by a second of length, and never picks between several.
+  A file without a title goes by its file name. When nothing matches, the log
+  says how the closest file differs.
   Files at any sample rate from 8 to 384 kHz play, mono and surround
   included: librespot resamples them to 44.1 kHz stereo
   ([librespot#1840](https://github.com/librespot-org/librespot/pull/1840)).

@@ -1,4 +1,6 @@
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 pub const LEVELS: [u8; 4] = [2, 3, 4, 5];
 
@@ -80,6 +82,75 @@ fn with_prefs(text: &str, prefs: &Prefs) -> String {
         }
     }
     kept
+}
+
+/// What Spotifast last stored with Spotify for its Soloist device, kept
+/// beside Soloist's data so a choice is sent once: one made later in a
+/// Spotify app's device menu then stays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Stored {
+    device: String,
+    quality: Option<u8>,
+    normalize: bool,
+}
+
+/// A change to the playback settings Spotify keeps on its servers for a
+/// Connect device. Soloist reads them instead of its preference file once
+/// Spotify has moved an account to them (#1630).
+pub struct DeviceSettings {
+    path: PathBuf,
+    next: Stored,
+    fields: Vec<Value>,
+}
+
+impl DeviceSettings {
+    /// What `prefs` changes for `device`, or `None` when nothing does: the
+    /// choices are the ones stored last, or the defaults with none stored.
+    pub fn changed(data: &Path, device: &str, prefs: &Prefs) -> Option<Self> {
+        let path = data.join("device-settings.json");
+        let default = Prefs::default();
+        let last = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Stored>(&bytes).ok())
+            .filter(|stored| stored.device == device)
+            .unwrap_or_else(|| Stored {
+                device: device.to_owned(),
+                quality: default.quality,
+                normalize: default.normalize,
+            });
+        let next = Stored {
+            device: device.to_owned(),
+            quality: prefs.quality.filter(|level| LEVELS.contains(level)),
+            normalize: prefs.normalize,
+        };
+        let mut fields = Vec::new();
+        if next.quality != last.quality {
+            // The preference levels, but for lossless, which is 6 here. 0 is
+            // what Spotify answers for a device without a choice.
+            let level = match next.quality {
+                None => 0,
+                Some(5) => 6,
+                Some(level) => level,
+            };
+            fields.push(json!({"id": "AUDIO_QUALITY", "value": {"int_value": level}}));
+        }
+        if next.normalize != last.normalize {
+            fields.push(json!({"id": "NORMALIZE", "value": {"bool_value": next.normalize}}));
+        }
+        (!fields.is_empty()).then_some(Self { path, next, fields })
+    }
+
+    pub fn request(&self) -> Value {
+        json!({
+            "device_descriptor": {"device_id": self.next.device},
+            "field": self.fields,
+        })
+    }
+
+    /// Remembers that Spotify took the change.
+    pub fn stored(self) -> std::io::Result<()> {
+        fastframe_file::write_private(&self.path, serde_json::to_vec(&self.next)?)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -269,5 +340,47 @@ mod tests {
         let default = with_prefs(&written, &Prefs::default());
         assert!(!default.contains("play_bitrate"));
         assert!(default.contains("audio.normalize_v2=true\n"));
+    }
+
+    #[test]
+    fn a_changed_choice_is_stored_with_spotify_once() {
+        let data = std::env::temp_dir().join(format!("soloist-device-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&data).unwrap();
+        let prefs = |quality, normalize| Prefs { quality, normalize };
+        let fields = |device: &str, wanted: Prefs| {
+            DeviceSettings::changed(&data, device, &wanted).map(|change| {
+                let request = change.request();
+                assert_eq!(request["device_descriptor"]["device_id"], device);
+                change.stored().unwrap();
+                request["field"].clone()
+            })
+        };
+        // The defaults leave what a Spotify app may have set alone.
+        assert_eq!(fields("own", Prefs::default()), None);
+        let quality = |level: u8| json!({"id": "AUDIO_QUALITY", "value": {"int_value": level}});
+        let normalize = |on: bool| json!({"id": "NORMALIZE", "value": {"bool_value": on}});
+        assert_eq!(
+            fields("own", prefs(Some(5), true)),
+            Some(json!([quality(6)]))
+        );
+        assert_eq!(fields("own", prefs(Some(5), true)), None);
+        assert_eq!(
+            fields("own", prefs(Some(4), false)),
+            Some(json!([quality(4), normalize(false)]))
+        );
+        assert_eq!(
+            fields("own", Prefs::default()),
+            Some(json!([quality(0), normalize(true)]))
+        );
+        // Another device, as after a new installation, starts afresh.
+        assert_eq!(
+            fields("other", prefs(Some(2), true)),
+            Some(json!([quality(2)]))
+        );
+        // One Spotify did not take is tried again.
+        for _ in 0..2 {
+            assert!(DeviceSettings::changed(&data, "other", &prefs(Some(3), true)).is_some());
+        }
+        std::fs::remove_dir_all(data).unwrap();
     }
 }

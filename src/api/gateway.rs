@@ -104,7 +104,8 @@ pub enum Operation {
 /// playlist the shared app would have been asked for: other people's, which
 /// no personal app may read, and the account's own when it has no personal
 /// app. A personal app keeps its own playlists, which it reads quickly and
-/// with every field.
+/// with every field; only a sorted table's bulk pages go to the session
+/// first, in `backend::handle`.
 fn session_serves(operation: Operation, personal_ready: bool) -> bool {
     if matches!(
         operation,
@@ -193,6 +194,7 @@ pub struct ApiGateway {
     shared: Session,
     personal: Session,
     playlist_access: Mutex<HashMap<PlaylistId, PlaylistAccess>>,
+    playlist_items_mutation: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ApiGateway {
@@ -202,7 +204,12 @@ impl ApiGateway {
             shared: Session::new(http.clone(), activity.clone(), ApiProfile::SHARED),
             personal: Session::new(http, activity, ApiProfile::PERSONAL),
             playlist_access: Mutex::new(HashMap::new()),
+            playlist_items_mutation: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    pub(crate) fn playlist_items_mutation_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.playlist_items_mutation)
     }
 
     fn session(&self, source: ApiSource) -> &Session {

@@ -27,8 +27,7 @@ use librespot_core::{
     spotify_id::SpotifyId,
 };
 use librespot_metadata::{
-    Album as MetadataAlbum, Metadata, Track as MetadataTrack,
-    album::AlbumType,
+    Metadata, Track as MetadataTrack,
     audio::{AudioItem, UniqueFields},
 };
 use librespot_playback::{
@@ -38,6 +37,7 @@ use librespot_playback::{
     player::{Player, PlayerEvent},
 };
 use librespot_protocol::connect::{Cluster, ClusterUpdate};
+use librespot_protocol::player::PlayerState;
 use sha1::{Digest, Sha1};
 
 use crate::api::models::ArtistRef;
@@ -336,12 +336,69 @@ pub enum EngineEvent {
     /// Spotify pushed a change to playback on another device: a switch,
     /// play or pause, a seek, another song or collection, shuffle or repeat.
     RemoteChanged,
+    RemoteTakeover {
+        from: String,
+        device: String,
+    },
+    LocalHistory(LocalHistory),
     /// Spotify pushed a new volume for the device playing elsewhere, and
     /// nothing else changed. It carries the value, so no poll is needed.
     RemoteVolume {
         device_id: String,
         volume: u16,
     },
+}
+
+/// The songs immediately behind the one playing on this computer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalHistory {
+    pub track: String,
+    pub previous: Vec<String>,
+}
+
+const PREVIOUS_KEPT: usize = 20;
+
+/// Stop at an unknown row, but cross a context boundary as Previous does.
+fn previous_tracks(state: &PlayerState) -> Vec<String> {
+    let mut previous = Vec::new();
+    let mut crossed_delimiter = false;
+    for track in state.prev_tracks.iter().rev() {
+        if track.uri == "spotify:delimiter" && !crossed_delimiter {
+            crossed_delimiter = true;
+            continue;
+        }
+        if !track.uri.starts_with("spotify:track:") {
+            break;
+        }
+        previous.push(track.uri.clone());
+        if previous.len() == PREVIOUS_KEPT {
+            break;
+        }
+        crossed_delimiter = false;
+    }
+    previous.reverse();
+    previous
+}
+
+async fn watch_local_history(
+    mut states: tokio::sync::watch::Receiver<Option<PlayerState>>,
+    notify: Notify,
+) {
+    let mut shown = None;
+    states.mark_changed();
+    while states.changed().await.is_ok() {
+        let state = states.borrow_and_update();
+        let history = state
+            .as_ref()
+            .map_or_else(LocalHistory::default, |state| LocalHistory {
+                track: state.track.uri.clone(),
+                previous: previous_tracks(state),
+            });
+        if shown.as_ref() != Some(&history) {
+            shown = Some(history.clone());
+            notify(EngineEvent::LocalHistory(history));
+        }
+    }
 }
 
 /// The parts of a Connect cluster push that the interface shows for
@@ -457,6 +514,10 @@ async fn watch_cluster(
 ) {
     use futures_util::StreamExt as _;
     let mut shown = ClusterView::default();
+    // Where a takeover counts from: the device last pushed as playing, or
+    // the first one pushed. Another app often moves playback with the new
+    // device paused first, so the push before is not enough.
+    let mut origin = String::new();
     // Nothing to measure a seek from until a push has said where the song is.
     let mut position: Option<ClusterPosition> = None;
     while let Some(update) = updates.next().await {
@@ -474,8 +535,22 @@ async fn watch_cluster(
                     device_id: view.active_device.clone(),
                     volume,
                 },
+                _ if view.playing
+                    && !origin.is_empty()
+                    && !view.active_device.is_empty()
+                    && origin != view.active_device
+                    && view.active_device != own_device =>
+                {
+                    EngineEvent::RemoteTakeover {
+                        from: origin.clone(),
+                        device: view.active_device.clone(),
+                    }
+                }
                 _ => EngineEvent::RemoteChanged,
             });
+        }
+        if view.playing || origin.is_empty() {
+            origin.clone_from(&view.active_device);
         }
         shown = view;
         position = Some(now);
@@ -561,9 +636,32 @@ pub struct Engine {
     carrying: std::sync::atomic::AtomicBool,
     watch: Arc<Mutex<Watch>>,
     notify: Notify,
+    /// When a bulk playlist read last timed out on this session.
+    bulk_stalled_at: Mutex<Option<Instant>>,
+}
+
+/// How long bulk playlist reads leave a session alone after one timed out.
+const BULK_STALL_PAUSE: Duration = Duration::from_secs(5 * 60);
+
+/// Whether a bulk read that timed out `stalled_at` still keeps bulk reads
+/// off the session `now`.
+fn bulk_paused(stalled_at: Option<Instant>, now: Instant) -> bool {
+    stalled_at.is_some_and(|at| now.saturating_duration_since(at) < BULK_STALL_PAUSE)
 }
 
 impl Engine {
+    /// Whether bulk playlist reads should skip this session: one timed out
+    /// within the last five minutes. A new session starts clear.
+    pub(crate) fn bulk_reads_paused(&self) -> bool {
+        bulk_paused(*lock(&self.bulk_stalled_at), Instant::now())
+    }
+
+    /// Keeps bulk playlist reads off this session for a while, after one
+    /// timed out, so the pages that follow ask the Web API at once.
+    pub(crate) fn pause_bulk_reads(&self) {
+        *lock(&self.bulk_stalled_at) = Some(Instant::now());
+    }
+
     pub(crate) fn credentials(&self) -> Option<Credentials> {
         self.session.cache().and_then(|cache| cache.credentials())
     }
@@ -620,6 +718,11 @@ impl Engine {
             // rest of its file as it did.
             player.set_session(session.clone());
         }
+
+        tokio::spawn(watch_local_history(
+            spirc.watch_player_state(),
+            Arc::clone(&notify),
+        ));
 
         // Subscribed before the Spirc task starts the dealer, while its
         // builder still takes subscriptions. Without it the interface still
@@ -697,6 +800,7 @@ impl Engine {
             carrying: std::sync::atomic::AtomicBool::new(carrying),
             watch,
             notify: held_notify,
+            bulk_stalled_at: Mutex::new(None),
         })
     }
 
@@ -875,15 +979,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether Spotify classifies this album as an EP in its internal metadata.
-    pub(crate) async fn album_is_ep(&self, album_uri: &str) -> Result<bool> {
-        let uri = SpotifyUri::from_uri(album_uri).context("invalid album URI")?;
-        let album = MetadataAlbum::get(&self.session, &uri)
-            .await
-            .context("album metadata")?;
-        Ok(album.album_type == AlbumType::EP)
-    }
-
     /// Spotify's own transcription of a track, as the raw JSON its clients
     /// read; `Ok(None)` when Spotify has none, an error when asking failed.
     pub async fn lyrics_json(&self, track_uri: &str) -> Result<Option<serde_json::Value>> {
@@ -1050,7 +1145,16 @@ impl Engine {
         match command {
             PlayerCommand::Toggle => spirc.play_pause()?,
             PlayerCommand::Next => spirc.next()?,
-            PlayerCommand::Previous => spirc.prev()?,
+            PlayerCommand::Previous => {
+                let state = spirc.watch_player_state();
+                if Option::as_ref(&*state.borrow()).is_some_and(at_first_song) {
+                    // librespot stops when it has no song to go back to;
+                    // Spotify's own players restart the song and play on.
+                    spirc.set_position_ms(0)?;
+                } else {
+                    spirc.prev()?;
+                }
+            }
             PlayerCommand::ClearQueue => spirc.clear_queue()?,
             PlayerCommand::AddToQueue(uri) => spirc.add_to_queue(SpotifyUri::from_uri(&uri)?)?,
             PlayerCommand::RemoveNextTrack { index, uri } => {
@@ -1143,6 +1247,16 @@ fn session_ended(state: &mut LocalState, shut_down: bool, load_known: bool) {
         state.loading = false;
         state.loading_uri = None;
         state.position_at = None;
+    }
+}
+
+/// Whether librespot's Previous has no song to go back to. Like librespot,
+/// it steps over the delimiter that marks where the context's songs ended.
+fn at_first_song(state: &PlayerState) -> bool {
+    let mut before = state.prev_tracks.iter().rev();
+    match before.next() {
+        Some(last) if last.uid.starts_with("delimiter") => before.next().is_none(),
+        last => last.is_none(),
     }
 }
 
@@ -1897,6 +2011,18 @@ fn read_lyrics(bytes: &[u8]) -> (Option<serde_json::Value>, String) {
 
 #[cfg(test)]
 mod tests {
+    /// A session whose bulk read timed out is left alone for five minutes,
+    /// then tried again; one that never stalled is never skipped.
+    #[test]
+    fn a_stalled_session_is_skipped_for_bulk_reads_for_a_while() {
+        let stalled = std::time::Instant::now();
+        assert!(!super::bulk_paused(None, stalled));
+        assert!(super::bulk_paused(Some(stalled), stalled));
+        let later = |minutes: u64| stalled + std::time::Duration::from_secs(minutes * 60);
+        assert!(super::bulk_paused(Some(stalled), later(4)));
+        assert!(!super::bulk_paused(Some(stalled), later(5)));
+    }
+
     #[test]
     fn loading_another_song_keeps_repeat_with_or_without_shuffle() {
         for shuffle in [None, Some(false), Some(true)] {
@@ -2456,6 +2582,33 @@ mod tests {
             &playing,
             &PlayerCommand::Seek(10)
         ));
+    }
+
+    /// librespot stops when Previous finds no song before the current one,
+    /// so the engine restarts the song instead, as Spotify's players do. A
+    /// delimiter alone is not a song: librespot steps over it.
+    #[test]
+    fn previous_restarts_the_first_song_rather_than_stopping() {
+        use librespot_protocol::player::ProvidedTrack;
+        let state = |before: &[(&str, &str)]| {
+            let mut state = PlayerState::new();
+            state.prev_tracks = before
+                .iter()
+                .map(|(uri, uid)| ProvidedTrack {
+                    uri: (*uri).into(),
+                    uid: (*uid).into(),
+                    ..Default::default()
+                })
+                .collect();
+            state
+        };
+
+        let song = ("spotify:track:a", "a");
+        let delimiter = ("spotify:delimiter", "delimiter0");
+        assert!(at_first_song(&state(&[])), "the playlist's first song");
+        assert!(at_first_song(&state(&[delimiter])));
+        assert!(!at_first_song(&state(&[song])));
+        assert!(!at_first_song(&state(&[song, delimiter])));
     }
 
     /// Spotify making this Connect device inactive must not be mistaken for
@@ -3166,7 +3319,7 @@ mod tests {
             let told = told.clone();
             Arc::new(move |event| {
                 told.lock().unwrap().push(match event {
-                    EngineEvent::RemoteChanged => "changed",
+                    EngineEvent::RemoteChanged | EngineEvent::RemoteTakeover { .. } => "changed",
                     EngineEvent::RemoteVolume { .. } => "volume",
                     _ => "something else",
                 });
@@ -3188,6 +3341,42 @@ mod tests {
         assert_eq!(told.first(), Some(&"changed"), "the first push is news");
         assert!(told.len() <= 2, "one push tells one thing: {told:?}");
         told.get(1).copied()
+    }
+
+    /// Another app moving playback to the speaker often shows the speaker
+    /// paused first. Once it plays, that is a takeover from the phone.
+    #[test]
+    fn a_takeover_counts_from_the_device_that_played_before_a_paused_push() {
+        use futures_util::FutureExt as _;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let notify: Notify = {
+            let told = told.clone();
+            Arc::new(move |event| {
+                if let EngineEvent::RemoteTakeover { from, device } = event {
+                    told.lock().unwrap().push((from, device));
+                }
+            })
+        };
+        let updates = [
+            cluster("phone", "spotify:track:a", true, 30_000),
+            cluster("sonos", "spotify:track:a", false, 30_000),
+            cluster("sonos", "spotify:track:a", true, 30_000),
+        ]
+        .into_iter()
+        .map(|cluster| {
+            let mut update = ClusterUpdate::new();
+            update.cluster = Some(cluster).into();
+            Ok::<_, librespot_core::Error>(update)
+        });
+        watch_cluster(
+            Box::pin(futures_util::stream::iter(updates)),
+            "this".into(),
+            notify,
+        )
+        .now_or_never()
+        .expect("every push is there to read");
+        let takeover = ("phone".to_owned(), "sonos".to_owned());
+        assert_eq!(*told.lock().unwrap(), vec![takeover]);
     }
 
     /// #1288: a seek on the phone is news. The song playing on, a stall

@@ -53,12 +53,12 @@ impl Build {
             && self.digest.len() == 64
             && self.digest.bytes().all(|b| b.is_ascii_hexdigit())
     }
-    /// Whether to look for a new build: daily in the build's last 30 days,
-    /// or daily at any age while a newer build that kept crashing here
-    /// (`waiting`) holds it back.
+    /// Whether to look for a new build: weekly, and daily in the build's last
+    /// 30 days or while a newer build that kept crashing here (`waiting`)
+    /// holds it back.
     pub fn due(&self, at: u64, waiting: bool) -> bool {
-        (waiting || at.saturating_sub(self.built) >= 60 * DAY)
-            && at.saturating_sub(self.checked) >= DAY
+        let daily = waiting || at.saturating_sub(self.built) >= 60 * DAY;
+        at.saturating_sub(self.checked) >= if daily { DAY } else { 7 * DAY }
     }
     /// A short name for logs: the version and the start of the digest.
     pub fn label(&self) -> String {
@@ -737,6 +737,20 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Trial>(b"{}").unwrap(),
             Trial::default()
+        );
+    }
+    #[test]
+    fn a_new_build_is_looked_for_weekly_then_daily() {
+        let at = 1_800_000_000;
+        let mut build = build("2.0.0.16", at);
+        assert!(!build.due(at + 7 * DAY - 1, false));
+        assert!(build.due(at + 7 * DAY, false), "a week after the last look");
+        build.checked = at + 7 * DAY;
+        assert!(!build.due(at + 8 * DAY, false));
+        build.checked = at + 60 * DAY;
+        assert!(
+            build.due(at + 61 * DAY, false),
+            "daily once it nears expiry"
         );
     }
     #[test]

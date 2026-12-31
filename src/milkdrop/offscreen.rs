@@ -2,10 +2,11 @@
 //! and publishes each finished frame to shared memory, for the app to show in
 //! a skin's pane.
 //!
-//! On Linux the context comes straight from a graphics device through EGL, so
-//! no display server is involved and nothing can appear on screen. macOS and
-//! Windows have no such thing in glutin; there the context lives on a window
-//! that is never shown, on an event loop of its own.
+//! On Linux the context comes straight from a graphics device through EGL,
+//! and on macOS from Core OpenGL (`CGL`), so neither touches the display
+//! server or AppKit (`NSApplication` or the Dock). Windows has no such thing
+//! in glutin; there the context lives on a window that is never shown, on an
+//! event loop of its own.
 //!
 //! Nobody has to stop it: it leaves when its stdin closes (the app is gone or
 //! done with it) and when the picture has not been shown for a while.
@@ -154,7 +155,7 @@ pub fn run(args: Args, ring: Ring) -> i32 {
 
 /// A context on a graphics device, with nothing to present to, and projectM
 /// in it.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn drive(args: Args, mut pump: Pump) -> i32 {
     let Some(context) = device_context() else {
         eprintln!("MilkDrop: no graphics device to draw on without a window");
@@ -235,23 +236,159 @@ fn on_device(device: &glutin::api::egl::device::Device) -> Result<DeviceContext,
     })
 }
 
+/// Core OpenGL pixel format attribute lists to try in order on macOS:
+/// hardware-accelerated OpenGL 3.2+ Core first, then any OpenGL 3.2+ Core
+/// renderer (for virtual machines or headless setups without hardware
+/// acceleration). Each list is zero-terminated per `CGLChoosePixelFormat`.
+#[cfg(any(target_os = "macos", test))]
+fn cgl_pixel_format_attempts() -> [&'static [u32]; 2] {
+    const PFA_ACCELERATED: u32 = 73;
+    const PFA_ALLOW_OFFLINE_RENDERERS: u32 = 96;
+    const PFA_OPENGL_PROFILE: u32 = 99;
+    const OGLP_VERSION_3_2_CORE: u32 = 0x3200;
+    const HARDWARE: &[u32] = &[
+        PFA_OPENGL_PROFILE,
+        OGLP_VERSION_3_2_CORE,
+        PFA_ACCELERATED,
+        PFA_ALLOW_OFFLINE_RENDERERS,
+        0,
+    ];
+    const ANY: &[u32] = &[
+        PFA_OPENGL_PROFILE,
+        OGLP_VERSION_3_2_CORE,
+        PFA_ALLOW_OFFLINE_RENDERERS,
+        0,
+    ];
+    [HARDWARE, ANY]
+}
+
+#[cfg(target_os = "macos")]
+mod cgl {
+    use std::ffi::c_void;
+
+    pub(super) const NO_ERROR: i32 = 0;
+
+    #[link(name = "OpenGL", kind = "framework")]
+    unsafe extern "C" {
+        pub(super) fn CGLChoosePixelFormat(
+            attribs: *const u32,
+            pix: *mut *mut c_void,
+            npix: *mut i32,
+        ) -> i32;
+        pub(super) fn CGLDestroyPixelFormat(pix: *mut c_void) -> i32;
+        pub(super) fn CGLCreateContext(
+            pix: *mut c_void,
+            share: *mut c_void,
+            ctx: *mut *mut c_void,
+        ) -> i32;
+        pub(super) fn CGLDestroyContext(ctx: *mut c_void) -> i32;
+        pub(super) fn CGLSetCurrentContext(ctx: *mut c_void) -> i32;
+    }
+}
+
+/// The Core OpenGL context and framework handle that keep it alive.
+#[cfg(target_os = "macos")]
+struct DeviceContext {
+    gl: Arc<eframe::glow::Context>,
+    context: *mut std::ffi::c_void,
+    library: *mut std::ffi::c_void,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for DeviceContext {
+    fn drop(&mut self) {
+        // SAFETY: `context` and `library` are owned by this struct, created in
+        // `device_context`, and released once after `Engine` has dropped.
+        unsafe {
+            cgl::CGLSetCurrentContext(std::ptr::null_mut());
+            cgl::CGLDestroyContext(self.context);
+            libc::dlclose(self.library);
+        }
+    }
+}
+
+/// Creates a windowless Core OpenGL 3.2+ Core context without initializing
+/// AppKit (`NSApplication`). Touching AppKit in a child spawned from the main
+/// `.app` bundle checks the process in with LaunchServices during
+/// `finishLaunching`, which adds duplicate Spotifast entries to the Dock's
+/// recent-apps section whenever the mini player opens.
+#[cfg(target_os = "macos")]
+fn device_context() -> Option<DeviceContext> {
+    let mut pixel_format = std::ptr::null_mut();
+    for attribs in cgl_pixel_format_attempts() {
+        let mut count = 0;
+        // SAFETY: `attribs` is zero-terminated per `CGLChoosePixelFormat`, and
+        // `pixel_format` and `count` are valid out-pointers.
+        let error =
+            unsafe { cgl::CGLChoosePixelFormat(attribs.as_ptr(), &mut pixel_format, &mut count) };
+        if error == cgl::NO_ERROR && !pixel_format.is_null() {
+            break;
+        }
+        pixel_format = std::ptr::null_mut();
+    }
+    if pixel_format.is_null() {
+        return None;
+    }
+
+    let mut context = std::ptr::null_mut();
+    // SAFETY: `pixel_format` is non-null from `CGLChoosePixelFormat`; release
+    // it immediately after creating the context.
+    let created = unsafe {
+        let error = cgl::CGLCreateContext(pixel_format, std::ptr::null_mut(), &mut context);
+        cgl::CGLDestroyPixelFormat(pixel_format);
+        error
+    };
+    if created != cgl::NO_ERROR || context.is_null() {
+        return None;
+    }
+
+    // SAFETY: `context` is a live CGL context created above.
+    if unsafe { cgl::CGLSetCurrentContext(context) } != cgl::NO_ERROR {
+        // SAFETY: `context` is valid and not current anywhere.
+        unsafe {
+            cgl::CGLDestroyContext(context);
+        }
+        return None;
+    }
+
+    // SAFETY: `OpenGL.framework` is linked above; `RTLD_LAZY` returns a handle
+    // for symbol lookup or null on failure.
+    let library = unsafe {
+        libc::dlopen(
+            c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(),
+            libc::RTLD_LAZY,
+        )
+    };
+    if library.is_null() {
+        // SAFETY: `context` is current on this thread and owned here.
+        unsafe {
+            cgl::CGLSetCurrentContext(std::ptr::null_mut());
+            cgl::CGLDestroyContext(context);
+        }
+        return None;
+    }
+
+    // SAFETY: `context` is current on this thread, `library` stays open for
+    // the lifetime of `DeviceContext`, and each `symbol` is NUL-terminated.
+    let gl = Arc::new(unsafe {
+        eframe::glow::Context::from_loader_function_cstr(|symbol| {
+            libc::dlsym(library, symbol.as_ptr()).cast_const()
+        })
+    });
+    Some(DeviceContext {
+        gl,
+        context,
+        library,
+    })
+}
+
 /// A window that never shows holds the context, on an event loop that only
 /// keeps the frames' time.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn drive(args: Args, pump: Pump) -> i32 {
     use winit::event_loop::EventLoop;
 
-    let event_loop = {
-        let mut builder = EventLoop::builder();
-        // No icon in the Dock for a window nobody sees.
-        #[cfg(target_os = "macos")]
-        {
-            use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-            builder.with_activation_policy(ActivationPolicy::Prohibited);
-        }
-        builder.build()
-    };
-    let event_loop = match event_loop {
+    let event_loop = match EventLoop::builder().build() {
         Ok(event_loop) => event_loop,
         Err(error) => {
             eprintln!("MilkDrop: no event loop: {error}");
@@ -268,7 +405,7 @@ fn drive(args: Args, pump: Pump) -> i32 {
     hidden.code
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 struct Hidden {
     args: Args,
     pump: Pump,
@@ -276,7 +413,7 @@ struct Hidden {
     code: i32,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl winit::application::ApplicationHandler for Hidden {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if self.live.is_some() {
@@ -318,5 +455,43 @@ impl winit::application::ApplicationHandler for Hidden {
 
     fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
         self.live = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cgl_attempts_try_hardware_before_fallback_and_terminate_with_zero() {
+        const PFA_ACCELERATED: u32 = 73;
+        const PFA_ALLOW_OFFLINE_RENDERERS: u32 = 96;
+        const PFA_OPENGL_PROFILE: u32 = 99;
+        const OGLP_VERSION_3_2_CORE: u32 = 0x3200;
+
+        let [hardware, fallback] = cgl_pixel_format_attempts();
+        for attribs in [hardware, fallback] {
+            assert_eq!(attribs.last(), Some(&0), "CGL expects a 0 terminator");
+            assert!(
+                attribs
+                    .windows(2)
+                    .any(|pair| pair == [PFA_OPENGL_PROFILE, OGLP_VERSION_3_2_CORE])
+            );
+            assert!(attribs.contains(&PFA_ALLOW_OFFLINE_RENDERERS));
+        }
+        assert!(hardware.contains(&PFA_ACCELERATED));
+        assert!(!fallback.contains(&PFA_ACCELERATED));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs a macOS graphics device"]
+    fn macos_device_context_creates_core_gl_without_appkit() {
+        use eframe::glow::HasContext as _;
+
+        let context = device_context().expect("a Core OpenGL context");
+        // SAFETY: `device_context` makes the CGL context current on this thread.
+        let version = unsafe { context.gl.get_parameter_string(eframe::glow::VERSION) };
+        assert!(!version.is_empty());
     }
 }

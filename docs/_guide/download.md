@@ -117,11 +117,13 @@ yay -S spotifast-git      # built from the latest commit
 
 ### Flatpak
 
-Download the [Spotifast Flatpak]({{ base }}/spotifast-v{{ v }}-x86_64.flatpak?flatpak-id=rocks.spotifast.Spotifast)
-(x64), which needs the Freedesktop 25.08 runtime, and install it:
+Download the Spotifast Flatpak for
+[x64]({{ base }}/spotifast-v{{ v }}-x86_64.flatpak?flatpak-id=rocks.spotifast.Spotifast)
+or [ARM64]({{ base }}/spotifast-v{{ v }}-aarch64.flatpak?flatpak-id=rocks.spotifast.Spotifast),
+which needs the Freedesktop 26.08 runtime, and install it:
 
 ```sh
-flatpak install --user ~/Downloads/spotifast-v{{ v }}-x86_64.flatpak
+flatpak install --user ~/Downloads/spotifast-v{{ v }}-x86_64.flatpak   # or -aarch64.flatpak
 ```
 
 ### AppImage

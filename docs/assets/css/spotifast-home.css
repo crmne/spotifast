@@ -50,10 +50,6 @@
 .sf-shot { margin: 0; display: grid; gap: 16px; }
 .sf-shot img, .sf-shot video { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22); border: 1px solid var(--vp-c-divider); }
 .sf-pair { grid-template-columns: 1fr 1fr; }
-.sf-pending {
-  aspect-ratio: 16 / 10; place-items: center; text-align: center; padding: 24px;
-  border: 2px dashed var(--vp-c-divider); border-radius: 12px; color: var(--vp-c-text-3); font-size: 14px;
-}
 .sf-light { display: block; }
 .sf-dark { display: none !important; }
 .dark .sf-light { display: none !important; }

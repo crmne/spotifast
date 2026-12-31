@@ -952,11 +952,16 @@ fn native_options(
                 // Removing its decorations lets the app surface fill the window.
                 .with_decorations(main_window_decorated(fastframe_titlebar::enabled()))
                 .with_inner_size(size)
-                .with_min_inner_size(inner_size.unwrap_or(spotifast::window::MAIN_MIN_SIZE))
                 .with_fullscreen(fullscreen);
             if inner_size.is_some() {
-                viewport.with_max_inner_size(size)
+                viewport.with_min_inner_size(size).with_max_inner_size(size)
             } else {
+                // On Windows the builder sets a physical minimum before moving
+                // to the saved monitor. A 150% minimum would inflate a 760-wide
+                // window to 1140 on a 100% display. Let keep_room_for_panels
+                // set it on the first frame, once the destination DPI is known.
+                #[cfg(not(windows))]
+                let viewport = viewport.with_min_inner_size(spotifast::window::MAIN_MIN_SIZE);
                 // The size, position and maximized state it was left in,
                 // before the window exists. eframe's own saved window, where
                 // there is one, still wins over this.
@@ -1092,8 +1097,23 @@ mod native_window_tests {
 
         let demo = native_options(false, None, Some([760.0, 520.0]), geometry);
         assert_eq!(demo.viewport.inner_size, Some(egui::vec2(760.0, 520.0)));
+        assert_eq!(demo.viewport.min_inner_size, demo.viewport.inner_size);
+        assert_eq!(demo.viewport.max_inner_size, demo.viewport.inner_size);
         assert_eq!(demo.viewport.position, None);
         assert_eq!(demo.viewport.maximized, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restored_window_waits_for_the_destination_dpi_before_setting_its_minimum() {
+        let geometry = Geometry {
+            size: Some([760.0, 899.0]),
+            position: Some([3840.0, 941.0]),
+            maximized: false,
+        };
+        let viewport = native_options(false, None, None, geometry).viewport;
+        assert_eq!(viewport.inner_size, Some(egui::vec2(760.0, 899.0)));
+        assert_eq!(viewport.min_inner_size, None);
     }
 
     /// The mini player takes only its position from what was remembered: the
@@ -1385,6 +1405,7 @@ impl Shell {
         // unplugged since) comes back onto one.
         if !std::mem::replace(&mut self.recovery_checked, true) {
             fastframe_shell::window::recover_offscreen(ctx, frame);
+            self.app.leave_restored_full_screen(ctx);
         }
         self.read_screen_hz(ctx, frame);
         let app = &mut *self.app;

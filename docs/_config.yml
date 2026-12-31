@@ -1,5 +1,5 @@
 title: Spotifast
-spotifast_version: "0.18.0"
+spotifast_version: "0.19.0"
 description: A fast, lightweight Spotify app for Linux, macOS, and Windows.
 lang: en-US
 timezone: Europe/Berlin
@@ -49,6 +49,10 @@ defaults:
 jekyll_vitepress:
   versions:
     next: true
+    # The installer always comes from main, so a fix to it reaches people
+    # without a new release.
+    overlay:
+      - install
   seo:
     page_type: TechArticle
     image:

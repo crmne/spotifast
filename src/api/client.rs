@@ -20,9 +20,18 @@ use super::models::*;
 use crate::http::Http;
 
 const BASE_URL: &str = "https://api.spotify.com/v1";
+
+/// A playlist read for its cover only; Spotify gives `null` for none.
+#[derive(serde::Deserialize)]
+struct PlaylistImages {
+    #[serde(default)]
+    images: Option<Vec<Image>>,
+}
 const MAX_IN_FLIGHT: usize = 6;
 const MAX_BACKGROUND_IN_FLIGHT: usize = 4;
 const RATE_LIMIT_RETRIES: u32 = 3;
+/// How many items one library change may name.
+const LIBRARY_BATCH: usize = 40;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Error)]
@@ -250,18 +259,28 @@ impl PlayRequest {
         self
     }
 
-    fn body(&self) -> Value {
-        let mut body = serde_json::Map::new();
-        // The Web API plays a lone track or episode only as `uris`; as a
-        // `context_uri` it answers 400 "Non supported context uri". (librespot
-        // takes a track as a context, so local playback keeps that form.)
-        let single_item = self
-            .context_uri
+    // The Web API plays a lone track or episode only as `uris`; as a
+    // `context_uri` it answers 400 "Non supported context uri". (librespot
+    // takes a track as a context, so local playback keeps that form.)
+    fn single_item(&self) -> Option<&str> {
+        self.context_uri
             .as_deref()
             .filter(|uri| matches!(crate::util::uri_kind(uri), Some("track" | "episode")))
             // A resume can name a later song than the context's (autoplay moved
             // on): the named song is the one to play.
-            .map(|context| self.offset_uri.as_deref().unwrap_or(context));
+            .map(|context| self.offset_uri.as_deref().unwrap_or(context))
+    }
+
+    /// Whether Spotify's `play` body sends a `uris` list rather than a
+    /// context. Starting one creates a new `spotify:webapi` context and can
+    /// reset shuffle to off.
+    fn starts_with_uris(&self) -> bool {
+        self.single_item().is_some() || (self.context_uri.is_none() && !self.uris.is_empty())
+    }
+
+    fn body(&self) -> Value {
+        let mut body = serde_json::Map::new();
+        let single_item = self.single_item();
         if let Some(item) = single_item {
             body.insert("uris".into(), json!([item]));
         } else if let Some(context) = &self.context_uri {
@@ -836,7 +855,17 @@ impl ApiClient {
     /// playing now, and a context that forbids it, as autoplay's does, gets
     /// a 403 "Restriction violated" until something replaces it (#1307,
     /// #1346): then the start goes first, and shuffle follows on the new one.
+    /// A request Spotify plays as a URI list is also started first: doing so
+    /// creates a new `spotify:webapi` context and resets shuffle to off.
     pub async fn shuffle_play(&self, device_id: Option<&str>, request: &PlayRequest) -> Result<()> {
+        if request.starts_with_uris() {
+            self.play(device_id, Some(request)).await?;
+            // Playing is what was asked; an unshuffled start beats none.
+            if let Err(error) = self.set_shuffle(true, device_id).await {
+                log::warn!("Shuffle after starting failed: {error}");
+            }
+            return Ok(());
+        }
         match self.set_shuffle(true, device_id).await {
             Err(ApiError::Status {
                 status: 403,
@@ -916,6 +945,14 @@ impl ApiClient {
 
     pub async fn playlist(&self, id: &str) -> Result<Playlist> {
         self.get(&format!("/playlists/{id}"), &[]).await
+    }
+
+    /// A playlist's cover alone. The Web API composes the mosaic of a
+    /// playlist without a cover of its own, which the session does not.
+    pub async fn playlist_images(&self, id: &str) -> Result<Vec<Image>> {
+        self.get::<PlaylistImages>(&format!("/playlists/{id}"), &[("fields", "images".into())])
+            .await
+            .map(|read| read.images.unwrap_or_default())
     }
 
     pub async fn playlist_items(
@@ -1039,19 +1076,26 @@ impl ApiClient {
         uris: &[String],
         position: Option<u32>,
     ) -> Result<Option<String>> {
-        let mut body = json!({ "uris": uris });
-        if let Some(position) = position {
-            body["position"] = json!(position);
+        let mut snapshot = None;
+        let mut next_position = position;
+        for items in uris.chunks(100) {
+            let mut body = json!({ "uris": items });
+            if let Some(position) = next_position {
+                body["position"] = json!(position);
+            }
+            let value = self
+                .write(
+                    Method::POST,
+                    &format!("/playlists/{id}/items"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            snapshot = Self::snapshot(value);
+            next_position =
+                next_position.map(|position| position.saturating_add(items.len() as u32));
         }
-        let value = self
-            .write(
-                Method::POST,
-                &format!("/playlists/{id}/items"),
-                &[],
-                Some(&body),
-            )
-            .await?;
-        Ok(Self::snapshot(value))
+        Ok(snapshot)
     }
 
     pub async fn remove_playlist_items(
@@ -1076,30 +1120,36 @@ impl ApiClient {
         Ok(Self::snapshot(value))
     }
 
+    /// Makes `moves` one after another, each on the snapshot the one before
+    /// made, since its positions count the list as that one left it. The
+    /// first refusal stops the rest; the moves before it stay made.
     pub async fn reorder_playlist(
         &self,
         id: &str,
-        range_start: u32,
-        insert_before: u32,
+        moves: &[RangeMove],
         snapshot_id: Option<&str>,
     ) -> Result<Option<String>> {
-        let mut body = json!({
-            "range_start": range_start,
-            "insert_before": insert_before,
-            "range_length": 1,
-        });
-        if let Some(snapshot) = snapshot_id {
-            body["snapshot_id"] = json!(snapshot);
+        let mut snapshot = snapshot_id.map(str::to_string);
+        for moved in moves {
+            let mut body = json!({
+                "range_start": moved.start,
+                "insert_before": moved.before,
+                "range_length": moved.length,
+            });
+            if let Some(snapshot) = &snapshot {
+                body["snapshot_id"] = json!(snapshot);
+            }
+            let value = self
+                .write(
+                    Method::PUT,
+                    &format!("/playlists/{id}/items"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            snapshot = Self::snapshot(value);
         }
-        let value = self
-            .write(
-                Method::PUT,
-                &format!("/playlists/{id}/items"),
-                &[],
-                Some(&body),
-            )
-            .await?;
-        Ok(Self::snapshot(value))
+        Ok(snapshot)
     }
 
     fn snapshot(value: Option<Value>) -> Option<String> {
@@ -1205,19 +1255,28 @@ impl ApiClient {
         .await
     }
 
-    async fn library_write(&self, method: Method, uris: &[String]) -> Result<()> {
-        self.write(method, "/me/library", &[("uris", uris.join(","))], None)
+    async fn library_write(&self, method: Method, uris: &[String], done: &mut usize) -> Result<()> {
+        for batch in uris.chunks(LIBRARY_BATCH) {
+            self.write(
+                method.clone(),
+                "/me/library",
+                &[("uris", batch.join(","))],
+                None,
+            )
             .await?;
+            *done += batch.len();
+        }
         Ok(())
     }
 
-    /// Saves tracks, albums, artists, shows, episodes, or playlists.
-    pub async fn save(&self, uris: &[String]) -> Result<()> {
-        self.library_write(Method::PUT, uris).await
+    /// Saves tracks, albums, artists, shows, episodes, or playlists, in
+    /// order. `done` counts the ones Spotify took, should a later batch fail.
+    pub async fn save(&self, uris: &[String], done: &mut usize) -> Result<()> {
+        self.library_write(Method::PUT, uris, done).await
     }
 
-    pub async fn unsave(&self, uris: &[String]) -> Result<()> {
-        self.library_write(Method::DELETE, uris).await
+    pub async fn unsave(&self, uris: &[String], done: &mut usize) -> Result<()> {
+        self.library_write(Method::DELETE, uris, done).await
     }
 
     /// Whether each URI is in the library, in the same order as `uris`.
@@ -1753,6 +1812,154 @@ mod tests {
         }
     }
 
+    /// Requests Spotify plays as a URI list, whether a plain list or a lone
+    /// track or episode context, create a new `spotify:webapi` context and
+    /// reset shuffle to off. They must play first and then enable shuffle.
+    /// Context plays still enable shuffle before they start.
+    #[tokio::test]
+    async fn shuffle_play_starts_uri_lists_before_enabling_shuffle() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const OK: &str = "204 No Content";
+        const FAILED: &str = "Player command failed: Premium required";
+        let cases = [
+            // Plain list, keeping its chosen starting song.
+            (
+                PlayRequest::tracks(vec!["spotify:track:a".into(), "spotify:track:b".into()])
+                    .starting_at_index(1),
+                &["play", "shuffle"][..],
+                &[true, true][..],
+                &[
+                    r#""uris":["spotify:track:a","spotify:track:b"]"#,
+                    r#""offset":{"position":1}"#,
+                ][..],
+                true,
+            ),
+            // A lone track or episode context is sent as a URI list too.
+            (
+                PlayRequest::context("spotify:track:a"),
+                &["play", "shuffle"][..],
+                &[true, true][..],
+                &[r#""uris":["spotify:track:a"]"#][..],
+                true,
+            ),
+            (
+                PlayRequest::context("spotify:episode:e"),
+                &["play", "shuffle"][..],
+                &[true, true][..],
+                &[r#""uris":["spotify:episode:e"]"#][..],
+                true,
+            ),
+            // Context plays keep shuffle before play.
+            (
+                PlayRequest::context("spotify:playlist:p1"),
+                &["shuffle", "play"][..],
+                &[true, true][..],
+                &[r#""context_uri":"spotify:playlist:p1""#][..],
+                true,
+            ),
+            // A failed play propagates and does not try to shuffle.
+            (
+                PlayRequest::tracks(vec!["spotify:track:a".into()]),
+                &["play"][..],
+                &[false][..],
+                &[r#""uris":["spotify:track:a"]"#][..],
+                false,
+            ),
+            // Playing is what was asked; a failed shuffle after starting it
+            // leaves the list playing in order.
+            (
+                PlayRequest::tracks(vec!["spotify:track:a".into()]),
+                &["play", "shuffle"][..],
+                &[true, false][..],
+                &[r#""uris":["spotify:track:a"]"#][..],
+                true,
+            ),
+        ];
+        for (request, expected, replies, body_parts, succeeds) in cases {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut paths = Vec::new();
+                let mut targets = Vec::new();
+                let mut play_body = String::new();
+                for &ok in replies {
+                    let (mut socket, _) =
+                        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(socket.read_u8().await.unwrap());
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|length| length.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    let mut body = vec![0; length];
+                    socket.read_exact(&mut body).await.unwrap();
+                    let target = head.split(' ').nth(1).unwrap().to_string();
+                    let path = target
+                        .split('?')
+                        .next()
+                        .unwrap()
+                        .trim_start_matches("/me/player/")
+                        .to_string();
+                    if path == "play" {
+                        play_body = String::from_utf8(body).unwrap();
+                    }
+                    paths.push(path);
+                    targets.push(target);
+                    let response = if ok {
+                        format!("HTTP/1.1 {OK}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    } else {
+                        let body = format!(r#"{{"error":{{"status":403,"message":"{FAILED}"}}}}"#);
+                        format!(
+                            "HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                }
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                        .await
+                        .is_err(),
+                    "unexpected extra request"
+                );
+                (paths, targets, play_body)
+            });
+            let client = client_with_token(Some(format!("http://{address}")), "test-only");
+            let result = client.shuffle_play(Some("soloist"), &request).await;
+            assert_eq!(result.is_ok(), succeeds, "{request:?}: {result:?}");
+            if !succeeds {
+                assert!(
+                    matches!(&result, Err(ApiError::Status { status: 403, .. })),
+                    "{result:?}"
+                );
+            }
+            let (paths, targets, play_body) = server.await.unwrap();
+            assert_eq!(paths, expected, "{request:?}");
+            for part in body_parts {
+                assert!(play_body.contains(part), "{play_body}");
+            }
+            for target in &targets {
+                assert!(target.contains("device_id=soloist"), "{target}");
+            }
+            for target in targets
+                .iter()
+                .filter(|target| target.starts_with("/me/player/shuffle"))
+            {
+                assert!(target.contains("state=true"), "{target}");
+            }
+        }
+    }
+
     fn client_with_token(base_url: Option<String>, access_token: &str) -> ApiClient {
         let http = crate::http::plain_builder().no_proxy().build().unwrap();
         let mut client = ApiClient::new(
@@ -1780,6 +1987,164 @@ mod tests {
             Arc::new(|_| {}),
         ))));
         client
+    }
+
+    #[tokio::test]
+    async fn playlist_add_splits_large_batches_without_changing_track_order() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for (batch, expected_count, expected_position) in [(0, 100, 10), (1, 1, 110)] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut received = Vec::new();
+                let mut buffer = [0; 4096];
+                let body_start = loop {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert!(count > 0);
+                    received.extend_from_slice(&buffer[..count]);
+                    if let Some(end) = received.windows(4).position(|part| part == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                        let length: usize = headers
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length: "))
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                        if received.len() >= end + 4 + length {
+                            break end + 4;
+                        }
+                    }
+                };
+                let headers_end = body_start - 4;
+                let headers = String::from_utf8_lossy(&received[..headers_end]);
+                assert!(headers.starts_with("POST /playlists/playlist/items "));
+                let body: serde_json::Value =
+                    serde_json::from_slice(&received[body_start..]).unwrap();
+                let uris = body["uris"].as_array().unwrap();
+                assert_eq!(body["position"].as_u64(), Some(expected_position));
+                let expected_uris: Vec<_> = (batch * 100..batch * 100 + expected_count)
+                    .map(|index| serde_json::Value::String(format!("spotify:track:{index}")))
+                    .collect();
+                assert_eq!(uris, &expected_uris);
+                let response = format!("{{\"snapshot_id\":\"snapshot-{batch}\"}}");
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            response.len(),
+                            response
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..101)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        assert_eq!(
+            client
+                .add_playlist_items("playlist", &uris, Some(10))
+                .await
+                .unwrap(),
+            Some("snapshot-1".into())
+        );
+        server.await.unwrap();
+    }
+
+    /// Answers one request with each of `statuses`, in turn, and returns
+    /// the request lines it got.
+    async fn answer_with(
+        listener: tokio::net::TcpListener,
+        statuses: &'static [&'static str],
+    ) -> Vec<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut lines = Vec::new();
+        for status in statuses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let count = socket.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+                let Some(end) = received.windows(4).position(|part| part == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .map_or(0, |length| length.parse().unwrap());
+                if received.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&received);
+            lines.push(text.lines().next().unwrap().to_string());
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+        lines
+    }
+
+    /// Spotify takes a limited number of songs in one library change, so a
+    /// large album is saved in several, in order. One that fails part way
+    /// says so and tells how many songs are in.
+    #[tokio::test]
+    async fn a_large_save_goes_in_batches_and_tells_how_far_it_got() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(answer_with(listener, &["200 OK", "400 Bad Request"]));
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..90)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        let mut done = 0;
+        assert!(client.save(&uris, &mut done).await.is_err());
+        assert_eq!(done, 40);
+
+        let lines = server.await.unwrap();
+        for (line, batch) in lines.iter().zip(uris.chunks(40)) {
+            assert!(line.starts_with("PUT /me/library?uris="), "{line}");
+            let line = line.replace("%3A", ":").replace("%2C", ",");
+            assert!(line.contains(&format!("={} ", batch.join(","))), "{line}");
+        }
+    }
+
+    /// A large album added to a playlist goes in several requests too, and a
+    /// later one that fails is not taken for success.
+    #[tokio::test]
+    async fn a_playlist_add_that_fails_part_way_is_an_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(answer_with(listener, &["200 OK", "400 Bad Request"]));
+        let client = client_with_token(Some(format!("http://{address}")), "test-only");
+        let uris: Vec<_> = (0..101)
+            .map(|index| format!("spotify:track:{index}"))
+            .collect();
+
+        assert!(
+            client
+                .add_playlist_items("playlist", &uris, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(server.await.unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -2039,6 +2404,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_playlist_cover_read_takes_a_missing_cover_as_none() {
+        let read = |json: &str| {
+            serde_json::from_str::<PlaylistImages>(json)
+                .unwrap()
+                .images
+                .unwrap_or_default()
+        };
+        assert!(read(r#"{"images":null}"#).is_empty());
+        assert!(read("{}").is_empty());
+        let images =
+            read(r#"{"images":[{"url":"https://mosaic.scdn.co/640/x","width":640,"height":640}]}"#);
+        assert_eq!(images[0].url, "https://mosaic.scdn.co/640/x");
+    }
+
     #[tokio::test]
     async fn oversized_cover_is_rejected_before_authentication_or_network() {
         let client = ApiClient::new(
@@ -2142,5 +2522,109 @@ mod tests {
         shared.extend_cooldown(Duration::from_secs(10)).await;
         assert!(*shared.cooldown_until.lock().await > Instant::now());
         assert!(*personal.cooldown_until.lock().await <= Instant::now());
+    }
+
+    /// #646: the range moves of one drag reach Spotify one after another,
+    /// each on the snapshot the one before made, and a refusal stops the
+    /// rest rather than sending them against a list they no longer fit.
+    #[tokio::test]
+    async fn range_moves_follow_each_other_on_their_snapshots() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn answer(
+            listener: &tokio::net::TcpListener,
+            status: &str,
+            body: &str,
+        ) -> (String, Value) {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            let mut request = vec![0; length];
+            socket.read_exact(&mut request).await.unwrap();
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let line = head.lines().next().unwrap().to_string();
+            (line, serde_json::from_slice(&request).unwrap())
+        }
+        let moves = [
+            RangeMove {
+                start: 3,
+                length: 1,
+                before: 6,
+            },
+            RangeMove {
+                start: 1,
+                length: 2,
+                before: 5,
+            },
+        ];
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client_with_token(
+            Some(format!("http://{}", listener.local_addr().unwrap())),
+            "test-only",
+        );
+        let server = tokio::spawn(async move {
+            let first = answer(&listener, "200 OK", r#"{"snapshot_id":"after-first"}"#).await;
+            let second = answer(&listener, "200 OK", r#"{"snapshot_id":"after-second"}"#).await;
+            (first, second)
+        });
+        let result = client.reorder_playlist("pl1", &moves, Some("before")).await;
+        assert_eq!(result.unwrap().as_deref(), Some("after-second"));
+        let ((first_line, first), (second_line, second)) = server.await.unwrap();
+        assert!(
+            first_line.starts_with("PUT /playlists/pl1/items "),
+            "{first_line}"
+        );
+        assert!(
+            second_line.starts_with("PUT /playlists/pl1/items "),
+            "{second_line}"
+        );
+        assert_eq!(
+            first,
+            json!({ "range_start": 3, "range_length": 1, "insert_before": 6, "snapshot_id": "before" })
+        );
+        assert_eq!(
+            second,
+            json!({ "range_start": 1, "range_length": 2, "insert_before": 5, "snapshot_id": "after-first" })
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client_with_token(
+            Some(format!("http://{}", listener.local_addr().unwrap())),
+            "test-only",
+        );
+        let server = tokio::spawn(async move {
+            answer(
+                &listener,
+                "403 Forbidden",
+                r#"{"error":{"status":403,"message":"Forbidden"}}"#,
+            )
+            .await;
+            // Nothing else may arrive after the refusal.
+            tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                .await
+                .is_err()
+        });
+        assert!(client.reorder_playlist("pl1", &moves, None).await.is_err());
+        assert!(server.await.unwrap(), "a move was sent after a refusal");
     }
 }

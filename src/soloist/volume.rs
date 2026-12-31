@@ -20,7 +20,9 @@ const FRESH_STREAM: Duration = Duration::from_secs(2);
 /// even over `--initial-volume`: full on a new PipeWire stream, or whatever
 /// the session manager restored (spotify/soloist#23). It opens one as a song
 /// starts, so a level reported then is given the kept one back, not kept
-/// (#1418).
+/// (#1418). Joining a route that already runs, the stream has its volume told
+/// only once pausing stops the route, so a full level then is the stream's
+/// too (#1567).
 #[derive(Default)]
 pub(super) struct ListeningVolume {
     restored: bool,
@@ -30,6 +32,9 @@ pub(super) struct ListeningVolume {
     /// Until when a new level is the new stream's, and whether it has been
     /// answered.
     fresh: Option<(Instant, bool)>,
+    /// Whether that began with a pause: then only a full level is the
+    /// stream's, which PipeWire holds there, and any other a listener's.
+    paused: bool,
 }
 impl ListeningVolume {
     /// Returns the level to send, and whether the level to keep changed.
@@ -45,13 +50,19 @@ impl ListeningVolume {
             && matches!(kind, Some("playback_state" | "playback_changed"))
         {
             // The stream may open while buffering, the level come after `playing`.
-            if matches!(status, "playing" | "buffering") && self.status != status {
+            let sounding = |status: &str| matches!(status, "playing" | "buffering");
+            if sounding(status) && self.status != status {
                 self.fresh = Some((now + FRESH_STREAM, false));
+                self.paused = false;
+            } else if sounding(&self.status) && !sounding(status) {
+                self.fresh = Some((now + FRESH_STREAM, false));
+                self.paused = true;
             }
             status.clone_into(&mut self.status);
         }
         if kind == Some("track_changed") {
             self.fresh = Some((now + FRESH_STREAM, false));
+            self.paused = false;
         }
         if !matches!(kind, Some("playback_state" | "volume_changed")) {
             return (None, false);
@@ -65,6 +76,7 @@ impl ListeningVolume {
         if self.restored
             && let Some((until, answered)) = self.fresh
             && now < until
+            && (!self.paused || percent == 100)
             && let Some(wanted) = output.remembered().filter(|wanted| *wanted != percent)
         {
             // Heard at the kept level meanwhile; asked for it once.
@@ -357,6 +369,52 @@ mod tests {
             (None, true)
         );
         assert_eq!(output.remembered(), Some(70));
+    }
+
+    /// A stream that joined a running route has its full volume told by the
+    /// pause that stops the route, long after the song started (#1567).
+    #[test]
+    fn pausing_does_not_turn_the_kept_level_up() {
+        let mut restore = ListeningVolume::default();
+        let output = OutputVolume::default();
+        output.remember(52);
+        let start = Instant::now();
+        let status =
+            |status: &str| json!({"type":"playback_changed", "status":status, "is_active":true});
+        restore.observe(&listening(52), true, &output, start);
+        restore.observe(&status("playing"), true, &output, start);
+        let pause = start + Duration::from_secs(60);
+        restore.observe(&status("paused"), true, &output, pause);
+        let soon = pause + Duration::from_millis(40);
+        assert_eq!(
+            restore.observe(&event(100), true, &output, soon),
+            (Some(52), false)
+        );
+        // A snapshot from before the command is held, not asked again.
+        assert_eq!(
+            restore.observe(&listening(100), true, &output, soon),
+            (None, false)
+        );
+        assert_eq!(output.remembered(), Some(52));
+        assert_eq!(
+            output.route_percent(),
+            Some(52),
+            "resumes at the kept level"
+        );
+
+        // A level chosen on a phone just after pausing is still kept.
+        assert_eq!(
+            restore.observe(&event(30), true, &output, soon),
+            (None, true)
+        );
+        assert_eq!(output.remembered(), Some(30));
+        // So is full volume, once the stream has settled.
+        let later = pause + FRESH_STREAM;
+        assert_eq!(
+            restore.observe(&event(100), true, &output, later),
+            (None, true)
+        );
+        assert_eq!(output.remembered(), Some(100));
     }
 
     #[test]

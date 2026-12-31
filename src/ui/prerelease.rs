@@ -8,7 +8,7 @@ use egui::{Color32, Frame, Margin, Sense, Stroke, Vec2, vec2};
 use super::widgets;
 use crate::api::models::pick_image;
 use crate::app::App;
-use crate::i18n::gettext;
+use crate::i18n::{gettext, pgettext};
 use crate::model::{Action, Page, RowContext};
 use crate::prerelease::Prerelease;
 use crate::theme::{self, Icon};
@@ -63,7 +63,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
     };
     let hero = ui.with_layout(layout, |ui| {
         ui.spacing_mut().item_spacing.x = 24.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(cover_size), Sense::hover());
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::splat(cover_size), Sense::click_and_drag());
+        widgets::set_album_drag(
+            ui.ctx(),
+            &response,
+            &data.album.uri,
+            &data.album.name,
+            pick_image(&data.album.images, 640),
+        );
         widgets::paint_cover(
             ui,
             &palette,
@@ -122,7 +130,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
                         .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
                         .map(|timestamp| {
                             timestamp
-                                .to_zoned(jiff::tz::TimeZone::system())
+                                .to_zoned_datetime(jiff::tz::TimeZone::system())
                                 .strftime("%Y-%m-%d")
                                 .to_string()
                         })
@@ -301,7 +309,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, data: &Prerelease) {
         ui.add_space(16.0);
         theme::text(
             ui,
-            crate::i18n::pgettext(locale, "column", "Title"),
+            pgettext(locale, "column", "Title"),
             theme::regular(13.0),
             palette.secondary,
         );

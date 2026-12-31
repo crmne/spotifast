@@ -11,7 +11,7 @@
     <h2>Your music, without a browser behind it</h2>
     <p>Spotify's app draws every page with <a href="https://engineering.atspotify.com/2021/04/building-the-future-of-our-desktop-apps" target="_blank" rel="noreferrer">Chromium</a>, the engine inside Chrome, so it starts and weighs like a browser. Spotifast draws its window on your graphics card from Rust code. It's one native program with no web page inside.</p>
     <ul class="sf-facts">
-      <li><b>16 MiB</b><span>the Windows installer for 0.18.0 (DEB 24 MiB, Mac 41 MiB for both chips)</span></li>
+      <li><b>16 MiB</b><span>the Windows installer for 0.19.0 (DEB 24 MiB, Mac 42 MiB for both chips)</span></li>
       <li><b>0.166 ms</b><span>to draw a frame of Home, measured on a Ryzen 9 9900X</span></li>
     </ul>
     <p>On Linux, Spotify says its own app <a href="https://www.spotify.com/download/linux/" target="_blank" rel="noreferrer">"is currently not a platform that we actively support"</a>. Spotifast is built and tested on Linux first, and ships for macOS and Windows from the same code.</p>
@@ -29,8 +29,9 @@
     <p>Spotifast has a ten-band equalizer with Winamp's presets, twelve decibels either way, and room for presets of your own. The spectrum, the waveform and MilkDrop all follow what the equalizer does.</p>
     <p class="sf-note">With Soloist, the equalizer works on Linux with PipeWire and on macOS 14.2 or newer. <a href="{{ '/winamp/#equalizer' | relative_url }}">How the equalizer works</a></p>
   </div>
-  <figure class="sf-shot sf-pending" role="img" aria-label="Capture to take">
-    <span>Capture to take: Settings, Equalizer, with a preset applied, light and dark</span>
+  <figure class="sf-shot">
+    <img class="sf-light" src="{{ '/assets/images/home/equalizer-light.webp' | relative_url }}" alt="Spotifast's equalizer in Settings with the Rock preset applied: the presets, the response curve and a slider for each of the ten bands" width="1440" height="900" loading="lazy">
+    <img class="sf-dark" src="{{ '/assets/images/home/equalizer-dark.webp' | relative_url }}" alt="Spotifast's equalizer in Settings with the Rock preset applied: the presets, the response curve and a slider for each of the ten bands" width="1440" height="900" loading="lazy">
   </figure>
 </section>
 

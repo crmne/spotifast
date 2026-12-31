@@ -1,6 +1,6 @@
 //! Account-scoped Liked Songs metadata and optimistic edits.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,8 @@ use crate::model::PagedList;
 
 const VERSION: u32 = 1;
 const FRESH_SECONDS: i64 = 15 * 60;
+/// How many songs one Liked Songs request returns.
+pub const PAGE_SIZE: u32 = 50;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cache {
@@ -53,6 +55,20 @@ struct Change {
 struct Refresh {
     rows: PagedList<SavedTrack>,
     through: usize,
+    /// Only compare the first page with the rows held, see `start_check`.
+    check: bool,
+}
+
+/// How the rows held compare with Spotify's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Standing {
+    /// Read or checked since they were restored, or recent enough.
+    #[default]
+    Current,
+    /// Restored from an older cache and not compared yet.
+    Unchecked,
+    /// Spotify's list has changed in a way only reading it again settles.
+    Changed,
 }
 
 /// What the last [`LikedSongs::sync_view`] made of the view. While nothing
@@ -71,6 +87,48 @@ struct Synced {
     counted: Vec<bool>,
 }
 
+/// How the edits not yet in the server rows move the rows shown.
+#[derive(Default)]
+struct Shift {
+    /// Songs shown above the first server row.
+    added: u32,
+    /// Server positions of the rows hidden, in order.
+    removed: Vec<u32>,
+}
+
+impl Shift {
+    /// Where the server row at `position` shows.
+    fn shown(&self, position: u32) -> u32 {
+        let hidden = self.removed.partition_point(|removed| *removed < position);
+        position + self.added - hidden as u32
+    }
+
+    /// The server position of the row shown at `position`; `None` for a
+    /// song the server rows do not hold yet.
+    fn server(&self, position: u32) -> Option<u32> {
+        let mut position = position.checked_sub(self.added)?;
+        for removed in &self.removed {
+            if *removed > position {
+                break;
+            }
+            position += 1;
+        }
+        Some(position)
+    }
+}
+
+/// The rows as shown: the server's with the edits made here.
+struct Shown {
+    items: Vec<SavedTrack>,
+    windows: BTreeMap<u32, Vec<SavedTrack>>,
+    total: u32,
+    counted: Vec<bool>,
+    shift: Shift,
+}
+
+/// Liked Songs: the rows from the top, which the cache, sorting, filtering
+/// and Soloist read, and the pages further down that were scrolled to, in
+/// `server.windows`, until the rows from the top reach them.
 #[derive(Default)]
 pub struct LikedSongs {
     pub generation: u64,
@@ -82,11 +140,21 @@ pub struct LikedSongs {
     refreshed_at: i64,
     saved_through: Option<u32>,
     synced: Option<Synced>,
+    shift: Shift,
+    /// The list changed since the windows were read. Their rows stay shown,
+    /// but each page is read again once it is on screen, and none joins the
+    /// rows from the top.
+    windows_stale: bool,
+    /// The window pages read since the windows were last known to be right.
+    windows_read: BTreeSet<u32>,
+    moved: bool,
+    standing: Standing,
 }
 
 impl LikedSongs {
     pub fn restore(&mut self, cache: Cache) {
         self.synced = None;
+        self.forget_windows();
         self.server
             .restore_cached(cache.items, cache.total, cache.next_offset);
         self.refreshed_at = if cache.changes.is_empty() {
@@ -98,6 +166,21 @@ impl LikedSongs {
             self.changes.entry(uri).or_insert(change);
         }
         self.saved_through = Some(self.server.next_offset.unwrap_or(cache.total));
+        self.standing = if self.fresh(jiff::Timestamp::now().as_second()) {
+            Standing::Current
+        } else {
+            Standing::Unchecked
+        };
+    }
+
+    /// Whether the rows held are Spotify's, as far as they go.
+    pub fn current(&self) -> bool {
+        self.standing == Standing::Current
+    }
+
+    /// Whether a check found a change that needs a refresh.
+    pub fn changed(&self) -> bool {
+        self.standing == Standing::Changed
     }
 
     pub fn fresh(&self, now: i64) -> bool {
@@ -109,12 +192,94 @@ impl LikedSongs {
         self.refresh.is_some()
     }
 
+    /// Whether a cache read or page request is on its way right now.
+    pub fn request_pending(&self) -> bool {
+        self.cache_loading
+            || self
+                .refresh
+                .as_ref()
+                .is_some_and(|refresh| refresh.rows.loading)
+            || self.server.loading
+    }
+
+    /// Drops an unfinished refresh, keeping the rows already loaded.
+    pub fn cancel_refresh(&mut self) {
+        self.refresh = None;
+    }
+
+    fn forget_windows(&mut self) {
+        self.server.clear_windows();
+        self.windows_read.clear();
+        self.windows_stale = false;
+    }
+
     pub fn start_refresh(&mut self, generation: u64) {
         self.generation = generation;
+        // An answer to an earlier request no longer counts.
+        self.server.loading = false;
+        self.server.window_request = None;
         self.refresh = Some(Refresh {
             rows: PagedList::default(),
             through: self.server.items.len().max(50),
+            check: false,
         });
+    }
+
+    /// Starts reading the first page alone, to learn whether the rows held
+    /// are still Spotify's, without the request for every fifty of them a
+    /// refresh makes. With no rows held, the page becomes the first of them.
+    pub fn start_check(&mut self, generation: u64) {
+        self.start_refresh(generation);
+        if let Some(refresh) = &mut self.refresh {
+            refresh.through = 1;
+            refresh.check = true;
+        }
+    }
+
+    pub fn checking(&self) -> bool {
+        self.refresh.as_ref().is_some_and(|refresh| refresh.check)
+    }
+
+    /// Whether `page`, the first one, shows the rows held to be Spotify's
+    /// but for songs liked since, which then join the top. New songs go to
+    /// the top and lost ones change the total, so when the total grew by
+    /// exactly the songs above the rows held, nothing else moved.
+    fn adopt_first_page(&mut self, page: &Page<SavedTrack>) -> bool {
+        let added = self
+            .server
+            .total
+            .and_then(|total| page.total.checked_sub(total))
+            .map(|added| added as usize);
+        let Some(added) = added.filter(|added| {
+            self.changes.is_empty()
+                && self.server.base_offset == 0
+                && (*added < page.items.len() || page.total == 0)
+        }) else {
+            return false;
+        };
+        let known = &page.items[added.min(page.items.len())..];
+        if self.server.items.len() < known.len()
+            || known
+                .iter()
+                .zip(&self.server.items)
+                .any(|(new, held)| new.track.uri != held.track.uri)
+        {
+            return false;
+        }
+        if added > 0 || self.windows_stale {
+            self.forget_windows();
+        }
+        if added > 0 {
+            self.server
+                .items
+                .splice(0..0, page.items[..added].iter().cloned());
+            self.server.total = Some(page.total);
+            if let Some(next) = &mut self.server.next_offset {
+                *next += added as u32;
+            }
+            self.saved_through = None;
+        }
+        true
     }
 
     pub fn request_offset(&mut self) -> Option<u32> {
@@ -131,23 +296,146 @@ impl LikedSongs {
         }
         let offset = rows.next_offset?;
         rows.loading = true;
+        rows.window_request = None;
         Some(offset)
+    }
+
+    /// The server page to read for the row shown at `position`, if it needs
+    /// reading.
+    fn page_wanted(&self, position: u32) -> Option<u32> {
+        let position = self.shift.server(position)?;
+        let through = self.server.next_offset?;
+        let page = position / PAGE_SIZE * PAGE_SIZE;
+        (position >= through
+            && self.server.total.is_some_and(|total| position < total)
+            && !self.windows_read.contains(&page)
+            && (self.windows_stale || self.server.at(position).is_none()))
+        .then_some(page)
+    }
+
+    /// Whether the row shown at `position` has to be read: it is not loaded,
+    /// or it may have moved since it was.
+    pub fn wants_row(&self, position: u32) -> bool {
+        self.page_wanted(position).is_some()
+    }
+
+    /// Reserves the request for the page holding the row shown at
+    /// `position`. The page after the rows from the top extends them; one
+    /// further down is read on its own, so a jump costs one request.
+    pub fn request_window(&mut self, position: u32) -> Option<u32> {
+        if !self.cache_checked
+            || self.request_pending()
+            || self.refresh.is_some()
+            || self.server.error.is_some()
+        {
+            return None;
+        }
+        let page = self.page_wanted(position)?;
+        if self.server.next_offset.is_some_and(|next| page <= next) {
+            return self.request_offset();
+        }
+        self.server.window_request = Some(page);
+        self.server.loading = true;
+        Some(page)
+    }
+
+    /// Asks again for the page that failed. `None` when that needs a new
+    /// refresh instead.
+    pub fn retry(&mut self, now: i64) -> Option<u32> {
+        self.server.error = None;
+        if let Some(page) = self.server.window_request {
+            self.server.loading = true;
+            return Some(page);
+        }
+        if !self.fresh(now) {
+            return None;
+        }
+        self.request_offset()
+    }
+
+    /// Whether a page further down told of a change made elsewhere, so the
+    /// rows from the top need a refresh too. Tells it once.
+    pub fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// Keeps the windows of the list a refresh replaced. `before` is that
+    /// list as it was shown.
+    fn keep_windows(&mut self, old: PagedList<SavedTrack>, before: Shown) {
+        let total = self.server.total.unwrap_or(0);
+        let same = |items: &[SavedTrack], count: Option<u32>| {
+            let top = |items: &[SavedTrack]| -> Vec<String> {
+                items
+                    .iter()
+                    .take(PAGE_SIZE as usize)
+                    .map(|item| item.track.uri.clone())
+                    .collect()
+            };
+            count == Some(total) && top(items) == top(&self.server.items)
+        };
+        // New songs go to the top and lost ones change the total, so with
+        // both unchanged every row is where it was.
+        let unchanged = same(&old.items, old.total);
+        let as_shown = same(&before.items, Some(before.total));
+        if unchanged {
+            self.server.windows = old.windows;
+        } else {
+            self.windows_read.clear();
+            // Spotify now has the edits made here: its rows are those shown.
+            self.windows_stale |= !as_shown;
+            let moved = i64::from(total) - i64::from(before.total);
+            self.server.windows = before
+                .windows
+                .into_iter()
+                .filter_map(|(start, items)| {
+                    Some((u32::try_from(i64::from(start) + moved).ok()?, items))
+                })
+                .collect();
+        }
+        if !self.windows_stale {
+            self.server.join_windows();
+            return;
+        }
+        let through = self.server.next_offset.unwrap_or(total);
+        self.server.windows = std::mem::take(&mut self.server.windows)
+            .into_iter()
+            .filter_map(|(start, mut items)| {
+                let covered = through.saturating_sub(start) as usize;
+                (covered < items.len()).then(|| (start.max(through), items.split_off(covered)))
+            })
+            .collect();
     }
 
     /// Keep the last usable rows until a refreshed prefix is equally useful.
     /// Returns whether another refresh page is needed immediately.
     pub fn absorb(&mut self, offset: u32, page: Page<SavedTrack>, now: i64) -> bool {
+        if self.checking() && self.server.total.is_some() {
+            self.refresh = None;
+            self.synced = None;
+            self.server.error = None;
+            if self.adopt_first_page(&page) {
+                self.refreshed_at = now;
+                self.standing = Standing::Current;
+            } else {
+                self.refreshed_at = 0;
+                self.standing = Standing::Changed;
+            }
+            return false;
+        }
         if let Some(refresh) = &mut self.refresh {
             refresh.rows.absorb(offset, page);
             if refresh.rows.items.len() < refresh.through && refresh.rows.next_offset.is_some() {
                 return true;
             }
-            self.server = self.refresh.take().expect("refresh exists").rows;
+            let before = (!self.server.windows.is_empty()).then(|| self.shown());
+            let rows = self.refresh.take().expect("refresh exists").rows;
+            let old = std::mem::replace(&mut self.server, rows);
             self.synced = None;
             self.refreshed_at = now;
+            self.standing = Standing::Current;
             self.saved_through = None;
             let complete = self.server.is_complete();
-            let contiguous_prefix = self.server.base_offset == 0 && self.server.windows.is_empty();
+            let contiguous_prefix = self.server.base_offset == 0;
             let oldest_loaded_ts = if contiguous_prefix {
                 self.server.items.last().and_then(track_timestamp)
             } else {
@@ -175,19 +463,47 @@ impl LikedSongs {
                     };
                 !retired
             });
+            match before {
+                Some(before) => self.keep_windows(old, before),
+                None => self.forget_windows(),
+            }
+        } else if self.server.window_request == Some(offset) {
+            self.synced = None;
+            if self.server.total != Some(page.total) {
+                // An edit made here refreshes the list on its own.
+                self.moved = self.changes.is_empty();
+                self.windows_stale = true;
+                self.windows_read.clear();
+            }
+            self.server.window_request = None;
+            self.server.total = Some(page.total);
+            self.server.loading = false;
+            self.server.error = None;
+            self.windows_read.insert(offset);
+            self.server.park(offset, page.items);
+            if !self.windows_stale {
+                self.server.join_windows();
+            }
         } else {
+            if self.windows_stale || self.server.total != Some(page.total) {
+                if !self.server.windows.is_empty() {
+                    self.synced = None;
+                }
+                self.forget_windows();
+            }
+            let windows = self.server.windows.len();
             // A page at the end of the loaded rows leaves those rows as they
             // were; any other page may replace them.
             let appends = self.server.loaded_once
                 && offset != 0
                 && offset as usize == self.server.items.len()
                 && self.server.base_offset == 0
-                && self.server.window_request.is_none()
-                && self.server.windows.is_empty();
-            if !appends {
+                && self.server.window_request.is_none();
+            self.server.absorb(offset, page);
+            // One that reached a window took its rows in too.
+            if !appends || self.server.windows.len() != windows {
                 self.synced = None;
             }
-            self.server.absorb(offset, page);
         }
         false
     }
@@ -201,8 +517,7 @@ impl LikedSongs {
         self.synced = None;
         let (item, server_origin) = self
             .server
-            .items
-            .iter()
+            .loaded()
             .find(|item| item.track.uri == uri)
             .map(|item| (item.clone(), true))
             .or_else(|| {
@@ -270,6 +585,7 @@ impl LikedSongs {
     pub fn seed(&mut self, view: &PagedList<SavedTrack>) {
         if !self.server.loaded_once && view.loaded_once {
             self.synced = None;
+            self.forget_windows();
             self.server = view.clone();
         }
     }
@@ -313,43 +629,90 @@ impl LikedSongs {
         true
     }
 
-    fn rebuild_view(&mut self, view: &mut PagedList<SavedTrack>) {
-        let mut items = self.server.items.clone();
+    /// The server rows with the edits made here: new songs above them, and
+    /// songs unliked left out.
+    fn shown(&self) -> Shown {
         let mut additions = Vec::new();
         let mut counted = Vec::new();
+        let mut removed = Vec::new();
         for (uri, change) in &self.changes {
-            let index = items.iter().position(|item| &item.track.uri == uri);
-            match (change.saved, index) {
+            let holds = |items: &[SavedTrack]| items.iter().position(|x| &x.track.uri == uri);
+            let position = holds(&self.server.items).or_else(|| {
+                self.server
+                    .windows
+                    .iter()
+                    .find_map(|(start, items)| Some(*start as usize + holds(items)?))
+            });
+            match (change.saved, position) {
                 (true, None) => {
                     additions.push(change.item.clone());
                     counted.push(true);
                 }
-                (false, Some(index)) => {
-                    items.remove(index);
+                (false, Some(position)) => {
+                    removed.push(position as u32);
                     counted.push(false);
                 }
                 _ => {}
             }
         }
-        let total = count(self.server.total.unwrap_or(0), &counted);
+        removed.sort_unstable();
         additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        let shift = Shift {
+            added: additions.len() as u32,
+            removed,
+        };
+        let kept = |start: u32, items: &[SavedTrack]| {
+            let mut kept = items.to_vec();
+            for removed in shift.removed.iter().rev() {
+                if let Some(index) = removed.checked_sub(start)
+                    && (index as usize) < kept.len()
+                {
+                    kept.remove(index as usize);
+                }
+            }
+            kept
+        };
+        let mut items = kept(0, &self.server.items);
         items.splice(0..0, additions);
-        if view.items != items || view.total != Some(total) {
+        let windows = self
+            .server
+            .windows
+            .iter()
+            .map(|(start, items)| (shift.shown(*start), kept(*start, items)))
+            .filter(|(_, items)| !items.is_empty())
+            .collect();
+        Shown {
+            items,
+            windows,
+            total: count(self.server.total.unwrap_or(0), &counted),
+            counted,
+            shift,
+        }
+    }
+
+    fn rebuild_view(&mut self, view: &mut PagedList<SavedTrack>) {
+        let shown = self.shown();
+        self.shift = shown.shift;
+        if view.items != shown.items
+            || view.windows != shown.windows
+            || view.total != Some(shown.total)
+        {
             view.revision = view.revision.wrapping_add(1);
-            view.items = items;
-            view.total = Some(total);
+            view.items = shown.items;
+            view.windows = shown.windows;
+            view.total = Some(shown.total);
         }
         self.synced = Some(Synced {
             server_len: self.server.items.len(),
             view_revision: view.revision,
             view_len: view.items.len(),
             run_start: view.revision,
-            counted,
+            counted: shown.counted,
         });
     }
 
-    /// Whether the view at `revision` is the start of the view as it is now,
-    /// with only appended pages after it, so rows made from it can be kept.
+    /// Whether the view at `revision` is the view as it is now but for pages
+    /// appended to its items, so rows made from it can be kept.
     pub fn view_extends(&self, view: &PagedList<SavedTrack>, revision: u64) -> bool {
         self.synced.as_ref().is_some_and(|synced| {
             synced.view_revision == view.revision
@@ -454,6 +817,87 @@ mod tests {
         songs.start_refresh(1);
         songs.absorb(0, page(0, count, total), 10_000);
         songs
+    }
+
+    /// Rows from an old cache, as an artist's page finds them.
+    fn restored(count: u32, total: u32) -> LikedSongs {
+        let mut original = loaded(count, total);
+        let cache = original.checkpoint("me".into(), true).unwrap();
+        let mut songs = LikedSongs {
+            cache_checked: true,
+            ..Default::default()
+        };
+        songs.restore(cache);
+        assert!(!songs.current(), "an old cache is not known to be right");
+        songs
+    }
+
+    #[test]
+    fn a_check_confirms_a_whole_library_with_one_page() {
+        let mut songs = restored(14_000, 14_000);
+        songs.start_check(2);
+        assert_eq!(songs.request_offset(), Some(0));
+        assert!(!songs.absorb(0, page(0, 50, 14_000), 20_000));
+        assert!(!songs.refreshing());
+        assert!(songs.current());
+        assert!(songs.fresh(20_001));
+        assert_eq!(songs.server.items.len(), 14_000);
+        assert_eq!(songs.request_offset(), None, "nothing is left to read");
+    }
+
+    #[test]
+    fn a_check_takes_in_songs_liked_since() {
+        let mut songs = restored(1_000, 14_000);
+        songs.start_check(2);
+        let mut first = page(0, 50, 14_002);
+        first.items.truncate(48);
+        first.items.insert(0, item(90_001));
+        first.items.insert(0, item(90_002));
+        assert!(!songs.absorb(0, first, 20_000));
+        assert!(songs.current());
+        let uris: Vec<_> = songs.server.items[..3]
+            .iter()
+            .map(|item| item.track.uri.as_str())
+            .collect();
+        assert_eq!(
+            uris,
+            [
+                "spotify:track:90002",
+                "spotify:track:90001",
+                "spotify:track:0"
+            ]
+        );
+        assert_eq!(songs.server.items.len(), 1_002);
+        assert_eq!(songs.server.total, Some(14_002));
+        assert_eq!(songs.request_offset(), Some(1_002));
+    }
+
+    /// A song unliked elsewhere may sit anywhere, so the rows stay but are
+    /// not taken for Spotify's until a refresh has read them again.
+    #[test]
+    fn a_check_that_finds_a_song_gone_asks_for_a_refresh() {
+        let one_gone = || page(0, 50, 199);
+        // One was unliked and another liked: the same total.
+        let swapped = || {
+            let mut first = page(0, 50, 200);
+            first.items.pop();
+            first.items.insert(0, item(90_001));
+            first
+        };
+        for first in [one_gone(), swapped()] {
+            let mut songs = restored(200, 200);
+            songs.start_check(2);
+            assert!(!songs.absorb(0, first, 20_000));
+            assert!(songs.changed());
+            assert!(!songs.current());
+            assert!(!songs.fresh(20_001));
+            assert_eq!(songs.server.items.len(), 200);
+            songs.start_refresh(3);
+            for offset in [0, 50, 100, 150] {
+                songs.absorb(offset, page(offset, 50, 200), 30_000);
+            }
+            assert!(songs.current());
+        }
     }
 
     #[test]
@@ -664,6 +1108,181 @@ mod tests {
         songs.absorb(50, page(50, 50, 380), 10_000);
         sync_and_compare(&mut songs, &mut view);
         assert_eq!(view.total, Some(380));
+    }
+
+    /// Ten thousand songs, the first page and the one at 5000 loaded.
+    fn scrolled_to_the_middle() -> (LikedSongs, PagedList<SavedTrack>) {
+        let mut songs = loaded(50, 10_000);
+        let mut view = PagedList::default();
+        songs.sync_view(&mut view);
+        assert_eq!(songs.request_window(5_010), Some(5_000));
+        assert_eq!(songs.request_window(7_000), None, "one page in flight");
+        songs.absorb(5_000, page(5_000, 50, 10_000), 10_001);
+        songs.sync_view(&mut view);
+        (songs, view)
+    }
+
+    fn uri_at(view: &PagedList<SavedTrack>, position: u32) -> Option<&str> {
+        view.at(position).map(|item| item.track.uri.as_str())
+    }
+
+    #[test]
+    fn a_jump_reads_one_page_and_keeps_the_rows_from_the_top() {
+        let (mut songs, view) = scrolled_to_the_middle();
+        assert_eq!(view.items.len(), 50);
+        assert_eq!(view.total, Some(10_000));
+        assert_eq!(uri_at(&view, 5_049), Some("spotify:track:5049"));
+        assert_eq!(uri_at(&view, 5_050), None);
+        assert!(!songs.wants_row(5_010));
+        assert!(!songs.wants_row(10));
+        assert!(songs.wants_row(5_050));
+        assert!(!songs.wants_row(10_000), "past the end");
+        let cache = songs.checkpoint("alice".into(), true).unwrap();
+        assert!(cache.valid_for("alice"), "the cache holds the top alone");
+        assert_eq!(cache.items.len(), 50);
+        assert_eq!(
+            songs.request_window(60),
+            Some(50),
+            "the next page extends the rows from the top"
+        );
+        songs.absorb(50, page(50, 50, 10_000), 10_002);
+        assert_eq!(songs.server.items.len(), 100);
+        assert_eq!(songs.request_offset(), Some(100));
+    }
+
+    #[test]
+    fn rows_from_the_top_take_in_the_pages_they_reach() {
+        let mut songs = loaded(50, 300);
+        let mut view = PagedList::default();
+        sync_and_compare(&mut songs, &mut view);
+        for offset in [200, 150] {
+            assert_eq!(songs.request_window(offset + 5), Some(offset));
+            songs.absorb(offset, page(offset, 50, 300), 10_000);
+            sync_and_compare(&mut songs, &mut view);
+        }
+        // Appended below, the pages further down stay where they are.
+        let revision = view.revision;
+        assert_eq!(songs.request_offset(), Some(50));
+        songs.absorb(50, page(50, 50, 300), 10_000);
+        sync_and_compare(&mut songs, &mut view);
+        assert!(songs.view_extends(&view, revision));
+        let revision = view.revision;
+        assert_eq!(songs.request_offset(), Some(100));
+        songs.absorb(100, page(100, 50, 300), 10_000);
+        sync_and_compare(&mut songs, &mut view);
+        assert!(!songs.view_extends(&view, revision));
+        assert_eq!(view.items.len(), 250);
+        assert!(view.windows.is_empty());
+        assert_eq!(songs.request_offset(), Some(250), "150 to 249 are held");
+        songs.absorb(250, page(250, 50, 300), 10_000);
+        sync_and_compare(&mut songs, &mut view);
+        assert!(view.is_complete());
+        assert_eq!(view.items, page(0, 300, 300).items);
+    }
+
+    #[test]
+    fn edits_move_the_pages_further_down_with_the_rest() {
+        let (mut songs, mut view) = scrolled_to_the_middle();
+        songs.change(item(99_999).track.uri, true, item(99_999).track);
+        songs.change(item(3).track.uri, false, item(3).track);
+        songs.change(item(5_020).track.uri, false, item(5_020).track);
+        songs.sync_view(&mut view);
+        assert_eq!(view.total, Some(9_999));
+        // One added above and one lost above: the same place.
+        assert_eq!(uri_at(&view, 5_019), Some("spotify:track:5019"));
+        assert_eq!(uri_at(&view, 5_020), Some("spotify:track:5021"));
+        assert_eq!(uri_at(&view, 5_048), Some("spotify:track:5049"));
+        assert_eq!(uri_at(&view, 5_049), None);
+        assert_eq!(songs.request_window(5_049), Some(5_050));
+        songs.absorb(5_050, page(5_050, 50, 10_000), 10_002);
+        songs.sync_view(&mut view);
+        assert_eq!(uri_at(&view, 5_049), Some("spotify:track:5050"));
+
+        // The refresh that has the edits keeps every row where it shows.
+        for (n, saved) in [(99_999, true), (3, false), (5_020, false)] {
+            songs.confirm(&item(n).track.uri, saved, true);
+        }
+        let shown: Vec<_> = (4_990..5_110)
+            .map(|at| uri_at(&view, at).map(String::from))
+            .collect();
+        songs.start_refresh(2);
+        let mut answer = page(0, 51, 9_999);
+        answer.items.remove(3);
+        answer.items.insert(0, item(99_999));
+        answer.items.truncate(50);
+        answer.limit = 50;
+        assert!(!songs.absorb(0, answer, 20_000));
+        songs.sync_view(&mut view);
+        let after: Vec<_> = (4_990..5_110)
+            .map(|at| uri_at(&view, at).map(String::from))
+            .collect();
+        assert_eq!(after, shown);
+        assert!(!songs.wants_row(5_030), "nothing is read again");
+        assert!(songs.wants_row(5_099), "the page's lost last row is");
+    }
+
+    #[test]
+    fn a_change_made_elsewhere_reads_the_shown_page_again_without_dropping_it() {
+        let (mut songs, mut view) = scrolled_to_the_middle();
+        songs.start_refresh(2);
+        let mut answer = page(0, 50, 10_001);
+        answer.items.pop();
+        answer.items.insert(0, item(77_777));
+        songs.absorb(0, answer, 20_000);
+        songs.sync_view(&mut view);
+        assert_eq!(uri_at(&view, 5_011), Some("spotify:track:5010"));
+        assert!(songs.wants_row(5_011));
+        assert_eq!(songs.request_window(5_011), Some(5_000));
+        let mut answer = page(5_000, 50, 10_001);
+        answer.items = (4_999..5_049).map(item).collect();
+        songs.absorb(5_000, answer, 20_001);
+        songs.sync_view(&mut view);
+        assert_eq!(uri_at(&view, 5_011), Some("spotify:track:5010"));
+        assert!(!songs.wants_row(5_011));
+        // Rows not read again never join the ones kept in the cache.
+        assert_eq!(songs.request_offset(), Some(50));
+        songs.absorb(50, page(50, 50, 10_001), 20_002);
+        songs.sync_view(&mut view);
+        assert!(view.windows.is_empty());
+        assert_eq!(songs.server.items.len(), 100);
+    }
+
+    #[test]
+    fn a_page_with_another_total_asks_for_one_refresh() {
+        let (mut songs, mut view) = scrolled_to_the_middle();
+        assert_eq!(songs.request_window(8_000), Some(8_000));
+        songs.absorb(8_000, page(8_000, 50, 9_999), 10_002);
+        songs.sync_view(&mut view);
+        assert!(songs.take_moved());
+        assert!(!songs.take_moved());
+        assert_eq!(view.total, Some(9_999));
+        assert!(songs.wants_row(5_010), "read before the change");
+        assert!(!songs.wants_row(8_010));
+        songs.start_refresh(2);
+        songs.absorb(0, page(0, 50, 9_999), 10_003);
+        assert!(songs.wants_row(5_010));
+        assert!(!songs.wants_row(8_010));
+    }
+
+    #[test]
+    fn a_failed_page_is_asked_for_again_where_it_failed() {
+        let (mut songs, mut view) = scrolled_to_the_middle();
+        assert_eq!(songs.request_window(6_020), Some(6_000));
+        songs.fail("rate limited".into());
+        songs.sync_view(&mut view);
+        assert_eq!(uri_at(&view, 5_010), Some("spotify:track:5010"));
+        assert_eq!(songs.request_window(6_020), None, "it waits for Retry");
+        assert_eq!(songs.retry(10_002), Some(6_000));
+        songs.absorb(6_000, page(6_000, 50, 10_000), 10_003);
+        songs.sync_view(&mut view);
+        assert_eq!(uri_at(&view, 6_020), Some("spotify:track:6020"));
+        // A page with fewer songs than places is not asked for forever.
+        assert_eq!(songs.request_window(7_000), Some(7_000));
+        let mut short = page(7_000, 50, 10_000);
+        short.items.pop();
+        songs.absorb(7_000, short, 10_004);
+        songs.sync_view(&mut view);
+        assert_eq!(songs.request_window(7_049), None);
     }
 
     #[tokio::test]

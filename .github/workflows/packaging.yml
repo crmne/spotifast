@@ -35,7 +35,8 @@ on:
         required: false
       # The signed apt, dnf and pacman repositories at pkgs.plenty.is: the
       # repositories' OpenPGP key and the bucket's R2 credentials. Used only
-      # for a stable release while the variable PUBLISH_HOSTED is true.
+      # while the variable PUBLISH_HOSTED is true: a stable release goes to
+      # the stable and the beta channel, a prerelease to the beta one alone.
       NATIVE_PACKAGES_GPG_KEY:
         required: false
       NATIVE_PACKAGES_GPG_PASSPHRASE:
@@ -52,9 +53,12 @@ jobs:
   packaging:
     permissions:
       contents: write
-    # v0.14.1 publishes the hosted repositories (apt, dnf and pacman in
-    # native-packages.yaml) on a stable release when PUBLISH_HOSTED is true.
-    uses: crmne/native-packages/.github/workflows/package.yml@76cc4b13f7d7cb02bfe69d520b90623bfe9c1f51 # v0.16.1
+    # Publishes the hosted repositories (apt, dnf and pacman in
+    # native-packages.yaml) when PUBLISH_HOSTED is true. A prerelease
+    # (v1.2.3-beta.1) builds DEB, RPM and Arch packages and no recipes,
+    # attaches them to its GitHub prerelease, and publishes them to the beta
+    # channels alone; the workflow never sends one to the AUR or Homebrew.
+    uses: crmne/native-packages/.github/workflows/package.yml@7291d6b20a6f94d31b12ef995ae524ce4a46b1af # v0.17.0
     with:
       targets: linux-amd64,linux-arm64
       # Packaging changes exercise real release binaries on both architectures.
@@ -63,8 +67,10 @@ jobs:
       publish: ${{ inputs.publish == true && inputs.version != '' }}
     secrets: inherit
 
+  # A prerelease builds no cask: recipes are for stable releases.
   homebrew:
     name: Homebrew install (macOS)
+    if: ${{ !contains(inputs.version, '-') }}
     needs: packaging
     runs-on: macos-latest
     timeout-minutes: 15
@@ -95,9 +101,11 @@ jobs:
   # information, and the .zsync file describes it. On a release run it
   # checks the published AppImage and .zsync file too. The AppImage
   # carries no libraries of its own, so the runner supplies them as a
-  # desktop would. Runners have no FUSE: it unpacks itself to run.
+  # desktop would. Runners have no FUSE: it unpacks itself to run. A
+  # prerelease ships no AppImage, so there is none to check.
   appimage:
     name: AppImage (${{ matrix.os }})
+    if: ${{ !contains(inputs.version, '-') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -134,7 +142,7 @@ jobs:
             libwayland-client0 libwayland-cursor0 libwayland-egl1 libx11-6 \
             libx11-xcb1 libxcursor1 libxi6 libxrandr2 libasound2t64 libpipewire-0.3-0t64 \
             libpulse0
-          gem install native-packages --version 0.16.1 --no-document
+          gem install native-packages --version 0.17.0 --no-document
           native-packages build --release "$VERSION" --target "$TARGET" --defer-recipes --output dist/appimage
       - name: Run the AppImage and read its update information
         run: |

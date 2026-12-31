@@ -225,7 +225,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$env:RUNNER_TEMP\wix" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           $env:PATH = "$env:RUNNER_TEMP\wix;$env:PATH"
-          gem install native-packages --version 0.16.1 --no-document
+          gem install native-packages --version 0.17.0 --no-document
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           $target, $id = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64-pc-windows-msvc', 'windows-arm64' } else { 'x86_64-pc-windows-msvc', 'windows-amd64' }
@@ -257,6 +257,22 @@ jobs:
           bash packaging/macos/bundle.sh target/debug/spotifast "$app" "$version"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           "$app/Contents/MacOS/$executable" --version
+          # The bundle promises macOS 11, so a symbol it lacks must be weak
+          # or not used at all, or the app dies as it launches (#1595).
+          nm -m "$app/Contents/MacOS/$executable" > "$RUNNER_TEMP/spotifast-symbols.txt"
+          grep -q 'weak external _OBJC_CLASS_$_CATapDescription' "$RUNNER_TEMP/spotifast-symbols.txt"
+          if grep -E '\(undefined\) external .*(CATapDescription|bad_function_call|basic_(ifstream|stringbuf|[io]?stringstream))' "$RUNNER_TEMP/spotifast-symbols.txt"; then
+            exit 1
+          fi
+          # @available in our Objective-C++ calls a function the release's
+          # link-time optimisation leaves out. This debug build still links,
+          # so look for the call itself.
+          clang++ -std=c++17 -fobjc-arc -mmacosx-version-min=11.0 \
+            -c src/soloist/native/macos.mm -o "$RUNNER_TEMP/spotifast-native.o"
+          nm -u "$RUNNER_TEMP/spotifast-native.o" > "$RUNNER_TEMP/spotifast-native-undefined.txt"
+          if grep -E '__is(Platform|OS)VersionAtLeast' "$RUNNER_TEMP/spotifast-native-undefined.txt"; then
+            exit 1
+          fi
           # A missing job must reach our error handler, not die during launch.
           set +e
           "$app/Contents/MacOS/$executable" --apply-update "$RUNNER_TEMP/spotifast-missing-job.json" 2> "$RUNNER_TEMP/spotifast-helper-check.log"
@@ -281,7 +297,7 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-
       - name: Read the public Nix cache
         if: vars.CACHIX_CACHE != ''
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18
         with:
           name: ${{ vars.CACHIX_CACHE }}
           skipPush: true

@@ -10,3 +10,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # when told the egui fork (crmne/egui apps-0.38, see Cargo.toml) is in use.
 [env]
 FASTFRAME_EGUI_BIDI = "1"
+
+# The macOS release packaging/macos/Info.plist promises to open on. Without
+# it the C and C++ parts are built for the build machine's own release, and
+# macOS refuses to start the app for a symbol an older one lacks (#1595).
+MACOSX_DEPLOYMENT_TARGET = "11.0"

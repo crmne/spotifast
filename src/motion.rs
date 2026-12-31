@@ -19,6 +19,9 @@ pub struct Motion {
     checked: Option<Instant>,
     /// What the Linux desktop portal said at the last check.
     desktop: Option<bool>,
+    /// A test's own answer, whatever the machine it runs on asks for.
+    #[cfg(test)]
+    pinned: Option<bool>,
 }
 
 impl Motion {
@@ -42,7 +45,19 @@ impl Motion {
         }
         self.checked = Some(now);
         self.desktop = desktop_animations;
+        #[cfg(test)]
+        if let Some(pinned) = self.pinned {
+            return self.set(pinned);
+        }
         self.set(system_reduced(desktop_animations))
+    }
+
+    /// Answers `reduced` from the next check on, for a test that needs one
+    /// preference: CI's Windows and macOS machines ask for less motion.
+    #[cfg(test)]
+    pub fn pin(&mut self, reduced: bool) {
+        self.pinned = Some(reduced);
+        self.checked = None;
     }
 
     /// Takes `reduced` as the preference, and answers whether it changed.

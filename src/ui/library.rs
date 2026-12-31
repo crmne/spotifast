@@ -40,6 +40,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
         Page::Albums => {
             let card_height = widgets::card_row_height(ui);
             let count = app.library.albums.items.len();
+            let card_art = app.art_px(widgets::CARD_ART);
+            widgets::warm_card_covers(ui, app, count, card_height, |index| {
+                let album = &app.library.albums.items.get(index)?.album;
+                pick_image(&album.images, card_art).map(str::to_owned)
+            });
             widgets::virtual_wrapped_cards(ui, count, card_height, |ui, index| {
                 let album = app.library.albums.items[index].album.clone();
                 let id = album.id.clone();
@@ -47,7 +52,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 let subtitle = join_names(album.artists.iter().map(|artist| artist.name.as_str()));
                 let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
                 let playing_here = context_here && app.believed_playing();
-                let card_art = app.art_px(widgets::CARD_ART);
                 let card = widgets::card(
                     ui,
                     app,
@@ -55,6 +59,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                     &album.name,
                     &subtitle,
                     widgets::CardCover::square(playing_here),
+                );
+                widgets::set_album_drag(
+                    ui.ctx(),
+                    &card.response,
+                    &album.uri,
+                    &album.name,
+                    pick_image(&album.images, card_art),
                 );
                 if card.play {
                     if context_here {
@@ -100,13 +111,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
             let card_height = widgets::card_row_height(ui);
             let count = app.library.artists.items.len();
             let artist_label = gettext(locale, "Artist");
+            let card_art = app.art_px(widgets::CARD_ART);
+            widgets::warm_card_covers(ui, app, count, card_height, |index| {
+                let artist = app.library.artists.items.get(index)?;
+                pick_image(&artist.images, card_art).map(str::to_owned)
+            });
             widgets::virtual_wrapped_cards(ui, count, card_height, |ui, index| {
                 let artist = app.library.artists.items[index].clone();
                 let id = artist.id.clone();
                 let uri = artist.uri.clone();
                 let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
                 let playing_here = context_here && app.believed_playing();
-                let card_art = app.art_px(widgets::CARD_ART);
                 let card = widgets::card(
                     ui,
                     app,
@@ -158,10 +173,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
         Page::Podcasts => {
             let card_height = widgets::card_row_height(ui);
             let count = app.library.shows.items.len();
+            let card_art = app.art_px(widgets::CARD_ART);
+            widgets::warm_card_covers(ui, app, count, card_height, |index| {
+                let show = &app.library.shows.items.get(index)?.show;
+                pick_image(&show.images, card_art).map(str::to_owned)
+            });
             widgets::virtual_wrapped_cards(ui, count, card_height, |ui, index| {
                 let show = app.library.shows.items[index].show.clone();
                 let id = show.id.clone();
-                let card_art = app.art_px(widgets::CARD_ART);
                 let card = widgets::card(
                     ui,
                     app,
@@ -200,19 +219,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
             );
         }
         _ => {
-            let episodes: Vec<_> = app
-                .library
-                .episodes
-                .items
-                .iter()
-                .map(|saved| saved.episode.clone())
-                .collect();
             widgets::virtual_rows(
                 ui,
-                episodes.len(),
+                app.library.episodes.items.len(),
                 super::show::EPISODE_ROW_HEIGHT,
                 |ui, index| {
-                    super::show::episode_row(app, ui, &episodes[index], None);
+                    // Release the library borrow with one visible row's copy,
+                    // rather than copying the whole list before virtualizing.
+                    let episode = app.library.episodes.items[index].episode.clone();
+                    super::show::episode_row(app, ui, &episode, None);
                 },
             );
             let list = &app.library.episodes;
