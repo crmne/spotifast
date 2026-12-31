@@ -7351,6 +7351,7 @@ impl App {
         }
         if let Some(cached) = home {
             self.restore_home(cached);
+            self.localize_mix_pages();
         }
         if let Some(mut playlists) = playlists
             && self.library.playlists.get().is_none()
@@ -7403,6 +7404,15 @@ impl App {
             Some(BackgroundActivity::Spotify)
         } else {
             None
+        }
+    }
+
+    /// Gives the mix pages already open the words of their Home cards.
+    fn localize_mix_pages(&mut self) {
+        for page in self.playlist_pages.values_mut() {
+            if let Some(playlist) = page.playlist.get_mut() {
+                self.home.localize(playlist, self.locale);
+            }
         }
     }
 
@@ -7468,12 +7478,20 @@ impl App {
                     .retain(|playlist| playlist.uri != crate::made_for_you::UNSUPPORTED_DJ_URI);
                 home.made_for_you = Loadable::Loaded(playlists);
                 home.made_for_you_personalized = personalized;
+                home.made_for_you_locale = cached
+                    .made_for_you_locale
+                    .as_deref()
+                    .and_then(Locale::from_tag);
             }
         }
         if let Some(mixes) = cached.top_mixes
             && home.top_mixes.get().is_none()
         {
             home.top_mixes = Loadable::Loaded(mixes);
+            home.top_mixes_locale = cached
+                .top_mixes_locale
+                .as_deref()
+                .and_then(Locale::from_tag);
         }
         if let Some(albums) = cached.new_releases
             && home.new_releases.get().is_none()
@@ -7542,7 +7560,11 @@ impl App {
             top_period: home.top_period,
             made_for_you: home.made_for_you.get().cloned(),
             made_for_you_personalized: home.made_for_you_personalized,
+            made_for_you_locale: home
+                .made_for_you_locale
+                .map(|locale| locale.tag().to_owned()),
             top_mixes: home.top_mixes.get().cloned(),
+            top_mixes_locale: home.top_mixes_locale.map(|locale| locale.tag().to_owned()),
             new_releases: home.new_releases.get().cloned(),
             discover: Default::default(),
             podcasts: home.podcasts.clone(),
@@ -9729,7 +9751,7 @@ impl App {
                     .get(id)
                     .is_some_and(|page| page.generation == *generation)
                 {
-                    self.home.localize(playlist);
+                    self.home.localize(playlist, self.locale);
                     self.reconcile_playlist_cover(id, &mut playlist.images);
                 }
             }
@@ -10240,14 +10262,14 @@ impl App {
                 self.home.refresh_failed |= !changed;
                 if changed {
                     self.home.made_for_you_personalized = personalized;
+                    self.home.made_for_you_locale = Some(self.locale);
+                }
+                if top_mixes.is_ok() {
+                    self.home.top_mixes_locale = Some(self.locale);
                 }
                 self.home.made_for_you.refresh(result);
                 self.home.top_mixes.refresh(top_mixes);
-                for page in self.playlist_pages.values_mut() {
-                    if let Some(playlist) = page.playlist.get_mut() {
-                        self.home.localize(playlist);
-                    }
-                }
+                self.localize_mix_pages();
                 if self.home.made_for_you_loading {
                     self.home.made_for_you_loading = false;
                     self.home_answered(changed);
@@ -47259,6 +47281,65 @@ mod tests {
 
         app.handle_api(header(playlist("own", "alice", "Mine", "My songs")));
         assert_eq!(shown(&app, "own").0, "Mine");
+    }
+
+    /// Shelves restored from disk give an open mix their words only when they
+    /// were saved in the language the app is in now.
+    #[test]
+    fn a_mix_page_uses_restored_cards_only_in_the_same_language() {
+        let mix = |name: &str| Playlist {
+            id: "mix".into(),
+            name: name.into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (saved_in, page_first, expected) in [
+            (Some("es"), true, "Mix diario 6"),
+            (Some("es"), false, "Mix diario 6"),
+            (Some("fr"), true, "Daily Mix 6"),
+            (Some("fr"), false, "Daily Mix 6"),
+            (None, true, "Daily Mix 6"),
+            (None, false, "Daily Mix 6"),
+        ] {
+            let mut app = listener_app();
+            app.locale = Locale::from_tag("es").unwrap();
+            app.playlist_pages.insert(
+                "mix".into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+            let restore = |app: &mut App| {
+                let account = app.user_id().unwrap().to_owned();
+                let generation = app.account_caches_generation;
+                let snapshot = HomeSnapshot {
+                    top_mixes: Some(vec![mix("Mix diario 6")]),
+                    top_mixes_locale: saved_in.map(str::to_owned),
+                    ..Default::default()
+                };
+                app.receive_account_caches(&account, generation, None, Some(snapshot));
+            };
+            let header = |app: &mut App| {
+                app.handle_api(ApiResponse::Playlist {
+                    id: "mix".into(),
+                    generation: 1,
+                    result: Ok(mix("Daily Mix 6")),
+                });
+            };
+            if page_first {
+                header(&mut app);
+                restore(&mut app);
+            } else {
+                restore(&mut app);
+                header(&mut app);
+            }
+            let shown = &app.playlist_pages["mix"].playlist.get().unwrap().name;
+            assert_eq!(shown, expected, "{saved_in:?} {page_first}");
+        }
     }
 
     /// A failed refresh retains visible cards and stale responses cannot replace them.

@@ -810,6 +810,8 @@ pub struct HomeData {
     pub made_for_you: Loadable<Vec<Playlist>>,
     /// Whether the displayed cards came from the personalized session route.
     pub made_for_you_personalized: bool,
+    /// The language Spotify wrote the `made_for_you` cards in, when known.
+    pub made_for_you_locale: Option<crate::i18n::Locale>,
     /// Independent request serial: playback readiness can supersede a fallback.
     pub made_for_you_generation: u64,
     /// One outstanding shelf answer counts toward the Home refresh.
@@ -817,6 +819,8 @@ pub struct HomeData {
     /// Whether playback was ready when the current shelf request began.
     pub made_for_you_session_requested: bool,
     pub top_mixes: Loadable<Vec<Playlist>>,
+    /// The language Spotify wrote the `top_mixes` cards in, when known.
+    pub top_mixes_locale: Option<crate::i18n::Locale>,
     /// The latest releases from followed artists, newest first.
     pub new_releases: Loadable<Vec<Album>>,
     pub new_releases_generation: u64,
@@ -853,16 +857,21 @@ pub struct HomeData {
 impl HomeData {
     /// Gives one of Spotify's own playlists the name, description and cover
     /// its Home card has. Home is read in the app's language; a playlist's
-    /// own header always comes in English.
-    pub fn localize(&self, playlist: &mut Playlist) {
+    /// own header always comes in English. Cards kept from another language
+    /// are left out.
+    pub fn localize(&self, playlist: &mut Playlist, locale: crate::i18n::Locale) {
         if playlist.owner.id.as_deref() != Some("spotify") {
             return;
         }
-        let card = [&self.made_for_you, &self.top_mixes]
-            .into_iter()
-            .filter_map(Loadable::get)
-            .flatten()
-            .find(|card| card.id == playlist.id);
+        let card = [
+            (&self.made_for_you, self.made_for_you_locale),
+            (&self.top_mixes, self.top_mixes_locale),
+        ]
+        .into_iter()
+        .filter(|(_, written_in)| *written_in == Some(locale))
+        .filter_map(|(shelf, _)| shelf.get())
+        .flatten()
+        .find(|card| card.id == playlist.id);
         if let Some(card) = card {
             playlist.name.clone_from(&card.name);
             if card.description.is_some() {
@@ -906,7 +915,10 @@ pub struct HomeSnapshot {
     /// The ordered shelf and its origin, retained across restarts.
     pub made_for_you: Option<Vec<Playlist>>,
     pub made_for_you_personalized: bool,
+    /// The tag of the language the cards were read in; missing in older files.
+    pub made_for_you_locale: Option<String>,
     pub top_mixes: Option<Vec<Playlist>>,
+    pub top_mixes_locale: Option<String>,
     pub new_releases: Option<Vec<Album>>,
     /// Legacy search shelves, read for compatibility with older cache files.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
