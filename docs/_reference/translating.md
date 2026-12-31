@@ -42,9 +42,8 @@ The interface is marked for translation throughout: navigation, Home, Search,
 Library and collection pages, menus, the player bar, Queue and Lyrics, dialogs,
 keyboard shortcuts, sign-in, Settings and notifications, including tooltips
 and screen-reader names. All bundled catalogues cover every message in the
-source template. The tray menu, the macOS menu bar and Dock menu, and the Windows
-taskbar buttons are still English in every language,
-as are error details reported by Spotify, the network or the system.
+source template. The macOS menu bar and Dock menu are still English in every
+language, as are error details reported by Spotify, the network or the system.
 
 A regional system language uses the closest catalogue: `es-MX` and `es-419`
 use Spanish, `de-AT` uses German, `pt-BR` and a plain `pt` use Portuguese

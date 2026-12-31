@@ -710,6 +710,8 @@ pub struct App {
     autostart_sent: Vec<crate::backend::AutostartRequest>,
     /// Whether the tray menu last offered Pause rather than Play.
     tray_playing: bool,
+    /// The language the tray menu last said it in.
+    tray_locale: Locale,
     /// The system's power and session state.
     power: crate::power::Power,
     /// Whether the system's word on reaching the internet goes to the
@@ -1488,8 +1490,24 @@ const REMOTE_VOLUME_WINDOW: Duration = Duration::from_secs(30);
 const REMOTE_VOLUME_REFUSED_PAUSE: Duration = Duration::from_secs(30);
 
 /// The tray menu's Play or Pause entry, for what is playing.
-fn play_pause_label(playing: bool) -> &'static str {
-    if playing { "Pause" } else { "Play" }
+fn play_pause_label(locale: Locale, playing: bool) -> Cow<'static, str> {
+    if playing {
+        gettext(locale, "Pause")
+    } else {
+        gettext(locale, "Play")
+    }
+}
+
+/// The tray menu's entries and what they say in `locale`.
+fn tray_labels(locale: Locale, playing: bool) -> [(&'static str, Cow<'static, str>); 6] {
+    [
+        (TRAY_SHOW, gettext(locale, "Show or hide Spotifast")),
+        (TRAY_MAIN_WINDOW, gettext(locale, "Open main window")),
+        (TRAY_PLAY_PAUSE, play_pause_label(locale, playing)),
+        (TRAY_NEXT, gettext(locale, "Next")),
+        (TRAY_PREVIOUS, gettext(locale, "Previous")),
+        (TRAY_QUIT, gettext(locale, "Quit")),
+    ]
 }
 
 /// macOS: whether the Dock shows Spotifast. Settings can take it out, but
@@ -1518,8 +1536,10 @@ fn tray_icon_colour(choice: crate::settings::TrayIcon) -> fastframe_tray::IconCo
 
 /// The tray item: Spotifast's icon, and a menu that shows or hides the
 /// window, controls playback and quits.
-fn tray_config() -> fastframe_tray::Config {
+fn tray_config(locale: Locale) -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
+    let [show, main_window, play_pause, next, previous, quit] =
+        tray_labels(locale, false).map(|(id, label)| MenuItem::action(id, label));
     fastframe_tray::Config {
         id: "spotifast",
         title: "Spotifast".into(),
@@ -1527,14 +1547,14 @@ fn tray_config() -> fastframe_tray::Config {
         template_icon: Some(util::tray_template_rgba),
         themed_icon: true,
         menu: vec![
-            MenuItem::action(TRAY_SHOW, "Show or hide Spotifast"),
-            MenuItem::action(TRAY_MAIN_WINDOW, "Open main window"),
+            show,
+            main_window,
             MenuItem::Separator,
-            MenuItem::action(TRAY_PLAY_PAUSE, play_pause_label(false)),
-            MenuItem::action(TRAY_NEXT, "Next"),
-            MenuItem::action(TRAY_PREVIOUS, "Previous"),
+            play_pause,
+            next,
+            previous,
             MenuItem::Separator,
-            MenuItem::action(TRAY_QUIT, "Quit"),
+            quit,
         ],
     }
 }
@@ -1633,7 +1653,7 @@ impl App {
         let wake = waker.clone();
         let mut tray = options
             .tray
-            .then(|| fastframe_tray::Tray::spawn(tray_config(), move || wake.wake()))
+            .then(|| fastframe_tray::Tray::spawn(tray_config(locale), move || wake.wake()))
             .flatten();
         if let Some(tray) = &mut tray {
             tray.set_icon_colour(tray_icon_colour(settings.tray_icon));
@@ -1681,6 +1701,7 @@ impl App {
             #[cfg(test)]
             autostart_sent: Vec::new(),
             tray_playing: false,
+            tray_locale: locale,
             power,
             follows_reachability: cfg!(target_os = "macos"),
             reachable: true,
@@ -7001,6 +7022,7 @@ impl App {
             playing: now.as_ref().is_some_and(|now| now.playing),
             can_control: now.as_ref().is_some_and(|now| now.can_control),
             dark,
+            locale: self.locale,
         }
     }
 
@@ -7073,10 +7095,13 @@ impl App {
         }
         let playing = self.now_playing().is_some_and(|now| now.playing);
         if let Some(tray) = &mut self.tray
-            && self.tray_playing != playing
+            && (self.tray_playing, self.tray_locale) != (playing, self.locale)
         {
             self.tray_playing = playing;
-            tray.set_label(TRAY_PLAY_PAUSE, play_pause_label(playing));
+            self.tray_locale = self.locale;
+            for (id, label) in tray_labels(self.locale, playing) {
+                tray.set_label(id, label);
+            }
         }
         if let Some(tray) = &mut self.tray {
             // Changes the item only when the setting did.

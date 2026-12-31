@@ -839,17 +839,18 @@ const HEADER_GAP: f32 = 12.0;
 /// A heading's title, as `song_columns` names it; `None` for a column
 /// without one, or whose heading is a glyph.
 fn column_title(locale: Locale, key: &str, sort: Option<TableSort>) -> Option<Cow<'static, str>> {
-    let heading = |text| pgettext(locale, "column heading", text);
+    // Each heading is written out in its own call: xgettext cannot read a
+    // string passed through a helper, and leaves it out of the template.
     match key {
         // The Title heading also stands for the artist sort it leads to.
         column::TITLE if sort.is_some_and(|sort| sort.column == SortColumn::Artist) => {
             Some(pgettext(locale, "column heading", "ARTIST"))
         }
-        column::TITLE => Some(heading("TITLE")),
-        column::ALBUM => Some(heading("ALBUM")),
-        column::ADDED_BY => Some(heading("ADDED BY")),
-        column::ADDED => Some(heading("DATE ADDED")),
-        column::PLAYS => Some(heading("PLAYS")),
+        column::TITLE => Some(pgettext(locale, "column heading", "TITLE")),
+        column::ALBUM => Some(pgettext(locale, "column heading", "ALBUM")),
+        column::ADDED_BY => Some(pgettext(locale, "column heading", "ADDED BY")),
+        column::ADDED => Some(pgettext(locale, "column heading", "DATE ADDED")),
+        column::PLAYS => Some(pgettext(locale, "column heading", "PLAYS")),
         _ => None,
     }
 }
@@ -7458,6 +7459,17 @@ mod tests {
         );
         assert!(node_bounds(&tree, "A Night at the Opera").is_none());
         assert!(node_bounds(&tree, "TITLE").is_some());
+    }
+
+    /// Every heading of the song table is in the catalogue.
+    #[test]
+    fn column_headings_are_translated() {
+        let title = |key| column_title(Locale::Spanish, key, None);
+        assert_eq!(title(column::TITLE).as_deref(), Some("TÍTULO"));
+        assert_eq!(title(column::ALBUM).as_deref(), Some("ÁLBUM"));
+        assert_eq!(title(column::ADDED_BY).as_deref(), Some("AÑADIDA POR"));
+        assert_eq!(title(column::ADDED).as_deref(), Some("AÑADIDA EL"));
+        assert_eq!(title(column::PLAYS).as_deref(), Some("REPRODUCCIONES"));
     }
 
     /// Dragging a column's heading sideways moves the column, cells and
