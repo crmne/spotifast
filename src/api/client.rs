@@ -158,6 +158,13 @@ impl WebTokens {
         pending.await
     }
 
+    /// Whether the token has expired and Spotify asked to wait before the next
+    /// refresh.
+    async fn waiting_to_refresh(&self) -> bool {
+        let token = self.token.lock().await;
+        token.expired() && *self.refresh_after.lock().await > Instant::now()
+    }
+
     /// A valid access token, refreshing first when it is close to expiry or
     /// when `rejected`, the token a 401 refused, is still the current one. A
     /// request that finds the token already replaced reuses the new one.
@@ -543,9 +550,16 @@ impl ApiClient {
         response.json().await.map_err(ApiError::from)
     }
 
-    /// Whether requests are waiting out a `Retry-After` from Spotify.
+    /// Whether requests are waiting out a `Retry-After` from Spotify, their own
+    /// or that of the token they need.
     pub async fn cooling_down(&self) -> bool {
-        *self.cooldown_until.lock().await > Instant::now()
+        if *self.cooldown_until.lock().await > Instant::now() {
+            return true;
+        }
+        match self.provider() {
+            Ok(TokenProvider::Web(tokens)) => tokens.waiting_to_refresh().await,
+            Err(_) => false,
+        }
     }
 
     async fn wait_for_cooldown(&self) {
@@ -2256,7 +2270,15 @@ mod tests {
                 Err(ApiError::RateLimited)
             ));
         }
+        // The playlist list goes to the playback session while this is true.
+        let client = client_with_token(None, "unused");
+        client.set_token_provider(Some(TokenProvider::Web(closing)));
+        assert!(!client.cooling_down().await);
+        client.set_token_provider(Some(TokenProvider::Web(expired.clone())));
+        assert!(client.cooling_down().await);
+
         *expired.refresh_after.lock().await = Instant::now();
+        assert!(!client.cooling_down().await);
         assert!(matches!(
             expired.access_token(None).await,
             Err(ApiError::Network(_))
