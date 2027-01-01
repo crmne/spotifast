@@ -361,6 +361,16 @@ fn decode_token_response(
     status: reqwest::StatusCode,
     text: &str,
 ) -> std::result::Result<TokenResponse, TokenEndpointError> {
+    // Too many requests, or a request that timed out, says nothing about the
+    // grant. Taken for a refusal, it would delete a sign-in that still works.
+    if matches!(
+        status,
+        reqwest::StatusCode::TOO_MANY_REQUESTS | reqwest::StatusCode::REQUEST_TIMEOUT
+    ) {
+        return Err(TokenEndpointError::Unreachable(format!(
+            "Spotify answered {status}"
+        )));
+    }
     if status.is_client_error() {
         let value = serde_json::from_str::<serde_json::Value>(text).ok();
         // OAuth descriptions and malformed bodies may contain usable grants.
@@ -722,6 +732,31 @@ mod tests {
         assert!(!looks_like_client_id("0123456789abcdef0123456789abcdeg"));
         assert!(!looks_like_client_id(
             "https://developer.spotify.com/dashboard"
+        ));
+    }
+
+    /// A rejected grant is deleted, so only an answer about the grant may
+    /// reject it: a rate limit or a timeout has to leave it alone.
+    #[test]
+    fn a_rate_limited_refresh_keeps_the_grant() {
+        for status in [408, 429, 500, 503] {
+            let status = reqwest::StatusCode::from_u16(status).unwrap();
+            for body in ["", "Too many requests", r#"{"error":"rate_limited"}"#] {
+                assert!(
+                    matches!(
+                        decode_token_response(status, body),
+                        Err(TokenEndpointError::Unreachable(_))
+                    ),
+                    "{status}"
+                );
+            }
+        }
+        assert!(matches!(
+            decode_token_response(
+                reqwest::StatusCode::BAD_REQUEST,
+                r#"{"error":"invalid_grant"}"#
+            ),
+            Err(TokenEndpointError::Rejected { status: 400, .. })
         ));
     }
 
