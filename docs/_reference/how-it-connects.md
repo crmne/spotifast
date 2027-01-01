@@ -519,6 +519,15 @@ request fails, the page keeps the edits and offers a retry. Refreshing again
 retries confirmation without losing the local changes. This uses the
 existing playlist requests and adds no periodic polling.
 
+While playback is stopped at launch, Spotifast skips looking up the remembered
+song and its context while the network is unreachable. If a remembered-song
+lookup fails with a network, rate-limit, server, or expired-grant error, it
+waits a minute before asking again, and asks immediately once the network comes
+back; other refusals, such as a missing song, stop retrying until the
+remembered song changes or the session resets. A remembered playlist, album, or
+Liked Songs context waits a minute between retries as well, and retries
+immediately when the network returns.
+
 ## New releases on Home
 
 Home's **New releases** shelf is read when Home refreshes, and again when
