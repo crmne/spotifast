@@ -9872,8 +9872,12 @@ impl App {
                                 .as_deref()
                                 .is_some_and(|selected| !self.device_offered(selected))
                         {
-                            self.selected_device = self.soloist_when_idle();
-                            self.soloist_by_default = self.selected_device.is_some();
+                            let idle = self.soloist_when_idle();
+                            // A short list may leave out the Soloist chosen
+                            // by hand, which stays chosen.
+                            self.soloist_by_default = idle.is_some()
+                                && (self.soloist_by_default || idle != self.selected_device);
+                            self.selected_device = idle;
                         }
                         if let Some(check) = self.gone_device_check.take() {
                             self.settle_gone_device_check(check);
@@ -11781,6 +11785,7 @@ impl App {
                     if self.transferring_to.as_ref() == Some(&device_id) {
                         self.transferring_to = None;
                         self.takeover_origin = Some(device_id.clone());
+                        self.soloist_by_default = false;
                         self.selected_device = Some(device_id);
                         self.show_devices = false;
                     }
@@ -13546,6 +13551,10 @@ impl App {
                     self.set_play_pending(vec!["::toggle".into()]);
                     self.remote(RemoteAction::Pause, device_id);
                 } else {
+                    if self.soloist_by_default {
+                        // Play there makes it a choice.
+                        self.note_playback_choice(device_id.as_deref());
+                    }
                     self.set_play_pending(vec!["::toggle".into()]);
                     if device_id.is_some() || self.remote_fresh().is_some() {
                         self.remember_remote_play(device_id.as_deref(), None);
@@ -31702,6 +31711,44 @@ mod tests {
             assert_eq!(app.target(), Target::Remote(Some(expected.into())));
             app.backend.shutdown();
         }
+    }
+
+    /// A device list may leave a chosen device out for a moment. That does
+    /// not turn the choice into the fallback other devices may replace.
+    #[test]
+    fn a_short_device_list_keeps_a_choice_a_choice() {
+        for device in ["own", "speaker"] {
+            let (ctx, mut app) = listening_on_soloist("soloist-short-list");
+            app.apply(Action::Transfer(device.into()), &ctx);
+            app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+            app.handle_api(switch_answer(device, None));
+            assert_eq!(app.selected_device.as_deref(), Some(device));
+            assert!(!app.soloist_by_default, "{device}");
+            app.backend.shutdown();
+        }
+    }
+
+    /// Play on the Soloist selected for want of anything else chooses it, so
+    /// a poll sent before the press cannot move the controls.
+    #[test]
+    fn play_on_an_idle_soloist_chooses_it() {
+        let (ctx, mut app) = listening_on_soloist("soloist-idle-play");
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("own".into()),
+                    ..Default::default()
+                }),
+                item: Some(queued_song("spotify:track:a")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        assert!(app.soloist_by_default);
+        app.apply(Action::TogglePlay, &ctx);
+        assert!(!app.soloist_by_default);
+        assert_eq!(app.takeover_after_poll, Some(app.remote_poll_seq));
+        app.backend.shutdown();
     }
 
     #[test]
