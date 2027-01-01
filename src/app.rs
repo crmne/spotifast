@@ -11800,6 +11800,7 @@ impl App {
                     // failed before Soloist got that.
                     if self.soloist_took_over.is_some() {
                         self.soloist_unsure = true;
+                        self.soloist_empty_after = self.remote_poll_seq;
                     } else {
                         self.note_soloist_empty();
                     }
@@ -13526,9 +13527,10 @@ impl App {
         if let Some(now) = self.now_playing().filter(|now| now.uri == uri) {
             request.position_ms = now.position_ms;
         }
-        if plays_liked_songs(&request) && self.library.liked.items.is_empty() {
-            // Soloist gets Liked Songs as the rows loaded here. Without any,
-            // the song still plays.
+        let liked = &self.library.liked.items;
+        if plays_liked_songs(&request) && !liked.iter().any(|row| row.track.uri == uri) {
+            // Soloist gets Liked Songs as the rows loaded here. A song not
+            // among them still plays, with the songs known to follow.
             request.context_uri = None;
             request.uris = vec![uri.clone()];
         }
@@ -33243,6 +33245,82 @@ mod tests {
         assert_eq!(
             sent_play(&sent[0]).offset_uri.as_deref(),
             Some("spotify:track:a")
+        );
+        app.backend.shutdown();
+    }
+
+    /// A liked song outside the rows loaded here goes on to the songs known to
+    /// follow it.
+    #[test]
+    fn a_liked_song_not_loaded_keeps_what_follows() {
+        let (ctx, mut app) = listening_on_soloist("soloist-liked-unloaded");
+        app.library.liked.items = liked_rows(&["spotify:track:a", "spotify:track:b"]);
+        let mut remote = playing_on_phone("spotify:track:c", true);
+        remote.state.context = Some(
+            serde_json::from_value(serde_json::json!({
+                "type": "collection", "uri": "spotify:user:listener:collection"
+            }))
+            .unwrap(),
+        );
+        app.remote = Some(remote);
+        app.queue = loaded_queue("spotify:track:c", &["spotify:track:d"]);
+        app.apply(Action::Transfer("own".into()), &ctx);
+        refuse_switch_to_soloist(&mut app);
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(
+            sent_play(&sent[0]).uris,
+            ["spotify:track:c", "spotify:track:d"]
+        );
+        app.backend.shutdown();
+    }
+
+    fn soloist_poll(app: &mut App, seq: u64, device: &str, song: &str, playing: bool) {
+        let mut state = playing_on_phone(song, playing).state;
+        state.device.as_mut().unwrap().id = Some(device.into());
+        app.handle_api(ApiResponse::PlaybackState {
+            seq,
+            result: Ok(Some(state)),
+        });
+    }
+
+    /// A poll sent before an earlier switch failed cannot say what Soloist has
+    /// after that, so Play names the song.
+    #[test]
+    fn a_poll_from_before_a_late_failure_settles_nothing() {
+        let (ctx, mut app) = listening_on_soloist("soloist-late-failure-poll");
+        app.remote = Some(playing_on_phone("spotify:track:a", false));
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b"]);
+        app.apply(Action::Transfer("own".into()), &ctx);
+        let earlier = app.transfer_serial;
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.handle_api(switch_answer(app.transfer_serial, "own", None));
+        app.remote_poll_seq += 1;
+        let sent_before = app.remote_poll_seq;
+        app.handle_api(switch_answer(earlier, "own", Some(500)));
+        assert!(app.soloist_unsure, "precondition");
+        soloist_poll(&mut app, sent_before, "own", "spotify:track:a", true);
+        assert!(
+            app.remote
+                .as_ref()
+                .unwrap()
+                .state
+                .device
+                .as_ref()
+                .unwrap()
+                .id
+                .as_deref()
+                == Some("own"),
+            "precondition: poll taken"
+        );
+        app.queue = loaded_queue("spotify:track:a", &["spotify:track:b"]);
+        app.optimistic_playing = None;
+        app.apply(Action::TogglePlay, &ctx);
+        app.backend.take_remote_play_requests();
+        app.apply(Action::TogglePlay, &ctx);
+        let sent = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(sent.as_slice(), [ApiRequest::Remote { play: Some(_), .. }]),
+            "{sent:?}"
         );
         app.backend.shutdown();
     }
