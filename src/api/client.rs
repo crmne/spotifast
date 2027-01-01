@@ -119,6 +119,8 @@ impl TokenProvider {
 pub struct WebTokens {
     http: Http,
     token: tokio::sync::Mutex<crate::auth::StoredToken>,
+    /// Spotify asked for no refresh before this.
+    refresh_after: tokio::sync::Mutex<Instant>,
     lease: crate::credentials::Lease,
     remember: std::sync::atomic::AtomicBool,
     storage_error: std::sync::Arc<dyn Fn(crate::credentials::Error) + Send + Sync>,
@@ -136,6 +138,7 @@ impl WebTokens {
         std::sync::Arc::new(Self {
             http: http.into(),
             token: tokio::sync::Mutex::new(token),
+            refresh_after: tokio::sync::Mutex::new(Instant::now()),
             lease,
             remember: std::sync::atomic::AtomicBool::new(false),
             storage_error,
@@ -167,6 +170,13 @@ impl WebTokens {
             });
         }
         if force || guard.needs_refresh() {
+            let mut refresh_after = self.refresh_after.lock().await;
+            if *refresh_after > Instant::now() {
+                if force || guard.expired() {
+                    return Err(ApiError::RateLimited);
+                }
+                return Ok(guard.access_token.clone());
+            }
             let client_id = guard.client_id.clone();
             let refresh_token = guard.refresh_token.clone();
             match crate::auth::refresh(
@@ -211,6 +221,14 @@ impl WebTokens {
                     return Err(ApiError::SignInExpired {
                         api_source: self.source,
                     });
+                }
+                Err(crate::auth::TokenEndpointError::RateLimited(wait)) => {
+                    let wait = wait.min(MAX_RETRY_AFTER);
+                    *refresh_after = Instant::now() + wait;
+                    log::warn!("token refresh rate limited, waiting {wait:?}");
+                    if force || guard.expired() {
+                        return Err(ApiError::RateLimited);
+                    }
                 }
                 Err(crate::auth::TokenEndpointError::Unreachable(detail)) => {
                     if force || guard.expired() {
@@ -2193,6 +2211,56 @@ mod tests {
             tokens.access_token(Some("dummy-stale")).await.unwrap(),
             "dummy-access"
         );
+    }
+
+    /// Every request asks for a token, so without the wait each one would send
+    /// another refresh while Spotify is asking for fewer.
+    #[tokio::test]
+    async fn a_rate_limited_refresh_waits_before_it_is_tried_again() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let tokens = |expires_at| {
+            WebTokens::new(
+                // Any attempt to refresh ends in a network error.
+                crate::http::Http::unavailable("tried to refresh".into()),
+                crate::auth::StoredToken {
+                    access_token: "dummy-access".into(),
+                    expires_at,
+                    ..Default::default()
+                },
+                crate::credentials::Store::in_memory(crate::paths::AppDirs {
+                    config: std::env::temp_dir().join("unused-refresh-wait/config"),
+                    state: std::env::temp_dir().join("unused-refresh-wait/state"),
+                    cache: std::env::temp_dir().join("unused-refresh-wait/cache"),
+                })
+                .lease(crate::credentials::Slot::Shared),
+                ApiSource::Shared,
+                Arc::new(|_| {}),
+            )
+        };
+        let (closing, expired) = (tokens(now + 60), tokens(now - 1));
+        for tokens in [&closing, &expired] {
+            assert!(matches!(
+                tokens.access_token(None).await,
+                Err(ApiError::Network(_))
+            ));
+            *tokens.refresh_after.lock().await = Instant::now() + Duration::from_secs(60);
+        }
+        // The current token serves until it runs out.
+        assert_eq!(closing.access_token(None).await.unwrap(), "dummy-access");
+        for (tokens, rejected) in [(&closing, Some("dummy-access")), (&expired, None)] {
+            assert!(matches!(
+                tokens.access_token(rejected).await,
+                Err(ApiError::RateLimited)
+            ));
+        }
+        *expired.refresh_after.lock().await = Instant::now();
+        assert!(matches!(
+            expired.access_token(None).await,
+            Err(ApiError::Network(_))
+        ));
     }
 
     #[tokio::test]

@@ -337,6 +337,9 @@ pub enum TokenEndpointError {
     /// Spotify refused the grant itself; only the browser can mint a new one.
     #[error("Spotify rejected the token request ({status}): {detail}")]
     Rejected { status: u16, detail: String },
+    /// Spotify asked to wait this long first; the grant may still be valid.
+    #[error("Spotify is rate limiting token requests")]
+    RateLimited(Duration),
     /// The endpoint could not answer; the grant may still be valid.
     #[error("token request failed: {0}")]
     Unreachable(String),
@@ -353,20 +356,29 @@ async fn token_request(
         .await
         .map_err(|error| TokenEndpointError::Unreachable(error.to_string()))?;
     let status = response.status();
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .map(Duration::from_secs);
     let text = response.text().await.unwrap_or_default();
-    decode_token_response(status, &text)
+    decode_token_response(status, retry_after, &text)
 }
 
 fn decode_token_response(
     status: reqwest::StatusCode,
+    retry_after: Option<Duration>,
     text: &str,
 ) -> std::result::Result<TokenResponse, TokenEndpointError> {
     // Too many requests, or a request that timed out, says nothing about the
     // grant. Taken for a refusal, it would delete a sign-in that still works.
-    if matches!(
-        status,
-        reqwest::StatusCode::TOO_MANY_REQUESTS | reqwest::StatusCode::REQUEST_TIMEOUT
-    ) {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(TokenEndpointError::RateLimited(
+            retry_after.unwrap_or(Duration::from_secs(1)),
+        ));
+    }
+    if status == reqwest::StatusCode::REQUEST_TIMEOUT {
         return Err(TokenEndpointError::Unreachable(format!(
             "Spotify answered {status}"
         )));
@@ -537,9 +549,12 @@ mod tests {
                 r#"{"access_token":"dummy-refresh-secret","expires_in":"dummy-refresh-secret"}"#,
             ),
         ] {
-            let error =
-                super::decode_token_response(reqwest::StatusCode::from_u16(status).unwrap(), body)
-                    .unwrap_err();
+            let error = super::decode_token_response(
+                reqwest::StatusCode::from_u16(status).unwrap(),
+                None,
+                body,
+            )
+            .unwrap_err();
             assert!(!format!("{error:?} {error}").contains("dummy-refresh-secret"));
         }
         for request in [
@@ -739,21 +754,29 @@ mod tests {
     /// reject it: a rate limit or a timeout has to leave it alone.
     #[test]
     fn a_rate_limited_refresh_keeps_the_grant() {
-        for status in [408, 429, 500, 503] {
-            let status = reqwest::StatusCode::from_u16(status).unwrap();
-            for body in ["", "Too many requests", r#"{"error":"rate_limited"}"#] {
+        for body in ["", "Too many requests", r#"{"error":"rate_limited"}"#] {
+            for status in [408, 500, 503] {
+                let status = reqwest::StatusCode::from_u16(status).unwrap();
                 assert!(
                     matches!(
-                        decode_token_response(status, body),
+                        decode_token_response(status, None, body),
                         Err(TokenEndpointError::Unreachable(_))
                     ),
                     "{status}"
                 );
             }
+            for (asked, wait) in [(Some(7), 7), (None, 1)] {
+                let asked = asked.map(Duration::from_secs);
+                assert!(matches!(
+                    decode_token_response(reqwest::StatusCode::TOO_MANY_REQUESTS, asked, body),
+                    Err(TokenEndpointError::RateLimited(told)) if told == Duration::from_secs(wait)
+                ));
+            }
         }
         assert!(matches!(
             decode_token_response(
                 reqwest::StatusCode::BAD_REQUEST,
+                None,
                 r#"{"error":"invalid_grant"}"#
             ),
             Err(TokenEndpointError::Rejected { status: 400, .. })

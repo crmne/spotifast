@@ -425,7 +425,9 @@ only when Spotify reports a new version.
 for listeners.
 
 Each Web API session has separate concurrency and rate limits. A `Retry-After`
-response pauses only that session. Spotifast routes each request once and
+response pauses only that session. When Spotify rate limits the renewal of a
+session's access token, the sign-in is kept, the current token serves until it
+expires, and the next renewal waits too. Spotifast routes each request once and
 does not retry it through the other app. A playlist read the librespot session
 refuses outright, because the playlist is gone or private, is shown as such. A
 dropped connection, a read that takes longer than 30 seconds, or a page whose
