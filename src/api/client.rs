@@ -623,9 +623,9 @@ impl ApiClient {
         let _activity = ActivityGuard::begin(&self.activity);
 
         let mut attempt = 0;
+        let mut token_waits = 0;
         let queue_write = method == Method::POST && path == "/me/player/queue";
         loop {
-            attempt = u32::saturating_add(attempt, 1);
             let permit = self
                 .limiter
                 .acquire()
@@ -635,14 +635,17 @@ impl ApiClient {
             // extended the cooldown, and sending now would only earn another.
             self.wait_for_cooldown().await;
             let token = match provider.access_token().await {
-                // The same policy as for a 429 to the request itself.
-                Err(ApiError::RateLimited) if queue_write || attempt <= RATE_LIMIT_RETRIES => {
+                // The same policy as for a 429 to the request itself, but not
+                // an attempt: nothing has been sent.
+                Err(ApiError::RateLimited) if queue_write || token_waits < RATE_LIMIT_RETRIES => {
+                    token_waits = u32::saturating_add(token_waits, 1);
                     drop(permit);
                     provider.wait_to_refresh().await;
                     continue;
                 }
                 token => token?,
             };
+            attempt = u32::saturating_add(attempt, 1);
             let mut request = self
                 .http
                 .client()
@@ -2244,6 +2247,26 @@ mod tests {
         );
     }
 
+    /// A grant whose refresh ends in a network error, without leaving the test.
+    fn unrefreshable(expires_at: u64) -> Arc<WebTokens> {
+        WebTokens::new(
+            crate::http::Http::unavailable("tried to refresh".into()),
+            crate::auth::StoredToken {
+                access_token: "dummy-access".into(),
+                expires_at,
+                ..Default::default()
+            },
+            crate::credentials::Store::in_memory(crate::paths::AppDirs {
+                config: std::env::temp_dir().join("unused-refresh-wait/config"),
+                state: std::env::temp_dir().join("unused-refresh-wait/state"),
+                cache: std::env::temp_dir().join("unused-refresh-wait/cache"),
+            })
+            .lease(crate::credentials::Slot::Shared),
+            ApiSource::Shared,
+            Arc::new(|_| {}),
+        )
+    }
+
     /// Every request asks for a token, so without the wait each one would send
     /// another refresh while Spotify is asking for fewer.
     #[tokio::test]
@@ -2252,26 +2275,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let tokens = |expires_at| {
-            WebTokens::new(
-                // Any attempt to refresh ends in a network error.
-                crate::http::Http::unavailable("tried to refresh".into()),
-                crate::auth::StoredToken {
-                    access_token: "dummy-access".into(),
-                    expires_at,
-                    ..Default::default()
-                },
-                crate::credentials::Store::in_memory(crate::paths::AppDirs {
-                    config: std::env::temp_dir().join("unused-refresh-wait/config"),
-                    state: std::env::temp_dir().join("unused-refresh-wait/state"),
-                    cache: std::env::temp_dir().join("unused-refresh-wait/cache"),
-                })
-                .lease(crate::credentials::Slot::Shared),
-                ApiSource::Shared,
-                Arc::new(|_| {}),
-            )
-        };
-        let (closing, expired) = (tokens(now + 60), tokens(now - 1));
+        let (closing, expired) = (unrefreshable(now + 60), unrefreshable(now - 1));
         for tokens in [&closing, &expired] {
             assert!(matches!(
                 tokens.access_token(None).await,
@@ -2328,29 +2332,35 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let client = client_with_token(Some(format!("http://{address}")), "dummy-refused");
-        let TokenProvider::Web(tokens) = client.provider().unwrap();
+        let client = client_with_token(Some(format!("http://{address}")), "unused");
+        let tokens = unrefreshable(0);
+        client.set_token_provider(Some(TokenProvider::Web(tokens.clone())));
         *tokens.refresh_after.lock().await = Instant::now() + Duration::from_secs(1);
         let queued =
             tokio::spawn(
                 async move { client.add_to_queue("spotify:track:a", Some("phone")).await },
             );
-        let first = answer(&listener, "401 Unauthorized").await;
-        assert!(first.contains("Bearer dummy-refused"));
-        assert!(
-            tokio::time::timeout(Duration::from_millis(300), listener.accept())
-                .await
-                .is_err(),
-            "nothing is sent while the refresh waits"
-        );
-        // Stands in for the refresh, which would go to Spotify.
-        {
-            let mut token = tokens.token.lock().await;
-            token.access_token = "dummy-fresh".into();
-            token.expires_at = u64::MAX;
+        // It waits first for an expired token, then for a refused one.
+        for (token, status) in [
+            ("dummy-refused", "401 Unauthorized"),
+            ("dummy-fresh", "204 No Content"),
+        ] {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                    .await
+                    .is_err(),
+                "nothing is sent while the refresh waits"
+            );
+            // Stands in for the refresh, which would go to Spotify.
+            {
+                let mut stored = tokens.token.lock().await;
+                stored.access_token = token.into();
+                stored.expires_at = u64::MAX;
+            }
+            *tokens.refresh_after.lock().await = Instant::now() + Duration::from_secs(2);
+            let request = answer(&listener, status).await;
+            assert!(request.contains(&format!("Bearer {token}")), "{request}");
         }
-        let second = answer(&listener, "204 No Content").await;
-        assert!(second.contains("Bearer dummy-fresh"));
         queued.await.unwrap().unwrap();
     }
 
