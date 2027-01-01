@@ -804,6 +804,11 @@ pub struct App {
     /// Whether that is only carried over from an earlier switch, so that a
     /// report since then knows better.
     soloist_switch_guess: bool,
+    /// When that song was where `soloist_switch` has it.
+    soloist_switch_at: Option<Instant>,
+    /// Pause was pressed during a switch, which may start the song after it.
+    /// Once Spotify has switched: the last poll sent before, and when.
+    soloist_pause: Option<(u64, Instant)>,
     /// The song Soloist had, or was to take over, when it stopped, and
     /// whether it was playing.
     soloist_resume_song: Option<(PlayRequest, Option<bool>)>,
@@ -1745,6 +1750,8 @@ impl App {
             soloist_switch: None,
             soloist_switch_play: None,
             soloist_switch_guess: false,
+            soloist_switch_at: None,
+            soloist_pause: None,
             soloist_resume_song: None,
             soloist_empty: true,
             soloist_unsure: false,
@@ -4701,8 +4708,10 @@ impl App {
 
     /// Clears account data while preserving request serials that reject late answers.
     fn reset_data(&mut self) {
-        // The list belongs to the signed-out account.
+        // These belong to the signed-out account.
         self.last_play = None;
+        self.soloist_resume_song = None;
+        self.forget_soloist_switch();
         self.deferred_takeover = None;
         self.transfer_started = None;
         self.takeover_origin = None;
@@ -10008,6 +10017,7 @@ impl App {
                         if self.takeover_after_poll.is_none_or(|before| seq > before) {
                             self.check_takeover(state.as_ref());
                         }
+                        self.pause_after_switch(seq, state.as_ref());
                         if seq > self.soloist_empty_after
                             && state
                                 .as_ref()
@@ -11893,7 +11903,9 @@ impl App {
                             let song = self.first_song(&song);
                             self.soloist_took_over = Some((Instant::now(), song));
                         }
+                        let pause = self.soloist_pause.take();
                         self.forget_soloist_switch();
+                        self.soloist_pause = pause.map(|_| (self.remote_poll_seq, Instant::now()));
                     }
                     if self
                         .waking_device
@@ -13735,9 +13747,9 @@ impl App {
         let mut song = self.soloist_switch.clone()?;
         if self.soloist_switch_play != Some(false)
             && !self.soloist_handback
-            && let Some(asked) = self.transfer_started
+            && let Some(at) = self.soloist_switch_at
         {
-            song.position_ms += asked.elapsed().as_millis() as u32;
+            song.position_ms += at.elapsed().as_millis() as u32;
         }
         Some(song)
     }
@@ -13858,6 +13870,35 @@ impl App {
         self.soloist_switch = None;
         self.soloist_switch_play = None;
         self.soloist_switch_guess = false;
+        self.soloist_switch_at = None;
+        self.soloist_pause = None;
+    }
+
+    /// Pauses a song that a switch to Soloist started after Pause was
+    /// pressed, once a poll shows it playing there.
+    fn pause_after_switch(&mut self, seq: u64, state: Option<&PlaybackState>) {
+        let Some((before, at)) = self.soloist_pause else {
+            return;
+        };
+        let own = self.soloist_device_id.as_deref();
+        let there = state.is_some_and(|state| {
+            let device = state
+                .device
+                .as_ref()
+                .and_then(|device| device.id.as_deref());
+            own.is_some() && device == own
+        });
+        if self.transferring_to.is_some() || seq <= before {
+            return;
+        }
+        let late = at.elapsed() > PLAYBACK_HOLD;
+        if there || late {
+            self.soloist_pause = None;
+        }
+        if there && !late && state.is_some_and(|state| state.is_playing) {
+            self.remote(RemoteAction::Pause, self.soloist_device_id.clone());
+            self.optimistic_playing = Some((false, Instant::now()));
+        }
     }
 
     /// The step an earlier Previous on this computer shows ahead of the
@@ -13899,9 +13940,17 @@ impl App {
     fn toggle_play(&mut self) {
         // A press now replaces a play waiting for the device list.
         self.drop_held_requests();
+        let kept = self.kept_switch();
         self.soloist_handback = false;
+        self.soloist_pause = None;
         let playing = self.now_playing().map(|now| now.playing);
         if self.transferring_to.is_some() {
+            // A paused song stays where it has got to.
+            self.soloist_switch = kept;
+            self.soloist_switch_at = Some(Instant::now());
+            if playing == Some(true) && self.transferring_to == self.soloist_device_id {
+                self.soloist_pause = Some((self.remote_poll_seq, Instant::now()));
+            }
             // The press decides how the song goes on after the switch.
             self.soloist_switch_play = Some(playing != Some(true));
             self.soloist_switch_guess = false;
@@ -14807,6 +14856,7 @@ impl App {
         let wanted = play.then_some(true).or_else(|| self.shows_playing());
         self.forget_soloist_switch();
         self.soloist_switch = song;
+        self.soloist_switch_at = self.transfer_started;
         self.soloist_switch_play = wanted.or(kept_play);
         self.soloist_switch_guess = wanted.is_none();
         self.transfer_serial += 1;
@@ -33477,7 +33527,7 @@ mod tests {
         let (ctx, mut app) = listening_on_soloist("soloist-slow-refusal");
         app.remote = Some(playing_on_phone("spotify:track:a", true));
         app.apply(Action::Transfer("own".into()), &ctx);
-        let asked = app.transfer_started.as_mut().unwrap();
+        let asked = app.soloist_switch_at.as_mut().unwrap();
         *asked -= Duration::from_secs(5);
         app.remote = None;
         refuse_switch_to_soloist(&mut app);
@@ -33611,6 +33661,58 @@ mod tests {
         refuse_switch_to_soloist(&mut app);
         assert_eq!(app.backend.take_remote_play_requests().len(), 1);
         app.backend.shutdown();
+    }
+
+    /// Pause pressed during a switch counts, though Spotify may make the
+    /// switch, which plays, only after it.
+    #[test]
+    fn pause_during_a_switch_outlives_it() {
+        for plays in [true, false] {
+            let (ctx, mut app) = listening_on_soloist("soloist-switch-pause");
+            app.remote = Some(playing_on_phone("spotify:track:a", true));
+            app.apply(Action::Transfer("own".into()), &ctx);
+            app.apply(Action::TogglePlay, &ctx);
+            app.handle_api(switch_answer(app.transfer_serial, "own", None));
+            app.optimistic_playing = None;
+            app.remote_poll_seq += 1;
+            let mut state = playing_on_phone("spotify:track:a", plays).state;
+            state.device.as_mut().unwrap().id = Some("own".into());
+            app.handle_api(ApiResponse::PlaybackState {
+                seq: app.remote_poll_seq,
+                result: Ok(Some(state)),
+            });
+            // Paused again only if the switch started it.
+            assert_eq!(app.optimistic_playing.is_some(), plays);
+            assert!(app.soloist_pause.is_none());
+            app.backend.shutdown();
+        }
+    }
+
+    /// A song paused during a slow switch stays where it was paused, and one
+    /// found paused only then does not move on either.
+    #[test]
+    fn a_song_paused_during_a_switch_keeps_its_place() {
+        for pressed in [true, false] {
+            let (ctx, mut app) = listening_on_soloist("soloist-switch-place");
+            if pressed {
+                app.remote = Some(playing_on_phone("spotify:track:a", true));
+            }
+            app.apply(Action::Transfer("own".into()), &ctx);
+            if pressed {
+                *app.soloist_switch_at.as_mut().unwrap() -= Duration::from_secs(4);
+                app.apply(Action::TogglePlay, &ctx);
+            } else {
+                app.remote = Some(playing_on_phone("spotify:track:a", false));
+            }
+            app.backend.take_remote_play_requests();
+            refuse_switch_to_soloist(&mut app);
+            app.remote = None;
+            *app.soloist_switch_at.as_mut().unwrap() -= Duration::from_secs(10);
+            let place = app.kept_switch().unwrap().position_ms;
+            let from = if pressed { 46_000 } else { 42_000 };
+            assert!((from..from + 1_000).contains(&place), "{pressed} {place}");
+            app.backend.shutdown();
+        }
     }
 
     /// Soloist restarting in the middle of a switch is still switched to.
