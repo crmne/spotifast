@@ -31721,6 +31721,10 @@ mod tests {
             let (ctx, mut app) = listening_on_soloist("soloist-short-list");
             app.apply(Action::Transfer(device.into()), &ctx);
             app.handle_api(ApiResponse::Devices(Ok(Vec::new())));
+            if device == "own" {
+                // Before the switch is confirmed, which would settle it too.
+                assert!(!app.soloist_by_default);
+            }
             app.handle_api(switch_answer(device, None));
             assert_eq!(app.selected_device.as_deref(), Some(device));
             assert!(!app.soloist_by_default, "{device}");
