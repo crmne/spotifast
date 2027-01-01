@@ -62,7 +62,7 @@ When enabled, Soloist appears as **This computer**; settings show the controls
 that apply to it. Turning it off restores the built-in player's preferences.
 If moving a song there from another device fails with a Spotify server error,
 Spotifast starts it there from the same position. A paused song waits for Play.
-If Spotify has not reported the song yet, the error shows. Play then starts a paused
+If Spotifast does not know the song yet, the error shows. Play then starts a paused
 song once it is reported. A song still playing stays on the other device until you
 choose this computer again.
 While Soloist starts and its account is verified, the Spotify loading screen shows
