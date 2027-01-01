@@ -113,6 +113,12 @@ impl TokenProvider {
         let Self::Web(tokens) = self;
         let _ = tokens.access_token(Some(rejected)).await;
     }
+
+    async fn wait_to_refresh(&self) {
+        let Self::Web(tokens) = self;
+        let until = *tokens.refresh_after.lock().await;
+        tokio::time::sleep_until(until.into()).await;
+    }
 }
 
 /// The Web API grant, refreshed and persisted as it ages.
@@ -170,16 +176,19 @@ impl WebTokens {
     /// request that finds the token already replaced reuses the new one.
     async fn access_token(&self, rejected: Option<&str>) -> Result<String> {
         let mut guard = self.token.lock().await;
-        let force = rejected.is_some_and(|token| token == guard.access_token);
         if !self.lease.current() {
             return Err(ApiError::SignInExpired {
                 api_source: self.source,
             });
         }
-        if force || guard.needs_refresh() {
+        if rejected.is_some_and(|token| token == guard.access_token) {
+            // Refused is as good as expired: it must not be sent again.
+            guard.expires_at = 0;
+        }
+        if guard.needs_refresh() {
             let mut refresh_after = self.refresh_after.lock().await;
             if *refresh_after > Instant::now() {
-                if force || guard.expired() {
+                if guard.expired() {
                     return Err(ApiError::RateLimited);
                 }
                 return Ok(guard.access_token.clone());
@@ -233,12 +242,12 @@ impl WebTokens {
                     let wait = wait.min(MAX_RETRY_AFTER);
                     *refresh_after = Instant::now() + wait;
                     log::warn!("token refresh rate limited, waiting {wait:?}");
-                    if force || guard.expired() {
+                    if guard.expired() {
                         return Err(ApiError::RateLimited);
                     }
                 }
                 Err(crate::auth::TokenEndpointError::Unreachable(detail)) => {
-                    if force || guard.expired() {
+                    if guard.expired() {
                         return Err(ApiError::Network(detail));
                     }
                     log::warn!("token refresh failed, using the current token: {detail}");
@@ -625,7 +634,15 @@ impl ApiClient {
             // After the permit: a 429 answered while this request queued has
             // extended the cooldown, and sending now would only earn another.
             self.wait_for_cooldown().await;
-            let token = provider.access_token().await?;
+            let token = match provider.access_token().await {
+                // The same policy as for a 429 to the request itself.
+                Err(ApiError::RateLimited) if queue_write || attempt <= RATE_LIMIT_RETRIES => {
+                    drop(permit);
+                    provider.wait_to_refresh().await;
+                    continue;
+                }
+                token => token?,
+            };
             let mut request = self
                 .http
                 .client()
@@ -2262,7 +2279,14 @@ mod tests {
             ));
             *tokens.refresh_after.lock().await = Instant::now() + Duration::from_secs(60);
         }
-        // The current token serves until it runs out.
+        // The playlist list goes to the playback session while this is true.
+        let client = client_with_token(None, "unused");
+        client.set_token_provider(Some(TokenProvider::Web(closing.clone())));
+        assert!(!client.cooling_down().await);
+        client.set_token_provider(Some(TokenProvider::Web(expired.clone())));
+        assert!(client.cooling_down().await);
+
+        // The current token serves until it runs out or is refused.
         assert_eq!(closing.access_token(None).await.unwrap(), "dummy-access");
         for (tokens, rejected) in [(&closing, Some("dummy-access")), (&expired, None)] {
             assert!(matches!(
@@ -2270,19 +2294,64 @@ mod tests {
                 Err(ApiError::RateLimited)
             ));
         }
-        // The playlist list goes to the playback session while this is true.
-        let client = client_with_token(None, "unused");
-        client.set_token_provider(Some(TokenProvider::Web(closing)));
-        assert!(!client.cooling_down().await);
-        client.set_token_provider(Some(TokenProvider::Web(expired.clone())));
-        assert!(client.cooling_down().await);
-
         *expired.refresh_after.lock().await = Instant::now();
         assert!(!client.cooling_down().await);
         assert!(matches!(
             expired.access_token(None).await,
             Err(ApiError::Network(_))
         ));
+    }
+
+    /// A song added to the queue then waits for the token instead of being
+    /// dropped, and the refused token is not sent again.
+    #[tokio::test]
+    async fn a_queued_song_waits_out_a_rate_limited_refresh() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn answer(listener: &tokio::net::TcpListener, status: &str) -> String {
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket
+                .write_all(
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+            String::from_utf8(request).unwrap()
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = client_with_token(Some(format!("http://{address}")), "dummy-refused");
+        let TokenProvider::Web(tokens) = client.provider().unwrap();
+        *tokens.refresh_after.lock().await = Instant::now() + Duration::from_secs(1);
+        let queued =
+            tokio::spawn(
+                async move { client.add_to_queue("spotify:track:a", Some("phone")).await },
+            );
+        let first = answer(&listener, "401 Unauthorized").await;
+        assert!(first.contains("Bearer dummy-refused"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                .await
+                .is_err(),
+            "nothing is sent while the refresh waits"
+        );
+        // Stands in for the refresh, which would go to Spotify.
+        {
+            let mut token = tokens.token.lock().await;
+            token.access_token = "dummy-fresh".into();
+            token.expires_at = u64::MAX;
+        }
+        let second = answer(&listener, "204 No Content").await;
+        assert!(second.contains("Bearer dummy-fresh"));
+        queued.await.unwrap().unwrap();
     }
 
     #[tokio::test]
