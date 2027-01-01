@@ -55,6 +55,12 @@ Spotifast connects only to the services below.
   service, which answers with the account's feed of new releases; when it
   cannot, the Web API is asked for the followed artists and their latest
   albums. The shelf is saved in the same Home cache.
+- **Musixmatch.** When the lyrics panel is open for a Spotify song, Spotifast
+  sends the song's Spotify track ID to
+  [apic-appmobile.musixmatch.com](https://www.musixmatch.com) for word-timed
+  lyrics. It asks with an anonymous token, identifying itself as Musixmatch's
+  iOS app; this is not a published API and may stop working. No Spotify account
+  data is included. The token and answers are kept in the lyrics cache.
 - **LRCLIB.** When the lyrics panel is open and neither Spotify nor, for a
   local file, the file itself has lyrics for the song, Spotifast sends its
   artist, title, album and length to [lrclib.net](https://lrclib.net).

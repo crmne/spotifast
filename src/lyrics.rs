@@ -136,6 +136,143 @@ pub fn from_spotify(json: &serde_json::Value) -> Option<Lyrics> {
     })
 }
 
+const MUSIXMATCH: &str = "https://apic-appmobile.musixmatch.com/ws/1.1";
+
+/// Musixmatch's word-timed lyrics for a Spotify track id, or `None` to ask
+/// the other sources. Asks anonymously, as Musixmatch's iOS app does.
+pub async fn musixmatch(http: &reqwest::Client, cache_dir: &Path, id: &str) -> Option<Lyrics> {
+    let path = cache_dir.join(format!("musixmatch-{id}.json"));
+    if let Some(cached) = cached(&path) {
+        return cached;
+    }
+    match ask_musixmatch(http, cache_dir, id).await {
+        Ok(found) => {
+            write_cache(&path, &found);
+            found
+        }
+        Err(error) => {
+            log::debug!("musixmatch unavailable: {error:#}");
+            previously_found(&path)
+        }
+    }
+}
+
+// shortcut: no backoff after a captcha or rate limit, add one if the log shows them repeating
+async fn ask_musixmatch(
+    http: &reqwest::Client,
+    cache_dir: &Path,
+    id: &str,
+) -> Result<Option<Lyrics>> {
+    let token_path = cache_dir.join("musixmatch-token");
+    let token = match std::fs::read_to_string(&token_path) {
+        Ok(token) => token,
+        Err(_) => {
+            let answer = call_musixmatch(http, "token.get", &[]).await?;
+            let token = answer["body"]["user_token"]
+                .as_str()
+                .filter(|token| !token.is_empty() && *token != "UpgradeRequired")
+                .context("Musixmatch gave no token")?
+                .to_string();
+            std::fs::create_dir_all(cache_dir)?;
+            std::fs::write(&token_path, &token)?;
+            token
+        }
+    };
+    let answer = call_musixmatch(
+        http,
+        "macro.subtitles.get",
+        &[
+            ("usertoken", &token),
+            ("track_spotify_id", id),
+            ("namespace", "lyrics_richsynched"),
+            ("optional_calls", "track.richsync"),
+        ],
+    )
+    .await?;
+    let header = &answer["header"];
+    if header["status_code"] != 200 {
+        if header["status_code"] == 401 && header["hint"] != "captcha" {
+            let _ = std::fs::remove_file(&token_path);
+        }
+        anyhow::bail!("Musixmatch answered {header}");
+    }
+    let calls = &answer["body"]["macro_calls"];
+    Ok(
+        calls["track.richsync.get"]["message"]["body"]["richsync"]["richsync_body"]
+            .as_str()
+            .and_then(parse_richsync),
+    )
+}
+
+async fn call_musixmatch(
+    http: &reqwest::Client,
+    method: &str,
+    params: &[(&str, &str)],
+) -> Result<serde_json::Value> {
+    let mut answer: serde_json::Value = http
+        .get(format!("{MUSIXMATCH}/{method}"))
+        .query(&[("format", "json"), ("app_id", "mac-ios-v2.0")])
+        .query(params)
+        .header("x-mxm-app-version", "10.1.1")
+        .header(
+            "X-User-Agent",
+            "Musixmatch/2025120901 CFNetwork/3860.300.31 Darwin/25.2.0",
+        )
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?
+        .json()
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    Ok(answer["message"].take())
+}
+
+/// `[{"ts": 19.8, "x": "We're no", "l": [{"c": "We're", "o": 0}, ...]}]`:
+/// `o` counts from the line's start, and spaces are pieces of their own.
+fn parse_richsync(body: &str) -> Option<Lyrics> {
+    #[derive(Deserialize)]
+    struct Entry {
+        ts: f64,
+        l: Vec<Piece>,
+    }
+    #[derive(Deserialize)]
+    struct Piece {
+        c: String,
+        o: f64,
+    }
+    let entries: Vec<Entry> = serde_json::from_str(body).ok()?;
+    let lines: Vec<Line> = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let mut text = String::new();
+            let mut words = Vec::new();
+            let mut after_space = true;
+            for piece in entry.l {
+                let space = piece.c.trim().is_empty();
+                if !space && after_space {
+                    words.push(Word {
+                        at_ms: ((entry.ts + piece.o) * 1000.0).round() as u32,
+                        start: text.len(),
+                    });
+                }
+                after_space = space;
+                text.push_str(&piece.c);
+            }
+            (!words.is_empty()).then(|| Line {
+                at_ms: Some((entry.ts * 1000.0).round() as u32),
+                text,
+                words,
+            })
+        })
+        .collect();
+    (!lines.is_empty()).then_some(Lyrics {
+        lines,
+        synced: true,
+        instrumental: false,
+    })
+}
+
 /// The cached answer at `path`, while it is fresh.
 pub fn cached(path: &Path) -> Option<Option<Lyrics>> {
     let answer = read_cache(&path.to_path_buf())?;
@@ -890,6 +1027,17 @@ fn write_cache(path: &Path, found: &Option<Lyrics>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn richsync_times_each_word() {
+        let body = r#"[{"ts":1.0,"te":3.0,"x":"ab cd","l":[
+            {"c":"ab","o":0},{"c":" ","o":0.2},{"c":"c","o":0.5},{"c":"d","o":0.6}]}]"#;
+        let line = parse_richsync(body).unwrap().lines.remove(0);
+        assert_eq!((line.text.as_str(), line.at_ms), ("ab cd", Some(1000)));
+        let words = [(1000, 0), (1500, 3)].map(|(at_ms, start)| Word { at_ms, start });
+        assert_eq!(line.words, words);
+        assert_eq!(parse_richsync("[]"), None);
+    }
 
     /// A local LRCLIB that gives each request, in turn, one of `answers`.
     async fn lrclib(
