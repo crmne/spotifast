@@ -447,6 +447,8 @@ pub enum ApiRequest {
     Transfer {
         device_id: String,
         play: bool,
+        /// Tells its answer from an earlier switch's.
+        serial: u64,
     },
     /// Shuffle on, then start the context, one after the other: sent as two
     /// independent requests they race, and shuffle sometimes lost.
@@ -736,6 +738,7 @@ pub enum ApiResponse {
     },
     Transferred {
         device_id: String,
+        serial: u64,
         result: ApiResult<()>,
     },
     QueueAdded {
@@ -6770,8 +6773,13 @@ async fn handle(
             action: RemoteAction::Play,
             result: routed!(shuffle_play(device_id.as_deref(), &play)),
         },
-        ApiRequest::Transfer { device_id, play } => ApiResponse::Transferred {
+        ApiRequest::Transfer {
+            device_id,
+            play,
+            serial,
+        } => ApiResponse::Transferred {
             result: routed!(transfer(&device_id, play)),
+            serial,
             device_id,
         },
         ApiRequest::AddToQueue {
@@ -6909,10 +6917,13 @@ async fn over_connect(
                 result,
             }
         }
-        ApiRequest::Transfer { device_id, .. } => {
+        ApiRequest::Transfer {
+            device_id, serial, ..
+        } => {
             connect.restricted_target(Some(device_id))?;
             ApiResponse::Transferred {
                 result: connect.transfer(session, device_id).await,
+                serial: *serial,
                 device_id: device_id.clone(),
             }
         }
