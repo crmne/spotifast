@@ -801,9 +801,9 @@ pub struct App {
     /// A refused switch left Soloist without a song that a plain Play could
     /// resume. Play names the song then.
     soloist_empty: bool,
-    /// When Soloist last took a song over from another device, which reports
-    /// still name for a moment.
-    soloist_took_over: Option<Instant>,
+    /// When Soloist last took a song over from another device, and which.
+    /// Reports still name that device for a moment.
+    soloist_took_over: Option<(Instant, Option<String>)>,
     /// Local playback is authorized and the engine is connected.
     pub local_ready: bool,
     local_history: crate::player::LocalHistory,
@@ -11791,10 +11791,10 @@ impl App {
                     self.soloist_handback = false;
                     // With no song known, there may be none it took over.
                     if self.transferring_to.as_ref() == Some(&device_id)
-                        && self.soloist_switch.take().is_some()
+                        && let Some(song) = self.soloist_switch.take()
                     {
                         self.soloist_empty = false;
-                        self.soloist_took_over = Some(Instant::now());
+                        self.soloist_took_over = Some((Instant::now(), song.offset_uri));
                     }
                     if self
                         .waking_device
@@ -13517,8 +13517,12 @@ impl App {
     fn song_elsewhere(&self) -> bool {
         self.remote_fresh()
             .filter(|remote| {
-                self.soloist_took_over
-                    .is_none_or(|at| remote.received_at > at + PLAYBACK_HOLD)
+                let song = remote.state.item.as_ref().map(|item| item.uri());
+                self.soloist_took_over.as_ref().is_none_or(|(at, taken)| {
+                    remote.received_at > *at + PLAYBACK_HOLD
+                        // Another song there was started since.
+                        || taken.is_some() && taken.as_deref() != song
+                })
             })
             .filter(|remote| remote.state.item.is_some())
             .and_then(|remote| remote.state.device.as_ref()?.id.as_ref())
@@ -32981,9 +32985,19 @@ mod tests {
             "{sent:?}"
         );
 
+        // Another song there is no late report: the phone started it since.
+        app.optimistic_playing = None;
+        app.remote = Some(playing_on_phone("spotify:track:b", false));
+        app.apply(Action::TogglePlay, &ctx);
+        let sent = app.backend.take_remote_play_requests();
+        assert_eq!(sent_play(&sent[0]).uris, ["spotify:track:b"]);
+        app.intent_track = None;
+        app.remote = Some(playing_on_phone("spotify:track:a", false));
+
         // Long after, the phone really has it.
         app.optimistic_playing = None;
-        app.soloist_took_over = Some(Instant::now() - PLAYBACK_HOLD * 2);
+        let (at, _) = app.soloist_took_over.as_mut().unwrap();
+        *at -= PLAYBACK_HOLD * 2;
         app.apply(Action::TogglePlay, &ctx);
         let sent = app.backend.take_remote_play_requests();
         assert_eq!(sent_play(&sent[0]).uris, ["spotify:track:a"]);

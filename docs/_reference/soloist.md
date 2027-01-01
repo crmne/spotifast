@@ -178,8 +178,9 @@ The same happens when you move playback from another device to Soloist and
 Spotify refuses with a server error, as it does for a plain list: Spotifast
 starts the song on Soloist from where it had got to, followed by the songs it
 knows come next. A paused song stays paused, and Play starts it. If Spotifast
-does not know the song yet, it shows the error, and Play starts the song once
-Spotify has reported it.
+does not know the song yet, it shows the error. Play then starts a paused song
+once Spotify has reported it. A song still playing stays on the other device
+until you choose this computer again.
 
 Spotify is moving these choices from Soloist's data folder to its own
 servers, where the device menu in Spotify's apps sets them, and Soloist then
