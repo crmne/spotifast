@@ -13073,6 +13073,12 @@ impl App {
                 }
                 if self.targets_own_soloist() {
                     self.soloist_empty = false;
+                    // What another device was last reported to have is older.
+                    let song = self.remote_fresh().and_then(|remote| {
+                        let item = remote.state.item.as_ref()?;
+                        Some(item.uri().to_owned())
+                    });
+                    self.soloist_took_over = Some((Instant::now(), song));
                 }
                 self.remember_remote_play(device_id.as_deref(), Some(&request));
                 if shuffle {
@@ -33001,6 +33007,37 @@ mod tests {
         app.apply(Action::TogglePlay, &ctx);
         let sent = app.backend.take_remote_play_requests();
         assert_eq!(sent_play(&sent[0]).uris, ["spotify:track:a"]);
+        app.backend.shutdown();
+    }
+
+    /// A song started and paused on Soloist resumes there, though the last
+    /// report still has the phone with another one.
+    #[test]
+    fn play_resumes_a_newer_song_over_an_old_phone_report() {
+        let (ctx, mut app) = listening_on_soloist("soloist-newer-play");
+        app.remote = Some(playing_on_phone("spotify:track:a", false));
+        app.apply(Action::Transfer("own".into()), &ctx);
+        app.handle_api(ApiResponse::Transferred {
+            device_id: "own".into(),
+            result: Ok(()),
+        });
+        app.remote = Some(playing_on_phone("spotify:track:b", false));
+        app.apply(
+            Action::PlayUris {
+                uris: vec!["spotify:track:c".into()],
+                index: 0,
+            },
+            &ctx,
+        );
+        app.intent_track = None;
+        app.optimistic_playing = None;
+        app.backend.take_remote_play_requests();
+        app.apply(Action::TogglePlay, &ctx);
+        let sent = app.backend.take_remote_play_requests();
+        assert!(
+            matches!(sent.as_slice(), [ApiRequest::Remote { play: None, .. }]),
+            "{sent:?}"
+        );
         app.backend.shutdown();
     }
 
