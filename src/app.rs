@@ -78,6 +78,9 @@ const PASS_SLACK: Duration = Duration::from_millis(30);
 /// How long a playlist list Spotify turned away waits before it is asked
 /// for again.
 const PLAYLISTS_RETRY: Duration = Duration::from_secs(60);
+/// How long a remembered song lookup Spotify turned away waits before it is
+/// asked for again.
+const RESUME_TRACK_RETRY: Duration = Duration::from_secs(60);
 /// How long background work goes on before the top bar's spinner shows it,
 /// so fast answers never flash it.
 const BACKGROUND_QUIET: Duration = Duration::from_secs(1);
@@ -964,6 +967,10 @@ pub struct App {
     hidden_songs_requested: bool,
     pub track_cache: HashMap<String, Track>,
     track_requests: HashSet<String>,
+    /// Failed `resume_track` lookup: `(track_id, retry_at)`; inner `None` stops retrying.
+    resume_track_failed: Option<(String, Option<Instant>)>,
+    /// Cooldown before retrying an unloaded `resume_context`: `(context_uri, retry_at)`.
+    resume_context_retry: Option<(String, Instant)>,
     /// Album URIs already resolved or attempted through librespot this session.
     album_types_requested: HashSet<String>,
     /// Saved shows Spotify marks as audiobooks, which librespot cannot play;
@@ -1830,6 +1837,8 @@ impl App {
             hidden_songs_requested: false,
             track_cache: HashMap::new(),
             track_requests: HashSet::new(),
+            resume_track_failed: None,
+            resume_context_retry: None,
             album_types_requested: HashSet::new(),
             audiobook_shows: HashSet::new(),
             audiobooks_requested: HashSet::new(),
@@ -4474,6 +4483,14 @@ impl App {
         if !self.is_connected() {
             return;
         }
+        if matches!(self.resume_track_failed, Some((_, Some(_)))) {
+            self.resume_track_failed = None;
+        }
+        self.resume_context_retry = None;
+        if !self.offline {
+            self.request_resume_track();
+            self.ensure_resume_context_loaded();
+        }
         if self.playlists_unsettled() {
             self.load_playlists();
         }
@@ -4752,6 +4769,8 @@ impl App {
         self.table_rows.clear();
         self.page_used.clear();
         self.track_used.clear();
+        self.resume_track_failed = None;
+        self.resume_context_retry = None;
         self.copied_songs.clear();
         self.pending_pastes.clear();
     }
@@ -4938,29 +4957,43 @@ impl App {
         }
     }
 
+    fn resume_track_id(&self) -> Option<&str> {
+        let uri = self.resume_track.as_deref()?;
+        // Episodes are not in the track endpoint; the preview skips them.
+        uri.starts_with("spotify:track:")
+            .then(|| util::uri_id(uri))
+            .flatten()
+    }
+
     /// Loads details for the remembered track before playback starts.
     fn request_resume_track(&mut self) {
-        if self.now_playing_live().is_some() {
-            return;
+        let _ = self.request_resume_track_at(Instant::now());
+    }
+
+    fn request_resume_track_at(&mut self, now: Instant) -> Option<Duration> {
+        if !self.network_reachable || self.now_playing_live().is_some() {
+            return None;
         }
-        let Some(uri) = self.resume_track.clone() else {
-            return;
-        };
-        // Episodes are not in the track endpoint; the preview skips them.
-        if !uri.starts_with("spotify:track:") {
-            return;
-        }
-        let Some(id) = util::uri_id(&uri).map(str::to_string) else {
-            return;
-        };
+        let id = self.resume_track_id()?.to_string();
         if self.track_cache.contains_key(&id) {
-            self.track_used.insert(id, Instant::now());
-            return;
+            self.resume_track_failed = None;
+            self.track_used.insert(id, now);
+            return None;
+        }
+        if let Some((failed_id, retry_at)) = &self.resume_track_failed {
+            if failed_id == &id {
+                let at = (*retry_at)?;
+                if now < at {
+                    return Some(at - now);
+                }
+            }
+            self.resume_track_failed = None;
         }
         if !self.track_requests.insert(id.clone()) {
-            return;
+            return None;
         }
         self.backend.api(ApiRequest::Track { id });
+        None
     }
 
     /// Whether the player bar shows the remembered track without live playback.
@@ -4970,18 +5003,38 @@ impl App {
 
     /// Loads the remembered context so Previous and Next work before playback.
     fn ensure_resume_context_loaded(&mut self) {
-        if !self.resume_only() {
-            return;
+        let _ = self.ensure_resume_context_loaded_at(Instant::now());
+    }
+
+    fn ensure_resume_context_loaded_at(&mut self, now: Instant) -> Option<Duration> {
+        if !self.network_reachable || !self.resume_only() {
+            return None;
         }
-        let Some(context) = self.resume_context.clone() else {
-            return;
-        };
+        let context = self.resume_context.clone()?;
         if self.context_track_uris(&context).is_some() {
-            return;
+            if self
+                .resume_context_retry
+                .as_ref()
+                .is_some_and(|(uri, _)| uri == &context)
+            {
+                self.resume_context_retry = None;
+            }
+            return None;
         }
-        if let Some(page) = Page::decode(&Self::context_page(&context)) {
-            self.ensure_loaded(page);
+        if let Some((uri, retry_at)) = &self.resume_context_retry {
+            if uri == &context && now < *retry_at {
+                return Some(*retry_at - now);
+            }
+            self.resume_context_retry = None;
         }
+        let page = Page::decode(&Self::context_page(&context))?;
+        if matches!(page, Page::LikedSongs) && self.user_id().is_none() {
+            return None;
+        }
+        self.resume_context_retry = Some((context, now + RESUME_TRACK_RETRY));
+        self.ensure_loaded(page.clone());
+        self.retry_window(page);
+        None
     }
 
     /// Where the playing songs come from, for the queue's header: the
@@ -5587,8 +5640,13 @@ impl App {
         }
 
         if self.is_connected() && !self.offline {
-            self.request_resume_track();
-            self.ensure_resume_context_loaded();
+            let now = Instant::now();
+            if let Some(wait) = self.request_resume_track_at(now) {
+                ctx.request_repaint_after(wait);
+            }
+            if let Some(wait) = self.ensure_resume_context_loaded_at(now) {
+                ctx.request_repaint_after(wait);
+            }
         }
 
         // The spinner appears once background work outlasts the quiet
@@ -11620,6 +11678,13 @@ impl App {
                 self.track_requests.remove(&id);
                 match result {
                     Ok(track) => {
+                        if self
+                            .resume_track_failed
+                            .as_ref()
+                            .is_some_and(|(failed_id, _)| failed_id == &id)
+                        {
+                            self.resume_track_failed = None;
+                        }
                         self.remember_track_recording(&track);
                         self.request_recording_candidates(&track);
                         if self.liked_songs.update_track(&track) {
@@ -11633,6 +11698,11 @@ impl App {
                         self.track_used.insert(id, Instant::now());
                     }
                     Err(error) => {
+                        if self.resume_track_id() == Some(id.as_str()) {
+                            let retry_at = is_retryable_track_error(&error)
+                                .then(|| Instant::now() + RESUME_TRACK_RETRY);
+                            self.resume_track_failed = Some((id.clone(), retry_at));
+                        }
                         self.resolve_pasted_song(&format!("spotify:track:{id}"), None);
                         if self.pending_link.as_deref()
                             == Some(format!("spotify:track:{id}").as_str())
@@ -18921,6 +18991,15 @@ fn lacks_album(track: &Track) -> bool {
         .album
         .as_ref()
         .is_none_or(|album| album.name.is_empty())
+}
+
+fn is_retryable_track_error(error: &crate::api::ApiError) -> bool {
+    matches!(
+        error,
+        crate::api::ApiError::RateLimited
+            | crate::api::ApiError::Network(_)
+            | crate::api::ApiError::SignInExpired { .. }
+    ) || error.status().is_some_and(|status| status >= 500)
 }
 
 fn same_recording_hint(left: &Track, right: &Track) -> bool {
@@ -49688,6 +49767,293 @@ mod tests {
         app.handle_backend_events(vec![Event::NetworkStatus(true)]);
 
         assert!(app.backend.take_playlist_item_requests().is_empty());
+    }
+
+    #[test]
+    fn offline_resume_track_lookup_waits_for_network_restoration() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.resume_track = Some("spotify:track:remembered".into());
+        app.network_reachable = false;
+
+        app.tick(&ctx);
+        assert!(
+            !app.track_requests.contains("remembered"),
+            "offline tick must not look up the remembered song"
+        );
+
+        app.handle_backend_events(vec![Event::NetworkStatus(true)]);
+        assert!(
+            app.track_requests.contains("remembered"),
+            "restored network must look up the remembered song"
+        );
+    }
+
+    #[test]
+    fn failed_resume_track_lookup_waits_before_retrying_and_recovers_on_network_restore() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.resume_track = Some("spotify:track:remembered".into());
+
+        app.tick(&ctx);
+        assert!(app.track_requests.contains("remembered"));
+
+        app.handle_api(ApiResponse::Track {
+            id: "remembered".into(),
+            result: Err(crate::api::ApiError::Network("dns lookup failed".into())),
+        });
+        assert!(!app.track_requests.contains("remembered"));
+
+        app.tick(&ctx);
+        assert!(
+            !app.track_requests.contains("remembered"),
+            "failed lookup must wait before retrying"
+        );
+        let wait = app.request_resume_track_at(Instant::now());
+        assert!(wait.is_some_and(|wait| wait <= RESUME_TRACK_RETRY));
+
+        let wait = app.request_resume_track_at(Instant::now() + RESUME_TRACK_RETRY);
+        assert_eq!(wait, None);
+        assert!(app.track_requests.contains("remembered"));
+
+        app.handle_api(ApiResponse::Track {
+            id: "remembered".into(),
+            result: Err(crate::api::ApiError::Network("still offline".into())),
+        });
+        app.handle_backend_events(vec![Event::NetworkStatus(false)]);
+        app.tick(&ctx);
+        assert!(!app.track_requests.contains("remembered"));
+
+        app.handle_backend_events(vec![Event::NetworkStatus(true)]);
+        assert!(
+            app.track_requests.contains("remembered"),
+            "network restoration must retry without waiting out the cooldown"
+        );
+    }
+
+    #[test]
+    fn definitive_resume_track_failure_stops_retrying_until_track_changes_or_reset() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.resume_track = Some("spotify:track:gone".into());
+
+        app.tick(&ctx);
+        assert!(app.track_requests.contains("gone"));
+
+        app.handle_api(ApiResponse::Track {
+            id: "gone".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 404,
+                message: "not found".into(),
+            }),
+        });
+
+        app.tick(&ctx);
+        assert!(!app.track_requests.contains("gone"));
+        assert_eq!(
+            app.request_resume_track_at(Instant::now() + RESUME_TRACK_RETRY),
+            None
+        );
+        assert!(!app.track_requests.contains("gone"));
+
+        app.handle_backend_events(vec![Event::NetworkStatus(false)]);
+        app.handle_backend_events(vec![Event::NetworkStatus(true)]);
+        assert!(!app.track_requests.contains("gone"));
+
+        app.resume_track = Some("spotify:track:other".into());
+        app.tick(&ctx);
+        assert!(app.track_requests.contains("other"));
+
+        app.resume_track = Some("spotify:track:gone".into());
+        app.handle_api(ApiResponse::Track {
+            id: "gone".into(),
+            result: Err(crate::api::ApiError::Status {
+                status: 404,
+                message: "not found".into(),
+            }),
+        });
+        app.reset_data();
+        app.tick(&ctx);
+        assert!(app.track_requests.contains("gone"));
+    }
+
+    #[test]
+    fn failed_resume_context_lookup_does_not_retry_every_tick() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        store_track(&mut app, "remembered");
+        app.resume_track = Some("spotify:track:remembered".into());
+        app.resume_context = Some("spotify:album:al1".into());
+
+        app.tick(&ctx);
+        assert_eq!(app.album_pages["al1"].album, Loadable::Loading);
+        assert!(app.saved_pending.contains("spotify:album:al1"));
+
+        app.handle_api(ApiResponse::Album {
+            id: "al1".into(),
+            result: Err(crate::api::ApiError::Network("dns lookup failed".into())),
+        });
+        app.handle_api(ApiResponse::Contains {
+            uris: vec!["spotify:album:al1".into()],
+            result: Err(crate::api::ApiError::Network("dns lookup failed".into())),
+        });
+        assert!(matches!(app.album_pages["al1"].album, Loadable::Failed(_)));
+        assert!(!app.saved_pending.contains("spotify:album:al1"));
+
+        app.tick(&ctx);
+        assert!(
+            matches!(app.album_pages["al1"].album, Loadable::Failed(_)),
+            "failed remembered context must not re-enter loading on the next tick"
+        );
+        assert!(
+            !app.saved_pending.contains("spotify:album:al1"),
+            "failed remembered context must not retry contains on the next tick"
+        );
+        let wait = app.ensure_resume_context_loaded_at(Instant::now());
+        assert!(wait.is_some_and(|wait| wait <= RESUME_TRACK_RETRY));
+
+        let wait = app.ensure_resume_context_loaded_at(Instant::now() + RESUME_TRACK_RETRY);
+        assert_eq!(wait, None);
+        assert_eq!(app.album_pages["al1"].album, Loadable::Loading);
+
+        app.handle_api(ApiResponse::Album {
+            id: "al1".into(),
+            result: Err(crate::api::ApiError::Network("still offline".into())),
+        });
+        app.handle_backend_events(vec![Event::NetworkStatus(false)]);
+        app.tick(&ctx);
+        assert!(matches!(app.album_pages["al1"].album, Loadable::Failed(_)));
+
+        app.handle_backend_events(vec![Event::NetworkStatus(true)]);
+        assert_eq!(app.album_pages["al1"].album, Loadable::Loading);
+
+        app.album_pages.get_mut("al1").unwrap().tracks.items = vec![Track {
+            id: Some("remembered".into()),
+            uri: "spotify:track:remembered".into(),
+            ..Default::default()
+        }];
+        app.tick(&ctx);
+        assert!(app.resume_context_retry.is_none());
+
+        app.album_pages.remove("al1");
+        app.tick(&ctx);
+        assert_eq!(
+            app.album_pages["al1"].album,
+            Loadable::Loading,
+            "an evicted remembered context must reload on the next tick"
+        );
+    }
+
+    #[test]
+    fn failed_resume_playlist_rows_retry_after_cooldown() {
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        store_track(&mut app, "remembered");
+        app.resume_track = Some("spotify:track:remembered".into());
+        app.resume_context = Some("spotify:playlist:pl1".into());
+
+        app.tick(&ctx);
+        let initial = app.backend.take_playlist_item_requests();
+        assert_eq!(initial.len(), 1);
+        let generation = initial[0].2;
+
+        app.handle_api(ApiResponse::Playlist {
+            id: "pl1".into(),
+            generation,
+            result: Err(crate::api::ApiError::Network("dns lookup failed".into())),
+        });
+        app.handle_api(ApiResponse::PlaylistItems {
+            id: "pl1".into(),
+            offset: 0,
+            generation,
+            result: Err(crate::api::ApiError::Network("dns lookup failed".into())),
+        });
+        assert!(app.playlist_pages["pl1"].items.error.is_some());
+
+        app.tick(&ctx);
+        assert!(
+            app.backend.take_playlist_item_requests().is_empty(),
+            "failed playlist rows must wait out the cooldown"
+        );
+
+        let wait = app.ensure_resume_context_loaded_at(Instant::now() + RESUME_TRACK_RETRY);
+        assert_eq!(wait, None);
+        assert_eq!(
+            app.backend.take_playlist_item_requests().len(),
+            1,
+            "failed playlist rows must retry once the cooldown expires"
+        );
+    }
+
+    #[test]
+    fn resume_track_error_retry_classification() {
+        use crate::api::{ApiError, ApiSource};
+        let cases = [
+            (ApiError::Network("dns".into()), true),
+            (ApiError::RateLimited, true),
+            (
+                ApiError::Status {
+                    status: 500,
+                    message: "server".into(),
+                },
+                true,
+            ),
+            (
+                ApiError::Status {
+                    status: 503,
+                    message: "unavailable".into(),
+                },
+                true,
+            ),
+            (
+                ApiError::SignInExpired {
+                    api_source: ApiSource::Shared,
+                },
+                true,
+            ),
+            (
+                ApiError::Status {
+                    status: 400,
+                    message: "bad".into(),
+                },
+                false,
+            ),
+            (
+                ApiError::Status {
+                    status: 403,
+                    message: "forbidden".into(),
+                },
+                false,
+            ),
+            (
+                ApiError::Status {
+                    status: 404,
+                    message: "missing".into(),
+                },
+                false,
+            ),
+            (ApiError::QuotaExhausted, false),
+            (ApiError::Decode("bad json".into()), false),
+            (ApiError::NotSignedIn, false),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(is_retryable_track_error(&error), expected, "{error:?}");
+        }
     }
 
     /// The system's word on reaching the internet (fastframe-power, on
