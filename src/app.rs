@@ -7410,8 +7410,8 @@ impl App {
     /// Gives the mix pages already open the words of their Home cards.
     fn localize_mix_pages(&mut self) {
         for page in self.playlist_pages.values_mut() {
-            if let Some(playlist) = page.playlist.get_mut() {
-                self.home.localize(playlist, self.locale);
+            if let (Some(playlist), Some(original)) = (page.playlist.get_mut(), &page.original) {
+                self.home.localize(playlist, original, self.locale);
             }
         }
     }
@@ -9746,12 +9746,16 @@ impl App {
                 result: Ok(playlist),
                 generation,
             } => {
-                if self
+                if let Some(page) = self
                     .playlist_pages
-                    .get(id)
-                    .is_some_and(|page| page.generation == *generation)
+                    .get_mut(id)
+                    .filter(|page| page.generation == *generation)
                 {
-                    self.home.localize(playlist, self.locale);
+                    page.original = None;
+                    if playlist.owner.id.as_deref() == Some("spotify") {
+                        let original = page.original.insert(Box::new(playlist.clone()));
+                        self.home.localize(playlist, original, self.locale);
+                    }
                     self.reconcile_playlist_cover(id, &mut playlist.images);
                 }
             }
@@ -10262,7 +10266,8 @@ impl App {
                 self.home.refresh_failed |= !changed;
                 if changed {
                     self.home.made_for_you_personalized = personalized;
-                    self.home.made_for_you_locale = Some(self.locale);
+                    // The search fallback does not ask for a language.
+                    self.home.made_for_you_locale = personalized.then_some(self.locale);
                 }
                 if top_mixes.is_ok() {
                     self.home.top_mixes_locale = Some(self.locale);
@@ -47281,6 +47286,72 @@ mod tests {
 
         app.handle_api(header(playlist("own", "alice", "Mine", "My songs")));
         assert_eq!(shown(&app, "own").0, "Mine");
+
+        // The search fallback is in English and leaves the page as it was.
+        app.handle_api(ApiResponse::MadeForYou {
+            personalized: false,
+            generation: 1,
+            result: Ok(vec![playlist(
+                "mix",
+                "spotify",
+                "Daily Mix 6",
+                "Queen and more",
+            )]),
+            top_mixes: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(shown(&app, "mix"), spanish);
+    }
+
+    /// A card in a new language that lacks a description or cover falls back
+    /// to what Spotify sent for the page, not to the previous language.
+    #[test]
+    fn a_mix_page_drops_the_previous_language() {
+        let mix = |name: &str, description: Option<&str>, cover: Option<&str>| Playlist {
+            id: "mix".into(),
+            name: name.into(),
+            description: description.map(str::to_owned),
+            images: cover
+                .map(|url| crate::api::models::Image {
+                    url: url.into(),
+                    width: None,
+                    height: None,
+                })
+                .into_iter()
+                .collect(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut app = headless_app();
+        app.home.made_for_you_generation = 1;
+        app.playlist_pages.insert(
+            "mix".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        let shelf = |card: Playlist| ApiResponse::MadeForYou {
+            personalized: true,
+            generation: 1,
+            result: Ok(vec![card]),
+            top_mixes: Ok(Vec::new()),
+        };
+        app.locale = Locale::from_tag("fr").unwrap();
+        app.handle_api(ApiResponse::Playlist {
+            id: "mix".into(),
+            generation: 1,
+            result: Ok(mix("Daily Mix 6", Some("Queen and more"), Some("en"))),
+        });
+        app.handle_api(shelf(mix("Mix 6", Some("Queen et plus"), Some("fr"))));
+        app.locale = Locale::from_tag("es").unwrap();
+        app.handle_api(shelf(mix("Mix diario 6", None, None)));
+        let page = app.playlist_pages["mix"].playlist.get().unwrap();
+        assert_eq!(page.name, "Mix diario 6");
+        assert_eq!(page.description.as_deref(), Some("Queen and more"));
+        assert_eq!(page.images[0].url, "en");
     }
 
     /// Shelves restored from disk give an open mix their words only when they

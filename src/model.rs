@@ -858,8 +858,13 @@ impl HomeData {
     /// Gives one of Spotify's own playlists the name, description and cover
     /// its Home card has. Home is read in the app's language; a playlist's
     /// own header always comes in English. Cards kept from another language
-    /// are left out.
-    pub fn localize(&self, playlist: &mut Playlist, locale: crate::i18n::Locale) {
+    /// are left out, and what a card does not say comes from `original`.
+    pub fn localize(
+        &self,
+        playlist: &mut Playlist,
+        original: &Playlist,
+        locale: crate::i18n::Locale,
+    ) {
         if playlist.owner.id.as_deref() != Some("spotify") {
             return;
         }
@@ -874,12 +879,18 @@ impl HomeData {
         .find(|card| card.id == playlist.id);
         if let Some(card) = card {
             playlist.name.clone_from(&card.name);
-            if card.description.is_some() {
-                playlist.description.clone_from(&card.description);
-            }
-            if !card.images.is_empty() {
-                playlist.images.clone_from(&card.images);
-            }
+            let described = if card.description.is_some() {
+                card
+            } else {
+                original
+            };
+            playlist.description.clone_from(&described.description);
+            let covered = if card.images.is_empty() {
+                original
+            } else {
+                card
+            };
+            playlist.images.clone_from(&covered.images);
         }
     }
 }
@@ -1011,6 +1022,9 @@ pub struct PlaylistPage {
     /// Generation that produced the rows, which may lag during refresh.
     pub items_generation: u64,
     pub playlist: Loadable<Playlist>,
+    /// What Spotify sent for one of its own playlists, before its Home card
+    /// gave it other words: a new language starts again from here.
+    pub original: Option<Box<Playlist>>,
     pub items: PagedList<PlaylistItem>,
     pub filter: String,
     /// Contributor IDs from loaded pages and a sample of the final page.
