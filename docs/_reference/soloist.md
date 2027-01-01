@@ -329,7 +329,8 @@ if that does not work. Only Soloist's own audio reaches the EQ, the visualizers
 and the output: if PipeWire links anything else into the private input
 and the link is still there a second later, Spotifast removes it, and the
 input is silent until it has gone. The second lets programs that try every
-output at startup, as Wine and Proton games do, finish their test.
+output at startup, as Wine and Proton games do, finish their test,
+also while Soloist is paused.
 
 Linux without PipeWire keeps Soloist's direct output, without EQ or visualizers.
 The Mac and Windows routes are described below. Local files and full queue
