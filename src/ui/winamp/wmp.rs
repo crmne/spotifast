@@ -117,15 +117,14 @@ fn draw_view(app: &mut App, runtime: &mut Runtime, ui: &mut Ui, key: u32, primar
     } else {
         fit_view(&ctx, wanted);
     }
-    if primary {
-        // Off while typing: a skin's search box wants the space bar.
-        let typing = runtime
+    // Off while typing: a skin's search box wants the space bar.
+    let typing = primary
+        && runtime
             .view(key)
             .and_then(|view| view.state.focus.map(|id| &view.state.elements[id]))
             .is_some_and(|element| element.tag == "editbox");
-        if !typing {
-            super::super::keys::handle(app, &ctx);
-        }
+    let skin_events = take_skin_events(app, &ctx, primary, typing);
+    if primary {
         for path in super::dropped_skins(&ctx) {
             app.actions.push(Action::InstallSkin(path));
         }
@@ -145,7 +144,8 @@ fn draw_view(app: &mut App, runtime: &mut Runtime, ui: &mut Ui, key: u32, primar
         },
     );
     if !egui::Popup::is_any_open(&ctx) {
-        read_input(app, &ctx, key, origin, unit);
+        let events = skin_events.unwrap_or_else(|| ctx.input(|input| input.events.clone()));
+        read_input(app, &ctx, key, origin, unit, events);
     }
 
     let now = Instant::now();
@@ -322,9 +322,30 @@ fn key_code(key: egui::Key) -> Option<u32> {
     })
 }
 
+fn take_skin_events(
+    app: &mut App,
+    ctx: &egui::Context,
+    primary: bool,
+    typing: bool,
+) -> Option<Vec<egui::Event>> {
+    if primary && !typing {
+        super::super::keys::handle_keeping_space(app, ctx);
+    }
+    let skin_events =
+        (!egui::Popup::is_any_open(ctx)).then(|| ctx.input(|input| input.events.clone()));
+    super::super::keys::drop_space_presses(ctx);
+    skin_events
+}
+
 /// Hands this frame's pointer and keys to the skin, in order.
-fn read_input(app: &mut App, ctx: &egui::Context, key: u32, origin: Pos2, unit: f32) {
-    let events = ctx.input(|input| input.events.clone());
+fn read_input(
+    app: &mut App,
+    ctx: &egui::Context,
+    key: u32,
+    origin: Pos2,
+    unit: f32,
+    events: Vec<egui::Event>,
+) {
     let ours = take_pane_button(ctx);
     let modifiers = ctx.input(|input| input.modifiers);
     let modifiers = Modifiers {
@@ -773,5 +794,220 @@ mod pane_button_tests {
         assert!(on_our_button(Some(button), pos2(20.0, 20.0)));
         assert!(!on_our_button(Some(button), pos2(40.0, 20.0)));
         assert!(!on_our_button(None, pos2(20.0, 20.0)));
+    }
+
+    #[test]
+    fn modified_space_still_reaches_wmp_skins_with_key_down_and_up() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-wmp-space-test-{}", std::process::id()));
+        let dirs = crate::paths::AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            dirs,
+            crate::settings::Settings::default(),
+            crate::app::AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        crate::demo::populate(&mut app);
+
+        let command = if cfg!(target_os = "macos") {
+            egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::CTRL | egui::Modifiers::COMMAND
+        };
+        let key_event = |pressed: bool, modifiers: egui::Modifiers| egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        let ctx = egui::Context::default();
+        let pane_button = egui::Id::unique("wmp-space-pane-button");
+        let popup = egui::Id::unique("wmp-space-popup");
+        let menu_button = egui::Id::unique("wmp-space-menu-button");
+        let mut button_clicked = false;
+        let mut menu_clicked = false;
+        let run = |app: &mut App,
+                   primary: bool,
+                   typing: bool,
+                   events: Vec<egui::Event>,
+                   pane_clicked: &mut bool,
+                   popup_clicked: &mut bool| {
+            app.actions.clear();
+            *pane_clicked = false;
+            *popup_clicked = false;
+            let mut skin_events = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    skin_events = take_skin_events(app, ui.ctx(), primary, typing);
+                    egui::Popup::new(
+                        popup,
+                        ui.ctx().clone(),
+                        egui::PopupAnchor::Position(Pos2::ZERO),
+                        ui.layer_id(),
+                    )
+                    .open_memory(None)
+                    .show(|ui| {
+                        if ui
+                            .interact(
+                                Rect::from_min_size(Pos2::ZERO, vec2(80.0, 22.0)),
+                                menu_button,
+                                Sense::click(),
+                            )
+                            .clicked()
+                        {
+                            *popup_clicked = true;
+                        }
+                    });
+                    if !egui::Popup::is_any_open(ui.ctx()) {
+                        let events = skin_events
+                            .clone()
+                            .unwrap_or_else(|| ui.input(|input| input.events.clone()));
+                        read_input(app, ui.ctx(), 0, Pos2::ZERO, 1.0, events);
+                    }
+                    if ui
+                        .interact(
+                            Rect::from_min_size(Pos2::ZERO, vec2(22.0, 22.0)),
+                            pane_button,
+                            Sense::click(),
+                        )
+                        .clicked()
+                    {
+                        *pane_clicked = true;
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            skin_events.is_some()
+        };
+
+        run(
+            &mut app,
+            true,
+            false,
+            vec![],
+            &mut button_clicked,
+            &mut menu_clicked,
+        );
+        ctx.memory_mut(|memory| memory.request_focus(pane_button));
+        run(
+            &mut app,
+            true,
+            false,
+            vec![],
+            &mut button_clicked,
+            &mut menu_clicked,
+        );
+        assert!(ctx.memory(|memory| memory.has_focus(pane_button)));
+
+        assert!(run(
+            &mut app,
+            true,
+            false,
+            vec![key_event(true, command), key_event(false, command)],
+            &mut button_clicked,
+            &mut menu_clicked,
+        ));
+        assert!(
+            !button_clicked,
+            "modified Space must not click a focused egui button on the WMP view"
+        );
+        let keys: Vec<(u32, bool)> = app
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::WmpInput {
+                    input: Input::Key { code, pressed },
+                    ..
+                } => Some((*code, *pressed)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, vec![(32, true), (32, false)]);
+
+        // An open popup suppresses skin forwarding and blocks Space from
+        // activating focused menu controls even on secondary views or editboxes.
+        egui::Popup::open_id(&ctx, popup);
+        run(
+            &mut app,
+            true,
+            true,
+            vec![],
+            &mut button_clicked,
+            &mut menu_clicked,
+        );
+        ctx.memory_mut(|memory| memory.request_focus(menu_button));
+        run(
+            &mut app,
+            true,
+            true,
+            vec![],
+            &mut button_clicked,
+            &mut menu_clicked,
+        );
+        assert!(ctx.memory(|memory| memory.has_focus(menu_button)));
+        for (primary, typing) in [(true, true), (false, false)] {
+            for modifiers in [egui::Modifiers::NONE, command] {
+                assert!(!run(
+                    &mut app,
+                    primary,
+                    typing,
+                    vec![key_event(true, modifiers), key_event(false, modifiers)],
+                    &mut button_clicked,
+                    &mut menu_clicked,
+                ));
+                assert!(
+                    !menu_clicked,
+                    "Space must not activate a focused control while a WMP popup is open"
+                );
+                assert!(
+                    !app.actions
+                        .iter()
+                        .any(|action| matches!(action, Action::WmpInput { .. })),
+                    "an open WMP popup must not forward Space to the skin"
+                );
+            }
+        }
+        assert!(!run(
+            &mut app,
+            false,
+            false,
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut button_clicked,
+            &mut menu_clicked,
+        ));
+        assert!(menu_clicked, "Enter still activates the focused menu item");
+        egui::Popup::close_id(&ctx, popup);
+
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
     }
 }
