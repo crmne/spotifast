@@ -7025,21 +7025,21 @@ impl App {
         self.taskbar_hiding_supported || self.windows_controls_visible()
     }
 
+    /// Whether the last playback report names this app's own Soloist. The
+    /// report may be old: the length shown must not change because one is late.
+    fn last_heard_on_soloist(&self) -> bool {
+        let device = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.state.device.as_ref())
+            .and_then(|device| device.id.as_deref());
+        device.is_some() && device == self.soloist_device_id.as_deref()
+    }
+
     /// Asks Spotify once for the catalogue length of the song own Soloist
     /// holds. Soloist can report a song several seconds short.
     fn request_catalogue_duration(&mut self) {
-        let Some(own) = self.soloist_device_id.as_deref() else {
-            return;
-        };
-        let on_soloist = self.remote_fresh().is_some_and(|remote| {
-            remote
-                .state
-                .device
-                .as_ref()
-                .and_then(|device| device.id.as_deref())
-                == Some(own)
-        });
-        if !on_soloist {
+        if self.remote_fresh().is_none() || !self.last_heard_on_soloist() {
             return;
         }
         let Some(id) = self
@@ -7068,7 +7068,9 @@ impl App {
     fn media_duration_ms(&self, now: &NowPlaying) -> u32 {
         self.catalogue_duration
             .as_ref()
-            .filter(|(id, _)| !now.local && now.id.as_ref() == Some(id))
+            .filter(|(id, _)| {
+                !now.local && now.id.as_ref() == Some(id) && self.last_heard_on_soloist()
+            })
             .and_then(|(_, duration_ms)| *duration_ms)
             .unwrap_or(now.duration_ms)
     }
@@ -31661,6 +31663,18 @@ mod tests {
         assert!(!app.track_requests.contains("short"));
         app.remote.as_mut().unwrap().state.is_playing = false;
         let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 389_576);
+
+        // Moved to a phone, the same song has the length the phone reports.
+        app.remote = Some(soloist_song("phone", "short", 389_000));
+        let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 389_000);
+        // Back on Soloist, the length already known applies again, and a late
+        // report does not take it away.
+        app.remote = Some(soloist_song("own", "short", 382_166));
+        let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 389_576);
+        app.remote.as_mut().unwrap().received_at = Instant::now() - REMOTE_FRESH;
         assert_eq!(app.media_duration_ms(&now), 389_576);
 
         // The next song never borrows the last one's length.
