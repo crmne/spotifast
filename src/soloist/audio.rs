@@ -780,13 +780,17 @@ mod pipewire {
         /// client can also record the monitor every sink has.
         fn visited(&self, input: u32, pid: u32) -> bool {
             self.links.values().any(|(from, to)| {
-                *from == input
-                    || *to == input
-                        && self
-                            .nodes
-                            .get(from)
-                            .and_then(|client| self.clients.get(client))
-                            .is_none_or(|owner| *owner != pid && !self.helpers.contains(owner))
+                let other = if *to == input {
+                    from
+                } else if *from == input {
+                    to
+                } else {
+                    return false;
+                };
+                self.nodes
+                    .get(other)
+                    .and_then(|client| self.clients.get(client))
+                    .is_none_or(|owner| *owner != pid && !self.helpers.contains(owner))
             })
         }
 
@@ -2404,6 +2408,12 @@ mod pipewire {
             graph.helpers.insert(200);
             graph.links.insert(6, (4, 10));
             assert!(!graph.visited(10, 100), "the child's helper");
+            graph.links.insert(6, (10, 4));
+            assert!(!graph.visited(10, 100), "the helper recording the monitor");
+            graph.links.insert(6, (10, 3));
+            assert!(!graph.visited(10, 100), "the child recording the monitor");
+            graph.links.insert(6, (10, 9));
+            assert!(graph.visited(10, 100), "a recording by an unknown client");
         }
 
         /// Soloist starts a second process of its own program, in another
