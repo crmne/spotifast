@@ -1,0 +1,152 @@
+Spend audio keys on the tracks being played.
+
+Spotify refuses audio keys asked for in quick succession, for some accounts
+after very few. The next track's key was asked for right behind the one of the
+track just chosen. That request was often the one refused, and the back-off it
+started then held up the next track the listener chose for 3 to 28 seconds.
+The next track's key now waits until a track has been the next one for six
+seconds, and a minute after any refusal. Its own refusal delays nothing else.
+
+diff --git a/core/src/audio_key.rs b/core/src/audio_key.rs
+index 4d6a2d4..4827fe6 100644
+--- a/core/src/audio_key.rs
++++ b/core/src/audio_key.rs
+@@ -99,9 +99,11 @@ impl AudioKeyManager {
+ 
+     /// Requests the audio key of `file` once, for a caller that can do
+     /// without it, such as one fetching ahead of time. It waits its turn
+-    /// like [`request`](Self::request), but while the session is waiting
+-    /// after a refusal it fails at once with [`AudioKeyError::BackingOff`]
+-    /// instead of asking, and a refusal is returned without asking again.
++    /// like [`request`](Self::request), but for a minute after a refusal it
++    /// fails at once with [`AudioKeyError::BackingOff`] instead of asking,
++    /// leaving the requests Spotify allows to the tracks being played. A
++    /// refusal is returned without asking again, and holds back no request
++    /// but those like it.
+     pub async fn try_request(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
+         let pacer = self.pacer();
+         pacer.ask(false, || self.request_now(track, file)).await
+@@ -162,6 +164,9 @@ const REFUSAL_BACKOFF: [Duration; 3] = [
+     Duration::from_secs(10),
+ ];
+ 
++/// How long after a refusal no key is asked for that can be done without.
++const OPTIONAL_QUIET: Duration = Duration::from_secs(60);
++
+ /// How many times [`AudioKeyManager::request`] asks again for a refused key,
+ /// each time after the back-off.
+ const REFUSAL_RETRIES: usize = 3;
+@@ -181,6 +186,8 @@ struct Backoff {
+     refusals: usize,
+     /// No key is asked for before this.
+     until: Option<Instant>,
++    /// When a key was last refused, kept when another one arrives.
++    refused_at: Option<Instant>,
+ }
+ 
+ fn is_refusal(error: &Error) -> bool {
+@@ -234,6 +241,10 @@ impl KeyPacer {
+     {
+         let mut last_sent = self.turn.lock().await;
+ 
++        let refused_at = self.backoff().refused_at;
++        if !wait && refused_at.is_some_and(|at| at.elapsed() < OPTIONAL_QUIET) {
++            return Err(AudioKeyError::BackingOff.into());
++        }
+         if let Some(until) = self.backoff_until() {
+             if !wait {
+                 return Err(AudioKeyError::BackingOff.into());
+@@ -249,8 +260,18 @@ impl KeyPacer {
+ 
+         let mut backoff = self.backoff();
+         match &result {
+-            Ok(_) => *backoff = Backoff::default(),
++            Ok(_) => {
++                *backoff = Backoff {
++                    refused_at: backoff.refused_at,
++                    ..Backoff::default()
++                }
++            }
++            Err(e) if is_refusal(e) && !wait => {
++                debug!("Spotify refused an audio key asked for ahead of time");
++                backoff.refused_at = Some(Instant::now());
++            }
+             Err(e) if is_refusal(e) => {
++                backoff.refused_at = Some(Instant::now());
+                 backoff.refusals += 1;
+                 let delay = REFUSAL_BACKOFF[backoff.refusals.min(REFUSAL_BACKOFF.len()) - 1];
+                 warn!("Spotify refused an audio key, waiting {delay:?} before asking for another");
+@@ -412,11 +433,31 @@ mod tests {
+         ));
+         assert_eq!(server.asked_at_ms(), vec![0]);
+ 
++        // The back-off ends long before such requests start again.
+         tokio::time::advance(REFUSAL_BACKOFF[0]).await;
++        assert!(!pacer.is_backing_off());
++        assert!(pacer.ask(false, || server.clone().ask()).await.is_err());
++        assert_eq!(server.asked_at_ms(), vec![0]);
++
++        tokio::time::advance(OPTIONAL_QUIET).await;
+         let optional = pacer.ask(false, || server.clone().ask()).await;
+         assert!(matches!(optional, Ok(KEY)));
+     }
+ 
++    #[tokio::test(start_paused = true)]
++    async fn a_refused_optional_request_does_not_delay_the_track_being_played() {
++        let pacer = KeyPacer::default();
++        let server = KeyServer::new(&[false, true]);
++
++        let optional = pacer.ask(false, || server.clone().ask()).await;
++        assert!(optional.as_ref().is_err_and(is_refusal));
++        assert!(!pacer.is_backing_off());
++
++        let wanted = pacer.request(|| server.clone().ask()).await;
++        assert!(matches!(wanted, Ok(KEY)));
++        assert_eq!(server.asked_at_ms(), vec![0, 200]);
++    }
++
+     #[tokio::test(start_paused = true)]
+     async fn a_timeout_does_not_start_a_back_off() {
+         let pacer = KeyPacer::default();
+diff --git a/playback/src/player.rs b/playback/src/player.rs
+index d9eb582..43fe907 100644
+--- a/playback/src/player.rs
++++ b/playback/src/player.rs
+@@ -62,6 +62,11 @@ const PREFETCH_MAX_TRACKS: usize = 3;
+ /// waits long for.
+ const PREFETCH_KEY_TRACKS: usize = 1;
+ 
++/// How long a track stays the next one before its audio key is asked for.
++/// Right after the key of the track just chosen, a second request is often
++/// refused, and someone still choosing will not play the next track anyway.
++const PREFETCH_KEY_DELAY: Duration = Duration::from_secs(6);
++
+ pub const DB_VOLTAGE_RATIO: f64 = 20.0;
+ pub const PCM_AT_0DBFS: f64 = 1.0;
+ 
+@@ -157,7 +162,16 @@ impl Prefetch {
+     fn into_prefetched(self) -> Prefetched {
+         Prefetched {
+             track: self.future,
+-            key: self.key.map(|(key, _)| key),
++            // A key that has not arrived is asked for by the load itself: that
++            // request goes first, and need not wait out the delay.
++            key: self.key.and_then(|(key, task)| {
++                if key.peek().is_some() {
++                    Some(key)
++                } else {
++                    task.abort();
++                    None
++                }
++            }),
+         }
+     }
+ }
+@@ -1321,6 +1335,7 @@ impl PlayerTrackLoader {
+     async fn prefetch_key(&self, track_uri: SpotifyUri, track: PrefetchFuture) -> Option<AudioKey> {
+         let track_id: SpotifyId = (&track_uri).try_into().ok()?;
+         let file_id = track.await?.track.file_id;
++        tokio::time::sleep(PREFETCH_KEY_DELAY).await;
+         self.session
+             .audio_key()
+             .try_request(track_id, file_id)

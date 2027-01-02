@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Spotifast" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:defaultFocusHighlightEnabled" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="26">false</item>
+    </style>
+</resources>

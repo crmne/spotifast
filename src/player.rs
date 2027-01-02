@@ -697,7 +697,12 @@ impl Engine {
 
         let connect_config = ConnectConfig {
             name: config.device_name.clone(),
-            device_type: DeviceType::Computer,
+            // The Android app runs on televisions (android/).
+            device_type: if cfg!(target_os = "android") {
+                DeviceType::Tv
+            } else {
+                DeviceType::Computer
+            },
             initial_volume: config.initial_volume,
             disable_volume: false,
             volume_steps: 64,
@@ -1045,6 +1050,26 @@ impl Engine {
     /// The streaming session, for reads that need no Web API quota.
     pub fn session(&self) -> &Session {
         &self.session
+    }
+
+    /// What this player plays from and the songs it has lined up, as (URI,
+    /// whether the listener queued it), for the Android app, whose queue
+    /// comes from the engine rather than the Web API.
+    pub fn upcoming(&self) -> (String, Vec<(String, bool)>) {
+        let state = self.spirc.watch_player_state();
+        let state = state.borrow();
+        Option::as_ref(&*state).map_or_else(Default::default, |state| {
+            let next = state.next_tracks.iter();
+            (
+                state.context_uri.clone(),
+                next.filter(|track| {
+                    track.uri.starts_with("spotify:track:")
+                        || track.uri.starts_with("spotify:episode:")
+                })
+                .map(|track| (track.uri.clone(), track.provider == "queue"))
+                .collect(),
+            )
+        })
     }
 
     /// The device Spotify's Connect cluster names as playing. Known from

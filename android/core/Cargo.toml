@@ -1,0 +1,77 @@
+# The Android core: Spotifast's own Web API client, session reads, lyrics,
+# equalizer, analyser and playback engine (included from ../../src by path),
+# behind a JSON bridge that the Kotlin TV interface calls over JNI.
+[package]
+name = "spotifast-android"
+version = "0.19.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "spotifast_android"
+crate-type = ["cdylib", "rlib"]
+# The shared sources' unit tests need the whole desktop crate, where they run.
+# This crate's own are in tests/.
+test = false
+doctest = false
+
+# Not part of the desktop package's build, nor librespot of this one.
+[workspace]
+exclude = ["vendor"]
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-playback = { version = "0.8", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-connect = { version = "0.8", default-features = false }
+librespot-metadata = { version = "0.8", default-features = false }
+librespot-protocol = { version = "0.8", default-features = false }
+# Pairing: the TV shows up in the phone's Spotify app and is handed a sign-in.
+librespot-discovery = { version = "0.8", default-features = false, features = ["with-libmdns", "rustls-tls-webpki-roots"] }
+protobuf = "3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "gzip", "http2", "query", "form"] }
+# Roots come with the app: Fire OS devices carry root stores years out of date.
+webpki-root-certs = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "net", "io-util"] }
+futures-util = { version = "0.3", default-features = false }
+sha1 = "0.10"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+percent-encoding = "2"
+urlencoding = "2"
+jiff = "1.0"
+# The sign-in page's address as a QR code.
+qrcode = { version = "0.14", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+android_logger = { version = "0.15", default-features = false }
+
+[features]
+# Named by the shared sources; MilkDrop is a desktop window.
+milkdrop = []
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The same forks, at the same revisions, as ../../Cargo.toml. librespot gets
+# the patches beside this on top: run prepare-librespot.sh once before cargo.
+[patch.crates-io]
+hyper-proxy2 = { git = "https://github.com/crmne/hyper-proxy2", rev = "efca4811371ddae81c06be168de54194938d70b1" }
+librespot-audio = { path = "vendor/librespot/audio" }
+librespot-connect = { path = "vendor/librespot/connect" }
+librespot-core = { path = "vendor/librespot/core" }
+librespot-discovery = { path = "vendor/librespot/discovery" }
+librespot-metadata = { path = "vendor/librespot/metadata" }
+librespot-oauth = { path = "vendor/librespot/oauth" }
+librespot-playback = { path = "vendor/librespot/playback" }
+librespot-protocol = { path = "vendor/librespot/protocol" }

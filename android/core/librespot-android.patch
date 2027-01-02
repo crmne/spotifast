@@ -1,0 +1,26 @@
+Present one identity on Android.
+
+On Android librespot asks for its client token as Spotify's phone app, with
+that app's client ID, version and user agent. Credentials from the device
+sign-in and from Spotify Connect belong to the desktop client ID instead, and
+Spotify refuses the mixture: Login5 answers BAD_REQUEST under the desktop ID
+and INVALID_CREDENTIALS under the phone's. The access point handshake already
+presents Android as Linux for a similar reason. This does so everywhere.
+
+diff --git a/core/src/config.rs b/core/src/config.rs
+index 1b81123..995c59d 100644
+--- a/core/src/config.rs
++++ b/core/src/config.rs
+@@ -11,7 +11,11 @@ pub(crate) const IOS_CLIENT_ID: &str = "58bd3c95768941ea9eb4350aaa033eb3";
+ // android or ios needs to be mocked, the `os_version` has to be set to a valid version.
+ // Otherwise, client-token or login5 requests will fail with a generic invalid-credential error.
+ /// See [std::env::consts::OS]
+-pub const OS: &str = std::env::consts::OS;
++pub const OS: &str = if cfg!(target_os = "android") {
++    "linux"
++} else {
++    std::env::consts::OS
++};
+ 
+ // valid versions for some os:
+ // 'android': 30
