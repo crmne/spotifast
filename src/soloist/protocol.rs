@@ -321,7 +321,7 @@ fn commands(request: &ApiRequest, autoplay: bool) -> Option<Vec<Value>> {
         RemoteAction::Pause => json!({"command":"pause"}),
         RemoteAction::Next => json!({"command":"skip_next"}),
         RemoteAction::Previous => json!({"command":"skip_prev"}),
-        RemoteAction::Seek => json!({"command":"seek", "position_ms":position_ms}),
+        RemoteAction::Seek { .. } => json!({"command":"seek", "position_ms":position_ms}),
         RemoteAction::Volume { .. } => json!({"command":"set_volume", "volume":percent.min(&100)}),
         RemoteAction::Shuffle => json!({"command":"set_shuffle", "enabled":flag}),
         RemoteAction::Repeat if repeat == "track" => {
