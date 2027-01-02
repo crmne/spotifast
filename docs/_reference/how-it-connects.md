@@ -645,6 +645,12 @@ the two clocks close gradually, at up to 25% above or below normal speed.
 A seek or a difference of more than two seconds moves the clock straight
 to the new position. This needs no extra requests.
 
+**Previous** sends a seek to 0:00 once the device's current song has played
+for at least three seconds. When the position is unknown, Spotifast sends
+the device its ordinary skip-back command. The playhead shows the requested
+position while Spotify catches up. The app sends transport commands in the
+order you use them, so an earlier skip cannot overtake a newly chosen song.
+
 ### Restricted devices and Sonos
 
 When a song starts on a restricted device or one Spotify reports without
@@ -666,6 +672,8 @@ API, which reports a restricted device while it plays. It may report a Sonos
 without its device id. Commands for it, starting a song or playlist included,
 then name no device and go to the device the session's Connect cluster names
 as playing, which the session knows from the moment it connects.
+Player commands sent over this link time out after five seconds if Spotify
+does not answer, so later transport commands can proceed.
 
 Volume writes over this route spend no Web API requests, so dragging the
 volume slider changes a restricted device's volume as the slider moves, while

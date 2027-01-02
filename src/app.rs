@@ -178,6 +178,50 @@ pub struct RemoteSnapshot {
     pub received_at: Instant,
 }
 
+struct PendingRemoteSeek {
+    request: u64,
+    uri: String,
+    device_id: Option<String>,
+    device_name: Option<String>,
+    position_ms: u32,
+    at: Instant,
+    /// The poll already sent and the time the device accepted the seek.
+    accepted: Option<(u64, Instant)>,
+    running_since: Option<Instant>,
+}
+
+impl PendingRemoteSeek {
+    fn matches_device(&self, device: Option<&Device>) -> bool {
+        match (
+            self.device_id.as_deref(),
+            device.and_then(|device| device.id.as_deref()),
+        ) {
+            (Some(wanted), Some(reported)) => wanted == reported,
+            _ => self.device_name.as_deref() == device.map(|device| device.name.as_str()),
+        }
+    }
+
+    fn position(&self, duration_ms: u32) -> u32 {
+        let elapsed = self
+            .running_since
+            .map_or(0, |at| at.elapsed().as_millis() as u32);
+        self.position_ms
+            .saturating_add(elapsed)
+            .min(duration_ms.max(self.position_ms))
+    }
+
+    fn set_playing(&mut self, playing: bool) {
+        match (self.running_since, playing) {
+            (Some(_), false) => {
+                self.position_ms = self.position(u32::MAX);
+                self.running_since = None;
+            }
+            (None, true) if self.accepted.is_some() => self.running_since = Some(Instant::now()),
+            _ => {}
+        }
+    }
+}
+
 /// Keep the chosen volume until a poll sent after its write completes can
 /// replace it. A cached snapshot or an in-flight poll cannot confirm a write.
 struct PendingRemoteVolume {
@@ -1147,7 +1191,9 @@ pub struct App {
     /// A shared grant from before 0.14.2 is signed in: Spotify can stop
     /// accepting it at any time, so Settings offers the personal app.
     pub shared_grant: bool,
-    pending_remote_position: Option<(u32, Instant)>,
+    pending_remote_seek: Option<PendingRemoteSeek>,
+    remote_seek_request: u64,
+    pending_next: Option<(Target, Instant)>,
     pending_remote_volume: Option<PendingRemoteVolume>,
     settled_remote_volume: Option<SettledRemoteVolume>,
     chosen_repeat: Option<ChosenRepeat>,
@@ -1925,7 +1971,9 @@ impl App {
             sign_in_url: None,
             web_app: None,
             shared_grant: false,
-            pending_remote_position: None,
+            pending_remote_seek: None,
+            remote_seek_request: 0,
+            pending_next: None,
             pending_remote_volume: None,
             settled_remote_volume: None,
             chosen_repeat: None,
@@ -2928,7 +2976,7 @@ impl App {
             return;
         }
         let at = Instant::now();
-        let seek_at = self.pending_remote_position.map(|(_, sought)| sought);
+        let seek_at = self.pending_remote_seek_for(&now.uri).map(|seek| seek.at);
         let intent = self.intent_track.as_ref();
         let intent_at = intent.map(|intent| intent.at);
         // A song asked of the device stays at its start until the device
@@ -2996,6 +3044,17 @@ impl App {
             } else {
                 position.min(u64::from(u32::MAX)) as u32
             };
+        }
+        if !now.local {
+            if let Some(seek) = self.pending_remote_seek_for(&now.uri) {
+                now.position_ms = seek.position(now.duration_ms);
+            }
+        } else if self.pending_local_position.is_some()
+            && let Some(actual) = actual
+                .as_ref()
+                .filter(|actual| actual.local && actual.uri == now.uri)
+        {
+            now.position_ms = actual.position_ms;
         }
         now.loading = true;
         now.resuming = false;
@@ -3102,18 +3161,8 @@ impl App {
             Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
             _ => remote.state.is_playing,
         };
-        let position = match self.pending_remote_position {
-            // A seek, or Previous back to the start, runs from where it
-            // was asked while the device answers, as this computer's does.
-            Some((position, at)) if at.elapsed() < OPTIMISTIC_HOLD => {
-                if playing {
-                    let elapsed = at.elapsed().as_millis() as u32;
-                    let limit = item.duration_ms().max(position);
-                    position.saturating_add(elapsed).min(limit)
-                } else {
-                    position
-                }
-            }
+        let position = match self.pending_remote_seek_for(item.uri()) {
+            Some(seek) if seek.matches_device(device) => seek.position(item.duration_ms()),
             _ => {
                 let base = remote.state.progress_ms.unwrap_or(0);
                 if remote.state.is_playing {
@@ -4647,6 +4696,8 @@ impl App {
         self.liked_fill = false;
         self.liked_artist_counts.clear();
         self.liked_artist_counts_rev = u64::MAX;
+        self.pending_remote_seek = None;
+        self.pending_next = None;
         self.pending_remote_volume = None;
         self.settled_remote_volume = None;
         self.chosen_repeat = None;
@@ -4918,6 +4969,9 @@ impl App {
             self.local.volume = volume;
         }
         if track_changed {
+            if matches!(self.pending_next, Some((Target::Local, _))) {
+                self.pending_next = None;
+            }
             self.on_now_playing_changed();
         }
         if reconnected {
@@ -9980,6 +10034,7 @@ impl App {
                                 .map(|item| item.uri().to_string())
                         });
                         self.reconcile_remote_track_intent(seq, uri.as_deref());
+                        self.reconcile_remote_seek(seq);
                         if let Some(remote) = &self.remote
                             && let Some(device) = &remote.state.device
                             && device.id.is_some()
@@ -9998,6 +10053,9 @@ impl App {
                             self.optimistic_playing = None;
                         }
                         if uri != previous_uri {
+                            if matches!(self.pending_next, Some((Target::Remote(_), _))) {
+                                self.pending_next = None;
+                            }
                             self.on_now_playing_changed();
                         }
                     }
@@ -11663,7 +11721,37 @@ impl App {
                         .replace("{error}", &error.to_string()),
                 ),
             },
+            ApiResponse::RemoteCancelled(action) => match action {
+                RemoteAction::Play => {
+                    self.remote_plays_pending = self.remote_plays_pending.saturating_sub(1);
+                }
+                RemoteAction::Seek { request }
+                    if self
+                        .pending_remote_seek
+                        .as_ref()
+                        .is_some_and(|seek| seek.request == request) =>
+                {
+                    self.pending_remote_seek = None;
+                    self.poll_remote_soon();
+                }
+                _ => {}
+            },
             ApiResponse::Remote { action, result } => {
+                if let RemoteAction::Seek { request } = action {
+                    let playing = self.now_playing().is_some_and(|now| now.playing);
+                    let Some(seek) = self.pending_remote_seek.as_mut() else {
+                        return;
+                    };
+                    if seek.request != request {
+                        return;
+                    }
+                    if result.is_ok() {
+                        seek.accepted = Some((self.remote_poll_seq, Instant::now()));
+                        seek.set_playing(playing);
+                    } else {
+                        self.pending_remote_seek = None;
+                    }
+                }
                 if action == RemoteAction::Play {
                     self.remote_plays_pending = self.remote_plays_pending.saturating_sub(1);
                     let sent = self.play_sent.take();
@@ -12280,7 +12368,9 @@ impl App {
     /// Undoes what a refused remote action showed and says why.
     fn remote_failed(&mut self, action: RemoteAction, error: &crate::api::ApiError) {
         self.optimistic_playing = None;
-        self.pending_remote_position = None;
+        if action == RemoteAction::Next {
+            self.pending_next = None;
+        }
         if matches!(action, RemoteAction::Volume { .. }) {
             self.pending_remote_volume = None;
             self.settled_remote_volume = None;
@@ -13441,9 +13531,8 @@ impl App {
     }
 
     /// Only preview a step the engine's own history can account for.
-    /// After three seconds Previous restarts the current song.
     fn local_previous(&self) -> Option<usize> {
-        if self.target() != Target::Local || self.local.position_now() >= RESTART_BEFORE_PREVIOUS {
+        if self.target() != Target::Local || self.next_pending_since().is_some() {
             return None;
         }
         if let Some(step) = self.previewed_step() {
@@ -13550,6 +13639,9 @@ impl App {
         }
         if let Some(playing) = playing {
             self.optimistic_playing = Some((!playing, Instant::now()));
+            if let Some(seek) = &mut self.pending_remote_seek {
+                seek.set_playing(!playing);
+            }
         }
     }
 
@@ -13558,21 +13650,6 @@ impl App {
         let Some(timer) = self.sleep_timer.take() else {
             return;
         };
-        // A remote restart can take longer than the visual seek hold. Do not
-        // let an older snapshot end the timer before a newer observation arrives.
-        let awaiting_restart = matches!(timer, SleepTimer::Track { .. })
-            && playback.as_ref().is_some_and(|state| !state.local)
-            && self.pending_remote_position.is_some_and(|(position, at)| {
-                position == 0
-                    && self
-                        .remote
-                        .as_ref()
-                        .is_some_and(|remote| remote.received_at <= at)
-            });
-        if awaiting_restart {
-            self.sleep_timer = Some(timer);
-            return;
-        }
         let sequence = playback
             .as_ref()
             .filter(|state| {
@@ -13633,9 +13710,21 @@ impl App {
                 self.backend.player(PlayerCommand::Seek(position_ms));
             }
             Target::Remote(device_id) => {
-                self.pending_remote_position = Some((position_ms, Instant::now()));
+                self.remote_seek_request = self.remote_seek_request.wrapping_add(1);
+                self.pending_remote_seek = self.now_playing().map(|now| PendingRemoteSeek {
+                    request: self.remote_seek_request,
+                    uri: now.uri,
+                    device_id: device_id.clone(),
+                    device_name: now.device_name,
+                    position_ms,
+                    at: Instant::now(),
+                    accepted: None,
+                    running_since: None,
+                });
                 self.backend.api(ApiRequest::Remote {
-                    action: RemoteAction::Seek,
+                    action: RemoteAction::Seek {
+                        request: self.remote_seek_request,
+                    },
                     device_id,
                     play: None,
                     position_ms,
@@ -13643,6 +13732,69 @@ impl App {
                     flag: false,
                     repeat: String::new(),
                 });
+            }
+        }
+    }
+
+    fn pending_remote_seek_for(&self, uri: &str) -> Option<&PendingRemoteSeek> {
+        self.pending_remote_seek.as_ref().filter(|seek| {
+            seek.uri == uri
+                && matches!(self.target(), Target::Remote(device) if device == seek.device_id)
+        })
+    }
+
+    /// Even a poll sent after the seek was accepted can still carry the old
+    /// position. Ask again until the device has moved or fresh reports agree
+    /// that it stayed put.
+    fn reconcile_remote_seek(&mut self, seq: u64) {
+        let Some(seek) = &self.pending_remote_seek else {
+            return;
+        };
+        let Some((after_poll, accepted)) = seek.accepted else {
+            return;
+        };
+        if seq <= after_poll {
+            return;
+        }
+        let confirming_report = self.remote.as_ref().is_some_and(|remote| {
+            let state = &remote.state;
+            if !seek.matches_device(state.device.as_ref()) {
+                return true;
+            }
+            let Some(item) = &state.item else {
+                return false;
+            };
+            if item.uri() != seek.uri {
+                return !self
+                    .intent_track
+                    .as_ref()
+                    .is_some_and(|intent| intent.uri == seek.uri && self.intent_held(intent));
+            }
+            state.progress_ms.is_some_and(|position| {
+                let expected = seek.position(item.duration_ms());
+                position.abs_diff(expected) <= 1_000 || accepted.elapsed() >= PLAYBACK_HOLD
+            })
+        });
+        if confirming_report {
+            self.pending_remote_seek = None;
+        } else {
+            if accepted.elapsed() < PLAYBACK_HOLD {
+                self.remote_recheck_at = Some(Instant::now() + REMOTE_RECHECK);
+            }
+            if let Some(seek) = &mut self.pending_remote_seek
+                && let Some(remote) = &self.remote
+                && seek.matches_device(remote.state.device.as_ref())
+                && remote
+                    .state
+                    .item
+                    .as_ref()
+                    .is_some_and(|item| item.uri() == seek.uri)
+            {
+                let playing = match self.optimistic_playing {
+                    Some((playing, at)) if at.elapsed() < PLAYBACK_HOLD => playing,
+                    _ => remote.state.is_playing,
+                };
+                seek.set_playing(playing);
             }
         }
     }
@@ -13994,6 +14146,47 @@ impl App {
         }
     }
 
+    fn previous_restarts(&self) -> bool {
+        if self.resume_only() {
+            return self.resume_position_ms >= RESTART_BEFORE_PREVIOUS;
+        }
+        self.now_playing().is_some_and(|now| {
+            now.position_ms >= RESTART_BEFORE_PREVIOUS
+                && self.next_pending_since().is_none_or(|pressed| {
+                    self.intent_track.as_ref().is_some_and(|intent| {
+                        intent.at >= pressed && intent.uri == now.uri && self.intent_held(intent)
+                    }) || if now.local {
+                        self.pending_local_position
+                            .is_some_and(|(_, at)| at >= pressed)
+                    } else {
+                        self.pending_remote_seek_for(&now.uri)
+                            .is_some_and(|seek| seek.at >= pressed)
+                    }
+                })
+                && match self.target() {
+                    Target::Local => now.local,
+                    Target::Remote(device_id) => {
+                        !now.local
+                            && self.remote_elsewhere().is_some_and(|remote| {
+                                remote.state.progress_ms.is_some()
+                                    && remote.state.device.as_ref().is_none_or(|device| {
+                                        device.id == device_id
+                                            || (device.id.is_none()
+                                                && self.transferring_to.is_none())
+                                    })
+                            })
+                    }
+                }
+        })
+    }
+
+    fn next_pending_since(&self) -> Option<Instant> {
+        self.pending_next
+            .as_ref()
+            .filter(|(target, at)| at.elapsed() < PLAYBACK_HOLD && *target == self.target())
+            .map(|(_, at)| *at)
+    }
+
     /// Whether `action` is the listener choosing another song: Next, a
     /// Previous that steps back rather than restarting, or starting
     /// something to play. A play-search only counts once its match plays.
@@ -14012,14 +14205,7 @@ impl App {
             | Action::PlayFromRow { .. }
             | Action::ShufflePlay(_) => true,
             Action::PlaySearchMatch { serial, .. } => *serial == self.play_search_serial,
-            Action::Previous => {
-                let position = if self.resume_only() {
-                    self.resume_position_ms
-                } else {
-                    self.now_playing().map_or(0, |now| now.position_ms)
-                };
-                position <= RESTART_BEFORE_PREVIOUS
-            }
+            Action::Previous => !self.previous_restarts(),
             _ => false,
         }
     }
@@ -14332,6 +14518,8 @@ impl App {
     }
 
     fn transfer_remote(&mut self, device_id: String, play: bool) {
+        self.pending_remote_seek = None;
+        self.pending_next = None;
         self.note_playback_choice(Some(&device_id));
         self.transfer_started = Some(Instant::now());
         self.drop_held_play();
@@ -15178,6 +15366,8 @@ impl App {
     /// Notes that a start or skip already applied its effect on the
     /// manual queue for `target`.
     fn mark_queue_start(&mut self, target: Target) {
+        self.pending_remote_seek = None;
+        self.pending_next = None;
         self.queue_start_pending = Some(target);
         self.queue_start_mark = self.queue_start_mark.wrapping_add(1);
     }
@@ -15769,8 +15959,8 @@ impl App {
             }
             return;
         }
+        let changes_song = self.changes_song_by_hand(&action);
         if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
-            let changes_song = self.changes_song_by_hand(&action);
             if changes_song || matches!(&action, Action::PlaySearch { .. }) {
                 self.sleep_timer = None;
             } else if matches!(
@@ -15805,7 +15995,7 @@ impl App {
             }
             self.leave_lyrics_fullscreen(ctx);
         }
-        if self.changes_song_by_hand(&action) {
+        if changes_song {
             self.leave_repeat_one();
         }
         // Pausing or skipping while a play-search is in flight is a newer
@@ -16039,37 +16229,31 @@ impl App {
                 // pop when there is no active playback target.
                 let target = self.target();
                 if !matches!(target, Target::Remote(None)) || self.remote_fresh().is_some() {
+                    let pressed = Instant::now();
                     self.pop_queue_head();
+                    self.pending_remote_seek = None;
+                    self.pending_next = Some((target.clone(), pressed));
                 }
                 match target {
                     Target::Local => self.backend.player(PlayerCommand::Next),
                     Target::Remote(device_id) => self.remote(RemoteAction::Next, device_id),
                 }
             }
-            // Previous restarts after three seconds and otherwise steps back,
-            // matching librespot.
             Action::Previous if self.resume_only() => {
                 self.drop_held_play_for_resume();
-                if self.resume_position_ms > RESTART_BEFORE_PREVIOUS {
-                    self.resume_position_ms = 0;
-                    self.session_dirty = true;
-                } else {
+                if changes_song {
                     self.step_resume(false);
+                } else {
+                    self.seek(0);
                 }
             }
             Action::Previous => {
                 self.drop_held_play();
-                if matches!(self.sleep_timer, Some(SleepTimer::Track { .. }))
-                    && !self.changes_song_by_hand(&Action::Previous)
-                {
-                    match self.target() {
-                        Target::Local => self.pending_local_position = Some((0, Instant::now())),
-                        Target::Remote(_) => {
-                            self.pending_remote_position = Some((0, Instant::now()))
-                        }
-                    }
-                }
                 self.resume_load = None;
+                if !changes_song {
+                    self.seek(0);
+                    return;
+                }
                 let previous = self.local_previous();
                 // A quick Next then Previous must also discard Next's marker.
                 // A press past the start of the history keeps the song an
@@ -19174,7 +19358,7 @@ fn remote_action_label(locale: Locale, action: RemoteAction) -> Cow<'static, str
         RemoteAction::Pause => gettext(locale, "Couldn't pause"),
         RemoteAction::Next => gettext(locale, "Couldn't skip"),
         RemoteAction::Previous => gettext(locale, "Couldn't go back"),
-        RemoteAction::Seek => gettext(locale, "Couldn't seek"),
+        RemoteAction::Seek { .. } => gettext(locale, "Couldn't seek"),
         RemoteAction::Volume { .. } => gettext(locale, "Couldn't change the volume"),
         RemoteAction::Shuffle => gettext(locale, "Couldn't change shuffle"),
         RemoteAction::Repeat => gettext(locale, "Couldn't change repeat"),
@@ -19891,13 +20075,11 @@ mod tests {
             end: Some(Instant::now() + Duration::from_millis(500)),
         });
         app.apply(Action::Previous, &egui::Context::default());
-        assert_eq!(
-            app.pending_remote_position.map(|(position, _)| position),
-            Some(0)
-        );
         assert_eq!(app.now_playing().unwrap().position_ms, 0);
         let restart_at = Instant::now() - OPTIMISTIC_HOLD - Duration::from_secs(1);
-        app.pending_remote_position = Some((0, restart_at));
+        let seek = app.pending_remote_seek.as_mut().unwrap();
+        seek.at = restart_at;
+        let request = seek.request;
         app.remote.as_mut().unwrap().received_at = restart_at - Duration::from_secs(1);
         app.tick_sleep_timer(Instant::now());
         assert!(
@@ -19905,9 +20087,18 @@ mod tests {
             "an old remote snapshot must not end the timer after the hold expires"
         );
         assert!(app.optimistic_playing.is_none());
-        let remote = app.remote.as_mut().unwrap();
-        remote.received_at = Instant::now();
-        remote.state.progress_ms = Some(1_000);
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Seek { request },
+            result: Ok(()),
+        });
+        let mut state = app.remote.as_ref().unwrap().state.clone();
+        state.progress_ms = Some(500);
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(state)),
+        });
+        assert!(app.pending_remote_seek.is_none());
         app.tick_sleep_timer(Instant::now());
         assert!(matches!(
             app.sleep_timer,
@@ -19927,7 +20118,16 @@ mod tests {
         app.local.playback = Playback::Playing;
         app.local.position_ms = 180_000;
         let at = Instant::now() - OPTIMISTIC_HOLD - Duration::from_secs(1);
-        app.pending_remote_position = Some((0, at));
+        app.pending_remote_seek = Some(PendingRemoteSeek {
+            request: 1,
+            uri: "spotify:track:sleep".into(),
+            device_id: None,
+            device_name: None,
+            position_ms: 0,
+            at,
+            accepted: None,
+            running_since: None,
+        });
         app.remote = Some(RemoteSnapshot {
             state: Default::default(),
             received_at: at - Duration::from_secs(1),
@@ -27998,6 +28198,261 @@ mod tests {
     }
 
     #[test]
+    fn previous_on_a_remote_device_restarts_then_steps_back() {
+        let ctx = egui::Context::default();
+        for device_id in [Some("speaker".to_owned()), None] {
+            let mut app = headless_app();
+            crate::demo::populate(&mut app);
+            let remote = app.remote.as_mut().unwrap();
+            remote.state.device.as_mut().unwrap().id = device_id.clone();
+            remote.state.progress_ms = Some(RESTART_BEFORE_PREVIOUS);
+            remote.state.is_playing = false;
+            remote.state.repeat_state = "track".into();
+            let uri = remote.state.item.as_ref().unwrap().uri().to_owned();
+
+            app.apply(Action::Previous, &ctx);
+            let shown = app.now_playing().unwrap();
+            assert_eq!(shown.uri, uri);
+            assert_eq!(shown.position_ms, 0);
+            assert_eq!(shown.repeat, RepeatMode::Track);
+            assert!(!shown.playing);
+            assert!(app.queue_start_pending.is_none());
+
+            // A second press uses the restart shown in the bar, even before
+            // Spotify reports the seek.
+            app.apply(Action::Previous, &ctx);
+            assert!(matches!(
+                app.backend.take_remote_seek_and_skip_requests().as_slice(),
+                [ApiRequest::Remote {
+                    action: RemoteAction::Seek { .. },
+                    position_ms: 0,
+                    device_id: seek_device,
+                    ..
+                }, ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    device_id: skip_device,
+                    ..
+                }] if *seek_device == device_id && *skip_device == device_id
+            ));
+            app.backend.shutdown();
+        }
+    }
+
+    #[test]
+    fn previous_uses_skip_when_another_device_reported_the_position() {
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.selected_device = Some("another-device".into());
+
+        app.apply(Action::Previous, &egui::Context::default());
+
+        assert!(matches!(
+            app.backend.take_remote_seek_and_skip_requests().as_slice(),
+            [ApiRequest::Remote {
+                action: RemoteAction::Previous,
+                device_id: Some(id),
+                ..
+            }] if id == "another-device"
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn previous_after_next_ignores_the_old_clock_without_a_queue_preview() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:track:old".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        app.local.position_ms = 60_000;
+
+        app.apply(Action::Next, &ctx);
+        assert!(app.intent_track.is_none());
+        app.apply(Action::Previous, &ctx);
+
+        assert_eq!(
+            app.backend.take_player_commands(),
+            [PlayerCommand::Next, PlayerCommand::Previous]
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_remote_seek_cannot_set_the_position_of_the_next_song() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.apply(Action::Seek(60_000), &ctx);
+        app.apply(Action::Next, &ctx);
+
+        let mut state = app.remote.as_ref().unwrap().state.clone();
+        state.progress_ms = Some(0);
+        state.item = Some(PlayableItem::Track(Track {
+            uri: "spotify:track:new".into(),
+            duration_ms: 200_000,
+            ..Default::default()
+        }));
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(state)),
+        });
+        assert!(app.pending_remote_seek.is_none());
+
+        app.apply(Action::Previous, &ctx);
+        assert!(matches!(
+            app.backend.take_remote_seek_and_skip_requests().as_slice(),
+            [
+                ApiRequest::Remote {
+                    action: RemoteAction::Seek { .. },
+                    ..
+                },
+                ApiRequest::Remote {
+                    action: RemoteAction::Next,
+                    ..
+                },
+                ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    ..
+                }
+            ]
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn previous_uses_the_confirmed_next_preview_clock_before_the_next_report() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        let old = app.now_playing().unwrap().uri;
+        app.queue = loaded_queue(&old, &["spotify:track:new"]);
+        app.apply(Action::Next, &ctx);
+        let accepted = Instant::now() - Duration::from_secs(4);
+        app.pending_next.as_mut().unwrap().1 = accepted;
+        app.intent_track.as_mut().unwrap().at = accepted;
+        app.remote_started_at = Some(accepted);
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:new");
+        assert!(shown.position_ms >= RESTART_BEFORE_PREVIOUS);
+
+        app.apply(Action::Previous, &ctx);
+        assert!(matches!(
+            app.backend.take_remote_seek_and_skip_requests().as_slice(),
+            [
+                ApiRequest::Remote {
+                    action: RemoteAction::Next,
+                    ..
+                },
+                ApiRequest::Remote {
+                    action: RemoteAction::Seek { .. },
+                    position_ms: 0,
+                    ..
+                }
+            ]
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn remote_restart_rewinds_a_held_preview_through_stale_reports() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        let mut stale = app.remote.as_ref().unwrap().state.clone();
+        stale.progress_ms = Some(60_000);
+        stale.is_playing = false;
+        let uri = stale.item.as_ref().unwrap().uri().to_owned();
+        app.remote.as_mut().unwrap().state = stale.clone();
+        app.expect_track(uri.clone(), 60_000);
+
+        app.apply(Action::Previous, &ctx);
+        let seek = app.pending_remote_seek.as_mut().unwrap();
+        seek.at = Instant::now() - OPTIMISTIC_HOLD - Duration::from_millis(100);
+        let request = seek.request;
+        assert_eq!(app.now_playing().unwrap().position_ms, 0);
+        assert_eq!(app.intent_track.as_ref().unwrap().uri, uri);
+
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Seek { request },
+            result: Ok(()),
+        });
+        app.remote_poll_seq += 1;
+        app.handle_api(ApiResponse::PlaybackState {
+            seq: app.remote_poll_seq,
+            result: Ok(Some(stale)),
+        });
+        assert_eq!(app.now_playing().unwrap().position_ms, 0);
+
+        app.apply(Action::Previous, &ctx);
+        assert!(matches!(
+            app.backend.take_remote_seek_and_skip_requests().as_slice(),
+            [
+                ApiRequest::Remote {
+                    action: RemoteAction::Seek { .. },
+                    position_ms: 0,
+                    ..
+                },
+                ApiRequest::Remote {
+                    action: RemoteAction::Previous,
+                    ..
+                }
+            ]
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn an_older_seek_failure_cannot_roll_back_the_restart() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.apply(Action::Seek(60_000), &ctx);
+        let older = app.remote_seek_request;
+        app.apply(Action::Previous, &ctx);
+        let latest = app.remote_seek_request;
+        assert_ne!(older, latest);
+
+        for request in [older, latest] {
+            app.handle_api(ApiResponse::Remote {
+                action: RemoteAction::Seek { request },
+                result: Err(crate::api::ApiError::Network("test failure".into())),
+            });
+            assert_eq!(app.pending_remote_seek.is_some(), request == older);
+        }
+        assert!(app.now_playing().unwrap().position_ms > 0);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn the_remote_seek_clock_only_counts_playing_time() {
+        let ctx = egui::Context::default();
+        let mut app = headless_app();
+        crate::demo::populate(&mut app);
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        app.apply(Action::Previous, &ctx);
+        let request = app.remote_seek_request;
+        app.handle_api(ApiResponse::Remote {
+            action: RemoteAction::Seek { request },
+            result: Ok(()),
+        });
+        app.pending_remote_seek.as_mut().unwrap().accepted =
+            Some((app.remote_poll_seq, Instant::now() - Duration::from_secs(4)));
+
+        app.apply(Action::TogglePlay, &ctx);
+        assert!(app.now_playing().unwrap().position_ms < RESTART_BEFORE_PREVIOUS);
+        app.pending_remote_seek.as_mut().unwrap().running_since =
+            Some(Instant::now() - Duration::from_secs(4));
+        app.apply(Action::TogglePlay, &ctx);
+        let paused = app.now_playing().unwrap();
+        assert!(!paused.playing);
+        assert!(paused.position_ms >= 4_000);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn previous_on_this_computer_shows_where_it_goes_at_once() {
         let ctx = egui::Context::default();
         let mut app = headless_app();
@@ -28054,9 +28509,21 @@ mod tests {
 
         app.intent_track = None;
         app.local.position_ms = 60_000;
-        app.refresh_frame_now();
+        app.frame_now = None;
+        app.backend.take_player_commands();
         app.apply(Action::Previous, &ctx);
         assert!(app.intent_track.is_none());
+        assert_eq!(app.backend.take_player_commands(), [PlayerCommand::Seek(0)]);
+        let shown = app.now_playing().unwrap();
+        assert_eq!(shown.uri, "spotify:track:c");
+        assert!(shown.position_ms < RESTART_BEFORE_PREVIOUS);
+
+        app.apply(Action::Previous, &ctx);
+        assert_eq!(app.now_playing().unwrap().uri, "spotify:track:b");
+        assert_eq!(
+            app.backend.take_player_commands(),
+            [PlayerCommand::Previous]
+        );
         app.backend.shutdown();
     }
 
@@ -45621,7 +46088,7 @@ mod tests {
             );
 
             app.handle_api(ApiResponse::Remote {
-                action: RemoteAction::Seek,
+                action: RemoteAction::Seek { request: 0 },
                 result: Err(crate::api::ApiError::RateLimited),
             });
             assert_eq!(app.now_playing().unwrap().volume_percent, 65);

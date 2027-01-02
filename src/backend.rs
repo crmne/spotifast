@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use librespot_core::authentication::Credentials;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::api::models::*;
 use crate::api::{
@@ -176,7 +176,10 @@ pub enum RemoteAction {
     Pause,
     Next,
     Previous,
-    Seek,
+    /// Echo the seek's serial so late replies cannot settle a newer one.
+    Seek {
+        request: u64,
+    },
     /// Echo the adjustment's serial so late replies cannot settle a newer one.
     Volume {
         request: u64,
@@ -467,6 +470,21 @@ pub enum ApiRequest {
 }
 
 impl ApiRequest {
+    fn is_remote_seek_or_skip(&self) -> bool {
+        matches!(
+            self,
+            Self::Remote {
+                action: RemoteAction::Seek { .. } | RemoteAction::Next | RemoteAction::Previous,
+                ..
+            }
+        )
+    }
+
+    fn changes_remote_playback(&self) -> bool {
+        matches!(self, Self::ShufflePlay { .. } | Self::Transfer { .. })
+            || matches!(self, Self::Remote { action, .. } if !matches!(action, RemoteAction::Volume { .. }))
+    }
+
     /// Identifies reads that share the background request concurrency limit.
     fn background(&self) -> bool {
         matches!(
@@ -734,6 +752,7 @@ pub enum ApiResponse {
         action: RemoteAction,
         result: ApiResult<()>,
     },
+    RemoteCancelled(RemoteAction),
     Transferred {
         device_id: String,
         result: ApiResult<()>,
@@ -1347,6 +1366,8 @@ pub struct Backend {
     #[cfg(test)]
     remote_shuffle_requests: std::sync::Mutex<Vec<ApiRequest>>,
     #[cfg(test)]
+    remote_seek_and_skip_requests: std::sync::Mutex<Vec<ApiRequest>>,
+    #[cfg(test)]
     saved_tracks_requests: std::sync::Mutex<Vec<u32>>,
     #[cfg(test)]
     transfer_requests: std::sync::Mutex<Vec<ApiRequest>>,
@@ -1457,6 +1478,8 @@ impl Backend {
             remote_play_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             remote_shuffle_requests: std::sync::Mutex::new(Vec::new()),
+            #[cfg(test)]
+            remote_seek_and_skip_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
             saved_tracks_requests: std::sync::Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -1618,6 +1641,13 @@ impl Backend {
             }
         ) {
             self.remote_shuffle_requests
+                .lock()
+                .unwrap()
+                .push(request.clone());
+        }
+        #[cfg(test)]
+        if request.is_remote_seek_or_skip() {
+            self.remote_seek_and_skip_requests
                 .lock()
                 .unwrap()
                 .push(request.clone());
@@ -1840,6 +1870,11 @@ impl Backend {
     #[cfg(test)]
     pub fn take_remote_shuffle_requests(&self) -> Vec<ApiRequest> {
         std::mem::take(&mut *self.remote_shuffle_requests.lock().unwrap())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_remote_seek_and_skip_requests(&self) -> Vec<ApiRequest> {
+        std::mem::take(&mut *self.remote_seek_and_skip_requests.lock().unwrap())
     }
 
     #[cfg(test)]
@@ -2109,6 +2144,28 @@ impl PlaylistHeaderLookup {
     }
 }
 
+/// Send transport writes in input order. A new Play must follow a skip that
+/// is still waiting for a seek to finish, including when using Soloist.
+#[derive(Default)]
+struct RemotePlaybackOrder {
+    tail: Option<oneshot::Receiver<()>>,
+    local_transfer: watch::Sender<()>,
+}
+
+impl RemotePlaybackOrder {
+    fn reserve(
+        &mut self,
+        request: &ApiRequest,
+    ) -> (Option<oneshot::Receiver<()>>, Option<oneshot::Sender<()>>) {
+        if request.changes_remote_playback() {
+            let (finished, wait) = oneshot::channel();
+            (self.tail.replace(wait), Some(finished))
+        } else {
+            (None, None)
+        }
+    }
+}
+
 struct Worker {
     soloist_output_volume: crate::soloist::OutputVolume,
     soloist: Option<crate::soloist::Handle>,
@@ -2152,6 +2209,7 @@ struct Worker {
     /// Reopening or refreshing the picker reuses an in-flight browse.
     receiver_discovery: Option<tokio::task::JoinHandle<()>>,
     background_session: Arc<tokio::sync::Semaphore>,
+    remote_playback_order: RemotePlaybackOrder,
     art: ArtLoader,
     events: std::sync::mpsc::Sender<Event>,
     commands: mpsc::UnboundedSender<Command>,
@@ -2318,6 +2376,7 @@ impl Worker {
             connect: Arc::default(),
             receiver_discovery: None,
             background_session: Arc::new(tokio::sync::Semaphore::new(4)),
+            remote_playback_order: RemotePlaybackOrder::default(),
             http,
             friend_names: Arc::default(),
             art,
@@ -2800,6 +2859,9 @@ impl Worker {
                 Command::Player(command) => {
                     if matches!(&command, PlayerCommand::Load(_)) {
                         self.resume = None;
+                    }
+                    if command == PlayerCommand::Transfer {
+                        self.remote_playback_order.local_transfer.send_replace(());
                     }
                     match &self.engine {
                         // Until the new session picks the song up, it has
@@ -5523,22 +5585,33 @@ impl Worker {
             split,
         })));
         if split {
-            self.search_tasks
-                .push(self.dispatch(ApiRequest::SearchPlaylists {
-                    query: query.clone(),
-                    serial,
-                }));
+            let task = self.dispatch(ApiRequest::SearchPlaylists {
+                query: query.clone(),
+                serial,
+            });
+            self.search_tasks.push(task);
         }
         let request = if split {
             ApiRequest::SearchCatalogue { query, serial }
         } else {
             ApiRequest::Search { query, serial }
         };
-        self.search_tasks.push(self.dispatch(request));
+        let task = self.dispatch(request);
+        self.search_tasks.push(task);
     }
 
     /// Cancel requests on sign-out and report completion under their original generation.
-    fn dispatch(&self, request: ApiRequest) -> tokio::task::AbortHandle {
+    fn dispatch(&mut self, request: ApiRequest) -> tokio::task::AbortHandle {
+        let (earlier, finished) = self.remote_playback_order.reserve(&request);
+        let local_transfer = request
+            .changes_remote_playback()
+            .then(|| self.remote_playback_order.local_transfer.subscribe());
+        let active_device =
+            if request.is_remote_seek_or_skip() && command_device(&request) == Some(None) {
+                self.cluster_playing()
+            } else {
+                None
+            };
         let soloist = self
             .soloist
             .as_ref()
@@ -5570,9 +5643,32 @@ impl Worker {
         let mut session = self.session.subscribe();
         let generation = *session.borrow_and_update();
         tokio::spawn(async move {
-            let (response, expired) = tokio::select! {
+            if let Some(earlier) = earlier {
+                tokio::select! {
+                    biased;
+                    _ = session.changed() => return,
+                    _ = earlier => {},
+                }
+            }
+            // The built-in transfer takes a different route. Drop older
+            // writes still waiting here, including a Play that would switch
+            // away from the built-in player again.
+            let cancelled = local_transfer.is_some_and(|transfer| transfer.has_changed().unwrap_or(true))
+                || active_device.is_some_and(|original| {
+                    engine.as_deref().and_then(Engine::active_device).is_some_and(|active| active != original)
+                });
+            let outcome = tokio::select! {
+                biased;
                 _ = session.changed() => return,
                 result = async {
+                    if cancelled {
+                        let action = match request {
+                            ApiRequest::Remote { action, .. } => action,
+                            ApiRequest::ShufflePlay { .. } => RemoteAction::Play,
+                            _ => return None,
+                        };
+                        return Some((ApiResponse::RemoteCancelled(action), Vec::new()));
+                    }
                     if let Some(soloist) = soloist && let Some(response) = soloist.dispatch(&request).await {
                         // Soloist describes only the first songs of its
                         // queue; the session looks up the rest, if it is
@@ -5590,10 +5686,13 @@ impl Worker {
                             }
                             (response, _) => response,
                         };
-                        return (response, Vec::new());
+                        return Some((response, Vec::new()));
                     }
-                    handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await
+                    Some(handle(&api, &made_for_you, &new_releases, &connect, engine.as_deref(), &background_session, request).await)
                 } => result,
+            };
+            let Some((response, expired)) = outcome else {
+                return;
             };
             // Apply completion on the command loop. A late response cannot
             // clear or repopulate a session created after sign-out.
@@ -5605,6 +5704,7 @@ impl Worker {
                 shared_lease,
                 personal_lease,
             });
+            drop(finished);
         })
         .abort_handle()
     }
@@ -6759,7 +6859,7 @@ async fn handle(
                 RemoteAction::Pause => routed!(pause(device)),
                 RemoteAction::Next => routed!(next(device)),
                 RemoteAction::Previous => routed!(previous(device)),
-                RemoteAction::Seek => routed!(seek(position_ms, device)),
+                RemoteAction::Seek { .. } => routed!(seek(position_ms, device)),
                 RemoteAction::Volume { .. } => routed!(set_volume(percent, device)),
                 RemoteAction::Shuffle => routed!(set_shuffle(flag, device)),
                 RemoteAction::Repeat => routed!(set_repeat(&repeat, device)),
@@ -10941,6 +11041,44 @@ mod cover_routing_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_remote_play_and_transfer_wait_for_earlier_seeks_and_skips() {
+        let request = |action| ApiRequest::Remote {
+            action,
+            device_id: None,
+            play: (action == RemoteAction::Play)
+                .then(|| PlayRequest::tracks(vec!["spotify:track:new".into()])),
+            position_ms: 0,
+            percent: 0,
+            flag: false,
+            repeat: String::new(),
+        };
+        let mut order = RemotePlaybackOrder::default();
+        let (earlier, seek) = order.reserve(&request(RemoteAction::Seek { request: 1 }));
+        assert!(earlier.is_none());
+        let (previous_wait, previous) = order.reserve(&request(RemoteAction::Previous));
+        let (play_wait, play) = order.reserve(&request(RemoteAction::Play));
+        let (transfer_wait, _transfer) = order.reserve(&ApiRequest::Transfer {
+            device_id: "speaker".into(),
+            play: true,
+        });
+        let mut previous_wait = previous_wait.unwrap();
+        let mut play_wait = play_wait.unwrap();
+        let mut transfer_wait = transfer_wait.unwrap();
+        use tokio::sync::oneshot::error::TryRecvError::{Closed, Empty};
+        assert_eq!(previous_wait.try_recv(), Err(Empty));
+        assert_eq!(play_wait.try_recv(), Err(Empty));
+        assert_eq!(transfer_wait.try_recv(), Err(Empty));
+        drop(seek);
+        assert_eq!(previous_wait.try_recv(), Err(Closed));
+        assert_eq!(play_wait.try_recv(), Err(Empty));
+        drop(previous);
+        assert_eq!(play_wait.try_recv(), Err(Closed));
+        assert_eq!(transfer_wait.try_recv(), Err(Empty));
+        drop(play);
+        assert_eq!(transfer_wait.try_recv(), Err(Closed));
+    }
 
     #[test]
     fn paused_bulk_pages_skip_every_session_route() {

@@ -200,7 +200,7 @@ pub fn command_body(
         RemoteAction::Pause => json!({ "endpoint": "pause" }),
         RemoteAction::Next => json!({ "endpoint": "skip_next" }),
         RemoteAction::Previous => json!({ "endpoint": "skip_prev" }),
-        RemoteAction::Seek => json!({ "endpoint": "seek_to", "value": position_ms }),
+        RemoteAction::Seek { .. } => json!({ "endpoint": "seek_to", "value": position_ms }),
         RemoteAction::Shuffle => json!({ "endpoint": "set_shuffling_context", "value": flag }),
         RemoteAction::Repeat => json!({
             "endpoint": "set_options",
@@ -260,6 +260,15 @@ fn failure(error: impl std::fmt::Display) -> crate::api::client::ApiError {
     crate::api::client::ApiError::Network(error.to_string())
 }
 
+// The librespot request does not use the app's HTTP client's timeout.
+async fn bound_command<T>(
+    command: impl std::future::Future<Output = Result<T, crate::api::client::ApiError>>,
+) -> Result<T, crate::api::client::ApiError> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), command)
+        .await
+        .map_err(|_| failure("Spotify Connect did not answer in time"))?
+}
+
 /// Sends a player command to a restricted device over the session.
 pub async fn command(
     session: &Session,
@@ -270,17 +279,20 @@ pub async fn command(
         "/connect-state/v1/player/command/from/{}/to/{to}",
         session.device_id()
     );
-    session
-        .spclient()
-        .request(
-            &reqwest::Method::POST,
-            &path,
-            None,
-            Some(body.to_string().as_bytes()),
-        )
-        .await
-        .map(drop)
-        .map_err(failure)
+    bound_command(async {
+        session
+            .spclient()
+            .request(
+                &reqwest::Method::POST,
+                &path,
+                None,
+                Some(body.to_string().as_bytes()),
+            )
+            .await
+            .map(drop)
+            .map_err(failure)
+    })
+    .await
 }
 
 /// Sets a restricted device's volume over the session.
@@ -314,19 +326,22 @@ impl Controller {
         session: &Session,
         to: &str,
     ) -> Result<(), crate::api::client::ApiError> {
-        let spclient = session.spclient();
-        // `to` as the source too means "from whichever device is active".
-        match spclient.transfer(to, to, None).await {
-            Ok(_) => Ok(()),
-            Err(first) => {
-                log::debug!("Connect transfer from the active device failed: {first}");
-                spclient
-                    .transfer(session.device_id(), to, None)
-                    .await
-                    .map(drop)
-                    .map_err(failure)
+        bound_command(async {
+            let spclient = session.spclient();
+            // `to` as the source too means "from whichever device is active".
+            match spclient.transfer(to, to, None).await {
+                Ok(_) => Ok(()),
+                Err(first) => {
+                    log::debug!("Connect transfer from the active device failed: {first}");
+                    spclient
+                        .transfer(session.device_id(), to, None)
+                        .await
+                        .map(drop)
+                        .map_err(failure)
+                }
             }
-        }
+        })
+        .await
     }
 
     /// Serializes complete batches with individual additions, as the Web API does.
@@ -372,6 +387,17 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unanswered_connect_command_returns_an_error() {
+        let started = tokio::time::Instant::now();
+        let result = bound_command(std::future::pending::<Result<(), _>>()).await;
+        assert!(matches!(
+            result,
+            Err(crate::api::client::ApiError::Network(message)) if message.contains("did not answer")
+        ));
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(5));
+    }
 
     fn receiver(port: u16, path: &str) -> crate::zeroconf::Receiver {
         crate::zeroconf::Receiver {
