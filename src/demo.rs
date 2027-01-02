@@ -2628,6 +2628,127 @@ mod tests {
         app.backend.shutdown();
     }
 
+    #[test]
+    fn space_after_window_focus_change_never_unlikes_a_focused_song_heart() {
+        use egui::accesskit::{Action, Role};
+        let command = if cfg!(target_os = "macos") {
+            egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::CTRL | egui::Modifiers::COMMAND
+        };
+        let release = |key: egui::Key, modifiers: egui::Modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        };
+        let (ctx, mut app) = accessible_app("space-focused-heart");
+        let focused_frame = |app: &mut App,
+                             focused: bool,
+                             events: Vec<egui::Event>|
+         -> egui::accesskit::TreeUpdate {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                focused,
+                events,
+                ..Default::default()
+            };
+            raw.viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .focused = Some(focused);
+            let mut output = ctx.run_ui(raw, |ui| app.frame_ui(ui));
+            output.textures_delta.clear();
+            output
+                .platform_output
+                .accesskit_update
+                .expect("screen-reader tree")
+        };
+
+        focused_frame(&mut app, true, vec![]);
+        let tree = focused_frame(&mut app, true, vec![]);
+        let liked = accessible_node(&tree, "Liked Songs", Role::Button);
+        focused_frame(
+            &mut app,
+            true,
+            vec![accessible_action(liked, Action::Click, None)],
+        );
+        assert_eq!(app.page(), &Page::LikedSongs);
+
+        let tree = focused_frame(&mut app, true, vec![]);
+        let heart = accessible_node(&tree, "Remove from Liked Songs", Role::Button);
+        focused_frame(
+            &mut app,
+            true,
+            vec![accessible_action(heart, Action::Focus, None)],
+        );
+        focused_frame(
+            &mut app,
+            false,
+            vec![egui::Event::WindowFocused(false), egui::Event::PointerGone],
+        );
+        let tree = focused_frame(&mut app, true, vec![egui::Event::WindowFocused(true)]);
+        assert_eq!(tree.focus, heart);
+
+        let saved_before = app.saved.clone();
+        let playing_before = app.believed_playing();
+        focused_frame(
+            &mut app,
+            true,
+            vec![
+                keyboard(egui::Key::Space, egui::Modifiers::NONE),
+                release(egui::Key::Space, egui::Modifiers::NONE),
+            ],
+        );
+        assert_eq!(app.saved, saved_before, "Space must not unlike the song");
+        assert_ne!(app.believed_playing(), playing_before);
+
+        let playing_after_plain = app.believed_playing();
+        for modifiers in [command, command | egui::Modifiers::ALT] {
+            focused_frame(
+                &mut app,
+                true,
+                vec![
+                    keyboard(egui::Key::Space, modifiers),
+                    release(egui::Key::Space, modifiers),
+                ],
+            );
+            assert_eq!(
+                app.saved, saved_before,
+                "{modifiers:?}+Space must not unlike the song"
+            );
+            assert_eq!(app.believed_playing(), playing_after_plain);
+        }
+
+        // A held key repeat with Command/Ctrl must not unlike the song either.
+        focused_frame(&mut app, true, vec![keyboard(egui::Key::Space, command)]);
+        focused_frame(&mut app, true, vec![keyboard(egui::Key::Space, command)]);
+        focused_frame(&mut app, true, vec![release(egui::Key::Space, command)]);
+        assert_eq!(
+            app.saved, saved_before,
+            "held repeat of modified Space must not unlike the song"
+        );
+        assert_eq!(app.believed_playing(), playing_after_plain);
+
+        focused_frame(
+            &mut app,
+            true,
+            vec![
+                keyboard(egui::Key::Enter, egui::Modifiers::NONE),
+                release(egui::Key::Enter, egui::Modifiers::NONE),
+            ],
+        );
+        assert_ne!(
+            app.saved, saved_before,
+            "Enter still activates the focused Like button"
+        );
+        app.backend.shutdown();
+    }
+
     /// #990: Page Up/Down scroll the main page, Home/End jump to its ends.
     /// The selection, page, navigation history and playback state stay put,
     /// at a normal and a narrow window size in both themes.

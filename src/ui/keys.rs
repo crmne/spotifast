@@ -19,6 +19,30 @@ pub(super) const MILKDROP_SHORTCUT: &str = platform_shortcut("Ctrl+Shift+K", "Cm
 pub(super) const PALETTE_SHORTCUT: &str = platform_shortcut("Ctrl+K", "Cmd+K");
 
 pub fn handle(app: &mut App, ctx: &egui::Context) {
+    handle_keeping_space(app, ctx);
+    if app.soloist_view() == crate::app::SoloistView::App {
+        drop_space_presses(ctx);
+    }
+}
+
+/// Drops remaining Space presses so egui's modifier-blind click shortcut
+/// cannot activate a focused button; text fields read Event::Text.
+pub(super) fn drop_space_presses(ctx: &egui::Context) {
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Key {
+                    key: Key::Space,
+                    pressed: true,
+                    ..
+                }
+            )
+        });
+    });
+}
+
+pub(super) fn handle_keeping_space(app: &mut App, ctx: &egui::Context) {
     if app.soloist_view() != crate::app::SoloistView::App {
         // Setup owns navigation, but the window must still close and quit.
         // Consume shifted variants first so Cmd+Shift+Q never becomes Quit.
@@ -652,6 +676,160 @@ mod tests {
             "an open dialog blocks the like shortcut"
         );
         app.dialog = None;
+        app.backend.shutdown();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn modified_or_tabbed_space_never_activates_a_focused_button() {
+        let root =
+            std::env::temp_dir().join(format!("spotifast-space-focus-test-{}", std::process::id()));
+        let dirs = AppDirs {
+            config: root.join("config"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        let mut app = App::new(
+            &crate::backend::Waker::default(),
+            dirs,
+            Settings::default(),
+            AppOptions {
+                media_controls: false,
+                restore_sign_in: false,
+                tray: false,
+                autostart: false,
+            },
+        );
+        crate::demo::populate(&mut app);
+
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::MAC_CMD | Modifiers::COMMAND
+        } else {
+            Modifiers::CTRL | Modifiers::COMMAND
+        };
+        let ctx = egui::Context::default();
+        let field = egui::Id::unique("space-test-field");
+        let heart = egui::Id::unique("space-test-heart");
+        let mut text = String::from("song");
+        let frame = |app: &mut App, text: &mut String, events: Vec<egui::Event>| {
+            app.actions.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    handle(app, ui.ctx());
+                    ui.add(egui::TextEdit::singleline(text).id(field));
+                    if ui
+                        .interact(
+                            egui::Rect::from_min_size(
+                                egui::pos2(0.0, 100.0),
+                                egui::vec2(28.0, 28.0),
+                            ),
+                            heart,
+                            egui::Sense::click(),
+                        )
+                        .clicked()
+                    {
+                        app.actions
+                            .push(Action::ToggleSaved("spotify:track:trk0".into()));
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            format!("{:?}", app.actions)
+        };
+
+        frame(&mut app, &mut text, vec![]);
+        ctx.memory_mut(|memory| memory.request_focus(heart));
+        frame(&mut app, &mut text, vec![]);
+        assert!(ctx.memory(|memory| memory.has_focus(heart)));
+
+        let release = |key: Key, modifiers: Modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        };
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT, Modifiers::ALT] {
+            assert_eq!(
+                frame(
+                    &mut app,
+                    &mut text,
+                    vec![
+                        key_press(Key::Space, modifiers),
+                        release(Key::Space, modifiers)
+                    ],
+                ),
+                format!("{:?}", [Action::TogglePlay]),
+                "{modifiers:?}+Space must toggle playback instead of clicking the focused button"
+            );
+        }
+        for modifiers in [
+            command,
+            Modifiers::CTRL,
+            command | Modifiers::ALT,
+            Modifiers::MAC_CMD | Modifiers::COMMAND,
+        ] {
+            assert_eq!(
+                frame(
+                    &mut app,
+                    &mut text,
+                    vec![
+                        key_press(Key::Space, modifiers),
+                        release(Key::Space, modifiers)
+                    ],
+                ),
+                "[]",
+                "{modifiers:?}+Space must not click the focused button"
+            );
+        }
+        // A held key repeat with Command/Ctrl must not click the focused button either.
+        assert_eq!(
+            frame(&mut app, &mut text, vec![key_press(Key::Space, command)]),
+            "[]"
+        );
+        assert_eq!(
+            frame(&mut app, &mut text, vec![key_press(Key::Space, command)]),
+            "[]",
+            "held repeat of modified Space must not click the focused button"
+        );
+        frame(&mut app, &mut text, vec![release(Key::Space, command)]);
+        assert_eq!(
+            frame(
+                &mut app,
+                &mut text,
+                vec![
+                    key_press(Key::Enter, Modifiers::NONE),
+                    release(Key::Enter, Modifiers::NONE),
+                ],
+            ),
+            format!("{:?}", [Action::ToggleSaved("spotify:track:trk0".into())]),
+            "Enter still activates the focused button"
+        );
+
+        // Tabbing out of a text field in the same frame as Space must not
+        // activate the control that receives focus.
+        ctx.memory_mut(|memory| memory.request_focus(field));
+        frame(&mut app, &mut text, vec![]);
+        assert!(ctx.text_edit_focused());
+        assert_eq!(
+            frame(
+                &mut app,
+                &mut text,
+                vec![
+                    key_press(Key::Tab, Modifiers::NONE),
+                    key_press(Key::Space, Modifiers::NONE),
+                ],
+            ),
+            "[]",
+            "same-frame Tab+Space out of a text field must not click the next button"
+        );
+        assert!(ctx.memory(|memory| memory.has_focus(heart)));
+        assert_eq!(text, "song");
+
         app.backend.shutdown();
         let _ = std::fs::remove_dir_all(root);
     }
