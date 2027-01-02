@@ -245,6 +245,13 @@ Temporary LRCLIB overloads are retried, then search is tried if the exact lookup
 is still unavailable. Previously cached lyrics remain available during an
 outage; a failed request is never saved as "no lyrics".
 
+Soloist can report a song several seconds shorter than Spotify's catalogue
+does. On Windows, macOS and Linux, Spotifast therefore asks the Web API for the
+song's details once as it starts on Soloist, and gives the system's media
+controls the catalogue length, so lyrics apps that match songs by length find
+the right ones. Until Spotify answers, or if the request fails, they show the
+length Soloist reported. Spotifast's own progress bar keeps Soloist's length.
+
 Soloist names only the first songs of its queue and sends the rest as bare
 song links. While the separate librespot session is signed in to the same
 account, Spotifast looks those songs up there in one batched read and keeps
