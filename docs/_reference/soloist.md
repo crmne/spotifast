@@ -304,7 +304,10 @@ up can use them all, so a thread that is refused is asked again, every 2
 seconds at first and then less often, up to every 30 seconds, until it runs
 realtime. A thread that rtkit demotes later is asked again at once. Until then
 it gets nice -11 where that is allowed. The log says once why a thread was
-refused, and again when all of them are raised.
+refused, and again when all of them are raised. Inside the Flatpak, these
+requests go through the session bus's Realtime portal
+(`org.freedesktop.portal.Realtime`), which translates the sandbox's process
+and thread IDs for rtkit without requiring system-bus access.
 
 Anything that goes wrong on the route is counted and goes to
 `spotifast.log` at most every 10 seconds.
