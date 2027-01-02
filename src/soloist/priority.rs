@@ -26,6 +26,11 @@
 //! thinks the machine is starving, is asked again at once. Until realtime is
 //! granted a thread gets nice -11 where that is allowed, through rtkit or
 //! `RLIMIT_NICE`.
+//!
+//! Inside Flatpak the app lives in its own PID namespace and has no access to
+//! the system bus, so those calls go through the session bus's Realtime portal
+//! (`org.freedesktop.portal.Realtime`), which maps the sandbox's process and
+//! thread ids before forwarding them to rtkit.
 use std::{
     collections::HashMap,
     fmt,
@@ -54,6 +59,48 @@ const LAST_RETRY: Duration = Duration::from_secs(30);
 
 const RTKIT: &str = "org.freedesktop.RealtimeKit1";
 const RTKIT_PATH: &str = "/org/freedesktop/RealtimeKit1";
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const PORTAL_REALTIME: &str = "org.freedesktop.portal.Realtime";
+
+/// Where priority requests go: direct to rtkit on the system bus natively, or
+/// through the session bus's Realtime portal inside Flatpak so sandbox PIDs
+/// and TIDs are mapped into the host namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Service {
+    Rtkit,
+    Portal,
+}
+impl Service {
+    fn current() -> Self {
+        Self::for_sandbox(std::path::Path::new("/.flatpak-info").exists())
+    }
+
+    fn for_sandbox(sandboxed: bool) -> Self {
+        if sandboxed { Self::Portal } else { Self::Rtkit }
+    }
+
+    fn connect(self) -> zbus::Result<zbus::blocking::Connection> {
+        match self {
+            Self::Rtkit => zbus::blocking::Connection::system(),
+            Self::Portal => zbus::blocking::Connection::session(),
+        }
+    }
+
+    fn target(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Rtkit => (RTKIT, RTKIT_PATH, RTKIT),
+            Self::Portal => (PORTAL, PORTAL_PATH, PORTAL_REALTIME),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rtkit => "rtkit",
+            Self::Portal => "the Realtime portal",
+        }
+    }
+}
 
 /// Makes `command`'s process start under `RLIMIT_RTTIME`, soft and hard
 /// alike: without it rtkit refuses realtime, and with it a runaway realtime
@@ -315,19 +362,21 @@ impl Raised {
     }
 }
 
-fn rtkit_call(
+fn call(
+    service: Service,
     bus: &mut Option<zbus::blocking::Connection>,
     method: &str,
     body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
 ) -> zbus::Result<()> {
     let connection = match bus {
         Some(connection) => connection,
-        None => bus.insert(zbus::blocking::Connection::system()?),
+        None => bus.insert(service.connect()?),
     };
-    let called = connection.call_method(Some(RTKIT), RTKIT_PATH, Some(RTKIT), method, body);
-    // A refusal is rtkit's answer. Anything else may be a connection that
-    // broke, which would refuse every retry after it, so the next call makes
-    // a new one.
+    let (destination, path, interface) = service.target();
+    let called = connection.call_method(Some(destination), path, Some(interface), method, body);
+    // A refusal is the service's answer. Anything else may be a connection
+    // that broke, which would refuse every retry after it, so the next call
+    // makes a new one.
     if called
         .as_ref()
         .is_err_and(|error| !matches!(error, zbus::Error::MethodError(..)))
@@ -338,24 +387,41 @@ fn rtkit_call(
     Ok(())
 }
 
-fn realtime(bus: &mut Option<zbus::blocking::Connection>, pid: u32, tid: u32) -> zbus::Result<()> {
-    rtkit_call(
+fn realtime(
+    service: Service,
+    bus: &mut Option<zbus::blocking::Connection>,
+    pid: u32,
+    tid: u32,
+) -> zbus::Result<()> {
+    call(
+        service,
         bus,
         "MakeThreadRealtimeWithPID",
         &(u64::from(pid), u64::from(tid), RT_PRIORITY),
     )
 }
 
+fn high_priority_on(
+    service: Service,
+    bus: &mut Option<zbus::blocking::Connection>,
+    pid: u32,
+    tid: u32,
+) -> zbus::Result<()> {
+    call(
+        service,
+        bus,
+        "MakeThreadHighPriorityWithPID",
+        &(u64::from(pid), u64::from(tid), NICE),
+    )
+}
+
+#[cfg(test)]
 pub(super) fn high_priority(
     bus: &mut Option<zbus::blocking::Connection>,
     pid: u32,
     tid: u32,
 ) -> zbus::Result<()> {
-    rtkit_call(
-        bus,
-        "MakeThreadHighPriorityWithPID",
-        &(u64::from(pid), u64::from(tid), NICE),
-    )
+    high_priority_on(Service::current(), bus, pid, tid)
 }
 
 /// What a raised RLIMIT_NICE allows without rtkit.
@@ -379,28 +445,36 @@ fn realtime_time_in(limits: &str) -> Option<u64> {
     line.split_whitespace().nth(4)?.parse().ok()
 }
 
-/// Realtime, else nice -11 through rtkit, else through RLIMIT_NICE. Whether
-/// any of it took is for `/proc` to say; the error is why not.
-fn raise(bus: &mut Option<zbus::blocking::Connection>, pid: u32, tid: u32) -> Result<(), String> {
+/// Realtime, else nice -11 through `service`, else through RLIMIT_NICE.
+/// Whether any of it took is for `/proc` to say; the error is why not.
+fn raise(
+    service: Service,
+    bus: &mut Option<zbus::blocking::Connection>,
+    pid: u32,
+    tid: u32,
+) -> Result<(), String> {
     // rtkit accepts a hard limit of zero, and then the kernel ends the thread
     // at its first cycle, with SIGXCPU, so realtime is never asked for there.
     let refused = match realtime_time(pid) {
         Some(0) => String::from("this computer allows a realtime thread no time at all"),
-        _ => match realtime(bus, pid, tid) {
+        _ => match realtime(service, bus, pid, tid) {
             Ok(()) => return Ok(()),
-            Err(error) => format!("rtkit refused realtime: {error}"),
+            Err(error) => format!("{} refused realtime: {error}", service.name()),
         },
     };
     // Spends no more of rtkit's burst on a thread that has nice already.
-    if !Level::of(pid, tid).is_some_and(Level::raised) && high_priority(bus, pid, tid).is_err() {
+    if !Level::of(pid, tid).is_some_and(Level::raised)
+        && high_priority_on(service, bus, pid, tid).is_err()
+    {
         renice(tid);
     }
     Err(refused)
 }
 
 /// Keeps `child`'s audio threads raised while `playing`, until `stopped`.
-/// Blocks on the system bus, so this has a thread of its own.
+/// Blocks on D-Bus, so this has a thread of its own.
 pub fn watch(child: impl Fn() -> u32, playing: impl Fn() -> bool, stopped: impl Fn() -> bool) {
+    let service = Service::current();
     let mut bus = None;
     let mut raised = Raised::default();
     let mut looked = None::<Instant>;
@@ -420,7 +494,7 @@ pub fn watch(child: impl Fn() -> u32, playing: impl Fn() -> bool, stopped: impl 
             pid,
             &audio_threads(pid),
             |tid| Level::of(pid, tid),
-            |tid| raise(&mut bus, pid, tid),
+            |tid| raise(service, &mut bus, pid, tid),
         );
     }
 }
@@ -739,6 +813,172 @@ mod tests {
         assert_eq!(killed_by_limit(&status(10 << 8)), None, "an exit code");
     }
 
+    #[test]
+    fn flatpak_uses_the_realtime_portal_and_native_uses_rtkit() {
+        assert_eq!(Service::for_sandbox(true), Service::Portal);
+        assert_eq!(Service::for_sandbox(false), Service::Rtkit);
+        assert_eq!(
+            Service::Portal.target(),
+            (PORTAL, PORTAL_PATH, PORTAL_REALTIME)
+        );
+        assert_eq!(Service::Rtkit.target(), (RTKIT, RTKIT_PATH, RTKIT));
+        assert_eq!(Service::Portal.name(), "the Realtime portal");
+        assert_eq!(Service::Rtkit.name(), "rtkit");
+    }
+
+    /// Calls to the Realtime portal go over the session bus to
+    /// `org.freedesktop.portal.Realtime` with `(pid, tid, priority)` and keep
+    /// the connection cached across portal refusals.
+    #[test]
+    fn realtime_portal_calls_use_the_session_bus_and_handle_refusals() {
+        const CHILD: &str = "SPOTIFAST_REALTIME_PORTAL_BUS";
+        if std::env::var_os(CHILD).is_none() {
+            let root = std::env::temp_dir().join(format!(
+                "spotifast-realtime-portal-{:016x}",
+                rand::random::<u64>()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            let config = root.join("session.conf");
+            std::fs::write(&config, r#"<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>"#).unwrap();
+            let result = std::process::Command::new("dbus-run-session")
+                .arg("--config-file")
+                .arg(config)
+                .arg("--")
+                .arg(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "soloist::priority::tests::realtime_portal_calls_use_the_session_bus_and_handle_refusals",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(root);
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        let portal = zbus::blocking::Connection::session().unwrap();
+        portal.request_name(PORTAL).unwrap();
+        let messages = zbus::blocking::MessageIterator::from(&portal);
+        let server = portal.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut step = 0usize;
+            for message in messages.flatten() {
+                let header = message.header();
+                if header.path().map(|p| p.as_str()) != Some(PORTAL_PATH)
+                    || header.interface().map(|i| i.as_str()) != Some(PORTAL_REALTIME)
+                {
+                    continue;
+                }
+                let member = header.member().unwrap().to_string();
+                let record = match member.as_str() {
+                    "MakeThreadRealtimeWithPID" => {
+                        let (pid, tid, prio): (u64, u64, u32) =
+                            message.body().deserialize().unwrap();
+                        (member, pid, tid, i64::from(prio))
+                    }
+                    "MakeThreadHighPriorityWithPID" => {
+                        let (pid, tid, nice): (u64, u64, i32) =
+                            message.body().deserialize().unwrap();
+                        (member, pid, tid, i64::from(nice))
+                    }
+                    other => panic!("unexpected portal method: {other}"),
+                };
+                tx.send(record).unwrap();
+                match step {
+                    0 | 1 => server.reply(&header, &()).unwrap(),
+                    2 | 3 => server
+                        .reply_error(
+                            &header,
+                            "org.freedesktop.portal.Error.NotAllowed",
+                            &"Permission denied",
+                        )
+                        .unwrap(),
+                    4 => server
+                        .reply_error(
+                            &header,
+                            "org.freedesktop.DBus.Error.UnknownInterface",
+                            &"No such interface",
+                        )
+                        .unwrap(),
+                    _ => break,
+                }
+                step += 1;
+                if step == 5 {
+                    break;
+                }
+            }
+        });
+
+        let mut bus = None;
+        realtime(Service::Portal, &mut bus, 102, 125).unwrap();
+        let first_name = bus
+            .as_ref()
+            .and_then(|connection| connection.unique_name().cloned())
+            .expect("cached session bus connection");
+        high_priority_on(Service::Portal, &mut bus, 102, 125).unwrap();
+        assert_eq!(
+            bus.as_ref().and_then(|c| c.unique_name().cloned()),
+            Some(first_name.clone()),
+            "portal calls reuse the session bus connection"
+        );
+
+        let (tid, _keep) = named("Audio Driver Th");
+        let err = raise(Service::Portal, &mut bus, u32::MAX, tid).unwrap_err();
+        assert!(
+            err.starts_with("the Realtime portal refused realtime:"),
+            "unexpected error message: {err}"
+        );
+        assert!(
+            err.contains("NotAllowed"),
+            "portal denial must be reported: {err}"
+        );
+        assert_eq!(
+            bus.as_ref().and_then(|c| c.unique_name().cloned()),
+            Some(first_name.clone()),
+            "a portal MethodError keeps the session bus connection"
+        );
+
+        let missing = realtime(Service::Portal, &mut bus, 102, 137).unwrap_err();
+        assert!(matches!(missing, zbus::Error::MethodError(..)));
+        assert_eq!(
+            bus.as_ref().and_then(|c| c.unique_name().cloned()),
+            Some(first_name),
+            "an unsupported portal interface keeps the session bus connection"
+        );
+
+        let seen: Vec<_> = (0..5).map(|_| rx.recv().unwrap()).collect();
+        let bad_pid = u64::from(u32::MAX);
+        let rt = i64::from(RT_PRIORITY);
+        let nice = i64::from(NICE);
+        assert_eq!(
+            seen,
+            [
+                ("MakeThreadRealtimeWithPID".into(), 102, 125, rt),
+                ("MakeThreadHighPriorityWithPID".into(), 102, 125, nice),
+                (
+                    "MakeThreadRealtimeWithPID".into(),
+                    bad_pid,
+                    u64::from(tid),
+                    rt
+                ),
+                (
+                    "MakeThreadHighPriorityWithPID".into(),
+                    bad_pid,
+                    u64::from(tid),
+                    nice
+                ),
+                ("MakeThreadRealtimeWithPID".into(), 102, 137, rt),
+            ]
+        );
+    }
+
     /// Asks the machine's real rtkit about a thread of this test alone.
     #[test]
     #[ignore = "requires rtkit on the system bus"]
@@ -760,7 +1000,7 @@ mod tests {
         let (tid, _keep) = named("Media Mixer Ren");
         let mut bus = None;
         assert!(
-            realtime(&mut bus, std::process::id(), tid).is_err(),
+            realtime(Service::Rtkit, &mut bus, std::process::id(), tid).is_err(),
             "not without the limit"
         );
         let limit = libc::rlimit {
@@ -769,7 +1009,7 @@ mod tests {
         };
         // SAFETY: setrlimit reads the struct above and nothing else.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_RTTIME, &limit) }, 0);
-        realtime(&mut bus, std::process::id(), tid).unwrap();
+        realtime(Service::Rtkit, &mut bus, std::process::id(), tid).unwrap();
         assert_eq!(Level::of(std::process::id(), tid), Some(REALTIME));
     }
 }
