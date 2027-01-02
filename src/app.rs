@@ -7409,8 +7409,16 @@ impl App {
 
     /// Gives the mix pages already open the words of their Home cards.
     fn localize_mix_pages(&mut self) {
-        for page in self.playlist_pages.values_mut() {
-            if let (Some(playlist), Some(original)) = (page.playlist.get_mut(), &page.original) {
+        for (id, page) in &mut self.playlist_pages {
+            if let (Some(playlist), Some(original)) = (page.playlist.get_mut(), &mut page.original)
+            {
+                // The session's header can lack the cover the library has.
+                if original.images.is_empty()
+                    && let Some(listed) = self.library.playlists.get()
+                    && let Some(listed) = listed.iter().find(|listed| listed.id == *id)
+                {
+                    original.fill_from(listed);
+                }
                 self.home.localize(playlist, original, self.locale);
             }
         }
@@ -10511,11 +10519,19 @@ impl App {
                     // a refresh still coming in. A cover being uploaded waits
                     // for its confirmation: until then the header can show the
                     // upload's temporary copy.
-                    if !playlist.images.is_empty()
+                    // A mix gives the cover of its own header, not the one its
+                    // Home card has in the app's language.
+                    let images = self
+                        .playlist_pages
+                        .get(&id)
+                        .and_then(|page| page.original.as_ref())
+                        .map_or(&playlist.images, |original| &original.images)
+                        .clone();
+                    if !images.is_empty()
                         && !self.cover_uploads.contains_key(id.as_str())
                         && !self.uploaded_covers.contains_key(id.as_str())
                     {
-                        self.fill_blank_library_cover(&id, &playlist.images);
+                        self.fill_blank_library_cover(&id, &images);
                     }
                     // The session's header never carries that mosaic, and
                     // Spotify makes it a moment after the songs are in, so a
@@ -47352,6 +47368,86 @@ mod tests {
         assert_eq!(page.name, "Mix diario 6");
         assert_eq!(page.description.as_deref(), Some("Queen and more"));
         assert_eq!(page.images[0].url, "en");
+    }
+
+    /// A mix whose header has no cover keeps the library's when its Home card
+    /// has none either, whichever of the three is read first. The library
+    /// does not take the cover of a card, which is in one language.
+    #[test]
+    fn a_mix_page_keeps_the_library_cover() {
+        let mix = |name: &str, cover: Option<&str>| Playlist {
+            id: "mix".into(),
+            name: name.into(),
+            images: cover
+                .map(|url| crate::api::models::Image {
+                    url: url.into(),
+                    width: None,
+                    height: None,
+                })
+                .into_iter()
+                .collect(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let start = || {
+            let mut app = headless_app();
+            app.home.made_for_you_generation = 1;
+            app.playlist_pages.insert(
+                "mix".into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+            app
+        };
+        let header = |app: &mut App| {
+            app.handle_api(ApiResponse::Playlist {
+                id: "mix".into(),
+                generation: 1,
+                result: Ok(mix("Daily Mix 6", None)),
+            });
+        };
+        let card = |app: &mut App, cover: Option<&str>| {
+            app.handle_api(ApiResponse::MadeForYou {
+                personalized: true,
+                generation: 1,
+                result: Ok(vec![mix("Mix diario 6", cover)]),
+                top_mixes: Ok(Vec::new()),
+            });
+        };
+        let library = |app: &mut App, cover: Option<&str>| {
+            app.library.playlists = Loadable::Loaded(vec![mix("Daily Mix 6", cover)]);
+        };
+        for order in [
+            "library header card",
+            "header library card",
+            "card library header",
+        ] {
+            let mut app = start();
+            for step in order.split(' ') {
+                match step {
+                    "library" => library(&mut app, Some("listed")),
+                    "header" => header(&mut app),
+                    _ => card(&mut app, None),
+                }
+            }
+            let page = app.playlist_pages["mix"].playlist.get().unwrap();
+            assert_eq!(page.name, "Mix diario 6", "{order}");
+            let cover = page.images.first().map(|image| image.url.as_str());
+            assert_eq!(cover, Some("listed"), "{order}");
+        }
+
+        let mut app = start();
+        library(&mut app, None);
+        card(&mut app, Some("es"));
+        header(&mut app);
+        let page = app.playlist_pages["mix"].playlist.get().unwrap();
+        assert_eq!(page.images[0].url, "es");
+        assert!(app.library_entry("mix").unwrap().images.is_empty());
     }
 
     /// Shelves restored from disk give an open mix their words only when they
