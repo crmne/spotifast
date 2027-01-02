@@ -964,6 +964,10 @@ pub struct App {
     hidden_songs_requested: bool,
     pub track_cache: HashMap<String, Track>,
     track_requests: HashSet<String>,
+    /// The song own Soloist holds, with its catalogue length once Spotify has
+    /// answered. Kept apart from `track_cache`, which queue rows from Soloist
+    /// can fill with the shortened length this corrects.
+    catalogue_duration: Option<(String, Option<u32>)>,
     /// Album URIs already resolved or attempted through librespot this session.
     album_types_requested: HashSet<String>,
     /// Saved shows Spotify marks as audiobooks, which librespot cannot play;
@@ -1830,6 +1834,7 @@ impl App {
             hidden_songs_requested: false,
             track_cache: HashMap::new(),
             track_requests: HashSet::new(),
+            catalogue_duration: None,
             album_types_requested: HashSet::new(),
             audiobook_shows: HashSet::new(),
             audiobooks_requested: HashSet::new(),
@@ -7020,7 +7025,58 @@ impl App {
         self.taskbar_hiding_supported || self.windows_controls_visible()
     }
 
+    /// Asks Spotify once for the catalogue length of the song own Soloist
+    /// holds. Soloist can report a song several seconds short.
+    fn request_catalogue_duration(&mut self) {
+        let Some(own) = self.soloist_device_id.as_deref() else {
+            return;
+        };
+        let on_soloist = self.remote_fresh().is_some_and(|remote| {
+            remote
+                .state
+                .device
+                .as_ref()
+                .and_then(|device| device.id.as_deref())
+                == Some(own)
+        });
+        if !on_soloist {
+            return;
+        }
+        let Some(id) = self
+            .now_playing_live()
+            .filter(|now| !now.local && !now.is_episode)
+            .and_then(|now| now.id)
+        else {
+            return;
+        };
+        if self
+            .catalogue_duration
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == id)
+        {
+            return;
+        }
+        self.catalogue_duration = Some((id.clone(), None));
+        if self.track_requests.insert(id.clone()) {
+            self.backend.api(ApiRequest::Track { id });
+        }
+    }
+
+    /// The length the system's media controls show. Lyrics apps match songs
+    /// by it, so a catalogue length replaces the one Soloist shortened. The
+    /// app itself keeps Soloist's, which says when the song really ends.
+    fn media_duration_ms(&self, now: &NowPlaying) -> u32 {
+        self.catalogue_duration
+            .as_ref()
+            .filter(|(id, _)| !now.local && now.id.as_ref() == Some(id))
+            .and_then(|(_, duration_ms)| *duration_ms)
+            .unwrap_or(now.duration_ms)
+    }
+
     fn sync_media_controls(&mut self, ctx: &egui::Context) {
+        if self.media_controls.is_some() {
+            self.request_catalogue_duration();
+        }
         let art_file = self
             .now_playing()
             .and_then(|now| now.art_url)
@@ -7042,7 +7098,9 @@ impl App {
                         .map(|artist| artist.name.clone())
                         .collect(),
                     album: now.album_name.clone(),
-                    duration: Some(Duration::from_millis(u64::from(now.duration_ms))),
+                    duration: Some(Duration::from_millis(u64::from(
+                        self.media_duration_ms(&now),
+                    ))),
                     art_file,
                     art_url: now
                         .art_url
@@ -11620,6 +11678,12 @@ impl App {
                 self.track_requests.remove(&id);
                 match result {
                     Ok(track) => {
+                        if let Some((asked, duration_ms)) = &mut self.catalogue_duration
+                            && *asked == id
+                            && track.duration_ms > 0
+                        {
+                            *duration_ms = Some(track.duration_ms);
+                        }
                         self.remember_track_recording(&track);
                         self.request_recording_candidates(&track);
                         if self.liked_songs.update_track(&track) {
@@ -31545,6 +31609,75 @@ mod tests {
         app.bind_soloist_device();
         assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
         (ctx, app)
+    }
+
+    fn soloist_song(device: &str, id: &str, duration_ms: u32) -> RemoteSnapshot {
+        RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some(device.into()),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(PlayableItem::Track(Track {
+                    id: Some(id.into()),
+                    uri: format!("spotify:track:{id}"),
+                    name: id.into(),
+                    duration_ms,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        }
+    }
+
+    /// Soloist can report a song several seconds short, and lyrics apps that
+    /// match by length then reject the right lyrics.
+    #[test]
+    fn media_controls_get_the_catalogue_length_of_a_song_on_soloist() {
+        let (_ctx, mut app) = listening_on_soloist("soloist-catalogue-length");
+        app.remote = Some(soloist_song("own", "short", 382_166));
+        app.request_catalogue_duration();
+        assert!(app.track_requests.contains("short"));
+        // Until Spotify answers, Soloist's own length stands.
+        let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 382_166);
+
+        app.handle_api(ApiResponse::Track {
+            id: "short".into(),
+            result: Ok(Track {
+                id: Some("short".into()),
+                uri: "spotify:track:short".into(),
+                duration_ms: 389_576,
+                ..Default::default()
+            }),
+        });
+        let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 389_576);
+        assert_eq!(now.duration_ms, 382_166, "the app keeps Soloist's length");
+        // Asked once, and a pause does not bring the short length back.
+        app.request_catalogue_duration();
+        assert!(!app.track_requests.contains("short"));
+        app.remote.as_mut().unwrap().state.is_playing = false;
+        let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 389_576);
+
+        // The next song never borrows the last one's length.
+        app.remote = Some(soloist_song("own", "next", 165_762));
+        let now = app.now_playing_live().unwrap();
+        assert_eq!(app.media_duration_ms(&now), 165_762);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn a_song_on_another_device_asks_for_no_catalogue_length() {
+        let (_ctx, mut app) = listening_on_soloist("phone-catalogue-length");
+        app.remote = Some(soloist_song("phone", "elsewhere", 200_000));
+        app.request_catalogue_duration();
+        assert!(app.catalogue_duration.is_none());
+        assert!(!app.track_requests.contains("elsewhere"));
+        app.backend.shutdown();
     }
 
     /// librespot connects before Soloist and may take the last session over
