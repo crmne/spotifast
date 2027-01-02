@@ -7351,6 +7351,7 @@ impl App {
         }
         if let Some(cached) = home {
             self.restore_home(cached);
+            self.localize_mix_pages();
         }
         if let Some(mut playlists) = playlists
             && self.library.playlists.get().is_none()
@@ -7403,6 +7404,23 @@ impl App {
             Some(BackgroundActivity::Spotify)
         } else {
             None
+        }
+    }
+
+    /// Gives the mix pages already open the words of their Home cards.
+    fn localize_mix_pages(&mut self) {
+        for (id, page) in &mut self.playlist_pages {
+            if let (Some(playlist), Some(original)) = (page.playlist.get_mut(), &mut page.original)
+            {
+                // The session's header can lack the cover the library has.
+                if original.images.is_empty()
+                    && let Some(listed) = self.library.playlists.get()
+                    && let Some(listed) = listed.iter().find(|listed| listed.id == *id)
+                {
+                    original.fill_from(listed);
+                }
+                self.home.localize(playlist, original, self.locale);
+            }
         }
     }
 
@@ -7468,12 +7486,20 @@ impl App {
                     .retain(|playlist| playlist.uri != crate::made_for_you::UNSUPPORTED_DJ_URI);
                 home.made_for_you = Loadable::Loaded(playlists);
                 home.made_for_you_personalized = personalized;
+                home.made_for_you_locale = cached
+                    .made_for_you_locale
+                    .as_deref()
+                    .and_then(Locale::from_tag);
             }
         }
         if let Some(mixes) = cached.top_mixes
             && home.top_mixes.get().is_none()
         {
             home.top_mixes = Loadable::Loaded(mixes);
+            home.top_mixes_locale = cached
+                .top_mixes_locale
+                .as_deref()
+                .and_then(Locale::from_tag);
         }
         if let Some(albums) = cached.new_releases
             && home.new_releases.get().is_none()
@@ -7542,7 +7568,11 @@ impl App {
             top_period: home.top_period,
             made_for_you: home.made_for_you.get().cloned(),
             made_for_you_personalized: home.made_for_you_personalized,
+            made_for_you_locale: home
+                .made_for_you_locale
+                .map(|locale| locale.tag().to_owned()),
             top_mixes: home.top_mixes.get().cloned(),
+            top_mixes_locale: home.top_mixes_locale.map(|locale| locale.tag().to_owned()),
             new_releases: home.new_releases.get().cloned(),
             discover: Default::default(),
             podcasts: home.podcasts.clone(),
@@ -7952,6 +7982,7 @@ impl App {
         }
         self.backend.api(ApiRequest::MadeForYou {
             generation: self.home.made_for_you_generation,
+            locale: self.locale,
             force,
         });
     }
@@ -9723,11 +9754,16 @@ impl App {
                 result: Ok(playlist),
                 generation,
             } => {
-                if self
+                if let Some(page) = self
                     .playlist_pages
-                    .get(id)
-                    .is_some_and(|page| page.generation == *generation)
+                    .get_mut(id)
+                    .filter(|page| page.generation == *generation)
                 {
+                    page.original = None;
+                    if playlist.owner.id.as_deref() == Some("spotify") {
+                        let original = page.original.insert(Box::new(playlist.clone()));
+                        self.home.localize(playlist, original, self.locale);
+                    }
                     self.reconcile_playlist_cover(id, &mut playlist.images);
                 }
             }
@@ -10238,9 +10274,15 @@ impl App {
                 self.home.refresh_failed |= !changed;
                 if changed {
                     self.home.made_for_you_personalized = personalized;
+                    // The search fallback does not ask for a language.
+                    self.home.made_for_you_locale = personalized.then_some(self.locale);
+                }
+                if top_mixes.is_ok() {
+                    self.home.top_mixes_locale = Some(self.locale);
                 }
                 self.home.made_for_you.refresh(result);
                 self.home.top_mixes.refresh(top_mixes);
+                self.localize_mix_pages();
                 if self.home.made_for_you_loading {
                     self.home.made_for_you_loading = false;
                     self.home_answered(changed);
@@ -10477,11 +10519,19 @@ impl App {
                     // a refresh still coming in. A cover being uploaded waits
                     // for its confirmation: until then the header can show the
                     // upload's temporary copy.
-                    if !playlist.images.is_empty()
+                    // A mix gives the cover of its own header, not the one its
+                    // Home card has in the app's language.
+                    let images = self
+                        .playlist_pages
+                        .get(&id)
+                        .and_then(|page| page.original.as_ref())
+                        .map_or(&playlist.images, |original| &original.images)
+                        .clone();
+                    if !images.is_empty()
                         && !self.cover_uploads.contains_key(id.as_str())
                         && !self.uploaded_covers.contains_key(id.as_str())
                     {
-                        self.fill_blank_library_cover(&id, &playlist.images);
+                        self.fill_blank_library_cover(&id, &images);
                     }
                     // The session's header never carries that mosaic, and
                     // Spotify makes it a moment after the songs are in, so a
@@ -16956,7 +17006,15 @@ impl App {
             }
             Action::SetLanguage(choice) => {
                 self.settings.language = choice;
-                self.locale = choice.resolve();
+                let locale = choice.resolve();
+                let changed = self.locale != locale;
+                self.locale = locale;
+                // Spotify writes these shelves' titles and descriptions.
+                if changed
+                    && (self.home.made_for_you_loading || self.home.made_for_you.get().is_some())
+                {
+                    self.load_made_for_you(false);
+                }
                 self.mark_settings_dirty();
                 ctx.request_repaint();
             }
@@ -47186,6 +47244,269 @@ mod tests {
         assert!(matches!(app.target(), Target::Remote(None)));
         let (_, position) = app.shuffle_start("spotify:playlist:unopened");
         assert!(position.is_some_and(|position| position < 57));
+    }
+
+    /// A mix opened from Home keeps the words and cover its card had, whether
+    /// the page or the shelf is read first, and other playlists keep theirs.
+    #[test]
+    fn a_mix_page_shows_what_its_home_card_says() {
+        let playlist =
+            |id: &str, owner: &str, name: &str, description: &str| crate::api::models::Playlist {
+                id: id.into(),
+                name: name.into(),
+                description: Some(description.into()),
+                owner: crate::api::models::Owner {
+                    id: Some(owner.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+        let mut app = headless_app();
+        app.home.made_for_you_generation = 1;
+        for id in ["mix", "own"] {
+            app.playlist_pages.insert(
+                id.into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+        }
+        let shelf = |name: &str, more: &str| ApiResponse::MadeForYou {
+            personalized: true,
+            generation: 1,
+            result: Ok(vec![
+                playlist("mix", "spotify", name, more),
+                playlist("own", "spotify", "Wrong", "Wrong"),
+            ]),
+            top_mixes: Ok(vec![]),
+        };
+        let header = |list: crate::api::models::Playlist| ApiResponse::Playlist {
+            id: list.id.clone(),
+            generation: 1,
+            result: Ok(list),
+        };
+        let shown = |app: &App, id: &str| {
+            let list = app.playlist_pages[id].playlist.get().unwrap();
+            (list.name.clone(), list.description.clone().unwrap())
+        };
+        let english = || header(playlist("mix", "spotify", "Daily Mix 6", "Queen and more"));
+
+        app.handle_api(english());
+        assert_eq!(shown(&app, "mix").0, "Daily Mix 6");
+        app.handle_api(shelf("Mix diario 6", "Queen y más"));
+        let spanish = ("Mix diario 6".to_owned(), "Queen y más".to_owned());
+        assert_eq!(shown(&app, "mix"), spanish);
+        app.handle_api(english());
+        assert_eq!(shown(&app, "mix"), spanish);
+
+        app.handle_api(header(playlist("own", "alice", "Mine", "My songs")));
+        assert_eq!(shown(&app, "own").0, "Mine");
+
+        // The search fallback is in English and leaves the page as it was.
+        app.handle_api(ApiResponse::MadeForYou {
+            personalized: false,
+            generation: 1,
+            result: Ok(vec![playlist(
+                "mix",
+                "spotify",
+                "Daily Mix 6",
+                "Queen and more",
+            )]),
+            top_mixes: Err(crate::api::ApiError::RateLimited),
+        });
+        assert_eq!(shown(&app, "mix"), spanish);
+    }
+
+    /// A card in a new language that lacks a description or cover falls back
+    /// to what Spotify sent for the page, not to the previous language.
+    #[test]
+    fn a_mix_page_drops_the_previous_language() {
+        let mix = |name: &str, description: Option<&str>, cover: Option<&str>| Playlist {
+            id: "mix".into(),
+            name: name.into(),
+            description: description.map(str::to_owned),
+            images: cover
+                .map(|url| crate::api::models::Image {
+                    url: url.into(),
+                    width: None,
+                    height: None,
+                })
+                .into_iter()
+                .collect(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut app = headless_app();
+        app.home.made_for_you_generation = 1;
+        app.playlist_pages.insert(
+            "mix".into(),
+            PlaylistPage {
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        let shelf = |card: Playlist| ApiResponse::MadeForYou {
+            personalized: true,
+            generation: 1,
+            result: Ok(vec![card]),
+            top_mixes: Ok(Vec::new()),
+        };
+        app.locale = Locale::from_tag("fr").unwrap();
+        app.handle_api(ApiResponse::Playlist {
+            id: "mix".into(),
+            generation: 1,
+            result: Ok(mix("Daily Mix 6", Some("Queen and more"), Some("en"))),
+        });
+        app.handle_api(shelf(mix("Mix 6", Some("Queen et plus"), Some("fr"))));
+        app.locale = Locale::from_tag("es").unwrap();
+        app.handle_api(shelf(mix("Mix diario 6", None, None)));
+        let page = app.playlist_pages["mix"].playlist.get().unwrap();
+        assert_eq!(page.name, "Mix diario 6");
+        assert_eq!(page.description.as_deref(), Some("Queen and more"));
+        assert_eq!(page.images[0].url, "en");
+    }
+
+    /// A mix whose header has no cover keeps the library's when its Home card
+    /// has none either, whichever of the three is read first. The library
+    /// does not take the cover of a card, which is in one language.
+    #[test]
+    fn a_mix_page_keeps_the_library_cover() {
+        let mix = |name: &str, cover: Option<&str>| Playlist {
+            id: "mix".into(),
+            name: name.into(),
+            images: cover
+                .map(|url| crate::api::models::Image {
+                    url: url.into(),
+                    width: None,
+                    height: None,
+                })
+                .into_iter()
+                .collect(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let start = || {
+            let mut app = headless_app();
+            app.home.made_for_you_generation = 1;
+            app.playlist_pages.insert(
+                "mix".into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+            app
+        };
+        let header = |app: &mut App| {
+            app.handle_api(ApiResponse::Playlist {
+                id: "mix".into(),
+                generation: 1,
+                result: Ok(mix("Daily Mix 6", None)),
+            });
+        };
+        let card = |app: &mut App, cover: Option<&str>| {
+            app.handle_api(ApiResponse::MadeForYou {
+                personalized: true,
+                generation: 1,
+                result: Ok(vec![mix("Mix diario 6", cover)]),
+                top_mixes: Ok(Vec::new()),
+            });
+        };
+        let library = |app: &mut App, cover: Option<&str>| {
+            app.library.playlists = Loadable::Loaded(vec![mix("Daily Mix 6", cover)]);
+        };
+        for order in [
+            "library header card",
+            "header library card",
+            "card library header",
+        ] {
+            let mut app = start();
+            for step in order.split(' ') {
+                match step {
+                    "library" => library(&mut app, Some("listed")),
+                    "header" => header(&mut app),
+                    _ => card(&mut app, None),
+                }
+            }
+            let page = app.playlist_pages["mix"].playlist.get().unwrap();
+            assert_eq!(page.name, "Mix diario 6", "{order}");
+            let cover = page.images.first().map(|image| image.url.as_str());
+            assert_eq!(cover, Some("listed"), "{order}");
+        }
+
+        let mut app = start();
+        library(&mut app, None);
+        card(&mut app, Some("es"));
+        header(&mut app);
+        let page = app.playlist_pages["mix"].playlist.get().unwrap();
+        assert_eq!(page.images[0].url, "es");
+        assert!(app.library_entry("mix").unwrap().images.is_empty());
+    }
+
+    /// Shelves restored from disk give an open mix their words only when they
+    /// were saved in the language the app is in now.
+    #[test]
+    fn a_mix_page_uses_restored_cards_only_in_the_same_language() {
+        let mix = |name: &str| Playlist {
+            id: "mix".into(),
+            name: name.into(),
+            owner: crate::api::models::Owner {
+                id: Some("spotify".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (saved_in, page_first, expected) in [
+            (Some("es"), true, "Mix diario 6"),
+            (Some("es"), false, "Mix diario 6"),
+            (Some("fr"), true, "Daily Mix 6"),
+            (Some("fr"), false, "Daily Mix 6"),
+            (None, true, "Daily Mix 6"),
+            (None, false, "Daily Mix 6"),
+        ] {
+            let mut app = listener_app();
+            app.locale = Locale::from_tag("es").unwrap();
+            app.playlist_pages.insert(
+                "mix".into(),
+                PlaylistPage {
+                    generation: 1,
+                    ..Default::default()
+                },
+            );
+            let restore = |app: &mut App| {
+                let account = app.user_id().unwrap().to_owned();
+                let generation = app.account_caches_generation;
+                let snapshot = HomeSnapshot {
+                    top_mixes: Some(vec![mix("Mix diario 6")]),
+                    top_mixes_locale: saved_in.map(str::to_owned),
+                    ..Default::default()
+                };
+                app.receive_account_caches(&account, generation, None, Some(snapshot));
+            };
+            let header = |app: &mut App| {
+                app.handle_api(ApiResponse::Playlist {
+                    id: "mix".into(),
+                    generation: 1,
+                    result: Ok(mix("Daily Mix 6")),
+                });
+            };
+            if page_first {
+                header(&mut app);
+                restore(&mut app);
+            } else {
+                restore(&mut app);
+                header(&mut app);
+            }
+            let shown = &app.playlist_pages["mix"].playlist.get().unwrap().name;
+            assert_eq!(shown, expected, "{saved_in:?} {page_first}");
+        }
     }
 
     /// A failed refresh retains visible cards and stale responses cannot replace them.

@@ -27,6 +27,7 @@ framework behind a family of native desktop apps. It plays music through
 
 The interface includes complete
 [translations for all supported languages](docs/_reference/translating.md#languages-and-coverage).
+Spotify's own mixes on Home, such as Daily Mix, also come in the app's language.
 
 **Playback needs Spotify Premium.** Free accounts can browse and search, but
 cannot play music through Spotifast.

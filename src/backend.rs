@@ -227,6 +227,8 @@ pub enum ApiRequest {
     },
     MadeForYou {
         generation: u64,
+        /// The language Spotify should write the shelves in.
+        locale: crate::i18n::Locale,
         force: bool,
     },
     /// The latest releases from the artists the account follows.
@@ -878,6 +880,8 @@ pub enum Command {
     ApiFinished {
         generation: u64,
         home_account: Option<AccountId>,
+        /// The language a Made for you request asked for, for its retry.
+        home_locale: crate::i18n::Locale,
         response: Box<ApiResponse>,
         expired: Vec<ApiSource>,
         shared_lease: CredentialLease,
@@ -2843,6 +2847,7 @@ impl Worker {
                 Command::ApiFinished {
                     generation,
                     home_account,
+                    home_locale,
                     response,
                     expired,
                     shared_lease,
@@ -2863,6 +2868,7 @@ impl Worker {
                             // current leases so this shelf does not stay loading.
                             self.dispatch(ApiRequest::MadeForYou {
                                 generation: *generation,
+                                locale: home_locale,
                                 force: false,
                             });
                             continue;
@@ -5556,10 +5562,9 @@ impl Worker {
         let api = Arc::clone(&self.api);
         let made_for_you = Arc::clone(&self.made_for_you);
         let new_releases = Arc::clone(&self.new_releases);
-        let home_account = if matches!(request, ApiRequest::MadeForYou { .. }) {
-            api.account()
-        } else {
-            None
+        let (home_account, home_locale) = match &request {
+            ApiRequest::MadeForYou { locale, .. } => (api.account(), *locale),
+            _ => (None, Default::default()),
         };
         let connect = Arc::clone(&self.connect);
         let shared_lease = self.credentials.lease(CredentialSlot::Shared);
@@ -5600,6 +5605,7 @@ impl Worker {
             let _ = commands.send(Command::ApiFinished {
                 generation,
                 home_account,
+                home_locale,
                 response: Box::new(response),
                 expired,
                 shared_lease,
@@ -6064,7 +6070,12 @@ async fn handle(
     } else {
         None
     };
-    if let ApiRequest::MadeForYou { generation, force } = request {
+    if let ApiRequest::MadeForYou {
+        generation,
+        locale,
+        force,
+    } = request
+    {
         let shelves = match engine
             .filter(|engine| same_account(&engine.session().username(), api.account().as_ref()))
         {
@@ -6072,7 +6083,7 @@ async fn handle(
                 let _background_permit = background_session.acquire().await.ok();
                 let playback_account = engine.session().username();
                 made_for_you
-                    .load(engine.session(), force, || {
+                    .load(engine.session(), locale, force, || {
                         api.home_context_token(&playback_account)
                     })
                     .await
@@ -9073,6 +9084,7 @@ mod authorization_tests {
         let finished = |worker: &Worker, expired: ApiSource| Command::ApiFinished {
             generation: *worker.session.borrow(),
             home_account: None,
+            home_locale: Default::default(),
             response: Box::new(ApiResponse::Me(Err(ApiError::SignInExpired {
                 api_source: expired,
             }))),
@@ -9246,6 +9258,7 @@ mod authorization_tests {
             .send(Command::ApiFinished {
                 generation,
                 home_account: None,
+                home_locale: Default::default(),
                 response: Box::new(ApiResponse::Me(Err(ApiError::SignInExpired {
                     api_source: ApiSource::Shared,
                 }))),
@@ -9531,6 +9544,7 @@ mod authorization_tests {
             .send(Command::ApiFinished {
                 generation: *worker.session.borrow(),
                 home_account: Some(AccountId::new("alice")),
+                home_locale: Default::default(),
                 response: Box::new(ApiResponse::MadeForYou {
                     generation: 1,
                     personalized: false,
@@ -9579,6 +9593,7 @@ mod authorization_tests {
                 .send(Command::ApiFinished {
                     generation: *worker.session.borrow(),
                     home_account: Some(AccountId::new("alice")),
+                    home_locale: Default::default(),
                     response: Box::new(ApiResponse::MadeForYou {
                         generation: 1,
                         personalized: true,
@@ -9625,6 +9640,7 @@ mod authorization_tests {
             .send(Command::ApiFinished {
                 generation: *worker.session.borrow(),
                 home_account: Some(AccountId::new("alice")),
+                home_locale: Default::default(),
                 response: Box::new(ApiResponse::MadeForYou {
                     generation: 1,
                     personalized: true,

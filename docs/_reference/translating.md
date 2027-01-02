@@ -54,7 +54,10 @@ Traditional Chinese. When the system lists several preferred languages, the
 first one with a catalogue wins.
 
 Song, album, artist and playlist names come from Spotify or their creators and
-are kept as provided, as are lyric lines and failure details. Generated queue
+are kept as provided, as are lyric lines and failure details. Spotify does translate
+its own mixes, such as Discover Weekly and Daily Mix, so Spotifast asks for the
+Made for you and Your top mixes shelves in the app's language. A mix opened from
+Home keeps the name, description and cover its card has. Generated queue
 playlist names translate the surrounding words while retaining the song title
 or the date in `YYYY-MM-DD` form.
 

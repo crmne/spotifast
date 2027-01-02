@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 use crate::api::ApiError;
 use crate::api::models::{Image, Owner, Playlist};
 use crate::http::Http;
+use crate::i18n::Locale;
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 const MADE_FOR_YOU: &str = "spotify:section:0JQ5DAUnp4wcj0bCb3wh3S";
@@ -47,15 +48,18 @@ pub struct Shelves {
 #[derive(Default)]
 struct State {
     account: String,
+    locale: Locale,
     cached: Option<(Instant, Shelves)>,
     cooldown: Option<(Instant, Duration)>,
 }
 
 impl State {
-    /// Returns fresh shelves only for the same account and a nonforced read.
-    fn cached(&self, account: &str, force: bool) -> Option<Shelves> {
+    /// Returns fresh shelves only for the same account and language and a
+    /// nonforced read.
+    fn cached(&self, account: &str, locale: Locale, force: bool) -> Option<Shelves> {
         self.cached.as_ref().and_then(|(at, shelves)| {
-            (self.account == account && !force && at.elapsed() < CACHE_AGE).then(|| shelves.clone())
+            (self.account == account && self.locale == locale && !force && at.elapsed() < CACHE_AGE)
+                .then(|| shelves.clone())
         })
     }
 
@@ -101,6 +105,8 @@ struct Request<'a> {
     country: &'a str,
     timezone: &'a str,
     context_token: &'a str,
+    /// Spotify writes the shelves' titles and descriptions in this language.
+    locale: Locale,
 }
 
 impl MadeForYou {
@@ -116,6 +122,7 @@ impl MadeForYou {
     pub async fn load<F, Fut>(
         &self,
         session: &Session,
+        locale: Locale,
         force: bool,
         context_token: F,
     ) -> Result<Shelves, ApiError>
@@ -125,7 +132,7 @@ impl MadeForYou {
     {
         let mut state = self.state.lock().await;
         let account = session.username();
-        if let Some(cached) = state.cached(&account, force) {
+        if let Some(cached) = state.cached(&account, locale, force) {
             return Ok(cached);
         }
         if state.account != account {
@@ -140,17 +147,19 @@ impl MadeForYou {
         // Keep the lock across the entire read so concurrent refreshes share
         // one answer, but do not let slow token resolution or ten slow pages
         // block later requests indefinitely.
-        tokio::time::timeout(LOAD_TIMEOUT, self.fetch(session, context_token, &mut state))
-            .await
-            .map_err(|_| {
-                ApiError::Network("Made for you took too long to load. Try again.".into())
-            })?
+        tokio::time::timeout(
+            LOAD_TIMEOUT,
+            self.fetch(session, locale, context_token, &mut state),
+        )
+        .await
+        .map_err(|_| ApiError::Network("Made for you took too long to load. Try again.".into()))?
     }
 
     /// Resolves both tokens and reads both sections under the caller's lock.
     async fn fetch<F, Fut>(
         &self,
         session: &Session,
+        locale: Locale,
         context_token: F,
         state: &mut State,
     ) -> Result<Shelves, ApiError>
@@ -179,6 +188,7 @@ impl MadeForYou {
             country: &country,
             timezone: timezone.iana_name().unwrap_or("UTC"),
             context_token: &context_token,
+            locale,
         };
         let (made_for_you, top_mixes) = tokio::join!(
             read_section(&request, MADE_FOR_YOU),
@@ -195,6 +205,7 @@ impl MadeForYou {
             made_for_you: made_for_you.map_err(SectionError::into_api)?,
             top_mixes: top_mixes.map_err(SectionError::into_api),
         };
+        state.locale = locale;
         state.cached = Some((Instant::now(), shelves.clone()));
         log::debug!("Spotify route operation=MadeForYou source=session");
         Ok(shelves)
@@ -216,18 +227,7 @@ async fn read_section(request: &Request<'_>, section: &str) -> Result<Vec<Playli
     let mut seen = HashSet::new();
     for page in 0..MAX_PAGES {
         let offset = page * PAGE_SIZE;
-        let response = request
-            .client
-            .post(ENDPOINT)
-            .bearer_auth(request.token)
-            .header("client-token", request.client_token)
-            .json(&query(
-                section,
-                request.country,
-                request.timezone,
-                request.context_token,
-                offset,
-            ))
+        let response = page_request(request, section, offset)
             .send()
             .await
             .map_err(|error| ApiError::Network(error.without_url().to_string()))?;
@@ -270,6 +270,24 @@ async fn read_section(request: &Request<'_>, section: &str) -> Result<Vec<Playli
         }
     }
     Err(response_error().into())
+}
+
+/// One page's request. The query carries no language, so the header names the
+/// one Spotify should write titles and descriptions in.
+fn page_request(request: &Request<'_>, section: &str, offset: usize) -> reqwest::RequestBuilder {
+    request
+        .client
+        .post(ENDPOINT)
+        .bearer_auth(request.token)
+        .header("client-token", request.client_token)
+        .header(reqwest::header::ACCEPT_LANGUAGE, request.locale.tag())
+        .json(&query(
+            section,
+            request.country,
+            request.timezone,
+            request.context_token,
+            offset,
+        ))
 }
 
 /// Hides playback authentication details from the user-facing failure.
@@ -522,6 +540,7 @@ mod tests {
     fn cache_is_scoped_to_account_and_manual_refresh_respects_cooldown() {
         let state = State {
             account: "alice".into(),
+            locale: Locale::Spanish,
             cached: Some((
                 Instant::now(),
                 Shelves {
@@ -531,9 +550,10 @@ mod tests {
             )),
             cooldown: Some((Instant::now(), Duration::from_secs(120))),
         };
-        assert!(state.cached("alice", false).is_some());
-        assert!(state.cached("bob", false).is_none());
-        assert!(state.cached("alice", true).is_none());
+        assert!(state.cached("alice", Locale::Spanish, false).is_some());
+        assert!(state.cached("alice", Locale::English, false).is_none());
+        assert!(state.cached("bob", Locale::Spanish, false).is_none());
+        assert!(state.cached("alice", Locale::Spanish, true).is_none());
         assert!(state.cooling_down());
     }
 
@@ -544,6 +564,22 @@ mod tests {
         assert_eq!(query["variables"]["sectionItemsOffset"], 20);
         assert_eq!(query["variables"]["uri"], MADE_FOR_YOU);
         assert_eq!(query["variables"]["sp_t"], "personal-grant");
+    }
+
+    /// Asks Spotify to write the shelves in the app's language.
+    #[test]
+    fn request_names_the_app_language() {
+        let request = Request {
+            client: &Http::default().client().unwrap(),
+            token: "token",
+            client_token: "client",
+            country: "ES",
+            timezone: "Europe/Madrid",
+            context_token: "grant",
+            locale: Locale::Spanish,
+        };
+        let built = page_request(&request, TOP_MIXES, 0).build().unwrap();
+        assert_eq!(built.headers()["accept-language"], "es");
     }
 
     /// Asks for Your top mixes with the same persisted query as Made for you.
