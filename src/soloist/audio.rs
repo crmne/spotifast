@@ -776,6 +776,24 @@ mod pipewire {
                 .collect()
         }
 
+        /// Whether anything but the child is linked with `input`, either way: a
+        /// client can also record the monitor every sink has.
+        fn visited(&self, input: u32, pid: u32) -> bool {
+            self.links.values().any(|(from, to)| {
+                let other = if *to == input {
+                    from
+                } else if *from == input {
+                    to
+                } else {
+                    return false;
+                };
+                self.nodes
+                    .get(other)
+                    .and_then(|client| self.clients.get(client))
+                    .is_none_or(|owner| *owner != pid && !self.helpers.contains(owner))
+            })
+        }
+
         fn link_source(&self, link: u32) -> &str {
             self.links
                 .get(&link)
@@ -1813,7 +1831,12 @@ mod pipewire {
             let (audio, state, input_id) = (audio.clone(), state.clone(), input_id.clone());
             Rc::new(move |graph: &Graph| {
                 let route = graph.route(input_id.get(), state.child.load(Ordering::Acquire));
-                audio.owned.store(route == Route::Owned, Ordering::Release);
+                // A visitor can wake the input while paused. Nothing plays the
+                // ring then, so nothing may fill it.
+                let playing = state.playing.load(Ordering::Acquire);
+                audio
+                    .owned
+                    .store(playing && route == Route::Owned, Ordering::Release);
             })
         };
         let registry = core.get_registry_rc()?;
@@ -2087,6 +2110,7 @@ mod pipewire {
         let output_format_bytes = bytes;
         let done = mainloop.clone();
         let was_playing = Cell::new(false);
+        let input_active = Cell::new(false);
         let output_connected = Cell::new(false);
         let active_input = input.clone();
         let active_output = output.clone();
@@ -2165,11 +2189,23 @@ mod pipewire {
                 strangers.borrow_mut().due(&[], Instant::now());
             }
             let playing = state.playing.load(Ordering::Acquire);
-            if was_playing.get() != playing || output_connected.get() != playing {
+            // An inactive input leaves its links without a format, so while
+            // paused a client that plays to it or records its monitor would
+            // wait until pipewire-pulse gives up, 30 s later. Wine tries both
+            // on every sink when a game starts. Such a link wakes the input
+            // until it goes.
+            let input_wanted = playing || graph.borrow().visited(input_node, child);
+            if was_playing.get() != playing
+                || input_active.get() != input_wanted
+                || output_connected.get() != playing
+            {
                 if !playing {
                     timer_audio.clear();
                 }
-                let input_ok = active_input.set_active(playing).is_ok();
+                let input_ok = active_input.set_active(input_wanted).is_ok();
+                if input_ok {
+                    input_active.set(input_wanted);
+                }
                 let output_ok = if playing {
                     if output_connected.get()
                         && matches!(
@@ -2352,6 +2388,32 @@ mod pipewire {
                 Route::Waiting,
                 "client removal revokes ownership"
             );
+        }
+
+        #[test]
+        fn a_visitor_is_anyone_else_linked_either_way() {
+            let mut graph = Graph::default();
+            graph.clients.insert(1, 100);
+            graph.clients.insert(2, 200);
+            graph.nodes.insert(3, 1);
+            graph.nodes.insert(4, 2);
+            graph.links.insert(5, (3, 10));
+            assert!(!graph.visited(10, 100), "only the child");
+            graph.links.insert(6, (4, 10));
+            assert!(graph.visited(10, 100), "a stream played to the input");
+            graph.links.insert(6, (10, 4));
+            assert!(graph.visited(10, 100), "a recording of its monitor");
+            graph.links.insert(6, (4, 11));
+            assert!(!graph.visited(10, 100), "a link elsewhere");
+            graph.helpers.insert(200);
+            graph.links.insert(6, (4, 10));
+            assert!(!graph.visited(10, 100), "the child's helper");
+            graph.links.insert(6, (10, 4));
+            assert!(!graph.visited(10, 100), "the helper recording the monitor");
+            graph.links.insert(6, (10, 3));
+            assert!(!graph.visited(10, 100), "the child recording the monitor");
+            graph.links.insert(6, (10, 9));
+            assert!(graph.visited(10, 100), "a recording by an unknown client");
         }
 
         /// Soloist starts a second process of its own program, in another
@@ -4077,6 +4139,60 @@ mod pipewire {
         #[ignore = "requires a private PipeWire instance with pipewire-pulse, pacat and SOLOIST_AUDIO_TEST_OUTPUT"]
         async fn a_pulse_test_stream_on_the_input_finishes() {
             let private = Private::open().await;
+            pulse_test_stream_finishes(&private).await;
+            // Soloist's own route comes back once it has gone.
+            private.wait_routed().await;
+            assert!(!private.bridge.failed());
+            private.finish().await;
+        }
+
+        /// The same while paused, when the input is inactive and would leave
+        /// the test's link without a format.
+        #[tokio::test]
+        #[ignore = "requires a private PipeWire instance with pipewire-pulse, pacat and SOLOIST_AUDIO_TEST_OUTPUT"]
+        async fn a_pulse_test_stream_finishes_while_paused() {
+            let private = Private::open().await;
+            private.bridge.update(&json!({"status":"paused"}));
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            for _ in 0..2 {
+                pulse_test_stream_finishes(&private).await;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                pulse_test_recording_starts(&private).await;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            assert!(!private.bridge.failed(), "{:?}", private.bridge.fault());
+            private.bridge.update(&json!({"status":"playing"}));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let tap = &private.bridge.config.tap;
+            assert!(
+                tap.window(512, 0).iter().any(|sample| *sample != 0.0),
+                "the route plays again"
+            );
+            private.finish().await;
+        }
+
+        /// Wine also opens a recording of every sink's monitor.
+        async fn pulse_test_recording_starts(private: &Private) {
+            use tokio::io::AsyncReadExt;
+            let mut test = tokio::process::Command::new("pacat")
+                .args(["--record", "--raw", "--latency-msec=20", "--device"])
+                .arg(format!("{}.monitor", private.bridge.name))
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut stdout = test.stdout.take().unwrap();
+            let mut heard = [0; 64];
+            let started =
+                tokio::time::timeout(Duration::from_secs(3), stdout.read_exact(&mut heard)).await;
+            assert!(
+                matches!(started, Ok(Ok(_))),
+                "the test recording hung: {started:?}"
+            );
+            let _ = test.kill().await;
+        }
+
+        async fn pulse_test_stream_finishes(private: &Private) {
             let started = Instant::now();
             let mut test = tokio::process::Command::new("pacat")
                 .args([
@@ -4103,10 +4219,6 @@ mod pipewire {
                 "the test stream hung: {finished:?}"
             );
             assert!(started.elapsed() < Duration::from_secs(3));
-            // Soloist's own route comes back once it has gone.
-            private.wait_routed().await;
-            assert!(!private.bridge.failed());
-            private.finish().await;
         }
     }
 }
